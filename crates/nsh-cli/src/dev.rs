@@ -104,32 +104,17 @@ impl DevSession {
         format!("http://127.0.0.1:{}/", self.server.local_addr().port())
     }
 
-    /// Prints where hosts can connect.
+    /// Prints the loopback addresses the host actually listens on.
     pub(crate) fn print_urls(&self) {
-        let port = self.server.local_addr().port();
         ui::note(format!("dev server {}", self.local_url()));
-        let web = self.server.serves_web();
-        if web {
+        if self.server.serves_web() {
             ui::detail(format!("browsers: {}", self.web_url()));
-        }
-        for ip in lan_ips() {
-            ui::detail(format!(
-                "devices on this network: ws://{ip}:{port}{WS_PATH}"
-            ));
-            if web {
-                ui::detail(format!("browsers on this network: http://{ip}:{port}/"));
-            }
         }
     }
 
-    /// Prints the page browsers open (`nsh run --target web`): the one
-    /// address to open here, and dimmed, the same on this network (phones).
+    /// Prints the loopback page address browsers can open on this machine.
     pub(crate) fn print_web_url(&self) {
-        let port = self.server.local_addr().port();
         ui::note(format!("open in a browser: {}", ui::link(&self.web_url())));
-        if let Some(ip) = lan_ips().first() {
-            ui::detail(ui::dim(format!("on this network: http://{ip}:{port}/")));
-        }
     }
 
     /// Rebuilds on source changes until `stop` returns true.
@@ -424,7 +409,7 @@ fn start_server(port: u16, assets_root: &Path, devices: Arc<Devices>) -> anyhow:
     if ui::stop_requested() {
         anyhow::bail!("development session is stopping");
     }
-    let addr = SocketAddr::from(([0, 0, 0, 0], port));
+    let addr = local_dev_server_addr(port);
     DevServer::start(
         addr,
         nsh_js::BYTECODE_VERSION,
@@ -443,6 +428,11 @@ fn start_server(port: u16, assets_root: &Path, devices: Arc<Devices>) -> anyhow:
     })
 }
 
+/// The development host is local to this machine; never expose it on LAN interfaces.
+fn local_dev_server_addr(port: u16) -> SocketAddr {
+    SocketAddr::from((Ipv4Addr::LOCALHOST, port))
+}
+
 fn is_source(event: &notify::Event) -> bool {
     event.paths.iter().any(|p| {
         !p.components()
@@ -454,114 +444,17 @@ fn is_source(event: &notify::Event) -> bool {
     })
 }
 
-/// Private IPv4 addresses of physical network interfaces (`en*`; on Linux
-/// also `eth*` and Wi-Fi's `wl*`), where devices on the same Wi-Fi or
-/// Ethernet can reach this machine. VPN and proxy tunnels are skipped.
-#[cfg(unix)]
-fn lan_ips() -> Vec<Ipv4Addr> {
-    let mut ips = Vec::new();
-    let mut list: *mut libc::ifaddrs = std::ptr::null_mut();
-    // SAFETY: getifaddrs fills a linked list that we walk read-only and free
-    // with freeifaddrs.
-    unsafe {
-        if libc::getifaddrs(&mut list) != 0 {
-            return ips;
-        }
-        let mut cur = list;
-        while let Some(ifa) = cur.as_ref() {
-            cur = ifa.ifa_next;
-            if ifa.ifa_addr.is_null() || i32::from((*ifa.ifa_addr).sa_family) != libc::AF_INET {
-                continue;
-            }
-            let name = std::ffi::CStr::from_ptr(ifa.ifa_name).to_string_lossy();
-            if !["en", "eth", "wl"].iter().any(|p| name.starts_with(p)) {
-                continue;
-            }
-            let addr = &*(ifa.ifa_addr as *const libc::sockaddr_in);
-            let ip = Ipv4Addr::from(u32::from_be(addr.sin_addr.s_addr));
-            if ip.is_private() && !ips.contains(&ip) {
-                ips.push(ip);
-            }
-        }
-        libc::freeifaddrs(list);
-    }
-    ips
-}
-
-/// Private IPv4 addresses of the Ethernet and Wi-Fi adapters that are up
-/// (by Windows' interface types: VPN, Hyper-V and WSL adapters are of
-/// other types).
-#[cfg(windows)]
-fn lan_ips() -> Vec<Ipv4Addr> {
-    use windows_sys::Win32::{
-        Foundation::ERROR_BUFFER_OVERFLOW,
-        NetworkManagement::{
-            IpHelper::{
-                GAA_FLAG_SKIP_ANYCAST, GAA_FLAG_SKIP_DNS_SERVER, GAA_FLAG_SKIP_MULTICAST,
-                GetAdaptersAddresses, IF_TYPE_ETHERNET_CSMACD, IF_TYPE_IEEE80211,
-                IP_ADAPTER_ADDRESSES_LH,
-            },
-            Ndis::IfOperStatusUp,
-        },
-        Networking::WinSock::{AF_INET, SOCKADDR_IN},
-    };
-
-    let mut ips = Vec::new();
-    let flags = GAA_FLAG_SKIP_ANYCAST | GAA_FLAG_SKIP_MULTICAST | GAA_FLAG_SKIP_DNS_SERVER;
-    // u64s keep the structures written into the buffer aligned.
-    let mut buffer: Vec<u64> = vec![0; 2048];
-    loop {
-        let mut size = (buffer.len() * 8) as u32;
-        // SAFETY: the buffer holds `size` writable bytes.
-        let result = unsafe {
-            GetAdaptersAddresses(
-                u32::from(AF_INET),
-                flags,
-                std::ptr::null(),
-                buffer.as_mut_ptr().cast(),
-                &mut size,
-            )
-        };
-        if result == ERROR_BUFFER_OVERFLOW {
-            buffer = vec![0; (size as usize).div_ceil(8)];
-            continue;
-        }
-        if result != 0 {
-            return ips;
-        }
-        break;
-    }
-    let mut adapter = buffer.as_ptr().cast::<IP_ADAPTER_ADDRESSES_LH>();
-    // SAFETY: the call filled the buffer with a linked list of adapters and
-    // their addresses, all inside it, walked read-only while it lives.
-    unsafe {
-        while let Some(a) = adapter.as_ref() {
-            adapter = a.Next;
-            if a.OperStatus != IfOperStatusUp
-                || !matches!(a.IfType, IF_TYPE_ETHERNET_CSMACD | IF_TYPE_IEEE80211)
-            {
-                continue;
-            }
-            let mut unicast = a.FirstUnicastAddress;
-            while let Some(u) = unicast.as_ref() {
-                unicast = u.Next;
-                let addr = u.Address.lpSockaddr;
-                if addr.is_null() || (*addr).sa_family != AF_INET {
-                    continue;
-                }
-                let addr = &*(addr as *const SOCKADDR_IN);
-                let ip = Ipv4Addr::from(u32::from_be(addr.sin_addr.S_un.S_addr));
-                if ip.is_private() && !ips.contains(&ip) {
-                    ips.push(ip);
-                }
-            }
-        }
-    }
-    ips
-}
-
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn dev_server_address_is_loopback_and_keeps_the_requested_port() {
+        for port in [0, 8791, u16::MAX] {
+            let address = super::local_dev_server_addr(port);
+            assert_eq!(address.ip(), std::net::IpAddr::V4(std::net::Ipv4Addr::LOCALHOST));
+            assert_eq!(address.port(), port);
+        }
+    }
+
     #[test]
     fn occupied_port_fails_without_moving_or_stopping_the_listener() {
         let taken = std::net::TcpListener::bind(("0.0.0.0", 0)).unwrap();

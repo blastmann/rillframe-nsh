@@ -93,12 +93,14 @@ impl Sdk {
             .env(
                 format!("BINDGEN_EXTRA_CLANG_ARGS_{env_triple}"),
                 format!(
-                    "--sysroot=\"{}\"",
+                    "--sysroot=\"{}\" --target={}28 -resource-dir=\"{}\"",
                     toolchain
                         .join("sysroot")
                         .display()
                         .to_string()
-                        .replace('\\', "/")
+                        .replace('\\', "/"),
+                        clang_target,
+                    env::var("LIBCLANG_RESOURCE_DIR").expect("LIBCLANG_RESOURCE_DIR is required")
                 ),
             );
         Ok(cmd)

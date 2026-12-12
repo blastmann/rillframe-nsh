@@ -458,12 +458,14 @@ fn ndk_cargo(sdk: &Sdk, triple: &str) -> Command {
         .env(
             format!("BINDGEN_EXTRA_CLANG_ARGS_{env_triple}"),
             format!(
-                "--sysroot=\"{}\"",
+                "--sysroot=\"{}\" --target={}28 -resource-dir=\"{}\"",
                 toolchain
                     .join("sysroot")
                     .display()
                     .to_string()
-                    .replace('\\', "/")
+                    .replace('\\', "/"),
+                    clang_target(triple),
+                env::var("LIBCLANG_RESOURCE_DIR").expect("LIBCLANG_RESOURCE_DIR is required")
             ),
         );
     cmd

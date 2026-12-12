@@ -1060,6 +1060,10 @@ public class NshView extends FrameLayout {
      * the dev server, read from the asset directory or from the APK).
      */
     void setMediaSource(android.media.MediaPlayer player, String uri) throws java.io.IOException {
+        if (uri.startsWith("http://") || uri.startsWith("https://")) {
+            player.setDataSource(uri);
+            return;
+        }
         if (!uri.startsWith("asset:/")) {
             player.setDataSource(getContext(), android.net.Uri.parse(uri));
             return;
@@ -1069,7 +1073,7 @@ public class NshView extends FrameLayout {
         File dir = assetDir;
         String apk = assetApk;
         if (http != null) {
-            player.setDataSource(getContext(), android.net.Uri.parse(http + path));
+            player.setDataSource(http + path);
         } else if (dir != null) {
             player.setDataSource(new File(dir, path).getPath());
         } else if (apk != null) {

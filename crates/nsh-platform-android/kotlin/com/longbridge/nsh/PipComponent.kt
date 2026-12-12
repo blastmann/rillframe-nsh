@@ -5,6 +5,7 @@ import android.app.PictureInPictureParams
 import android.content.pm.ActivityInfo
 import android.graphics.Rect
 import android.os.Build
+import android.provider.Settings
 import android.util.Rational
 import android.view.SurfaceView
 import android.view.TextureView
@@ -12,6 +13,7 @@ import android.view.View
 import android.view.ViewGroup
 import java.util.Collections
 import java.util.function.BiConsumer
+import kotlin.math.abs
 
 /** Kotlin implementation behind the thin Java NshComponent adapter. */
 class AndroidPipController(
@@ -21,12 +23,17 @@ class AndroidPipController(
 ) {
     private var previousRequestedOrientation = ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
     private var orientationCaptured = false
+    private var previousWindowBrightness: Float? = null
 
     fun command(name: String, args: Any?) {
         when (name) {
             "enter" -> enterPictureInPicture()
             "landscape" -> requestLandscape()
             "restoreOrientation" -> restoreOrientation()
+            "adjustBrightness" -> adjustBrightness(args)
+            "readBrightness" -> readBrightness()
+            "setBrightness" -> setBrightness(args)
+            "restoreBrightness" -> restoreBrightness()
         }
     }
 
@@ -68,6 +75,7 @@ class AndroidPipController(
     }
 
     private fun restoreOrientation() {
+        restoreBrightness()
         if (!orientationCaptured) return
         try {
             activity.requestedOrientation = previousRequestedOrientation
@@ -76,6 +84,103 @@ class AndroidPipController(
         } finally {
             orientationCaptured = false
         }
+    }
+
+    private fun adjustBrightness(args: Any?) {
+        val values = args as? Map<*, *> ?: return
+        val delta = (values["delta"] as? Number)?.toFloat() ?: return
+        if (!delta.isFinite()) return
+        activity.runOnUiThread {
+            val current = effectiveBrightness() ?: return@runOnUiThread
+            setWindowBrightness((current + delta).coerceIn(0f, 1f))
+        }
+    }
+
+    private fun readBrightness() {
+        activity.runOnUiThread {
+            effectiveBrightness()?.let(::emitBrightness)
+        }
+    }
+
+    private fun setBrightness(args: Any?) {
+        val values = args as? Map<*, *> ?: return
+        val value = (values["value"] as? Number)?.toFloat() ?: return
+        if (!value.isFinite() || value !in 0f..1f) return
+        activity.runOnUiThread { setWindowBrightness(value) }
+    }
+
+    private fun effectiveBrightness(): Float? = try {
+        activity.window.attributes.screenBrightness
+            .takeIf { it.isFinite() && it in 0f..1f }
+            ?: systemBrightness()
+            ?: run {
+                emitBrightnessError("无法读取当前窗口或系统亮度")
+                null
+            }
+    } catch (_: RuntimeException) {
+        emitBrightnessError("无法读取当前窗口或系统亮度")
+        null
+    }
+
+    private fun setWindowBrightness(value: Float) {
+        try {
+            val window = activity.window
+            val attributes = window.attributes
+            val current = attributes.screenBrightness
+                .takeIf { it.isFinite() && it in 0f..1f }
+                ?: systemBrightness()
+            if (current != null && abs(current - value) < 0.001f) {
+                emitBrightness(current)
+                return
+            }
+            if (previousWindowBrightness == null) {
+                previousWindowBrightness = attributes.screenBrightness
+            }
+            attributes.screenBrightness = value
+            window.attributes = attributes
+            emitBrightness(value)
+        } catch (_: RuntimeException) {
+            emitBrightnessError("无法设置播放窗口亮度")
+        }
+    }
+
+    private fun restoreBrightness() {
+        activity.runOnUiThread {
+            val previous = previousWindowBrightness ?: return@runOnUiThread
+            try {
+                val attributes = activity.window.attributes
+                attributes.screenBrightness = previous
+                activity.window.attributes = attributes
+            } catch (_: RuntimeException) {
+                emitBrightnessError("无法恢复播放前的窗口亮度")
+            } finally {
+                previousWindowBrightness = null
+            }
+        }
+    }
+
+    private fun systemBrightness(): Float? = try {
+        Settings.System.getInt(
+            activity.contentResolver,
+            Settings.System.SCREEN_BRIGHTNESS,
+            -1,
+        ).takeIf { it in 0..255 }?.div(255f)
+    } catch (_: RuntimeException) {
+        null
+    }
+
+    private fun emitBrightness(value: Float) {
+        componentEventSink.accept(
+            "brightness",
+            Collections.singletonMap<String, Any>("value", value),
+        )
+    }
+
+    private fun emitBrightnessError(message: String) {
+        componentEventSink.accept(
+            "brightnessError",
+            Collections.singletonMap<String, Any>("message", message),
+        )
     }
 
     private fun notifyTransition(transitioning: Boolean) {

@@ -356,6 +356,10 @@ public class NshView extends FrameLayout {
         publishEnvironment(getRootWindowInsets());
     }
 
+    void reapplyStatusBar() {
+        mounter.reapplyStatusBar();
+    }
+
     /**
      * Runs a JS bundle written by `nsh build` (`bundle.js`); assets come from
      * `assets/` next to it. Bytecode only loads from the APK's own assets

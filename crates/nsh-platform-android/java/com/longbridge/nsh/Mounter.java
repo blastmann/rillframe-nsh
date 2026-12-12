@@ -86,6 +86,14 @@ final class Mounter {
                 == android.content.res.Configuration.UI_MODE_NIGHT_YES;
     }
 
+    /** Reapplies the last app-requested system bar style after host configuration changes. */
+    void reapplyStatusBar() {
+        if (barStyle < 0) return;
+        boolean isNight = night();
+        SystemUi.statusBar(context, barStyle, barHidden, isNight);
+        for (ModalHost modal : shownModals) modal.statusBar(barStyle, barHidden, isNight);
+    }
+
     /** A screen's options (`encode.rs` `screen_config`). */
     static final class ScreenOptions {
         String title, backTitle;

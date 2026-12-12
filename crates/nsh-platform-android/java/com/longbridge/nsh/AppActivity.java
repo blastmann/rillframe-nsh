@@ -55,6 +55,7 @@ public final class AppActivity extends Activity {
     public void onConfigurationChanged(android.content.res.Configuration config) {
         super.onConfigurationChanged(config);
         DevActivity.systemBars(this);
+        if (view != null) view.reapplyStatusBar();
     }
 
     @Override

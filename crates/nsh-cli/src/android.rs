@@ -170,6 +170,8 @@ pub(crate) struct Apk<'a> {
     pub(crate) activity: &'a str,
     /// Development builds: debuggable, cleartext HTTP (the dev server).
     pub(crate) dev: bool,
+    /// Let a packaged app connect to user-configured HTTP servers.
+    pub(crate) allow_cleartext: bool,
     /// A Rust app: its `libnsh.so` has the root, which `AppActivity` runs
     /// instead of a bundle (manifest meta-data `com.longbridge.nsh.RUST`).
     pub(crate) rust: bool,
@@ -183,6 +185,8 @@ pub(crate) struct Apk<'a> {
     pub(crate) abis: &'a [String],
     /// Launcher icon (square PNG).
     pub(crate) icon: Option<&'a Path>,
+    /// Android TV launcher banner (16:9 PNG).
+    pub(crate) tv_banner: Option<&'a Path>,
     /// Files under `assets/` in the APK: (path in the APK, contents).
     pub(crate) assets: Vec<(String, Vec<u8>)>,
     pub(crate) signing: Signing,
@@ -207,14 +211,16 @@ pub(crate) fn build_apk(sdk: &Sdk, apk: &Apk<'_>, out: &Path) -> anyhow::Result<
     }
     fs::create_dir_all(&work)?;
 
-    // Resources: only the launcher icon.
+    // Resources: the launcher icon and, when configured, the TV banner.
     let mut flat = Vec::new();
+    let compiled = work.join("compiled");
+    if apk.icon.is_some() || apk.tv_banner.is_some() {
+        fs::create_dir_all(&compiled)?;
+    }
     if let Some(icon) = apk.icon {
         let res = work.join("res/mipmap-xxxhdpi");
         fs::create_dir_all(&res)?;
         resize_png(icon, &res.join("ic_launcher.png"), 192)?;
-        let compiled = work.join("compiled");
-        fs::create_dir_all(&compiled)?;
         run(Command::new(sdk.tool("aapt2"))
             .arg("compile")
             .arg(res.join("ic_launcher.png"))
@@ -222,6 +228,21 @@ pub(crate) fn build_apk(sdk: &Sdk, apk: &Apk<'_>, out: &Path) -> anyhow::Result<
             .arg(&compiled))?;
         for entry in fs::read_dir(&compiled)? {
             flat.push(entry?.path());
+        }
+    }
+    if let Some(banner) = apk.tv_banner {
+        let res = work.join("res/drawable-xhdpi/tv_banner.png");
+        copy_tv_banner(banner, &res)?;
+        run(Command::new(sdk.tool("aapt2"))
+            .arg("compile")
+            .arg(&res)
+            .arg("-o")
+            .arg(&compiled))?;
+        for entry in fs::read_dir(&compiled)? {
+            let path = entry?.path();
+            if !flat.contains(&path) {
+                flat.push(path);
+            }
         }
     }
 
@@ -267,10 +288,25 @@ fn manifest_xml(apk: &Apk<'_>) -> String {
     } else {
         ""
     };
-    let cleartext = if apk.dev {
+    let cleartext = if apk.dev || apk.allow_cleartext {
         r#" android:usesCleartextTraffic="true""#
     } else {
         ""
+    };
+    let (tv_features, banner, tv_launcher) = if apk.tv_banner.is_some() {
+        (
+            r#"
+    <uses-feature android:name="android.software.leanback" android:required="false" />
+    <uses-feature android:name="android.hardware.touchscreen" android:required="false" />"#,
+            r#" android:banner="@drawable/tv_banner""#,
+            r#"
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LEANBACK_LAUNCHER" />
+            </intent-filter>"#,
+        )
+    } else {
+        ("", "", "")
     };
     let rust = if apk.rust {
         "\n        <meta-data android:name=\"com.longbridge.nsh.RUST\" android:value=\"true\" />"
@@ -284,9 +320,9 @@ fn manifest_xml(apk: &Apk<'_>) -> String {
         .replace('<', "&lt;");
     format!(
         r#"<?xml version="1.0" encoding="utf-8"?>
-<manifest xmlns:android="http://schemas.android.com/apk/res/android" package="{package}">
+<manifest xmlns:android="http://schemas.android.com/apk/res/android" package="{package}">{tv_features}
     <uses-permission android:name="android.permission.INTERNET" />
-    <application android:label="{label}"{icon}{cleartext}
+    <application android:label="{label}"{icon}{cleartext}{banner}
         android:extractNativeLibs="false"
         android:enableOnBackInvokedCallback="true"
         android:supportsRtl="true"
@@ -298,6 +334,7 @@ fn manifest_xml(apk: &Apk<'_>) -> String {
                 <action android:name="android.intent.action.MAIN" />
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
+{tv_launcher}
         </activity>
     </application>
 </manifest>
@@ -305,7 +342,55 @@ fn manifest_xml(apk: &Apk<'_>) -> String {
         package = apk.package,
         activity = apk.activity,
         theme = if apk.dark { "" } else { ".Light" },
+        tv_features = tv_features,
+        banner = banner,
+        tv_launcher = tv_launcher,
     )
+}
+
+/// Checks the geometry of the landscape PNG shown by Android TV launchers.
+fn validate_tv_banner_dimensions(src: &Path, width: u32, height: u32) -> anyhow::Result<()> {
+    if width < 320 || height < 180 || u64::from(width) * 9 != u64::from(height) * 16 {
+        bail!(
+            "Android TV banner {} must be a 16:9 PNG at least 320 × 180 (got {width} × {height})",
+            src.display()
+        );
+    }
+    Ok(())
+}
+
+/// Reads and decodes a PNG by its contents, regardless of its file extension.
+fn read_tv_banner(src: &Path) -> anyhow::Result<image::DynamicImage> {
+    let mut reader = image::ImageReader::open(src)
+        .with_context(|| format!("read Android TV banner {}", src.display()))?;
+    // `ImageReader::open` guesses from the extension. Clear that guess before
+    // examining the file signature so a renamed or mislabeled file cannot
+    // masquerade as a PNG.
+    reader.clear_format();
+    let reader = reader
+        .with_guessed_format()
+        .with_context(|| format!("detect Android TV banner format {}", src.display()))?;
+    if reader.format() != Some(image::ImageFormat::Png) {
+        bail!("Android TV banner {} must contain PNG image data", src.display());
+    }
+    reader
+        .decode()
+        .with_context(|| format!("decode Android TV banner {}", src.display()))
+}
+
+/// Validates the authored banner and writes its xhdpi 320 × 180 resource.
+fn copy_tv_banner(src: &Path, dest: &Path) -> anyhow::Result<()> {
+    let image = read_tv_banner(src)?;
+    let (width, height) = (image.width(), image.height());
+    validate_tv_banner_dimensions(src, width, height)?;
+    if let Some(parent) = dest.parent() {
+        fs::create_dir_all(parent)?;
+    }
+    image
+        .resize_exact(320, 180, image::imageops::FilterType::Lanczos3)
+        .save_with_format(dest, image::ImageFormat::Png)
+        .with_context(|| format!("write Android TV banner {}", dest.display()))?;
+    Ok(())
 }
 
 /// Copies `base` (manifest, resources) and adds the dex, the libraries
@@ -523,6 +608,8 @@ pub(crate) fn adb(sdk: &Sdk, serial: &str, args: &[&str]) -> anyhow::Result<Stri
 
 #[cfg(test)]
 mod tests {
+    use std::fs;
+
     #[test]
     fn a_rust_app_runs_its_root() {
         let apk = |rust| super::Apk {
@@ -532,11 +619,13 @@ mod tests {
             version_code: 1,
             activity: "com.longbridge.nsh.AppActivity",
             dev: false,
+            allow_cleartext: false,
             rust,
             dark: false,
             runtime: std::path::Path::new("."),
             abis: &[],
             icon: None,
+            tv_banner: None,
             assets: Vec::new(),
             signing: super::Signing::Debug,
         };
@@ -549,5 +638,131 @@ mod tests {
         let at = manifest.find(flag).unwrap();
         assert!(application < at && at < activity, "{manifest}");
         assert!(!super::manifest_xml(&apk(false)).contains("com.longbridge.nsh.RUST"));
+    }
+
+    fn base_apk() -> super::Apk<'static> {
+        super::Apk {
+            package: "com.example.app",
+            label: "App",
+            version_name: "1.0",
+            version_code: 1,
+            activity: "com.longbridge.nsh.AppActivity",
+            dev: false,
+            allow_cleartext: false,
+            rust: false,
+            dark: false,
+            runtime: std::path::Path::new("."),
+            abis: &[],
+            icon: None,
+            tv_banner: None,
+            assets: Vec::new(),
+            signing: super::Signing::Debug,
+        }
+    }
+
+    #[test]
+    fn cleartext_is_opt_in_and_tv_launcher_is_additive() {
+        let baseline = super::manifest_xml(&base_apk());
+        assert!(!baseline.contains("usesCleartextTraffic=\"true\""));
+        assert!(baseline.contains("android.intent.category.LAUNCHER"));
+        assert!(!baseline.contains("LEANBACK_LAUNCHER"));
+
+        let opted_in = super::Apk {
+            allow_cleartext: true,
+            ..base_apk()
+        };
+        assert!(super::manifest_xml(&opted_in).contains("usesCleartextTraffic=\"true\""));
+
+        let dev = super::Apk {
+            dev: true,
+            ..base_apk()
+        };
+        assert!(super::manifest_xml(&dev).contains("usesCleartextTraffic=\"true\""));
+
+        let tv = super::Apk {
+            tv_banner: Some(std::path::Path::new("banner.png")),
+            ..base_apk()
+        };
+        let manifest = super::manifest_xml(&tv);
+        assert!(manifest.contains("android.software.leanback"));
+        assert!(manifest.contains("android.hardware.touchscreen\" android:required=\"false\""));
+        assert!(manifest.contains("android:banner=\"@drawable/tv_banner\""));
+        assert!(manifest.contains("android.intent.category.LEANBACK_LAUNCHER"));
+        assert!(manifest.contains("android.intent.category.LAUNCHER"));
+    }
+
+    #[test]
+    fn tv_banner_dimensions_are_minimum_16_by_9() {
+        assert!(
+            super::validate_tv_banner_dimensions(std::path::Path::new("banner.png"), 1280, 720)
+                .is_ok()
+        );
+        assert!(
+            super::validate_tv_banner_dimensions(std::path::Path::new("banner.png"), 320, 181)
+                .is_err()
+        );
+        assert!(
+            super::validate_tv_banner_dimensions(std::path::Path::new("banner.png"), 160, 90)
+                .is_err()
+        );
+    }
+
+    #[test]
+    fn tv_banner_format_is_detected_from_image_contents() {
+        let unique = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let root = std::env::temp_dir().join(format!(
+            "nsh-tv-banner-format-{}-{unique}",
+            std::process::id()
+        ));
+        fs::create_dir(&root).unwrap();
+
+        // A real PNG with a misleading extension remains accepted.
+        let png_named_jpg = root.join("actual-png.jpg");
+        image::RgbaImage::from_pixel(320, 180, image::Rgba([0, 0, 0, 255]))
+            .save_with_format(&png_named_jpg, image::ImageFormat::Png)
+            .unwrap();
+        assert_eq!(
+            {
+                let image = super::read_tv_banner(&png_named_jpg).unwrap();
+                (image.width(), image.height())
+            },
+            (320, 180)
+        );
+
+        // A non-image carrying the expected suffix is rejected by its bytes.
+        let mislabeled = root.join("not-a-png.png");
+        fs::write(&mislabeled, b"not a PNG image").unwrap();
+        let error = super::read_tv_banner(&mislabeled).unwrap_err();
+        assert!(error.to_string().contains("must contain PNG"), "{error:#}");
+
+        fs::remove_dir_all(&root).unwrap();
+    }
+
+    #[test]
+    fn tv_banner_is_resized_for_xhdpi_without_changing_source() {
+        let unique = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let root = std::env::temp_dir().join(format!(
+            "nsh-tv-banner-xhdpi-{}-{unique}",
+            std::process::id()
+        ));
+        fs::create_dir(&root).unwrap();
+
+        let source = root.join("source.png");
+        image::RgbaImage::from_pixel(1280, 720, image::Rgba([16, 32, 48, 255]))
+            .save_with_format(&source, image::ImageFormat::Png)
+            .unwrap();
+        let original = fs::read(&source).unwrap();
+        let destination = root.join("drawable-xhdpi/tv_banner.png");
+        super::copy_tv_banner(&source, &destination).unwrap();
+
+        assert_eq!(image::image_dimensions(&destination).unwrap(), (320, 180));
+        assert_eq!(fs::read(&source).unwrap(), original);
+        fs::remove_dir_all(&root).unwrap();
     }
 }

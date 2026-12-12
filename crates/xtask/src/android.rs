@@ -1,13 +1,16 @@
 //! Android runtime builds: Rust (`libnsh.so`) with the NDK, Java with
-//! `javac` + `d8` from the SDK. No Gradle.
+//! `javac` + `d8` from the SDK, and Kotlin host sources with the compiler in
+//! `KOTLIN_HOME`. No Gradle.
 
 use std::{
     env, fs,
+    io::Read as _,
     path::{Path, PathBuf},
     process::Command,
 };
 
 use anyhow::{Context as _, bail};
+use sha2::{Digest as _, Sha256};
 
 use crate::term;
 
@@ -19,6 +22,25 @@ pub(crate) const ABIS: [&str; 3] = ["arm64-v8a", "armeabi-v7a", "x86_64"];
 pub(crate) const MIN_SDK: u32 = 28;
 /// The SDK platform compiled against.
 pub(crate) const COMPILE_SDK: u32 = 35;
+
+// Keep the Android host recipe in one place so its cache identity describes
+// the flags actually passed to Kotlin, javac and d8. Bump the version if the
+// compile order or generated artifacts change beyond these arguments.
+const ANDROID_HOST_RECIPE_VERSION: u32 = 1;
+const KOTLIN_CLASSPATH_FLAG: &str = "-classpath";
+const KOTLIN_JVM_TARGET_FLAG: &str = "-jvm-target";
+const KOTLIN_JVM_TARGET: &str = "17";
+const KOTLIN_OUTPUT_FLAG: &str = "-d";
+const JAVAC_FLAGS: [&str; 5] = ["--release", "17", "-Xlint:-options", "-encoding", "UTF-8"];
+const JAVAC_CLASSPATH_FLAG: &str = "-classpath";
+const JAVAC_OUTPUT_FLAG: &str = "-d";
+const JAR_CREATE_FLAG: &str = "cf";
+const JAR_CHANGE_DIR_FLAG: &str = "-C";
+const JAR_CLASSES_ENTRY: &str = ".";
+const D8_MIN_API_FLAG: &str = "--min-api";
+const D8_LIB_FLAG: &str = "--lib";
+const D8_OUTPUT_FLAG: &str = "--output";
+const STDLIB_PACKAGING_RECIPE: &str = "classes-jar-excludes-stdlib;dex-includes-stdlib-v1";
 
 /// Locations of the Android SDK and NDK.
 pub(crate) struct Sdk {
@@ -145,19 +167,204 @@ pub(crate) fn build(release: bool, dev: bool, abis: &[String]) -> anyhow::Result
             fs::copy(&so, &dest)?;
         }
     }
-    let java_dir = root().join("crates/nsh-platform-android/java");
+    let host_dir = root().join("crates/nsh-platform-android");
+    let java_dir = host_dir.join("java");
+    let kotlin_dir = host_dir.join("kotlin");
     let mut sources = Vec::new();
     collect(&java_dir, &mut sources)?;
+    if kotlin_dir.is_dir() {
+        collect(&kotlin_dir, &mut sources)?;
+    }
     // The directories too: removing a source changes its directory.
     let mut inputs = sources.clone();
     collect_dirs(&java_dir, &mut inputs)?;
-    if !up_to_date(&out.join("classes.dex"), &inputs) || !out.join("classes.jar").exists() {
-        let step = term::Step::start("compiling the Java runtime");
-        java(&sdk, &out, &sources)?;
-        step.done("compiled the Java runtime");
+    if kotlin_dir.is_dir() {
+        collect_dirs(&kotlin_dir, &mut inputs)?;
+    }
+    let has_kotlin = sources
+        .iter()
+        .any(|source| source.extension().is_some_and(|e| e == "kt"));
+    let kotlin_home = if has_kotlin {
+        Some(
+            env::var_os("KOTLIN_HOME")
+                .map(PathBuf::from)
+                .context("Android Kotlin sources require KOTLIN_HOME")?,
+        )
+    } else {
+        None
+    };
+    let toolchain_identity = android_host_toolchain_identity(&sdk, kotlin_home.as_deref())?;
+    let toolchain_stamp = out.join("android-host-toolchain.txt");
+    let toolchain_matches =
+        fs::read_to_string(&toolchain_stamp).is_ok_and(|saved| saved == toolchain_identity);
+    let kotlin_output_ready = !has_kotlin || out.join("kotlin-stdlib.jar").exists();
+    if !up_to_date(&out.join("classes.dex"), &inputs)
+        || !out.join("classes.jar").exists()
+        || !kotlin_output_ready
+        || !toolchain_matches
+    {
+        let step = term::Step::start("compiling the Android host");
+        java(&sdk, &out, &sources, kotlin_home.as_deref())?;
+        fs::write(&toolchain_stamp, toolchain_identity)?;
+        step.done("compiled the Android host");
     }
     term::note(out.strip_prefix(root()).unwrap_or(&out).display());
     Ok(out)
+}
+
+fn android_host_toolchain_identity(
+    sdk: &Sdk,
+    kotlin_home: Option<&Path>,
+) -> anyhow::Result<String> {
+    let android_jar = sdk.android_jar();
+    let android_jar_sha256 = sha256_file(&android_jar)?;
+    let java = java_executable();
+    let java_version = tool_version(Command::new(&java).arg("-version"), "Java")?;
+    let javac = java_tool("javac");
+    let javac_version = tool_version(Command::new(&javac).arg("-version"), "javac")?;
+    let jar = java_tool("jar");
+    let jar_version = tool_version(Command::new(&jar).arg("--version"), "jar")?;
+    let d8_sha256 = sha256_file(&sdk.build_tools.join("lib/d8.jar"))?;
+    let javac_classpath_recipe = if kotlin_home.is_some() {
+        "<android.jar>;<classes>"
+    } else {
+        "<android.jar>"
+    };
+    let recipe = format!(
+        "hostRecipeVersion={ANDROID_HOST_RECIPE_VERSION}\ncompileSdk={COMPILE_SDK}\nminSdk={MIN_SDK}\nkotlinFlags={KOTLIN_CLASSPATH_FLAG} <android.jar> {KOTLIN_JVM_TARGET_FLAG} {KOTLIN_JVM_TARGET} {KOTLIN_OUTPUT_FLAG} <classes>\njavacFlags={} {JAVAC_CLASSPATH_FLAG} {javac_classpath_recipe} {JAVAC_OUTPUT_FLAG} <classes>\njarFlags={JAR_CREATE_FLAG} {JAR_CHANGE_DIR_FLAG} <classes> {JAR_CLASSES_ENTRY}\nd8Flags={D8_MIN_API_FLAG} {MIN_SDK} {D8_LIB_FLAG} <android.jar> {D8_OUTPUT_FLAG} <host-out> <classes.jar> [kotlin-stdlib.jar]\nstdlibPackaging={STDLIB_PACKAGING_RECIPE}\n",
+        JAVAC_FLAGS.join(" "),
+    );
+    let mut identity = format!(
+        "format=2\n{recipe}androidJar={}\nandroidJarSha256={android_jar_sha256}\njava={}\njavaVersion={java_version}\njavac={}\njavacVersion={javac_version}\njar={}\njarVersion={jar_version}\nbuildTools={}\nd8Sha256={d8_sha256}\n",
+        android_jar.display(),
+        java.display(),
+        javac.display(),
+        jar.display(),
+        sdk.build_tools.display(),
+    );
+    if let Some(home) = kotlin_home {
+        let lib = home.join("lib");
+        let stdlib = lib.join("kotlin-stdlib.jar");
+        if !stdlib.is_file() {
+            bail!(
+                "KOTLIN_HOME has no lib/kotlin-stdlib.jar: {}",
+                home.display()
+            );
+        }
+        let entries = fs::read_dir(&lib)
+            .with_context(|| format!("read Kotlin compiler libraries in {}", lib.display()))?
+            .collect::<Result<Vec<_>, _>>()?;
+        let mut compiler_jars = entries
+            .into_iter()
+            .map(|entry| entry.path())
+            .filter(|path| path.extension().is_some_and(|extension| extension == "jar"))
+            .collect::<Vec<_>>();
+        compiler_jars.sort();
+        let compiler_version = kotlin_compiler_version(&java, home)?;
+        let compiler_classpath_sha256 = sha256_files(&compiler_jars)?;
+        let stdlib_sha256 = sha256_file(&stdlib)?;
+        identity.push_str(&format!(
+            "kotlinHome={}\nkotlinCompilerVersion={compiler_version}\nkotlinClasspathSha256={compiler_classpath_sha256}\nkotlinStdlib={}\nkotlinStdlibSha256={stdlib_sha256}\n",
+            home.display(),
+            stdlib.display(),
+        ));
+    }
+    Ok(identity)
+}
+
+fn java_executable() -> PathBuf {
+    env::var_os("JAVA_HOME")
+        .map(PathBuf::from)
+        .map(|home| {
+            home.join("bin")
+                .join(if cfg!(windows) { "java.exe" } else { "java" })
+        })
+        .unwrap_or_else(|| "java".into())
+}
+
+fn java_tool(name: &str) -> PathBuf {
+    env::var_os("JAVA_HOME")
+        .map(PathBuf::from)
+        .map(|home| {
+            home.join("bin").join(if cfg!(windows) {
+                format!("{name}.exe")
+            } else {
+                name.to_owned()
+            })
+        })
+        .unwrap_or_else(|| name.into())
+}
+
+fn tool_version(command: &mut Command, name: &str) -> anyhow::Result<String> {
+    let output = command
+        .output()
+        .with_context(|| format!("query {name} version"))?;
+    if !output.status.success() {
+        bail!(
+            "{name} version query failed: {}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+    }
+    let text = format!(
+        "{} {}",
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr)
+    );
+    Ok(text.split_whitespace().collect::<Vec<_>>().join(" "))
+}
+
+fn kotlin_compiler_version(java: &Path, home: &Path) -> anyhow::Result<String> {
+    let output = Command::new(java)
+        .arg("-cp")
+        .arg(home.join("lib/*"))
+        .arg("org.jetbrains.kotlin.cli.jvm.K2JVMCompiler")
+        .arg("-version")
+        .output()
+        .with_context(|| format!("query Kotlin compiler version in {}", home.display()))?;
+    if !output.status.success() {
+        bail!(
+            "Kotlin compiler version query failed: {}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+    }
+    let text = format!(
+        "{} {}",
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr)
+    );
+    Ok(text.split_whitespace().collect::<Vec<_>>().join(" "))
+}
+
+fn sha256_file(path: &Path) -> anyhow::Result<String> {
+    let mut hasher = Sha256::new();
+    update_sha256_file(&mut hasher, path)?;
+    Ok(format!("{:x}", hasher.finalize()))
+}
+
+fn sha256_files(paths: &[PathBuf]) -> anyhow::Result<String> {
+    let mut hasher = Sha256::new();
+    for path in paths {
+        update_sha256_file(&mut hasher, path)?;
+    }
+    Ok(format!("{:x}", hasher.finalize()))
+}
+
+fn update_sha256_file(hasher: &mut Sha256, path: &Path) -> anyhow::Result<()> {
+    hasher.update(path.to_string_lossy().as_bytes());
+    hasher.update([0]);
+    let mut file = fs::File::open(path).with_context(|| format!("open {}", path.display()))?;
+    let mut buffer = [0; 64 * 1024];
+    loop {
+        let count = file
+            .read(&mut buffer)
+            .with_context(|| format!("read {}", path.display()))?;
+        if count == 0 {
+            break;
+        }
+        hasher.update(&buffer[..count]);
+    }
+    hasher.update([0xff]);
+    Ok(())
 }
 
 /// Writes `library` to `to` without the symbols nothing links against: the
@@ -311,57 +518,104 @@ fn up_to_date(file: &Path, sources: &[PathBuf]) -> bool {
         .all(|s| modified(s).is_some_and(|m| m <= built))
 }
 
-/// Compiles the Java runtime (`sources`) to `out/classes.dex`.
-fn java(sdk: &Sdk, out: &Path, sources: &[PathBuf]) -> anyhow::Result<()> {
+/// Compiles the Java and Kotlin runtime (`sources`) to `out/classes.dex`.
+fn java(
+    sdk: &Sdk,
+    out: &Path,
+    sources: &[PathBuf],
+    kotlin_home: Option<&Path>,
+) -> anyhow::Result<()> {
+    let kotlin_sources: Vec<_> = sources
+        .iter()
+        .filter(|source| source.extension().is_some_and(|e| e == "kt"))
+        .collect();
+    let java_sources: Vec<_> = sources
+        .iter()
+        .filter(|source| source.extension().is_some_and(|e| e == "java"))
+        .collect();
     let classes = out.join("classes");
     if classes.exists() {
         fs::remove_dir_all(&classes)?;
     }
     fs::create_dir_all(&classes)?;
+    let mut kotlin_stdlib = None;
+    if !kotlin_sources.is_empty() {
+        let kotlin_home = kotlin_home.context("Android Kotlin sources require KOTLIN_HOME")?;
+        let stdlib_source = kotlin_home.join("lib/kotlin-stdlib.jar");
+        if !stdlib_source.is_file() {
+            bail!(
+                "KOTLIN_HOME has no lib/kotlin-stdlib.jar: {}",
+                kotlin_home.display()
+            );
+        }
+        term::run(
+            Command::new(java_executable())
+                .arg("-cp")
+                .arg(kotlin_home.join("lib/*"))
+                .arg("org.jetbrains.kotlin.cli.jvm.K2JVMCompiler")
+                .args([KOTLIN_CLASSPATH_FLAG])
+                .arg(sdk.android_jar())
+                .args([
+                    KOTLIN_JVM_TARGET_FLAG,
+                    KOTLIN_JVM_TARGET,
+                    KOTLIN_OUTPUT_FLAG,
+                ])
+                .arg(&classes)
+                .args(&kotlin_sources),
+        )?;
+        // Keep stdlib as a separate D8 input. Embedding it in classes.jar makes
+        // the AAR conflict with consumers that already resolve Kotlin stdlib.
+        let output_stdlib = out.join("kotlin-stdlib.jar");
+        fs::copy(&stdlib_source, &output_stdlib)?;
+        kotlin_stdlib = Some(output_stdlib);
+    }
     // Java 17 bytecode: d8 desugars it for every supported API level.
+    let mut classpath_entries = vec![sdk.android_jar()];
+    if !kotlin_sources.is_empty() {
+        classpath_entries.push(classes.clone());
+    }
+    let classpath = env::join_paths(classpath_entries).context("build Android host classpath")?;
     term::run(
-        Command::new("javac")
-            .args([
-                "--release",
-                "17",
-                "-Xlint:-options",
-                "-encoding",
-                "UTF-8",
-                "-classpath",
-            ])
-            .arg(sdk.android_jar())
-            .arg("-d")
+        Command::new(java_tool("javac"))
+            .args(JAVAC_FLAGS)
+            .arg(JAVAC_CLASSPATH_FLAG)
+            .arg(classpath)
+            .arg(JAVAC_OUTPUT_FLAG)
             .arg(&classes)
-            .args(sources),
+            .args(&java_sources),
     )?;
     // One jar for d8 rather than every class file: on Windows `d8.bat` runs
     // through cmd.exe, whose command line ends at 8191 characters. It is
-    // also the AAR's `classes.jar` (Gradle projects dex it themselves).
+    // also the AAR's `classes.jar` (Gradle projects dex it themselves). Kotlin
+    // stdlib stays out of this jar; AAR consumers must declare it separately.
     let jar = out.join("classes.jar");
     let _ = fs::remove_file(&jar);
     term::run(
-        Command::new("jar")
-            .arg("cf")
+        Command::new(java_tool("jar"))
+            .arg(JAR_CREATE_FLAG)
             .arg(&jar)
-            .arg("-C")
+            .arg(JAR_CHANGE_DIR_FLAG)
             .arg(&classes)
-            .arg("."),
+            .arg(JAR_CLASSES_ENTRY),
     )?;
-    term::run(
-        Command::new(
-            sdk.build_tools
-                .join(if cfg!(windows) { "d8.bat" } else { "d8" }),
-        )
-        .args(["--min-api", &MIN_SDK.to_string(), "--lib"])
+    let mut d8 = Command::new(
+        sdk.build_tools
+            .join(if cfg!(windows) { "d8.bat" } else { "d8" }),
+    );
+    d8.args([D8_MIN_API_FLAG, &MIN_SDK.to_string(), D8_LIB_FLAG])
         .arg(sdk.android_jar())
-        .arg("--output")
+        .arg(D8_OUTPUT_FLAG)
         .arg(out)
-        .arg(&jar),
-    )
+        .arg(&jar);
+    if let Some(stdlib) = kotlin_stdlib {
+        d8.arg(stdlib);
+    }
+    term::run(d8)
 }
 
 fn collect(dir: &Path, out: &mut Vec<PathBuf>) -> anyhow::Result<()> {
-    collect_ext(dir, "java", out)
+    collect_ext(dir, "java", out)?;
+    collect_ext(dir, "kt", out)
 }
 
 /// `dir` and the directories in it.

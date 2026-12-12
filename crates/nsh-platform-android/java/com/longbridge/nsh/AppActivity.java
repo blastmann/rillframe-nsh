@@ -18,8 +18,16 @@ public final class AppActivity extends Activity {
         // An app on its own, not a module embedded in another app: no limits.
         view.useStandaloneLimits();
         setContentView(view);
-        if (rustApp()) view.runRustApp("nsh");
-        else view.loadAssetBundle("nsh");
+        // Native host APIs can be used by an asset-bundle app too. Initialize
+        // optional app-specific storage before either runtime is started.
+        try {
+            Native.sessionStoreInit(getApplicationContext());
+        } catch (UnsatisfiedLinkError ignored) {
+            // Other apps may not provide this optional app-specific JNI entry point.
+        }
+        if (rustApp()) {
+            view.runRustApp("nsh");
+        } else view.loadAssetBundle("nsh");
     }
 
     /** A Rust app (`nsh package --rust` sets the manifest's `com.longbridge.nsh.RUST`). */

@@ -8,6 +8,9 @@ final class Native {
 
     private Native() {}
 
+    /** Supplies the app's private context to the Rust credential-store bridge. */
+    static native void sessionStoreInit(android.content.Context context);
+
     // Event kinds, in `nsh_core::EventKind` order.
     static final int PRESS = 0;
     static final int LONG_PRESS = 1;

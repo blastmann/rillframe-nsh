@@ -322,6 +322,7 @@ fn manifest_xml(apk: &Apk<'_>) -> String {
         r#"<?xml version="1.0" encoding="utf-8"?>
 <manifest xmlns:android="http://schemas.android.com/apk/res/android" package="{package}">{tv_features}
     <uses-permission android:name="android.permission.INTERNET" />
+    <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_DATA_SYNC" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MEDIA_PLAYBACK" />
@@ -718,6 +719,14 @@ mod tests {
         assert!(manifest.contains("android:banner=\"@drawable/tv_banner\""));
         assert!(manifest.contains("android.intent.category.LEANBACK_LAUNCHER"));
         assert!(manifest.contains("android.intent.category.LAUNCHER"));
+    }
+
+    #[test]
+    fn manifest_declares_network_state_for_uidt_network_constraint() {
+        let manifest = super::manifest_xml(&base_apk());
+        assert!(manifest.contains(
+            r#"<uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />"#
+        ));
     }
 
     #[test]

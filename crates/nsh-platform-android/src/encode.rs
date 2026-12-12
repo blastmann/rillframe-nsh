@@ -1075,6 +1075,10 @@ fn view_props(e: &mut Encoded, p: &ViewProps) {
         PointerEvents::BoxNone => 2,
         PointerEvents::BoxOnly => 3,
     });
+    e.int(
+        p.focusable
+            .map_or(-1, |focusable| if focusable { 1 } else { 0 }),
+    );
     let h = p.hit_slop;
     for v in [h.top, h.right, h.bottom, h.left] {
         e.float(v.0);

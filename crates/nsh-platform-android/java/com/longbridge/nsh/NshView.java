@@ -190,12 +190,9 @@ public class NshView extends FrameLayout {
         touches = new TouchTracker(mounter, this);
         mounter.touchTrackers.add(touches);
         setClipChildren(false);
-        // Holds focus when no input does (see InputBox.blur).
-        setFocusable(true);
-        setFocusableInTouchMode(true);
+        AndroidTvFocus.configureHost(this);
         // Not a visible focus target.
         setDefaultFocusHighlightEnabled(false);
-        setDescendantFocusability(FOCUS_BEFORE_DESCENDANTS);
         // Apps scroll inputs clear of the keyboard themselves: when the app
         // sets no soft input mode, this makes the system resize (and report
         // the keyboard as insets) instead of panning the window.
@@ -580,6 +577,7 @@ public class NshView extends FrameLayout {
      * native components. The view can no longer be used.
      */
     public void destroy() {
+        AndroidTvFocus.releaseSubtree(this);
         long taken;
         synchronized (hostLock) {
             taken = handle;
@@ -770,6 +768,7 @@ public class NshView extends FrameLayout {
     private void activityState(Activity activity, int state) {
         if (activity != activity(getContext()) || state == lifecycle) return;
         lifecycle = state;
+        if (state != 0) AndroidTvFocus.cancelPressedIn(this);
         publishEnvironment(getRootWindowInsets());
     }
 
@@ -904,6 +903,12 @@ public class NshView extends FrameLayout {
             dispatcher.unregisterOnBackInvokedCallback(callback);
             backRegistered = false;
         }
+    }
+
+    @Override
+    public void onWindowFocusChanged(boolean hasWindowFocus) {
+        super.onWindowFocusChanged(hasWindowFocus);
+        if (!hasWindowFocus) AndroidTvFocus.cancelPressedIn(this);
     }
 
     @Override

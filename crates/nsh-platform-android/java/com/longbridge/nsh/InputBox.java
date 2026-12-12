@@ -39,6 +39,10 @@ final class InputBox extends FrameLayout implements Node {
     private int submit = SUBMIT_AND_BLUR;
     private boolean applying;
     private boolean configured;
+    /** TV-only explicit focus-stop override; -1 keeps the native input default. */
+    private int tvFocusable = -1;
+    private boolean tvFocusOverride;
+    private boolean tvInputFocusAllowed = true;
     /** The composition last seen (`onCompositionChange` reports its changes). */
     private boolean inComposition;
     private String composed = "";
@@ -70,6 +74,10 @@ final class InputBox extends FrameLayout implements Node {
         // selection's handles): the touch goes to the views below. It
         // still takes focus and typed text.
         if (pointerEvents == 1 || pointerEvents == 2) return false;
+        if (tvFocusable == 0 && tvInputFocusAllowed && e.getActionMasked() == MotionEvent.ACTION_DOWN) {
+            tvFocusOverride = true;
+            applyTvFocusable();
+        }
         return super.dispatchTouchEvent(e);
     }
 
@@ -229,6 +237,8 @@ final class InputBox extends FrameLayout implements Node {
                 // stays, committed (the keyboard may not say so).
                 edit.clearComposingText();
                 syncComposition();
+                tvFocusOverride = false;
+                applyTvFocusable();
             }
             mounter.inputFocused(this, focused);
             mounter.reportState(id, Mounter.STATE_FOCUSED, focused);
@@ -678,6 +688,11 @@ final class InputBox extends FrameLayout implements Node {
     }
 
     void focus() {
+        if (!tvInputFocusAllowed) return;
+        if (tvFocusable == 0) {
+            tvFocusOverride = true;
+            applyTvFocusable();
+        }
         edit.requestFocus();
         InputMethodManager imm = (InputMethodManager) getContext().getSystemService(Context.INPUT_METHOD_SERVICE);
         imm.showSoftInput(edit, InputMethodManager.SHOW_IMPLICIT);
@@ -689,6 +704,22 @@ final class InputBox extends FrameLayout implements Node {
         // To the (focusable) root: clearFocus() would hand focus to the first
         // focusable view, often another field.
         mounter.host.requestFocus();
+    }
+
+    void configureTvFocusable(int focusable, boolean available) {
+        tvInputFocusAllowed = available;
+        tvFocusable = available ? focusable : 0;
+        if (tvFocusable == 0 && edit.hasFocus()) {
+            tvFocusOverride = false;
+            edit.clearFocus();
+        }
+        applyTvFocusable();
+    }
+
+    private void applyTvFocusable() {
+        boolean focusable = tvFocusable != 0 || tvFocusOverride;
+        edit.setFocusable(focusable);
+        edit.setFocusableInTouchMode(focusable);
     }
 
     private void hideKeyboard() {

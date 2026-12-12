@@ -457,14 +457,21 @@ final class TextBox extends android.view.ViewGroup implements Node {
     /** Pressable spans: (start, end, node) triples in UTF-16 offsets, and their events. */
     private int[] links = new int[0];
     private long[] linkEvents = new long[0];
+    private int keyboardLink = -1;
 
     void setLinks(int[] links, long[] events) {
         this.links = links;
         this.linkEvents = events;
+        keyboardLink = hasFocus() ? firstKeyboardLink(0) : -1;
+        invalidate();
     }
 
     boolean hasLinks() {
         return linkEvents.length > 0;
+    }
+
+    boolean hasKeyboardLinks() {
+        return firstKeyboardLink(0) >= 0;
     }
 
     /**
@@ -504,6 +511,63 @@ final class TextBox extends android.view.ViewGroup implements Node {
         return linkEvents[link];
     }
 
+    void setKeyboardFocus(boolean focused) {
+        int next = focused ? firstKeyboardLink(0) : -1;
+        if (keyboardLink == next) return;
+        keyboardLink = next;
+        invalidate();
+    }
+
+    /** Moves the highlighted link; false lets Android move focus to another view. */
+    boolean moveKeyboardLink(int direction) {
+        if (linkEvents.length == 0 || direction == 0) return false;
+        int next = keyboardLink < 0
+                ? (direction < 0 ? linkEvents.length - 1 : 0)
+                : keyboardLink + (direction < 0 ? -1 : 1);
+        while (next >= 0 && next < linkEvents.length && !keyboardPressable(next)) {
+            next += direction < 0 ? -1 : 1;
+        }
+        if (next < 0 || next >= linkEvents.length) return false;
+        keyboardLink = next;
+        invalidate();
+        return true;
+    }
+
+    int keyboardLinkNode() {
+        int link = keyboardLink >= 0 ? keyboardLink : firstKeyboardLink(0);
+        return link >= 0 ? linkNode(link) : -1;
+    }
+
+    boolean keyboardLinkTakesPress() {
+        int link = keyboardLink >= 0 ? keyboardLink : firstKeyboardLink(0);
+        return link >= 0 && (linkEvents[link] & (1L << Native.PRESS)) != 0;
+    }
+
+    boolean keyboardLinkTakesLongPress() {
+        int link = keyboardLink >= 0 ? keyboardLink : firstKeyboardLink(0);
+        return link >= 0 && (linkEvents[link] & (1L << Native.LONG_PRESS)) != 0;
+    }
+
+    boolean keyboardLinkHandles(int kind) {
+        int link = keyboardLink >= 0 ? keyboardLink : firstKeyboardLink(0);
+        return link >= 0 && (linkEvents[link] & (1L << kind)) != 0;
+    }
+
+    private int firstKeyboardLink(int direction) {
+        int start = direction < 0 ? linkEvents.length - 1 : 0;
+        int step = direction < 0 ? -1 : 1;
+        for (int link = start; link >= 0 && link < linkEvents.length; link += step) {
+            if (keyboardPressable(link)) return link;
+        }
+        return -1;
+    }
+
+    private boolean keyboardPressable(int link) {
+        long actions = (1L << Native.PRESS) | (1L << Native.LONG_PRESS)
+                | (1L << Native.PRESS_IN) | (1L << Native.PRESS_OUT);
+        return (linkEvents[link] & actions) != 0;
+    }
+
     void setLayout(Layout layout, float x, float y, float width, float height) {
         boolean changed = this.layout == null || !android.text.TextUtils.equals(this.layout.getText(), layout.getText());
         // New text: the selection's offsets mean nothing in it.
@@ -528,6 +592,9 @@ final class TextBox extends android.view.ViewGroup implements Node {
         if (selStart >= 0) highlight(canvas, selStart, selEnd);
         else if (areaStart >= 0) highlight(canvas, Math.min(areaStart, layout.getText().length()),
                 Math.min(areaEnd, layout.getText().length()));
+        else if (hasFocus() && keyboardLink >= 0 && keyboardLink < linkEvents.length) {
+            highlight(canvas, links[keyboardLink * 3], links[keyboardLink * 3 + 1]);
+        }
         if (colored || transitioning) {
             // An animated `color`, or a transition of the text's color: the
             // text drawn as is into a layer, then painted over in the color

@@ -134,6 +134,8 @@ final class Mounter {
     private final SparseArray<Dynamic> statics = new SparseArray<>();
     /** The events each view listens to: kinds below 64 here, ... */
     private final SparseLongArray events = new SparseLongArray();
+    /** Explicit `focusable` values; -1 means the press-derived default. */
+    private final android.util.SparseIntArray focusables = new android.util.SparseIntArray();
     /** ... and kinds 64 and up (`kind - 64`) here. */
     private final SparseLongArray eventsHigh = new SparseLongArray();
     /** Views listening to touches: the touch trackers run while there are any. */
@@ -304,6 +306,7 @@ final class Mounter {
                         t.setLinks(linkData, linkEvents);
                         if (links > 0 && t.press == null) t.press = new Pressable(t, this, t.id);
                         t.setClickable(links > 0 || (t.press != null && t.press.ownWanted()));
+                        updateDpad(t.id, t);
                     }
                     break;
                 }
@@ -334,6 +337,7 @@ final class Mounter {
                     if (v instanceof TextBox || v instanceof ImageBox) {
                         v.setClickable(presses || (v instanceof TextBox && ((TextBox) v).hasLinks()));
                     }
+                    if (v != null) updateDpad(id, v);
                     break;
                 }
                 case IMAGE: {
@@ -886,6 +890,7 @@ final class Mounter {
         if (v instanceof Box) ((Box) v).dropShader();
         Animator running = layoutAnimators.get(id);
         if (running != null) running.cancel();
+        if (v != null) AndroidTvFocus.release(v);
         detach(v);
         if (v instanceof ImageBox) cancelImage((ImageBox) v);
         if (v instanceof WebBox) ((WebBox) v).destroy();
@@ -901,6 +906,7 @@ final class Mounter {
         if ((events.get(id) & (1L << Native.TOUCH)) != 0) touchListeners--;
         events.delete(id);
         eventsHigh.delete(id);
+        focusables.delete(id);
         slops.remove(id);
         a11y.remove(id);
     }
@@ -1204,6 +1210,7 @@ final class Mounter {
         trackedStates.put(id, states);
         View v = views.get(id);
         if (v == null) return;
+        if (v != null) updateDpad(id, v);
         updateHover(id, v);
     }
 
@@ -1447,6 +1454,9 @@ final class Mounter {
         int id = b.getInt();
         View v = views.get(id);
         int pointerEvents = b.getInt();
+        int focusable = b.getInt();
+        if (focusable < 0) focusables.delete(id);
+        else focusables.put(id, focusable);
         float[] slop = {b.getFloat() * density, b.getFloat() * density, b.getFloat() * density, b.getFloat() * density};
         A11y a = new A11y(this, id);
         a.accessible = b.getInt();
@@ -1508,6 +1518,9 @@ final class Mounter {
         if (v instanceof TextBox) ((TextBox) v).a11y = a;
         a11y.put(id, a);
         a.apply(v);
+        if (v instanceof InputBox) AndroidTvFocus.configureInput(
+                (InputBox) v, focusables.get(id, -1), !focusUnavailable(id));
+        else if (v != null) updateDpad(id, v);
     }
 
     private static String string(Object[] objects, int index) {
@@ -1977,6 +1990,8 @@ final class Mounter {
         ((InputBox) v).configure(size, weight, italic, color, family, spacing, align, placeholder,
                 hasPlaceholderColor, placeholderColor, secure, keyboard, returnKey, capitalize, autoCorrect,
                 multiline, maxLength, editable, autoFocus, hasSelection, selection, hasCaret, caret, submit);
+        AndroidTvFocus.configureInput((InputBox) v, focusables.get(((InputBox) v).id, -1),
+                !focusUnavailable(((InputBox) v).id));
     }
 
     /**
@@ -1997,24 +2012,31 @@ final class Mounter {
         View v = views.get(id);
         switch (kind) {
             case 0:
-                if (v instanceof InputBox) ((InputBox) v).focus();
+                if (v instanceof InputBox && !focusUnavailable(id)) ((InputBox) v).focus();
+                else if (v != null) {
+                    if (v != null) updateDpad(id, v);
+                    if (!focusUnavailable(id)) AndroidTvFocus.focusView(v);
+                }
                 break;
             case 1:
                 if (v instanceof InputBox) {
                     ((InputBox) v).blur();
-                } else if (id == 1) {
-                    // Keyboard.dismiss(): hide the keyboard even when the field that showed it is gone (a page that
-                    // closed with it), which leaves no focused view in the host but the keyboard still up. Not when
-                    // an editor outside the host has it (the embedding app's, another NshView's): they share the window.
-                    View f = host.findFocus();
-                    InputMethodManager imm = (InputMethodManager) context.getSystemService(Context.INPUT_METHOD_SERVICE);
-                    if (f != null) {
-                        imm.hideSoftInputFromWindow(f.getWindowToken(), 0);
-                        if (f != host) host.requestFocus();
-                    } else {
-                        View other = host.getRootView().findFocus();
-                        if (other == null || !other.onCheckIsTextEditor() || !imm.isActive(other)) {
-                            imm.hideSoftInputFromWindow(host.getWindowToken(), 0);
+                } else {
+                    if (v != null) AndroidTvFocus.blurView(v, host);
+                    if (id == 1) {
+                        // Keyboard.dismiss(): hide the keyboard even when the field that showed it is gone (a page that
+                        // closed with it), which leaves no focused view in the host but the keyboard still up. Not when
+                        // an editor outside the host has it (the embedding app's, another NshView's): they share the window.
+                        View f = host.findFocus();
+                        InputMethodManager imm = (InputMethodManager) context.getSystemService(Context.INPUT_METHOD_SERVICE);
+                        if (f != null) {
+                            imm.hideSoftInputFromWindow(f.getWindowToken(), 0);
+                            if (f != host) host.requestFocus();
+                        } else {
+                            View other = host.getRootView().findFocus();
+                            if (other == null || !other.onCheckIsTextEditor() || !imm.isActive(other)) {
+                                imm.hideSoftInputFromWindow(host.getWindowToken(), 0);
+                            }
                         }
                     }
                 }
@@ -2289,6 +2311,94 @@ final class Mounter {
     boolean wants(int id, int kind) {
         if (kind >= 64) return (eventsHigh.get(id) & (1L << (kind - 64))) != 0;
         return (events.get(id) & (1L << kind)) != 0;
+    }
+
+    /** Applies NSH's focus-stop rule and forwards focus, press and link events on TV. */
+    private boolean focusUnavailable(int id) {
+        A11y accessibility = a11y.get(id);
+        return accessibility != null && (accessibility.hidden || (accessibility.state & 1) != 0);
+    }
+
+    private boolean shouldConfigureDpad(int id, View view) {
+        return view instanceof Box || view instanceof TextBox || view instanceof ImageBox
+                || focusables.get(id, -1) >= 0 || handlesPress(id)
+                || wants(id, Native.FOCUS) || wants(id, Native.BLUR)
+                || (trackedStates.get(id) & STATE_FOCUSED) != 0;
+    }
+
+    private void updateDpad(int id, View view) {
+        if (view instanceof InputBox) return;
+        if (shouldConfigureDpad(id, view)) configureDpad(id, view);
+        else AndroidTvFocus.release(view);
+    }
+
+    private void configureDpad(int id, View view) {
+        boolean takesPresses = handlesPress(id) || (view instanceof TextBox && ((TextBox) view).hasKeyboardLinks());
+        int override = focusables.get(id, -1);
+        boolean focusStop = override == 1 || (override < 0 && takesPresses);
+        boolean unavailable = focusUnavailable(id);
+        if (unavailable) {
+            focusStop = false;
+            takesPresses = false;
+        }
+        boolean observesFocus = wants(id, Native.FOCUS) || wants(id, Native.BLUR)
+                || (trackedStates.get(id) & STATE_FOCUSED) != 0;
+        AndroidTvFocus.configureView(
+                view, id, focusStop, takesPresses, observesFocus, !unavailable,
+                new DpadFocusCallbacks() {
+                    @Override public void focusChanged(int node, boolean focused) {
+                        reportState(node, STATE_FOCUSED, focused);
+                        View focusedView = views.get(node);
+                        if (focusedView instanceof TextBox) ((TextBox) focusedView).setKeyboardFocus(focused);
+                        int kind = focused ? Native.FOCUS : Native.BLUR;
+                        if (wants(node, kind)) event(node, kind);
+                    }
+
+                    @Override public void pressedChanged(int node, boolean pressed) {
+                        reportState(node, STATE_PRESSED, pressed);
+                        int kind = pressed ? Native.PRESS_IN : Native.PRESS_OUT;
+                        View target = views.get(node);
+                        if (target instanceof TextBox && ((TextBox) target).keyboardLinkNode() >= 0) {
+                            TextBox text = (TextBox) target;
+                            if (text.keyboardLinkHandles(kind)) event(text.keyboardLinkNode(), kind);
+                        } else if (wants(node, kind)) event(node, kind);
+                    }
+
+                    @Override public long longPressDelay(int node) {
+                        View target = views.get(node);
+                        if (target instanceof TextBox && ((TextBox) target).keyboardLinkNode() >= 0) {
+                            TextBox text = (TextBox) target;
+                            int linkNode = text.keyboardLinkNode();
+                            return text.keyboardLinkTakesLongPress() && wants(linkNode, Native.LONG_PRESS)
+                                    ? Mounter.this.longPressDelay(linkNode) : -1;
+                        }
+                        return wants(node, Native.LONG_PRESS) ? Mounter.this.longPressDelay(node) : -1;
+                    }
+
+                    @Override public void longPressed(int node) {
+                        View target = views.get(node);
+                        if (target instanceof TextBox && ((TextBox) target).keyboardLinkNode() >= 0) {
+                            TextBox text = (TextBox) target;
+                            int linkNode = text.keyboardLinkNode();
+                            if (text.keyboardLinkTakesLongPress() && wants(linkNode, Native.LONG_PRESS)) {
+                                event(linkNode, Native.LONG_PRESS);
+                            }
+                        } else if (wants(node, Native.LONG_PRESS)) event(node, Native.LONG_PRESS);
+                    }
+
+                    @Override public void activate(int node) {
+                        View target = views.get(node);
+                        if (target instanceof TextBox && ((TextBox) target).keyboardLinkNode() >= 0) {
+                            TextBox text = (TextBox) target;
+                            if (text.keyboardLinkTakesPress()) {
+                                int linkNode = text.keyboardLinkNode();
+                                event(linkNode, Native.PRESS);
+                            }
+                            return;
+                        }
+                        if (wants(node, Native.PRESS)) event(node, Native.PRESS);
+                    }
+                });
     }
 
     /** Press callbacks claim a touch; visual feedback alone only observes it. */

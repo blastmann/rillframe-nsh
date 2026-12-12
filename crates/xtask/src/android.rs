@@ -26,8 +26,9 @@ pub(crate) const COMPILE_SDK: u32 = 35;
 // Keep the Android host recipe in one place so its cache identity describes
 // the flags actually passed to Kotlin, javac and d8. Bump the version if the
 // compile order or generated artifacts change beyond these arguments.
-const ANDROID_HOST_RECIPE_VERSION: u32 = 2;
+const ANDROID_HOST_RECIPE_VERSION: u32 = 3;
 const KOTLIN_CLASSPATH_FLAG: &str = "-classpath";
+const KOTLIN_JAVA_SOURCE_ROOTS_FLAG: &str = "-Xjava-source-roots=";
 const KOTLIN_JVM_TARGET_FLAG: &str = "-jvm-target";
 const KOTLIN_JVM_TARGET: &str = "17";
 const KOTLIN_OUTPUT_FLAG: &str = "-d";
@@ -204,7 +205,7 @@ pub(crate) fn build(release: bool, dev: bool, abis: &[String]) -> anyhow::Result
         || !toolchain_matches
     {
         let step = term::Step::start("compiling the Android host");
-        java(&sdk, &out, &sources, kotlin_home.as_deref())?;
+        java(&sdk, &out, &sources, kotlin_home.as_deref(), &java_dir)?;
         fs::write(&toolchain_stamp, toolchain_identity)?;
         step.done("compiled the Android host");
     }
@@ -231,17 +232,17 @@ fn android_host_toolchain_identity(
         "<android.jar>"
     };
     let javac_classpath_recipe = if kotlin_home.is_some() {
-        "foundation=<android.jar>;entrypoints=<android.jar>;<classes>"
+        "all-java=<android.jar>;<classes>"
     } else {
         "<android.jar>"
     };
     let java_partition_recipe = if kotlin_home.is_some() {
-        "defer-AppActivity.java,DevActivity.java"
+        "kotlinc-javaSourceRoots=<java-root>;javac-after-kotlin=all-java"
     } else {
         "none"
     };
     let recipe = format!(
-        "hostRecipeVersion={ANDROID_HOST_RECIPE_VERSION}\ncompileSdk={COMPILE_SDK}\nminSdk={MIN_SDK}\nkotlinFlags={KOTLIN_CLASSPATH_FLAG} {kotlin_classpath_recipe} {KOTLIN_JVM_TARGET_FLAG} {KOTLIN_JVM_TARGET} {KOTLIN_OUTPUT_FLAG} <classes>\njavacFlags={} {JAVAC_CLASSPATH_FLAG} {javac_classpath_recipe} {JAVAC_OUTPUT_FLAG} <classes>\njavaPartition={java_partition_recipe}\njarFlags={JAR_CREATE_FLAG} {JAR_CHANGE_DIR_FLAG} <classes> {JAR_CLASSES_ENTRY}\nd8Flags={D8_MIN_API_FLAG} {MIN_SDK} {D8_LIB_FLAG} <android.jar> {D8_OUTPUT_FLAG} <host-out> <classes.jar> [kotlin-stdlib.jar]\nstdlibPackaging={STDLIB_PACKAGING_RECIPE}\n",
+        "hostRecipeVersion={ANDROID_HOST_RECIPE_VERSION}\ncompileSdk={COMPILE_SDK}\nminSdk={MIN_SDK}\nkotlinFlags={KOTLIN_CLASSPATH_FLAG} {kotlin_classpath_recipe} {KOTLIN_JAVA_SOURCE_ROOTS_FLAG}<java-root> {KOTLIN_JVM_TARGET_FLAG} {KOTLIN_JVM_TARGET} {KOTLIN_OUTPUT_FLAG} <classes>\njavacFlags={} {JAVAC_CLASSPATH_FLAG} {javac_classpath_recipe} {JAVAC_OUTPUT_FLAG} <classes>\njavaPartition={java_partition_recipe}\njarFlags={JAR_CREATE_FLAG} {JAR_CHANGE_DIR_FLAG} <classes> {JAR_CLASSES_ENTRY}\nd8Flags={D8_MIN_API_FLAG} {MIN_SDK} {D8_LIB_FLAG} <android.jar> {D8_OUTPUT_FLAG} <host-out> <classes.jar> [kotlin-stdlib.jar]\nstdlibPackaging={STDLIB_PACKAGING_RECIPE}\n",
         JAVAC_FLAGS.join(" "),
     );
     let mut identity = format!(
@@ -534,6 +535,7 @@ fn java(
     out: &Path,
     sources: &[PathBuf],
     kotlin_home: Option<&Path>,
+    java_source_root: &Path,
 ) -> anyhow::Result<()> {
     let kotlin_sources: Vec<_> = sources
         .iter()
@@ -552,18 +554,9 @@ fn java(
     if kotlin_sources.is_empty() {
         compile_java(sdk, &classes, &java_sources, false)?;
     } else {
-        // Kotlin components implement Java host interfaces. Compile those
-        // interfaces first; defer the activities because they register Kotlin
-        // components such as MPV or PiP.
-        let (java_entrypoints, java_host): (Vec<_>, Vec<_>) = java_sources
-            .iter()
-            .copied()
-            .partition(|source| {
-                source.file_name().is_some_and(|name| {
-                    name == "AppActivity.java" || name == "DevActivity.java"
-                })
-            });
-        compile_java(sdk, &classes, &java_host, false)?;
+        // The Java and Kotlin host sources refer to each other. Let kotlinc
+        // resolve the Java sources without emitting their classes, then javac
+        // the complete Java host against the Kotlin output.
         let kotlin_home = kotlin_home.context("Android Kotlin sources require KOTLIN_HOME")?;
         let stdlib_source = kotlin_home.join("lib/kotlin-stdlib.jar");
         if !stdlib_source.is_file() {
@@ -581,6 +574,7 @@ fn java(
                 .arg("org.jetbrains.kotlin.cli.jvm.K2JVMCompiler")
                 .args([KOTLIN_CLASSPATH_FLAG])
                 .arg(classpath)
+                .arg(format!("{KOTLIN_JAVA_SOURCE_ROOTS_FLAG}{}", java_source_root.display()))
                 .args([
                     KOTLIN_JVM_TARGET_FLAG,
                     KOTLIN_JVM_TARGET,
@@ -589,7 +583,7 @@ fn java(
                 .arg(&classes)
                 .args(&kotlin_sources),
         )?;
-        compile_java(sdk, &classes, &java_entrypoints, true)?;
+        compile_java(sdk, &classes, &java_sources, true)?;
         // Keep stdlib as a separate D8 input. Embedding it in classes.jar makes
         // the AAR conflict with consumers that already resolve Kotlin stdlib.
         let output_stdlib = out.join("kotlin-stdlib.jar");

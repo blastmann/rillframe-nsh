@@ -83,7 +83,7 @@ pub(crate) fn test(
         vec![path.to_owned()]
     } else if path.is_dir() {
         let mut files = Vec::new();
-        find_tests(path, &mut files);
+        find_tests(path, &mut files, true);
         files.sort();
         if files.is_empty() && (crates.is_empty() || target.is_some()) {
             bail!(
@@ -713,8 +713,8 @@ fn is_test_file(path: &Path) -> bool {
 }
 
 /// Adds the test files under `dir` to `out`, outside hidden directories
-/// (`.nsh`), `node_modules` and `target`.
-fn find_tests(dir: &Path, out: &mut Vec<PathBuf>) {
+/// (`.nsh`), `node_modules`, `target`, and the scan root’s `work`.
+fn find_tests(dir: &Path, out: &mut Vec<PathBuf>, is_root: bool) {
     let Ok(entries) = std::fs::read_dir(dir) else {
         return;
     };
@@ -723,8 +723,8 @@ fn find_tests(dir: &Path, out: &mut Vec<PathBuf>) {
         let name = entry.file_name();
         let name = name.to_string_lossy();
         if path.is_dir() {
-            if !name.starts_with('.') && name != "node_modules" && name != "target" {
-                find_tests(&path, out);
+            if !name.starts_with('.') && name != "node_modules" && name != "target" && !(is_root && name == "work") {
+                find_tests(&path, out, false);
             }
         } else if is_test_file(&path) {
             out.push(path);
@@ -897,6 +897,8 @@ test src/lib.rs - App (line 3) ... ok
             ".nsh/test/App.test.tsx.run.js",
             ".nsh/test/Old.test.ts",
             "node_modules/x/x.test.ts",
+            "work/isolated/Other.test.tsx",
+            "src/work/Nested.test.tsx",
         ] {
             let path = dir.join(file);
             std::fs::create_dir_all(path.parent().unwrap()).unwrap();
@@ -904,11 +906,11 @@ test src/lib.rs - App (line 3) ... ok
         }
         let dir = dunce::canonicalize(&dir).unwrap();
         let mut found = Vec::new();
-        find_tests(&dir, &mut found);
+        find_tests(&dir, &mut found, true);
         found.sort();
         assert_eq!(
             found,
-            [dir.join("App.test.tsx"), dir.join("src/cart/Cart.test.ts")]
+            [dir.join("App.test.tsx"), dir.join("src/cart/Cart.test.ts"), dir.join("src/work/Nested.test.tsx")]
         );
         // A test file's app is the nearest one up; a directory's is its own;
         // any other file is an entry.

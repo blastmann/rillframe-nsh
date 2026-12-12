@@ -11,7 +11,17 @@ import android.media.session.MediaController
 import android.media.session.MediaSession
 import android.media.session.PlaybackState
 import android.os.Build
+import android.os.Handler
 import android.os.IBinder
+import android.os.Looper
+import android.util.Log
+import java.lang.ref.WeakReference
+import java.util.concurrent.atomic.AtomicLong
+
+interface PlaybackServiceObserver {
+    fun onPlaybackServiceStarted(requestId: Long)
+    fun onPlaybackServiceStartFailed(requestId: Long)
+}
 
 /** Keeps active music playback and its system controls available in the background. */
 class PlaybackForegroundService : Service() {
@@ -19,11 +29,6 @@ class PlaybackForegroundService : Service() {
     private var paused = false
     private var foreground = false
     private var sessionToken: MediaSession.Token? = null
-
-    override fun onCreate() {
-        super.onCreate()
-        createNotificationChannel()
-    }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         if (intent == null) {
@@ -47,13 +52,35 @@ class PlaybackForegroundService : Service() {
         if (nextTitle != null && nextTitle.trim().isNotEmpty()) title = nextTitle
         paused = intent.getBooleanExtra(EXTRA_PAUSED, paused)
         readSessionToken(intent)?.let { sessionToken = it }
+        val observerId = intent.getLongExtra(EXTRA_OBSERVER_ID, NO_OBSERVER)
+        val requestId = intent.getLongExtra(EXTRA_REQUEST_ID, NO_REQUEST)
 
-        val notification = buildNotification()
         if (!foreground) {
-            startForegroundCompat(notification)
-            foreground = true
+            try {
+                createNotificationChannel()
+                startForegroundCompat(buildNotification())
+                foreground = true
+                reportStarted(observerId, requestId)
+            } catch (error: RuntimeException) {
+                Log.w(TAG, "Android background playback service failed (${error.javaClass.simpleName})")
+                reportStartFailed(observerId, requestId)
+                try {
+                    stopForeground(STOP_FOREGROUND_REMOVE)
+                } catch (_: RuntimeException) {
+                    // The service may not have entered foreground state.
+                }
+                foreground = false
+                stopSelfResult(startId)
+            }
         } else {
-            getSystemService(NotificationManager::class.java)?.notify(NOTIFICATION_ID, notification)
+            try {
+                getSystemService(NotificationManager::class.java)
+                    ?.notify(NOTIFICATION_ID, buildNotification())
+                reportStarted(observerId, requestId)
+            } catch (error: RuntimeException) {
+                // A stale metadata update must not crash playback or stop the active FGS.
+                Log.w(TAG, "Android background playback notification update failed (${error.javaClass.simpleName})")
+            }
         }
         return START_NOT_STICKY
     }
@@ -175,10 +202,51 @@ class PlaybackForegroundService : Service() {
         const val EXTRA_TITLE = "title"
         const val EXTRA_PAUSED = "paused"
         const val EXTRA_SESSION_TOKEN = "session_token"
+        const val EXTRA_OBSERVER_ID = "observer_id"
+        const val EXTRA_REQUEST_ID = "request_id"
         private const val ACTION_PLAY_PAUSE = "com.longbridge.nsh.playback.PLAY_PAUSE"
         private const val ACTION_PREVIOUS = "com.longbridge.nsh.playback.PREVIOUS"
         private const val ACTION_NEXT = "com.longbridge.nsh.playback.NEXT"
+        private const val TAG = "StreamyfinPlayback"
         private const val CHANNEL_ID = "streamyfin_playback"
         private const val NOTIFICATION_ID = 74
+        private const val NO_OBSERVER = 0L
+        private const val NO_REQUEST = 0L
+
+        private val observerIds = AtomicLong()
+        private val observers = HashMap<Long, WeakReference<PlaybackServiceObserver>>()
+        private val observerLock = Any()
+        private val main = Handler(Looper.getMainLooper())
+
+        fun registerObserver(observer: PlaybackServiceObserver): Long = synchronized(observerLock) {
+            val id = observerIds.incrementAndGet()
+            observers[id] = WeakReference(observer)
+            id
+        }
+
+        fun unregisterObserver(id: Long, observer: PlaybackServiceObserver) {
+            synchronized(observerLock) {
+                if (observers[id]?.get() === observer) observers.remove(id)
+            }
+        }
+
+        private fun reportStarted(observerId: Long, requestId: Long) {
+            reportResult(observerId, requestId, true)
+        }
+
+        private fun reportStartFailed(observerId: Long, requestId: Long) {
+            reportResult(observerId, requestId, false)
+        }
+
+        private fun reportResult(observerId: Long, requestId: Long, started: Boolean) {
+            if (observerId == NO_OBSERVER || requestId == NO_REQUEST) return
+            main.post {
+                val observer = synchronized(observerLock) {
+                    observers[observerId]?.get().also { if (it == null) observers.remove(observerId) }
+                } ?: return@post
+                if (started) observer.onPlaybackServiceStarted(requestId)
+                else observer.onPlaybackServiceStartFailed(requestId)
+            }
+        }
     }
 }

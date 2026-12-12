@@ -23,7 +23,7 @@ import java.net.URI
 class MpvComponent(
     androidContext: Context,
     private val context: NshComponentContext,
-) : NshComponent, MPVLib.EventObserver, SurfaceHolder.Callback {
+) : NshComponent, MPVLib.EventObserver, SurfaceHolder.Callback, PlaybackServiceObserver {
     private val appContext = androidContext.applicationContext
     private val view = object : SurfaceView(androidContext), VideoDisplayAspect {
         override fun displayAspect(): Double? {
@@ -78,6 +78,8 @@ class MpvComponent(
     private var audioOnly = false
     private var playbackServiceStarted = false
     private var playbackServiceFailureReported = false
+    private var playbackServiceRequestId = 0L
+    private var playbackServiceObserverId = 0L
     private var notifiedPlaybackTitle: String? = null
     private var notifiedPlaybackPaused: Boolean? = null
     private var mediaTitle = ""
@@ -180,6 +182,7 @@ class MpvComponent(
             },
             main,
         )
+        playbackServiceObserverId = PlaybackForegroundService.registerObserver(this)
     }
 
     private fun emitMediaCommand(command: String) {
@@ -229,6 +232,7 @@ class MpvComponent(
             return
         }
         if (next == source) return
+        clearPlaybackServiceFailure()
         replacingSource = replacingSource || (source != null && !pendingLoad)
         source = next
         pendingLoad = true
@@ -282,10 +286,12 @@ class MpvComponent(
             stopPlaybackService()
             return
         }
+        if (playbackServiceFailureReported && !force) return
         val title = mediaTitle.ifEmpty { "Rillframe" }
         if (!force && playbackServiceStarted && title == notifiedPlaybackTitle && playbackPaused == notifiedPlaybackPaused) {
             return
         }
+        val requestId = ++playbackServiceRequestId
 
         val intent = Intent(appContext, PlaybackForegroundService::class.java)
             .setAction(
@@ -295,6 +301,8 @@ class MpvComponent(
             .putExtra(PlaybackForegroundService.EXTRA_TITLE, title)
             .putExtra(PlaybackForegroundService.EXTRA_PAUSED, playbackPaused)
             .putExtra(PlaybackForegroundService.EXTRA_SESSION_TOKEN, mediaSession.sessionToken)
+            .putExtra(PlaybackForegroundService.EXTRA_OBSERVER_ID, playbackServiceObserverId)
+            .putExtra(PlaybackForegroundService.EXTRA_REQUEST_ID, requestId)
         try {
             if (playbackServiceStarted) {
                 appContext.startService(intent)
@@ -307,20 +315,34 @@ class MpvComponent(
             }
             notifiedPlaybackTitle = title
             notifiedPlaybackPaused = playbackPaused
-            clearPlaybackServiceFailure()
         } catch (error: RuntimeException) {
-            playbackServiceStarted = false
-            notifiedPlaybackTitle = null
-            notifiedPlaybackPaused = null
-            Log.w("StreamyfinPlayback", "Could not start Android background playback service", error)
-            if (!playbackServiceFailureReported) {
-                playbackServiceFailureReported = true
-                context.emit(
-                    "backgroundPlaybackError",
-                    eventMap("message" to "后台播放服务启动失败，当前播放仍可在前台继续。"),
-                )
-            }
+            Log.w("StreamyfinPlayback", "Could not start Android background playback service (${error.javaClass.simpleName})")
+            reportPlaybackServiceFailure(requestId)
         }
+    }
+
+    override fun onPlaybackServiceStarted(requestId: Long) {
+        if (destroyed || requestId != playbackServiceRequestId) return
+        playbackServiceStarted = true
+        clearPlaybackServiceFailure()
+    }
+
+    override fun onPlaybackServiceStartFailed(requestId: Long) {
+        if (destroyed || requestId != playbackServiceRequestId) return
+        reportPlaybackServiceFailure(requestId)
+    }
+
+    private fun reportPlaybackServiceFailure(requestId: Long) {
+        if (destroyed || requestId != playbackServiceRequestId) return
+        playbackServiceStarted = false
+        notifiedPlaybackTitle = null
+        notifiedPlaybackPaused = null
+        if (playbackServiceFailureReported) return
+        playbackServiceFailureReported = true
+        context.emit(
+            "backgroundPlaybackError",
+            eventMap("message" to "后台播放服务启动失败，当前播放仍可在前台继续。"),
+        )
     }
 
     private fun clearPlaybackServiceFailure() {
@@ -330,6 +352,7 @@ class MpvComponent(
     }
 
     private fun stopPlaybackService() {
+        playbackServiceRequestId++
         if (playbackServiceStarted) {
             appContext.stopService(Intent(appContext, PlaybackForegroundService::class.java))
         }
@@ -728,6 +751,7 @@ class MpvComponent(
     override fun destroy() {
         if (destroyed) return
         destroyed = true
+        PlaybackForegroundService.unregisterObserver(playbackServiceObserverId, this)
         val wasLoaded = loaded
         loaded = false
         main.removeCallbacks(progressTick)

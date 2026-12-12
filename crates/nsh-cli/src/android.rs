@@ -322,6 +322,9 @@ fn manifest_xml(apk: &Apk<'_>) -> String {
         r#"<?xml version="1.0" encoding="utf-8"?>
 <manifest xmlns:android="http://schemas.android.com/apk/res/android" package="{package}">{tv_features}
     <uses-permission android:name="android.permission.INTERNET" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MEDIA_PLAYBACK" />
+    <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
     <application android:label="{label}"{icon}{cleartext}{banner}
         android:extractNativeLibs="false"
         android:enableOnBackInvokedCallback="true"
@@ -336,6 +339,9 @@ fn manifest_xml(apk: &Apk<'_>) -> String {
             </intent-filter>
 {tv_launcher}
         </activity>
+        <service android:name="com.longbridge.nsh.PlaybackForegroundService"
+            android:exported="false" android:stopWithTask="false"
+            android:foregroundServiceType="mediaPlayback" />
     </application>
 </manifest>
 "#,
@@ -440,9 +446,23 @@ fn add_files(base: &Path, out: &Path, apk: &Apk<'_>) -> anyhow::Result<()> {
                 available.join(", ")
             );
         }
-        let so = libs.join(abi).join("libnsh.so");
-        zip.start_file(format!("lib/{abi}/libnsh.so"), stored)?;
-        zip.write_all(&fs::read(&so)?)?;
+        let abi_dir = libs.join(abi);
+        let mut libraries = Vec::new();
+        for entry in fs::read_dir(&abi_dir)? {
+            let entry = entry?;
+            let path = entry.path();
+            if entry.file_type()?.is_file()
+                && path.extension().is_some_and(|extension| extension == "so")
+            {
+                libraries.push(path);
+            }
+        }
+        libraries.sort();
+        for library in libraries {
+            let name = library.file_name().context("native library name")?;
+            zip.start_file(format!("lib/{abi}/{}", name.to_string_lossy()), stored)?;
+            zip.write_all(&fs::read(&library)?)?;
+        }
     }
     for (path, bytes) in &apk.assets {
         // Bytecode and images are compressed already or small.

@@ -34,6 +34,7 @@ public final class DevActivity extends Activity {
         } else {
             view = new NshView(this, trace);
         }
+        view.registerComponent("streamyfin.mpv", context -> MpvComponentFactory.create(this, context));
         // An app on its own, not a module embedded in another app: no limits.
         view.useStandaloneLimits();
         setContentView(view);

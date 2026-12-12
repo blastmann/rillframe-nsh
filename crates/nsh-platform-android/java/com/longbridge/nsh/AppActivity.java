@@ -15,6 +15,7 @@ public final class AppActivity extends Activity {
         super.onCreate(state);
         DevActivity.edgeToEdge(this);
         view = new NshView(this);
+        view.registerComponent("streamyfin.mpv", context -> MpvComponentFactory.create(this, context));
         // An app on its own, not a module embedded in another app: no limits.
         view.useStandaloneLimits();
         setContentView(view);

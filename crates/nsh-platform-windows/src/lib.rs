@@ -40,6 +40,7 @@ mod geom;
 mod gfx;
 mod image;
 mod input;
+mod keyboard_focus;
 mod keymap;
 mod mount;
 mod native;

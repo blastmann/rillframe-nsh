@@ -23,7 +23,7 @@ use nsh_core::{
     Color, Command, EventKind, EventPayload, Point, Points, ScrollBehavior, Size, StickyCell,
     ViewKind,
     geometry::{Percentage, Radians, point},
-    scroll::{self as shared, INDICATOR_THICK, KeyMove, ScrollHost, ScrollState},
+    scroll::{self as shared, KeyMove, ScrollHost, ScrollState},
 };
 use windows::Win32::Graphics::Direct2D::D2D1_ROUNDED_RECT;
 
@@ -337,9 +337,51 @@ pub(crate) fn drag_end(surface: &Rc<Surface>, view: &NshView, vx: f32, vy: f32) 
 }
 
 /// True when [`draw_indicator`] may draw something for `state` (its
-/// indicator shows, or it is pulled down).
+/// indicator shows, the view is scrollable on desktop, or it is pulled down).
 pub(crate) fn indicates(state: &ViewState) -> bool {
-    state.scroll.as_ref().is_some_and(ScrollState::indicates)
+    state.scroll.as_ref().is_some_and(|s| {
+        s.indicates()
+            || (s.indicator && {
+                let inset = s.behavior.content_inset;
+                if s.horizontal {
+                    s.content.width.0 + inset.left.0 + inset.right.0 > state.frame.size.width.0 + 0.5
+                } else {
+                    s.content.height.0 + inset.top.0 + inset.bottom.0 > state.frame.size.height.0 + 0.5
+                }
+            })
+    })
+}
+
+const DESKTOP_TRACK_HIT: f32 = 16.0;
+const DESKTOP_BAR_REST_THICK: f32 = 6.0;
+const DESKTOP_BAR_ACTIVE_THICK: f32 = 8.0;
+const DESKTOP_BAR_EDGE: f32 = 2.0;
+
+/// Whether `(x, y)` (view coordinates) lies over `view`'s desktop scrollbar
+/// track (thumb or empty track region) when the view is scrollable.
+pub(crate) fn over_track(view: &NshView, x: f32, y: f32) -> bool {
+    let state = view.state();
+    let Some(s) = &state.scroll else { return false };
+    if !s.indicator || !s.behavior.enabled {
+        return false;
+    }
+    let size = state.frame.size;
+    let visible = view.visible_bounds();
+    if s.thumb_within(size, visible).is_none() {
+        return false;
+    }
+    let left = visible.origin.x.0.max(0.0);
+    let top = visible.origin.y.0.max(0.0);
+    let right = (visible.origin.x.0 + visible.size.width.0).min(size.width.0);
+    let bottom = (visible.origin.y.0 + visible.size.height.0).min(size.height.0);
+    if right <= left || bottom <= top {
+        return false;
+    }
+    if s.horizontal {
+        (bottom - DESKTOP_TRACK_HIT..=bottom).contains(&y) && (left..=right).contains(&x)
+    } else {
+        (right - DESKTOP_TRACK_HIT..=right).contains(&x) && (top..=bottom).contains(&y)
+    }
 }
 
 /// Whether a mouse press at `(x, y)` (view coordinates) grabs `view`'s
@@ -355,10 +397,54 @@ pub(crate) fn grabs_thumb(view: &NshView, x: f32, y: f32) -> bool {
     })
 }
 
-/// Reveal the indicator when the pointer reaches its draggable thumb.
+/// Jumps `view`'s scroll offset so the scrollbar thumb centers on `(x, y)`.
+pub(crate) fn jump_to_track(surface: &Rc<Surface>, view: &NshView, x: f32, y: f32) -> bool {
+    let target = {
+        let state = view.state();
+        let Some(s) = &state.scroll else { return false };
+        if !s.indicator || !s.behavior.enabled {
+            return false;
+        }
+        let size = state.frame.size;
+        let visible = view.visible_bounds();
+        let Some((thumb, travel)) = s.thumb_within(size, visible) else {
+            return false;
+        };
+        let inset = s.behavior.content_inset;
+        let travel = travel.0.max(0.0);
+        if s.horizontal {
+            let len = thumb.size.width.0;
+            let along = if s.mirrored { size.width.0 - x } else { x };
+            let desired = (along - len * 0.5 - DESKTOP_BAR_EDGE).clamp(0.0, travel);
+            let frac = if travel > 0.0 { desired / travel } else { 0.0 };
+            let max_offset =
+                (s.content.width.0 + inset.left.0 + inset.right.0 - size.width.0).max(0.0);
+            Command::ScrollTo {
+                x: Points(frac * max_offset - inset.left.0),
+                y: s.y,
+                animated: false,
+            }
+        } else {
+            let len = thumb.size.height.0;
+            let desired = (y - len * 0.5 - DESKTOP_BAR_EDGE).clamp(0.0, travel);
+            let frac = if travel > 0.0 { desired / travel } else { 0.0 };
+            let max_offset =
+                (s.content.height.0 + inset.top.0 + inset.bottom.0 - size.height.0).max(0.0);
+            Command::ScrollTo {
+                x: s.x,
+                y: Points(frac * max_offset - inset.top.0),
+                animated: false,
+            }
+        }
+    };
+    shared::command(&Host::new(surface, view), &target);
+    true
+}
+
+/// Reveal the indicator when the pointer reaches its scrollbar track or thumb.
 /// Moving over content must not restart the indicator's fade timer.
 pub(crate) fn hovered(surface: &Rc<Surface>, view: &NshView, x: f32, y: f32) {
-    if !grabs_thumb(view, x, y) {
+    if !over_track(view, x, y) && !grabs_thumb(view, x, y) {
         return;
     }
     shared::hovered(&Host::new(surface, view));
@@ -392,31 +478,50 @@ pub(crate) fn draw_indicator(cx: &mut DrawCx<'_>, view: &NshView, state: &ViewSt
     {
         draw_spinner(cx, center.x.0, center.y.0, progress, s.live.spin);
     }
-    if !s.indicator || s.live.alpha <= 0.0 {
+    if !s.indicator {
         return;
     }
-    let Some((rect, _)) = s.thumb_within(size, view.visible_bounds()) else {
+    let visible = view.visible_bounds();
+    let Some((rect, _)) = s.thumb_within(size, visible) else {
         return;
     };
-    let (x, y, rw, rh) = (
-        rect.origin.x.0,
-        rect.origin.y.0,
-        rect.size.width.0,
-        rect.size.height.0,
-    );
-    // A knob with a thin border of the opposite tone, as UIKit's default
-    // indicator style: the appearance says what the window is, not what
-    // the content under the knob is, which may be light in a dark app.
-    let a = s.live.alpha;
+    let active = s.live.alpha.clamp(0.0, 1.0);
+    let thick = DESKTOP_BAR_REST_THICK + (DESKTOP_BAR_ACTIVE_THICK - DESKTOP_BAR_REST_THICK) * active;
+    let right = (visible.origin.x.0 + visible.size.width.0).min(size.width.0);
+    let bottom = (visible.origin.y.0 + visible.size.height.0).min(size.height.0);
+    let left = visible.origin.x.0.max(0.0);
+    let top = visible.origin.y.0.max(0.0);
+    let (x, y, rw, rh) = if s.horizontal {
+        (rect.origin.x.0, bottom - thick - DESKTOP_BAR_EDGE, rect.size.width.0, thick)
+    } else {
+        (right - thick - DESKTOP_BAR_EDGE, rect.origin.y.0, thick, rect.size.height.0)
+    };
+    // Keep a subtle desktop scrollbar visible when scrollable, expanding and
+    // showing its clickable track on hover/scroll/drag.
+    if active > 0.05 {
+        let track_color = if cx.dark {
+            Color::rgba(255, 255, 255, (26.0 * active) as u8)
+        } else {
+            Color::rgba(0, 0, 0, (22.0 * active) as u8)
+        };
+        let pad = 1.0;
+        let (tx, ty, tw, th) = if s.horizontal {
+            (left + 2.0, y - pad, (right - left - 4.0).max(0.0), thick + 2.0 * pad)
+        } else {
+            (x - pad, top + 2.0, thick + 2.0 * pad, (bottom - top - 4.0).max(0.0))
+        };
+        fill_rounded(cx, tx, ty, tw, th, (thick + 2.0 * pad) * 0.5, track_color);
+    }
+    let eff = 0.42 + 0.58 * active;
     let (knob, border) = if cx.dark {
         (
-            Color::rgba(255, 255, 255, (140.0 * a) as u8),
-            Color::rgba(0, 0, 0, (70.0 * a) as u8),
+            Color::rgba(215, 228, 240, (200.0 * eff) as u8),
+            Color::rgba(0, 0, 0, (75.0 * eff) as u8),
         )
     } else {
         (
-            Color::rgba(0, 0, 0, (115.0 * a) as u8),
-            Color::rgba(255, 255, 255, (110.0 * a) as u8),
+            Color::rgba(0, 0, 0, (145.0 * eff) as u8),
+            Color::rgba(255, 255, 255, (110.0 * eff) as u8),
         )
     };
     const RIM: f32 = 0.75;
@@ -426,10 +531,10 @@ pub(crate) fn draw_indicator(cx: &mut DrawCx<'_>, view: &NshView, state: &ViewSt
         y - RIM,
         rw + 2.0 * RIM,
         rh + 2.0 * RIM,
-        INDICATOR_THICK.0 / 2.0 + RIM,
+        thick / 2.0 + RIM,
         border,
     );
-    fill_rounded(cx, x, y, rw, rh, INDICATOR_THICK.0 / 2.0, knob);
+    fill_rounded(cx, x, y, rw, rh, thick / 2.0, knob);
 }
 
 /// Fills a rounded rectangle with the pass's solid brush.
@@ -763,5 +868,20 @@ mod tests {
         assert_eq!(pick(&root, 10.0, 10.0), Some(scroll.clone()));
         scroll.state_mut().scroll.as_mut().unwrap().y = Points(480.0);
         assert_eq!(pick(&root, 10.0, 30.0), Some(cell.clone()));
+    }
+
+    #[test]
+    fn desktop_scrollbar_track_hit_and_resting_indicator() {
+        let scroll = scroll_view(300.0, 400.0, (300.0, 1200.0), false);
+        scroll.state_mut().scroll.as_mut().unwrap().indicator = true;
+        assert!(indicates(&scroll.state()));
+        // Right edge track hits even below the thumb (y=350), content area does not.
+        assert!(over_track(&scroll, 294.0, 350.0));
+        assert!(!over_track(&scroll, 200.0, 350.0));
+        // Non-scrollable views do not claim track hits or resting indicator.
+        let short = scroll_view(300.0, 400.0, (300.0, 300.0), false);
+        short.state_mut().scroll.as_mut().unwrap().indicator = true;
+        assert!(!indicates(&short.state()));
+        assert!(!over_track(&short, 294.0, 100.0));
     }
 }

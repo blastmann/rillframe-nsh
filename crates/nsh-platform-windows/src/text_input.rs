@@ -855,6 +855,9 @@ fn window_active(surface: &Surface) -> bool {
 /// Moves the surface's focus to `view` (or nowhere), reporting the blur of
 /// the field that had it, then the focus of the new one.
 fn set_focus(surface: &Rc<Surface>, view: Option<&NshView>) {
+    if view.is_some() {
+        crate::keyboard_focus::blur(surface, None);
+    }
     let old = focused(surface);
     if old.as_ref() == view {
         return;
@@ -1561,6 +1564,10 @@ pub(crate) fn char_input(surface: &Rc<Surface>, text: &str) {
 /// The window got (or lost) the keyboard focus: the focused field keeps
 /// the focus (an app in the background keeps its field), without a caret.
 pub(crate) fn window_focus(surface: &Rc<Surface>, focused_window: bool) {
+    if !focused_window {
+        crate::keyboard_focus::cancel_activation(surface);
+    }
+    surface.input.window_focused.set(Some(focused_window));
     FOCUS.with(|f| f.borrow_mut().entry(surface.key()).or_default().inactive = !focused_window);
     if let Some(view) = focused(surface)
         && let Some(input) = input_of(&view)
@@ -1573,6 +1580,9 @@ pub(crate) fn window_focus(surface: &Rc<Surface>, focused_window: bool) {
     if focused_window {
         update_ime(surface);
         place_ime(surface);
+        if let Some(view) = crate::keyboard_focus::focused(surface) {
+            crate::access::keyboard_focus_changed(surface, &view);
+        }
     }
     blink::update();
 }
@@ -2164,5 +2174,25 @@ mod tests {
         assert_eq!(target_clause(&[0, 0, 1, 1, 2]), Some((2, 4)));
         assert_eq!(target_clause(&[3, 0]), Some((0, 1)));
         assert_eq!(target_clause(&[0, 2]), None);
+    }
+
+    #[test]
+    fn hidden_input_invalidation_blurs_and_cancels_composition() {
+        let surface = Surface::new(Default::default());
+        let field = NshView::new(2, nsh_core::ViewKind::Input);
+        create(&surface, &field);
+        field.insert_before(&surface.root, None);
+        focus(&field);
+
+        let input = input_of(&field).unwrap();
+        assert!(input.focused.get());
+        input.model.borrow_mut().composition = Some(Composition::default());
+        field.state_mut().props.accessibility.hidden = true;
+
+        crate::keyboard_focus::end_batch(&surface);
+
+        assert!(!input.focused.get());
+        assert!(input.model.borrow().composition.is_none());
+        assert_eq!(focused(&surface), None);
     }
 }

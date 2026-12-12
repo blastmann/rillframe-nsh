@@ -195,27 +195,6 @@ impl Control {
         )
     }
 
-    /// Controls that take the keyboard focus.
-    fn focusable(self) -> bool {
-        matches!(
-            self,
-            Control::Button
-                | Control::Hyperlink
-                | Control::Edit
-                | Control::SearchBox
-                | Control::Slider
-                | Control::CheckBox
-                | Control::ComboBox
-                | Control::MenuItem
-                | Control::RadioButton
-                | Control::Spinner
-                | Control::Switch
-                | Control::TabItem
-                | Control::ListItem
-                | Control::TreeItem
-        )
-    }
-
     /// What the control is called where UIA's name for its control type
     /// does not fit.
     fn localized(self) -> Option<&'static str> {
@@ -793,7 +772,17 @@ pub(crate) fn focus_changed(surface: &Rc<Surface>, view: &NshView) {
     }
 }
 
-/// The element with the accessibility focus.
+/// The keyboard focus moved to a non-input view; keep screen-reader focus separate.
+pub(crate) fn keyboard_focus_changed(surface: &Rc<Surface>, view: &NshView) {
+    if clients_listening()
+        && let Ok(Some(element)) = exposed(view)
+    {
+        uia::focus_changed(surface, &element);
+    }
+}
+
+/// The element with the accessibility focus (distinct from keyboard focus).
+#[allow(dead_code, reason = "UIA GetFocus reports the active keyboard target.")]
 pub(crate) fn focused(surface: &Surface) -> Option<NshView> {
     if let Some(field) = crate::text_input::focused(surface) {
         return Some(field);

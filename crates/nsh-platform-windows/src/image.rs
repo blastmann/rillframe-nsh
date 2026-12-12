@@ -1652,9 +1652,10 @@ fn draw_one(
         return;
     }
     let saved = cx.transform;
-    // Effects draw in the image's own pixels (one DIP each): mapped onto
-    // the rectangle by the world transform.
-    let (sx, sy) = (fw / bw, fh / bh);
+    // Effects treat the 96-DPI input bitmap's pixels as 1:1 device pixels at
+    // `cx.dc`'s DPI (`96 * cx.scale`), so `(bw, bh)` pixels span
+    // `(bw / cx.scale, bh / cx.scale)` DIPs before the world transform.
+    let (sx, sy) = (fw * cx.scale / bw, fh * cx.scale / bh);
     cx.set_transform(Mat4::new().translate(x, y).scale(sx, sy).then(&saved));
     with_effects(cx.dc, |effects| {
         // SAFETY: COM calls on the live context and effects of its device;
@@ -2060,5 +2061,52 @@ mod tests {
         // Red, of the input's alpha; nothing from its colors.
         assert_eq!(&m[15..19], &[1.0, 1.0, 0.0, 0.0]);
         assert!(m[..15].iter().all(|v| *v == 0.0));
+    }
+
+    #[test]
+    fn tinted_image_fills_bounds_at_high_dpi() {
+        let surface = Surface::new(Default::default());
+        surface.root.state_mut().frame = crate::geom::rect(0.0, 0.0, 40.0, 40.0);
+        let view = NshView::new(2, nsh_core::ViewKind::Image);
+        let svg = br##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><rect width="24" height="24" fill="#fff"/></svg>"##;
+        let picture = decoded(svg, 64).unwrap();
+        {
+            let mut s = view.state_mut();
+            s.frame = crate::geom::rect(10.0, 10.0, 20.0, 20.0);
+            s.style.tint_color = Some(nsh_core::Color::rgba(255, 0, 0, 255));
+            let mut img = ImageState::default();
+            img.mode = ResizeMode::Contain;
+            img.image = Some(picture);
+            s.image = Some(img);
+        }
+        view.insert_before(&surface.root, None);
+        for scale in [1.0f32, 1.25, 1.5, 2.0] {
+            let snap = crate::render::snapshot(&surface, scale).unwrap();
+            let expected_size = (40.0 * scale).round() as u32;
+            assert_eq!((snap.width, snap.height), (expected_size, expected_size));
+            let (mut min_x, mut min_y, mut max_x, mut max_y) = (u32::MAX, u32::MAX, 0u32, 0u32);
+            for y in 0..snap.height {
+                for x in 0..snap.width {
+                    let i = ((y * snap.width + x) * 4) as usize;
+                    let blue = snap.data[i];
+                    let green = snap.data[i + 1];
+                    let red = snap.data[i + 2];
+                    let alpha = snap.data[i + 3];
+                    if red > 200 && green < 50 && blue < 50 && alpha > 200 {
+                        min_x = min_x.min(x);
+                        min_y = min_y.min(y);
+                        max_x = max_x.max(x);
+                        max_y = max_y.max(y);
+                    }
+                }
+            }
+            let expected_min = (10.0 * scale).ceil() as u32;
+            let expected_max = (30.0 * scale).floor() as u32 - 1;
+            assert_eq!(
+                (min_x, min_y, max_x, max_y),
+                (expected_min, expected_min, expected_max, expected_max),
+                "scale={scale}"
+            );
+        }
     }
 }

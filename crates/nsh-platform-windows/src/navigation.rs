@@ -151,10 +151,14 @@ fn is_shown(view: &NshView) -> bool {
 /// Takes the keyboard focus away from a field inside `view` before it is
 /// concealed or removed: typing must not go to a field nobody sees.
 fn drop_focus(surface: &Surface, view: &NshView) {
-    if let Some(field) = crate::text_input::focused(surface)
-        && is_ancestor(view, &field)
+    if let Some(target) = crate::keyboard_focus::focused(surface)
+        && is_ancestor(view, &target)
     {
-        crate::text_input::blur(&field);
+        if target.kind() == ViewKind::Input {
+            crate::text_input::blur(&target);
+        } else {
+            crate::keyboard_focus::blur(surface, Some(&target));
+        }
     }
 }
 
@@ -1156,13 +1160,19 @@ impl Nav {
         view.unparent();
         set_shift(&view, (0.0, 0.0));
         set_fade(&view, 1.0);
-        if let Some(field) = restore
-            && field.attached()
-            && crate::text_input::focused(surface).is_none()
-            && is_ancestor(&self.focus_scope(surface), &field)
+        if let Some(target) = restore
+            && target.attached()
+            && crate::keyboard_focus::focused(surface).is_none()
         {
-            // Not while another modal still covers it.
-            crate::text_input::focus(&field);
+            let scope = self.focus_scope(surface);
+            if is_ancestor(&scope, &target) {
+                // Not while another modal still covers it.
+                if target.kind() == ViewKind::Input {
+                    crate::text_input::focus(&target);
+                } else {
+                    crate::keyboard_focus::focus_scoped(surface, &target, &scope);
+                }
+            }
         }
         match image {
             Some(picture) => {
@@ -1506,11 +1516,15 @@ pub(crate) fn present(surface: &Rc<Surface>, view: &NshView) {
     }
     // The field being typed in under the modal leaves it (until the modal
     // closes); one of the modal's own keeps it.
-    let field = crate::text_input::focused(surface).filter(|f| !is_ancestor(view, f));
-    if let Some(field) = &field {
-        crate::text_input::blur(field);
+    let restore = crate::keyboard_focus::focused(surface).filter(|f| !is_ancestor(view, f));
+    if let Some(target) = &restore {
+        if target.kind() == ViewKind::Input {
+            crate::text_input::blur(target);
+        } else {
+            crate::keyboard_focus::blur(surface, Some(target));
+        }
     }
-    m.restore = field;
+    m.restore = restore;
     m.view = Some(view.clone());
     m.closed = false;
     m.reported = Reported::default();
@@ -1612,6 +1626,31 @@ pub(crate) fn end_batch(surface: &Rc<Surface>) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn pressable(parent: &NshView, id: NodeId) -> NshView {
+        let view = NshView::new(id, ViewKind::View);
+        view.state_mut()
+            .events
+            .set(nsh_core::EventKind::Press, true);
+        view.insert_before(parent, None);
+        view
+    }
+
+    #[test]
+    fn modal_pressable_focus_returns_to_the_underlying_view() {
+        let surface = Surface::new(Default::default());
+        let outside = pressable(&surface.root, 2);
+        assert!(crate::keyboard_focus::focus(&surface, &outside));
+
+        let modal = NshView::new(3, ViewKind::Modal);
+        present(&surface, &modal);
+        let inside = pressable(&modal, 4);
+        assert!(crate::keyboard_focus::focus(&surface, &inside));
+
+        dismiss(&surface, &modal);
+        assert!(!inside.attached());
+        assert_eq!(crate::keyboard_focus::focused(&surface), Some(outside));
+    }
 
     #[test]
     fn back_keys() {

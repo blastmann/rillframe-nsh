@@ -87,6 +87,7 @@ impl Mounter {
         crate::selectable_view::end_batch(surface);
         crate::navigation::end_batch(surface);
         crate::system::end_batch(surface);
+        crate::keyboard_focus::end_batch(surface);
     }
 
     fn get(&self, id: NodeId) -> Option<NshView> {
@@ -162,7 +163,10 @@ impl Mounter {
                 if let Some(view) = &self.get(*id) {
                     crate::navigation::removing(surface, view);
                     // A removal animation detaches the view when it ends.
-                    if !crate::transition::removing(surface, view, self.layout_animation.as_ref()) {
+                    let animated =
+                        crate::transition::removing(surface, view, self.layout_animation.as_ref());
+                    crate::keyboard_focus::removed(surface, view);
+                    if !animated {
                         self.detach(surface, view);
                     }
                 }
@@ -175,8 +179,10 @@ impl Mounter {
                     crate::shader::deleted(surface, &view);
                     crate::navigation::deleted(surface, &view);
                     // A removal animation detaches the view when it ends.
-                    if !crate::transition::removing(surface, &view, self.layout_animation.as_ref())
-                    {
+                    let animated =
+                        crate::transition::removing(surface, &view, self.layout_animation.as_ref());
+                    crate::keyboard_focus::removed(surface, &view);
+                    if !animated {
                         crate::transition::deleted(&view);
                         self.detach(surface, &view);
                     }
@@ -437,10 +443,18 @@ impl Mounter {
         let view = self.views.get(id);
         let view = view.as_ref();
         match command {
-            Command::Focus => view.map_or((), crate::text_input::focus),
+            Command::Focus => {
+                if let Some(view) = view {
+                    crate::keyboard_focus::focus(surface, view);
+                }
+            }
             Command::Blur => match view {
                 Some(view) if view.kind() == ViewKind::Input => crate::text_input::blur(view),
-                _ => crate::text_input::blur_all(surface),
+                Some(view) => crate::keyboard_focus::blur(surface, Some(view)),
+                None => {
+                    crate::keyboard_focus::blur(surface, None);
+                    crate::text_input::blur_all(surface);
+                }
             },
             Command::SetSelection { start, end } => {
                 if let Some(view) = view {
@@ -540,5 +554,83 @@ fn redrawn(item: &MountItem) -> Redraw {
         | MountItem::ComponentProps { id, .. }
         | MountItem::Command { id, .. } => Redraw::View(*id),
         MountItem::LayoutDirection { .. } | MountItem::Appearance { .. } => Redraw::Window,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use nsh_core::tailwind::state::{FOCUSED, PRESSED};
+
+    fn pressable(parent: &NshView, id: NodeId) -> NshView {
+        let view = NshView::new(id, ViewKind::View);
+        view.state_mut()
+            .events
+            .set(nsh_core::EventKind::Press, true);
+        view.state_mut().tracked = FOCUSED | PRESSED;
+        view.insert_before(parent, None);
+        view
+    }
+
+    #[test]
+    fn animated_remove_and_delete_immediately_clear_subtree_focus() {
+        for delete in [false, true] {
+            let surface = Surface::new(Default::default());
+            let parent = NshView::new(2, ViewKind::View);
+            parent.insert_before(&surface.root, None);
+            let button = pressable(&parent, 3);
+            let sibling = pressable(&surface.root, 4);
+            surface
+                .mounter
+                .borrow()
+                .views
+                .insert(parent.id(), parent.clone());
+
+            assert!(crate::keyboard_focus::focus(&surface, &button));
+            assert!(crate::keyboard_focus::key_down(
+                &surface,
+                &crate::input::KeyEvent {
+                    vk: 0x0D,
+                    down: true,
+                    repeat: false,
+                    modifiers: Default::default(),
+                }
+            ));
+
+            let animation = nsh_core::LayoutAnimation {
+                delete: Some(nsh_core::LayoutTransition::new(
+                    nsh_core::LayoutCurve::Linear,
+                    1000.0,
+                )),
+                ..Default::default()
+            };
+            let item = if delete {
+                MountItem::Delete { id: parent.id() }
+            } else {
+                MountItem::Remove { id: parent.id() }
+            };
+            {
+                let mut mounter = surface.mounter.borrow_mut();
+                mounter.layout_animation = Some(animation);
+                mounter.apply(&surface, &item);
+            }
+
+            assert!(button.attached(), "exit transition keeps the node drawn");
+            assert!(crate::transition::leaving(&button));
+            assert!(!crate::keyboard_focus::can_focus_stop(&button));
+            assert!(surface.input.activation.borrow().is_none());
+            assert_eq!(button.state().states & PRESSED, 0);
+            assert_eq!(button.state().states & FOCUSED, 0);
+            assert!(crate::input::key(
+                &surface,
+                crate::input::KeyEvent {
+                    vk: 0x09,
+                    down: true,
+                    repeat: false,
+                    modifiers: Default::default(),
+                }
+            ));
+            assert_eq!(crate::keyboard_focus::focused(&surface), Some(sibling));
+        }
     }
 }

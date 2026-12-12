@@ -739,6 +739,7 @@ fn add_overlay(surface: &Rc<Surface>, serial: u64, kind: OverlayKind) {
     if matches!(kind, OverlayKind::Dialog(_)) {
         // Its keys (Return, Escape) are the window's, not a page's.
         crate::native::take_keyboard(surface);
+        crate::keyboard_focus::cancel_activation(surface);
     }
     let env = surface.environment.get();
     place(surface, &kind, env.window.width.0, env.window.height.0);
@@ -1833,6 +1834,16 @@ pub(crate) fn key(surface: &Rc<Surface>, event: &KeyEvent) -> bool {
         }
         None => false,
     }
+}
+
+/// Whether a native system dialog currently owns the keyboard.
+pub(crate) fn keyboard_modal(surface: &Surface) -> bool {
+    OVERLAYS.with(|overlays| {
+        overlays.borrow().iter().any(|overlay| {
+            overlay.key == surface.key()
+                && matches!(&overlay.kind, OverlayKind::Dialog(dialog) if !dialog.closing.get())
+        })
+    })
 }
 
 // ---------------------------------------------------------------------------

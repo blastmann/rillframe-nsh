@@ -738,11 +738,12 @@ fn handle(
             // SAFETY: plain call; wheel positions are in screen pixels.
             let _ = unsafe { ScreenToClient(hwnd, &mut p) };
             let delta = ((wparam.0 >> 16) & 0xFFFF) as i16 as f32;
-            // One notch (120) scrolls three lines of 16 points, as the
-            // system's default; deltas that are not whole notches come from
-            // precision touchpads and high-resolution wheels.
-            let points = delta / 120.0 * lines_per_notch() * 16.0;
+            // Discrete mouse wheel notches scroll at desktop browser pace
+            // (~40 pt per line, 120 pt per 3-line notch) while precision
+            // touchpads and high-resolution wheels keep smooth finer steps.
             let precise = (delta as i32) % 120 != 0;
+            let line_height = if precise { 22.0 } else { 40.0 };
+            let points = delta / 120.0 * lines_per_notch() * line_height;
             let (dx, dy) = if msg == WM_MOUSEHWHEEL {
                 (points, 0.0)
             } else {

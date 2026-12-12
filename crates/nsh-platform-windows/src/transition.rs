@@ -215,6 +215,18 @@ fn ancestor_dying(view: &NshView) -> bool {
     false
 }
 
+/// A removed view or any descendant is leaving its tree during a transition.
+pub(crate) fn leaving(view: &NshView) -> bool {
+    let mut current = Some(view.clone());
+    while let Some(view) = current {
+        if view.state().live.as_ref().is_some_and(|live| live.dying()) {
+            return true;
+        }
+        current = view.parent_view();
+    }
+    false
+}
+
 /// One frame of `view`'s animations at `now` (ms): false once nothing is
 /// left to animate (the frame client is dropped).
 fn tick(surface: &Rc<Surface>, view: &NshView, now: f64) -> bool {

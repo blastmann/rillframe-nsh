@@ -284,6 +284,12 @@ pub(crate) struct Input {
     mouse_tracked: RefCell<FxHashSet<NodeId>>,
     /// Views that are hovered now.
     hovered: RefCell<Vec<NshView>>,
+    /// A pressable with keyboard focus; text inputs keep focus in text_input.
+    pub(crate) keyboard_focus: RefCell<Option<NshView>>,
+    /// A held keyboard activation, captured on key-down.
+    pub(crate) activation: RefCell<Option<(u16, NshView)>>,
+    /// Whether the native window owns the keyboard focus.
+    pub(crate) window_focused: Cell<Option<bool>>,
     /// The hosted item under the mouse (it gets moves and a leave).
     hover_item: RefCell<Option<Item>>,
     /// The [`crate::view::Hosted::raw`] items (web views) pointers went
@@ -483,6 +489,7 @@ unsafe extern "system" fn on_timer(
 /// Forgets every gesture (the app stopped).
 pub(crate) fn reset(surface: &Surface) {
     crate::file_drop::reset(surface);
+    crate::keyboard_focus::reset(surface);
     let input = &surface.input;
     input.pointers.borrow_mut().clear();
     input.two.borrow_mut().take();
@@ -980,8 +987,7 @@ pub(crate) fn wheel(surface: &Rc<Surface>, event: WheelEvent) {
     wheel_input(surface, x, y, dx, dy, event.time * 1000.0, kind);
 }
 
-/// A key from the window; true when handled. Only key downs (and their
-/// repeats) go to the modules; ups are not acted on.
+/// A key from the window; true when handled.
 pub(crate) fn key(surface: &Rc<Surface>, event: KeyEvent) -> bool {
     let input = &surface.input;
     if MODIFIER_KEYS.contains(&event.vk) && !event.repeat {
@@ -990,7 +996,12 @@ pub(crate) fn key(surface: &Rc<Surface>, event: KeyEvent) -> bool {
     if !event.down {
         // `DefWindowProc` opens the window menu when Alt is released after
         // it saw no other key: swallow the release once Alt + key was ours.
-        return event.vk == VK_MENU && input.alt_combo.replace(false);
+        if crate::system::key(surface, &event) {
+            crate::keyboard_focus::cancel_activation(surface);
+            return true;
+        }
+        let activated = crate::keyboard_focus::key_up(surface, &event);
+        return activated || (event.vk == VK_MENU && input.alt_combo.replace(false));
     }
     // The window's shortcuts (full screen, the dev host's reload) work
     // wherever the focus is.
@@ -1000,54 +1011,54 @@ pub(crate) fn key(surface: &Rc<Surface>, event: KeyEvent) -> bool {
         || crate::keymap::key(surface, &event)
         || crate::chrome::shortcut(surface, &event)
         || crate::text_input::key(surface, &event)
+        || crate::keyboard_focus::key_down(surface, &event)
+        || tab(surface, &event)
         || crate::text::key(surface, &event)
         || crate::selectable_view::key(surface, &event)
         || crate::navigation::key_pressed(surface, &event)
         || {
             let (x, y) = input.last.get().unwrap_or((-1.0, -1.0));
             crate::scroll::key(surface, &event, x, y)
-        }
-        || tab(surface, &event);
+        };
     if handled && event.modifiers.alt {
         input.alt_combo.set(true);
     }
     handled
 }
 
-/// Tab and Shift + Tab move the keyboard focus between the text fields, in
-/// tree order (GTK's focus chain does this on Linux), within the newest
-/// modal: the views under it never get the focus. The field reached has
-/// its text selected, as in Windows' dialogs.
+/// Tab and Shift + Tab move focus between inputs and core focus stops in
+/// tree order, within the newest modal.
 fn tab(surface: &Rc<Surface>, event: &KeyEvent) -> bool {
     let m = event.modifiers;
     if event.vk != VK_TAB || m.ctrl || m.alt || m.meta {
         return false;
     }
-    let mut fields = Vec::new();
-    collect_fields(&crate::navigation::focus_scope(surface), &mut fields);
-    let current =
-        crate::text_input::focused(surface).and_then(|f| fields.iter().position(|v| *v == f));
-    let Some(next) = input::tab_stop(current, fields.len(), m.shift, true) else {
+    let mut stops = Vec::new();
+    collect_focus_stops(&crate::navigation::focus_scope(surface), &mut stops);
+    let current = crate::keyboard_focus::focused(surface)
+        .and_then(|focused| stops.iter().position(|view| *view == focused));
+    let Some(next) = input::tab_stop(current, stops.len(), m.shift, true) else {
         return false;
     };
-    crate::text_input::tab_to(&fields[next]);
-    true
+    if stops[next].kind() == ViewKind::Input {
+        crate::text_input::tab_to(&stops[next]);
+        true
+    } else {
+        crate::keyboard_focus::focus(surface, &stops[next])
+    }
 }
 
-/// The enabled text fields shown under `view`, in tree order.
-fn collect_fields(view: &NshView, out: &mut Vec<NshView>) {
-    {
-        let s = view.state();
-        if s.style.hidden || s.concealed || s.props.pointer_events == PointerEvents::None {
-            return;
-        }
-        if s.kind == ViewKind::Input && !s.props.accessibility.state.disabled {
-            out.push(view.clone());
-        }
+/// Enabled inputs and core focus stops shown under `view`, in tree order.
+fn collect_focus_stops(view: &NshView, out: &mut Vec<NshView>) {
+    if !crate::keyboard_focus::shown(view) {
+        return;
+    }
+    if crate::keyboard_focus::can_focus_stop(view) {
+        out.push(view.clone());
     }
     view.with_children(|children| {
         for child in children {
-            collect_fields(child, out);
+            collect_focus_stops(child, out);
         }
     });
 }
@@ -1228,16 +1239,22 @@ fn down(
         }
     }
     // The mouse drags an indicator as a scroll bar: its thumb follows the
-    // pointer, where a drag on the content moves the content with it.
+    // pointer, and clicking empty track jumps the thumb there and begins a drag.
     let thumb = (!touch && item.is_none())
         .then(|| {
-            chain(&hit.view).into_iter().find(|v| {
-                let (lx, ly) = local(v, x, y);
-                crate::scroll::grabs_thumb(v, lx, ly)
+            chain(&hit.view).into_iter().find_map(|v| {
+                let (lx, ly) = local(&v, x, y);
+                if crate::scroll::grabs_thumb(&v, lx, ly) {
+                    Some((v, false, lx, ly))
+                } else if crate::scroll::over_track(&v, lx, ly) {
+                    Some((v, true, lx, ly))
+                } else {
+                    None
+                }
             })
         })
         .flatten();
-    if let Some(view) = thumb {
+    if let Some((view, jump, lx, ly)) = thumb {
         let input = &surface.input;
         if input.pointers.borrow().is_empty() {
             input.js_block.set(false);
@@ -1267,6 +1284,9 @@ fn down(
             moved: false,
         };
         p.velocity.add(time, point(Points(x), Points(y)));
+        if jump {
+            crate::scroll::jump_to_track(surface, &view, lx, ly);
+        }
         crate::scroll::thumb_begin(surface, &view);
         put(surface, p);
         return;
@@ -1326,6 +1346,9 @@ fn down(
     } else {
         find_press(surface, &hit.view, &views, x, y).map(|p| p.clicked(modifiers.core(), clicks))
     };
+    if !touch && let Some(press) = &press {
+        crate::keyboard_focus::focus(surface, &press.view);
+    }
     let id = input.next_id.get();
     input.next_id.set(id.wrapping_add(1));
     let mut p = Pointer {

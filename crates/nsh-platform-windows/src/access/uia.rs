@@ -28,7 +28,10 @@ use windows::{
             Ole::{SafeArrayCreateVector, SafeArrayPutElement},
             Variant::{VARIANT, VT_BOOL, VT_BSTR, VT_I4, VT_R8, VariantClear},
         },
-        UI::Accessibility::*,
+        UI::{
+            Accessibility::*,
+            Input::KeyboardAndMouse::{GetFocus, SetFocus as SetWindowFocus},
+        },
     },
     core::{BOOL, BSTR, Error, HRESULT, IUnknown, IUnknownImpl, PCWSTR, Result, implement},
 };
@@ -160,6 +163,10 @@ fn control_of(view: &NshView) -> Option<Control> {
         Some(Part::Element(c)) => Some(c),
         _ => None,
     }
+}
+
+fn keyboard_focusable(view: &NshView) -> bool {
+    crate::keyboard_focus::can_focus_stop(view)
 }
 
 fn element(key: u64, view: &NshView) -> IRawElementProviderFragment {
@@ -441,6 +448,17 @@ pub(super) fn get_object(
     Some(unsafe { UiaReturnRawElementProvider(hwnd, wparam, lparam, &root) })
 }
 
+/// The view with keyboard focus, only while its window and scope are active.
+fn keyboard_target(surface: &Surface) -> Option<NshView> {
+    if crate::system::keyboard_modal(surface) || surface.input.window_focused.get() != Some(true) {
+        return None;
+    }
+    crate::keyboard_focus::focused(surface).filter(|view| {
+        crate::keyboard_focus::can_programmatically_focus(view)
+            && crate::keyboard_focus::in_scope(surface, view)
+    })
+}
+
 // --- The root --------------------------------------------------------------
 
 /// The window's content: the fragment root.
@@ -537,7 +555,7 @@ impl IRawElementProviderFragmentRoot_Impl for Root_Impl {
 
     fn GetFocus(&self) -> Result<IRawElementProviderFragment> {
         let surface = surface_of(self.key)?;
-        match super::focused(&surface) {
+        match keyboard_target(&surface) {
             Some(v) => Ok(element(self.key, &v)),
             None => none(),
         }
@@ -718,11 +736,9 @@ impl IRawElementProviderSimple_Impl for Element_Impl {
                 Var::opt_str(super::help_of(&s.props.accessibility, Some(control)).as_deref())
             }
             UIA_IsEnabledPropertyId => Var::bool(!view.state().props.accessibility.state.disabled),
-            UIA_IsKeyboardFocusablePropertyId => Var::bool(
-                control.focusable() || view.state().events.contains(nsh_core::EventKind::Press),
-            ),
+            UIA_IsKeyboardFocusablePropertyId => Var::bool(keyboard_focusable(view)),
             UIA_HasKeyboardFocusPropertyId => {
-                Var::bool(super::focused(&t.surface).is_some_and(|f| f == *view))
+                Var::bool(keyboard_target(&t.surface).is_some_and(|f| f == *view))
             }
             UIA_IsOffscreenPropertyId => {
                 Var::bool(!placement(view).is_some_and(|(_, shown)| shown))
@@ -853,11 +869,25 @@ impl IRawElementProviderFragment_Impl for Element_Impl {
 
     fn SetFocus(&self) -> Result<()> {
         let t = self.target()?;
-        if t.view.kind() == ViewKind::Input {
-            crate::text_input::focus(&t.view);
-            super::focus_changed(&t.surface, &t.view);
-        } else {
-            super::focus(&t.surface, &t.view);
+        if crate::system::keyboard_modal(&t.surface)
+            || !crate::keyboard_focus::can_programmatically_focus(&t.view)
+            || !crate::keyboard_focus::in_scope(&t.surface, &t.view)
+        {
+            return Err(not_supported());
+        }
+        let hwnd = t.surface.hwnd();
+        if hwnd.is_invalid() {
+            return Err(not_supported());
+        }
+        // SAFETY: this provider call is marshalled to its owning window thread.
+        unsafe {
+            let _ = SetWindowFocus(Some(hwnd));
+            if GetFocus() != hwnd {
+                return Err(not_supported());
+            }
+        }
+        if !crate::keyboard_focus::focus(&t.surface, &t.view) {
+            return Err(not_supported());
         }
         Ok(())
     }
@@ -1155,6 +1185,39 @@ fn control_type(c: Control) -> UIA_CONTROLTYPE_ID {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn keyboard_target_requires_an_active_window() {
+        let surface = crate::surface::Surface::new(Default::default());
+        let button = NshView::new(2, ViewKind::View);
+        button
+            .state_mut()
+            .events
+            .set(nsh_core::EventKind::Press, true);
+        button.insert_before(&surface.root, None);
+        assert!(crate::keyboard_focus::focus(&surface, &button));
+
+        assert_eq!(keyboard_target(&surface), None);
+        surface.input.window_focused.set(Some(true));
+        assert_eq!(keyboard_target(&surface), Some(button.clone()));
+        surface.input.window_focused.set(Some(false));
+        assert_eq!(keyboard_target(&surface), None);
+    }
+
+    #[test]
+    fn default_pressable_group_is_keyboard_focusable() {
+        let surface = crate::surface::Surface::new(Default::default());
+        let group = NshView::new(2, ViewKind::View);
+        {
+            let mut state = group.state_mut();
+            state.events.set(nsh_core::EventKind::Press, true);
+            state.props.accessibility.role = nsh_core::AccessibilityRole::Group;
+        }
+        group.insert_before(&surface.root, None);
+
+        assert_eq!(control_of(&group), Some(Control::Group));
+        assert!(keyboard_focusable(&group));
+    }
 
     #[test]
     fn control_types() {

@@ -1,0 +1,134 @@
+diff --git a/crates/nsh-platform-android/java/com/longbridge/nsh/AppActivity.java b/crates/nsh-platform-android/java/com/longbridge/nsh/AppActivity.java
+index cc40ecb..91f59a7 100644
+--- a/crates/nsh-platform-android/java/com/longbridge/nsh/AppActivity.java
++++ b/crates/nsh-platform-android/java/com/longbridge/nsh/AppActivity.java
+@@ -1,7 +1,9 @@
+ package com.longbridge.nsh;
+ 
+ import android.app.Activity;
++import android.content.res.Configuration;
+ import android.os.Bundle;
++import java.util.Collections;
+ 
+ /** The activity of packaged apps (`nsh package --target android`). */
+ public final class AppActivity extends Activity {
+@@ -26,6 +28,7 @@ public final class AppActivity extends Activity {
+         } catch (UnsatisfiedLinkError ignored) {
+             // Other apps may not provide this optional app-specific JNI entry point.
+         }
++        view.registerComponent("streamyfin.pip", context -> new PipComponent(this, view, context));
+         if (rustApp()) {
+             view.runRustApp("nsh");
+         } else view.loadAssetBundle("nsh");
+@@ -48,6 +51,14 @@ public final class AppActivity extends Activity {
+         DevActivity.systemBars(this);
+     }
+ 
++    @Override
++    public void onPictureInPictureModeChanged(boolean enabled, Configuration config) {
++        super.onPictureInPictureModeChanged(enabled, config);
++        if (view != null) {
++            view.send("pictureInPictureModeChanged", Collections.singletonMap("enabled", enabled));
++        }
++    }
++
+     /** Android 12 and older: the app gets the back button first. */
+     @Override
+     @SuppressWarnings("deprecation")
+diff --git a/crates/nsh-platform-android/kotlin/com/longbridge/nsh/PipComponent.kt b/crates/nsh-platform-android/kotlin/com/longbridge/nsh/PipComponent.kt
+new file mode 100644
+index 0000000..62be60f
+--- /dev/null
++++ b/crates/nsh-platform-android/kotlin/com/longbridge/nsh/PipComponent.kt
+@@ -0,0 +1,91 @@
++package com.longbridge.nsh
++
++import android.app.Activity
++import android.app.PictureInPictureParams
++import android.graphics.Rect
++import android.os.Build
++import android.util.Rational
++import android.view.SurfaceView
++import android.view.TextureView
++import android.view.View
++import android.view.ViewGroup
++import java.util.Collections
++
++/** Activity-level PiP bridge, independent of the active video decoder. */
++class PipComponent(
++    private val activity: Activity,
++    private val nshView: NshView,
++    private val context: NshComponentContext,
++) : NshComponent {
++    private val view = View(activity).apply { visibility = View.GONE }
++
++    override fun view(): View = view
++
++    override fun setProp(name: String, value: Any?) = Unit
++
++    override fun command(name: String, args: Any?) {
++        if (name != "enter") return
++        notifyTransition(true)
++        try {
++            val sourceRect = findVideoRect(activity.window.decorView)
++            val builder = PictureInPictureParams.Builder()
++                .setAspectRatio(aspectRatio(sourceRect))
++            if (sourceRect != null) builder.setSourceRectHint(sourceRect)
++            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) builder.setSeamlessResizeEnabled(true)
++            if (!activity.enterPictureInPictureMode(builder.build())) {
++                notifyTransition(false)
++                emitError("此设备未能进入画中画模式")
++            }
++        } catch (_: RuntimeException) {
++            notifyTransition(false)
++            emitError("无法进入画中画模式")
++        }
++    }
++
++    private fun notifyTransition(transitioning: Boolean) {
++        nshView.send(
++            "pictureInPictureTransitionChanged",
++            Collections.singletonMap("transitioning", transitioning),
++        )
++    }
++
++    private fun findVideoRect(root: View): Rect? {
++        var bestRect: Rect? = null
++        var bestArea = 0L
++
++        fun visit(candidate: View) {
++            if ((candidate is SurfaceView || candidate is TextureView) && candidate.isShown) {
++                val visibleRect = Rect()
++                if (candidate.getGlobalVisibleRect(visibleRect)) {
++                    val area = visibleRect.width().toLong() * visibleRect.height().toLong()
++                    if (area > bestArea) {
++                        bestRect = visibleRect
++                        bestArea = area
++                    }
++                }
++            }
++            if (candidate is ViewGroup) {
++                for (index in 0 until candidate.childCount) visit(candidate.getChildAt(index))
++            }
++        }
++
++        visit(root)
++        return bestRect
++    }
++
++    private fun aspectRatio(sourceRect: Rect?): Rational {
++        if (sourceRect == null || sourceRect.width() <= 0 || sourceRect.height() <= 0) {
++            return Rational(16, 9)
++        }
++        val ratio = sourceRect.width().toDouble() / sourceRect.height()
++        return when {
++            ratio < 1.0 / 2.39 -> Rational(100, 239)
++            ratio > 2.39 -> Rational(239, 100)
++            else -> Rational(sourceRect.width(), sourceRect.height())
++        }
++    }
++
++    private fun emitError(message: String) {
++        context.emit("error", Collections.singletonMap("message", message))
++    }
++}

@@ -1,0 +1,58 @@
+diff --git a/crates/nsh-cli/src/dev.rs b/crates/nsh-cli/src/dev.rs
+index 012c18c..f942792 100644
+--- a/crates/nsh-cli/src/dev.rs
++++ b/crates/nsh-cli/src/dev.rs
+@@ -22,9 +22,6 @@ use crate::{build, logger, ui};
+ 
+ /// File events arriving within this window are coalesced into one rebuild.
+ const DEBOUNCE: Duration = Duration::from_millis(30);
+-/// Ports tried after the requested one when it is taken.
+-const PORT_ATTEMPTS: u16 = 10;
+-
+ /// A running dev server plus the source watcher feeding it.
+ pub(crate) struct DevSession {
+     entry: PathBuf,
+@@ -423,19 +420,16 @@ fn install_commands(dir: &Path) -> Vec<(HostPlatform, String)> {
+ }
+ 
+ fn start_server(port: u16, assets_root: &Path, devices: Arc<Devices>) -> anyhow::Result<DevServer> {
+-    let mut last_err = None;
+-    for port in port..port.saturating_add(PORT_ATTEMPTS) {
+-        let addr = SocketAddr::from(([0, 0, 0, 0], port));
+-        let root = Some(assets_root.to_path_buf());
+-        let devices = devices.clone();
+-        match DevServer::start(addr, nsh_js::BYTECODE_VERSION, root, move |event| {
+-            devices.on_event(event)
+-        }) {
+-            Ok(server) => return Ok(server),
+-            Err(err) => last_err = Some(err),
+-        }
+-    }
+-    Err(last_err.expect("at least one attempt")).context("start dev server")
++    let addr = local_dev_server_addr(port);
++    let root = Some(assets_root.to_path_buf());
++    DevServer::start(addr, nsh_js::BYTECODE_VERSION, root, move |event| {
++        devices.on_event(event)
++    })
++    .with_context(|| format!("start dev server on requested address {addr}"))
++}
++
++fn local_dev_server_addr(port: u16) -> SocketAddr {
++    SocketAddr::from((Ipv4Addr::LOCALHOST, port))
+ }
+ 
+ fn is_source(event: &notify::Event) -> bool {
+@@ -557,6 +551,13 @@ fn lan_ips() -> Vec<Ipv4Addr> {
+ 
+ #[cfg(test)]
+ mod tests {
++    #[test]
++    fn dev_server_address_is_loopback_and_keeps_requested_port() {
++        let address = super::local_dev_server_addr(8791);
++        assert!(address.ip().is_loopback());
++        assert_eq!(address.port(), 8791);
++    }
++
+     #[test]
+     fn devices_go_by_short_names_unless_two_share_one() {
+         let connected = [

@@ -1,0 +1,932 @@
+diff --git a/crates/nsh-cli/src/android.rs b/crates/nsh-cli/src/android.rs
+index c2a63df..71436a8 100644
+--- a/crates/nsh-cli/src/android.rs
++++ b/crates/nsh-cli/src/android.rs
+@@ -368,17 +368,32 @@ fn add_files(base: &Path, out: &Path, apk: &Apk<'_>) -> anyhow::Result<()> {
+     let mut abis = 0;
+     for entry in fs::read_dir(&libs).with_context(|| format!("read {}", libs.display()))? {
+         let abi_dir = entry?.path();
+-        let so = abi_dir.join("libnsh.so");
+-        if !so.exists() {
+-            continue;
+-        }
+         let abi = abi_dir
+             .file_name()
+             .context("abi")?
+             .to_string_lossy()
+             .into_owned();
+-        zip.start_file(format!("lib/{abi}/libnsh.so"), stored)?;
+-        zip.write_all(&fs::read(&so)?)?;
++        let mut libraries = Vec::new();
++        for library in fs::read_dir(&abi_dir)? {
++            let library = library?;
++            let path = library.path();
++            if library.file_type()?.is_file()
++                && path.extension().is_some_and(|extension| extension == "so")
++            {
++                libraries.push(path);
++            }
++        }
++        if !libraries
++            .iter()
++            .any(|path| path.file_name().is_some_and(|name| name == "libnsh.so"))
++        {
++            continue;
++        }
++        for library in libraries {
++            let name = library.file_name().context("native library name")?;
++            zip.start_file(format!("lib/{abi}/{}", name.to_string_lossy()), stored)?;
++            zip.write_all(&fs::read(&library)?)?;
++        }
+         abis += 1;
+     }
+     if abis == 0 {
+diff --git a/crates/nsh-cli/src/rust_app.rs b/crates/nsh-cli/src/rust_app.rs
+index a4c8875..5bb20dd 100644
+--- a/crates/nsh-cli/src/rust_app.rs
++++ b/crates/nsh-cli/src/rust_app.rs
+@@ -1831,6 +1831,16 @@ opt-level = 3
+             let lib = self.build_with(sdk.ndk_cargo(triple)?, &build)?;
+             let dir = out.join("lib").join(&abi);
+             fs::create_dir_all(&dir)?;
++            for entry in fs::read_dir(prebuilt.join("lib").join(&abi))? {
++                let entry = entry?;
++                let path = entry.path();
++                if entry.file_type()?.is_file()
++                    && path.extension().is_some_and(|extension| extension == "so")
++                    && path.file_name().is_some_and(|name| name != "libnsh.so")
++                {
++                    install(&path, &dir.join(entry.file_name()))?;
++                }
++            }
+             install(&lib, &dir.join("libnsh.so"))?;
+         }
+         Ok(out)
+diff --git a/crates/nsh-platform-android/java/com/longbridge/nsh/AppActivity.java b/crates/nsh-platform-android/java/com/longbridge/nsh/AppActivity.java
+index d8dff77..cc40ecb 100644
+--- a/crates/nsh-platform-android/java/com/longbridge/nsh/AppActivity.java
++++ b/crates/nsh-platform-android/java/com/longbridge/nsh/AppActivity.java
+@@ -15,6 +15,7 @@ public final class AppActivity extends Activity {
+         super.onCreate(state);
+         DevActivity.edgeToEdge(this);
+         view = new NshView(this);
++        view.registerComponent("streamyfin.mpv", context -> MpvComponentFactory.create(this, context));
+         // An app on its own, not a module embedded in another app: no limits.
+         view.useStandaloneLimits();
+         setContentView(view);
+diff --git a/crates/nsh-platform-android/kotlin/is/xyz/mpv/MPVLib.kt b/crates/nsh-platform-android/kotlin/is/xyz/mpv/MPVLib.kt
+new file mode 100644
+index 0000000..7766d4f
+--- /dev/null
++++ b/crates/nsh-platform-android/kotlin/is/xyz/mpv/MPVLib.kt
+@@ -0,0 +1,96 @@
++package `is`.xyz.mpv
++
++import android.content.Context
++import android.graphics.Bitmap
++import android.view.Surface
++import java.util.concurrent.CopyOnWriteArrayList
++
++/** Kotlin facade that preserves the static JVM/JNI contract expected by libmpv. */
++object MPVLib {
++    init {
++        System.loadLibrary("mpv")
++        System.loadLibrary("player")
++    }
++
++    private val observers = CopyOnWriteArrayList<EventObserver>()
++    private val logObservers = CopyOnWriteArrayList<LogObserver>()
++
++    @JvmStatic external fun create(context: Context)
++    @JvmStatic external fun init()
++    @JvmStatic external fun destroy()
++    @JvmStatic external fun attachSurface(surface: Surface)
++    @JvmStatic external fun detachSurface()
++    @JvmStatic external fun command(command: Array<String>)
++    @JvmStatic external fun setOptionString(name: String, value: String): Int
++    @JvmStatic external fun getPropertyInt(name: String): Int?
++    @JvmStatic external fun setPropertyInt(name: String, value: Int)
++    @JvmStatic external fun getPropertyDouble(name: String): Double?
++    @JvmStatic external fun setPropertyDouble(name: String, value: Double)
++    @JvmStatic external fun getPropertyBoolean(name: String): Boolean?
++    @JvmStatic external fun setPropertyBoolean(name: String, value: Boolean)
++    @JvmStatic external fun getPropertyString(name: String): String?
++    @JvmStatic external fun setPropertyString(name: String, value: String?)
++    @JvmStatic external fun observeProperty(name: String, format: Int)
++    @JvmStatic external fun grabThumbnail(dimension: Int): Bitmap?
++
++    @JvmStatic fun addObserver(observer: EventObserver) { observers.addIfAbsent(observer) }
++    @JvmStatic fun removeObserver(observer: EventObserver) { observers.remove(observer) }
++    @JvmStatic fun addLogObserver(observer: LogObserver) { logObservers.addIfAbsent(observer) }
++    @JvmStatic fun removeLogObserver(observer: LogObserver) { logObservers.remove(observer) }
++
++    @JvmStatic fun eventProperty(property: String) {
++        observers.forEach { it.eventProperty(property) }
++    }
++    @JvmStatic fun eventProperty(property: String, value: Long) {
++        observers.forEach { it.eventProperty(property, value) }
++    }
++    @JvmStatic fun eventProperty(property: String, value: Boolean) {
++        observers.forEach { it.eventProperty(property, value) }
++    }
++    @JvmStatic fun eventProperty(property: String, value: Double) {
++        observers.forEach { it.eventProperty(property, value) }
++    }
++    @JvmStatic fun eventProperty(property: String, value: String?) {
++        observers.forEach { it.eventProperty(property, value) }
++    }
++    @JvmStatic fun event(eventId: Int) {
++        observers.forEach { it.event(eventId) }
++    }
++    @JvmStatic fun logMessage(prefix: String, level: Int, text: String) {
++        logObservers.forEach { it.logMessage(prefix, level, text) }
++    }
++
++    interface EventObserver {
++        fun eventProperty(property: String)
++        fun eventProperty(property: String, value: Long)
++        fun eventProperty(property: String, value: Boolean)
++        fun eventProperty(property: String, value: Double)
++        fun eventProperty(property: String, value: String?)
++        fun event(eventId: Int)
++    }
++
++    interface LogObserver { fun logMessage(prefix: String, level: Int, text: String) }
++
++    object Format {
++        const val NONE = 0
++        const val STRING = 1
++        const val OSD_STRING = 2
++        const val FLAG = 3
++        const val INT64 = 4
++        const val DOUBLE = 5
++        const val NODE = 6
++        const val NODE_ARRAY = 7
++        const val NODE_MAP = 8
++        const val BYTE_ARRAY = 9
++    }
++
++    object Event {
++        const val SHUTDOWN = 1
++        const val LOG_MESSAGE = 2
++        const val START_FILE = 6
++        const val END_FILE = 7
++        const val FILE_LOADED = 8
++        const val PLAYBACK_RESTART = 21
++        const val PROPERTY_CHANGE = 22
++    }
++}
+diff --git a/crates/nsh-platform-android/kotlin/com/longbridge/nsh/MpvComponent.kt b/crates/nsh-platform-android/kotlin/com/longbridge/nsh/MpvComponent.kt
+new file mode 100644
+index 0000000..59d751d
+--- /dev/null
++++ b/crates/nsh-platform-android/kotlin/com/longbridge/nsh/MpvComponent.kt
+@@ -0,0 +1,691 @@
++package com.longbridge.nsh
++
++import android.content.Context
++import android.content.Intent
++import android.media.AudioAttributes
++import android.media.AudioFocusRequest
++import android.media.AudioManager
++import android.media.MediaMetadata
++import android.media.session.MediaSession
++import android.media.session.PlaybackState
++import android.os.Build
++import android.os.Handler
++import android.os.Looper
++import android.os.SystemClock
++import android.util.Log
++import android.view.SurfaceHolder
++import android.view.SurfaceView
++import `is`.xyz.mpv.MPVLib
++import java.net.URI
++
++/** Android Native Shell player view backed by libmpv. */
++class MpvComponent(
++    androidContext: Context,
++    private val context: NshComponentContext,
++) : NshComponent, MPVLib.EventObserver, SurfaceHolder.Callback {
++    private val appContext = androidContext.applicationContext
++    private val view = SurfaceView(androidContext)
++    private val main = Handler(Looper.getMainLooper())
++    private val audioManager = androidContext.getSystemService(Context.AUDIO_SERVICE) as AudioManager
++    private val audioFocusListener = AudioManager.OnAudioFocusChangeListener { focusChange ->
++        onAudioFocusChange(focusChange)
++    }
++    private val audioFocusRequest = AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN)
++        .setAudioAttributes(
++            AudioAttributes.Builder()
++                .setUsage(AudioAttributes.USAGE_MEDIA)
++                .setContentType(AudioAttributes.CONTENT_TYPE_MOVIE)
++                .build(),
++        )
++        .setOnAudioFocusChangeListener(audioFocusListener, main)
++        .setWillPauseWhenDucked(true)
++        .build()
++    private lateinit var mediaSession: MediaSession
++
++    private var source: String? = null
++    private var surfaceAttached = false
++    private var loaded = false
++    private var expectedStop = false
++    private var replacingSource = false
++    @Volatile private var destroyed = false
++    @Volatile private var shutdownPending = false
++    private var shutdownFinished = false
++    private var shutdownCompletion = Runnable {}
++    private var hasAudioFocus = false
++    private var resumeOnAudioFocusGain = false
++    private var audioOnly = false
++    private var playbackServiceStarted = false
++    private var notifiedPlaybackTitle: String? = null
++    private var notifiedPlaybackPaused: Boolean? = null
++    private var mediaTitle = ""
++    private var playbackPositionMs = 0L
++    private var playbackDurationMs = 0L
++    private var playbackSpeed = 1.0f
++    private var playbackPaused = true
++
++    private val progressTick = object : Runnable {
++        override fun run() {
++            if (!destroyed && loaded) {
++                val position = MPVLib.getPropertyDouble("time-pos")
++                val duration = MPVLib.getPropertyDouble("duration")
++                if (position != null && duration != null && finite(position) && finite(duration)) {
++                    context.emit("progress", eventMap("currentTime" to position, "duration" to duration))
++                    playbackPositionMs = toMillis(position)
++                    playbackDurationMs = toMillis(duration)
++                    publishPlaybackState()
++                }
++                main.postDelayed(this, 1000)
++            }
++        }
++    }
++
++    private val finishDestroyTask = Runnable { finishDestroy() }
++
++    init {
++        view.isFocusable = true
++        view.isFocusableInTouchMode = true
++        view.holder.addCallback(this)
++
++        MPVLib.create(appContext)
++        setOption("config", "no")
++        setOption("vo", "gpu")
++        setOption("hwdec", "auto-safe")
++        setOption("force-window", "no")
++        setOption("idle", "yes")
++        setOption("input-default-bindings", "no")
++        setOption("input-vo-keyboard", "no")
++        setOption("save-position-on-quit", "no")
++        setOption("sub-auto", "fuzzy")
++        MPVLib.init()
++        MPVLib.addObserver(this)
++        MPVLib.observeProperty("time-pos", MPVLib.Format.DOUBLE)
++        MPVLib.observeProperty("duration", MPVLib.Format.DOUBLE)
++        MPVLib.observeProperty("speed", MPVLib.Format.DOUBLE)
++        MPVLib.observeProperty("pause", MPVLib.Format.FLAG)
++
++        mediaSession = MediaSession(appContext, "Streamyfin Playback")
++        mediaSession.setFlags(
++            MediaSession.FLAG_HANDLES_MEDIA_BUTTONS or MediaSession.FLAG_HANDLES_TRANSPORT_CONTROLS,
++        )
++        mediaSession.setCallback(
++            object : MediaSession.Callback() {
++                override fun onPlay() = emitMediaCommand("play")
++                override fun onPause() = emitMediaCommand("pause")
++                override fun onStop() = emitMediaCommand("stop")
++                override fun onSkipToNext() = emitMediaCommand("next")
++                override fun onSkipToPrevious() = emitMediaCommand("previous")
++                override fun onFastForward() = emitMediaCommand("fast-forward")
++                override fun onRewind() = emitMediaCommand("rewind")
++
++                override fun onSeekTo(positionMs: Long) {
++                    if (positionMs < 0 || positionMs > MAX_SEEK_SECONDS * 1000.0) return
++                    emitMediaCommand("seek-to", positionMs / 1000.0)
++                }
++            },
++            main,
++        )
++    }
++
++    private fun emitMediaCommand(command: String) {
++        if (!destroyed && loaded) context.emit("mediaCommand", eventMap("command" to command))
++    }
++
++    private fun emitMediaCommand(command: String, positionSeconds: Double) {
++        if (destroyed || !loaded) return
++        context.emit(
++            "mediaCommand",
++            eventMap("command" to command, "positionSeconds" to positionSeconds),
++        )
++    }
++
++    override fun view(): android.view.View = view
++
++    override fun setProp(name: String, value: Any?) {
++        if (name == "mediaType") {
++            val nextMediaType = value as? String ?: ""
++            val nextAudioOnly = nextMediaType.equals("audio", ignoreCase = true)
++            if (nextAudioOnly == audioOnly) return
++            audioOnly = nextAudioOnly
++            if (loaded && audioOnly) syncPlaybackService(true) else if (!audioOnly) stopPlaybackService()
++            return
++        }
++        if (name == "title") {
++            val nextTitle = value as? String ?: ""
++            val safeTitle = buildString {
++                for (character in nextTitle) {
++                    if (length >= 200) break
++                    if (!Character.isISOControl(character)) append(character)
++                }
++            }
++            mediaTitle = safeTitle.trim()
++            updateMediaMetadata()
++            return
++        }
++        if (name != "source") return
++
++        val next = value as? String
++        if (next.isNullOrEmpty()) {
++            stop()
++            source = null
++            return
++        }
++        if (!isLocalPlaybackUrl(next)) {
++            emitError("MPV rejected a non-local playback source")
++            return
++        }
++        if (next == source) return
++        replacingSource = replacingSource || loaded || (source != null && surfaceAttached)
++        source = next
++        loaded = false
++        expectedStop = false
++        if (surfaceAttached) loadSource()
++    }
++
++    private fun updateMediaMetadata() {
++        if (Looper.myLooper() != Looper.getMainLooper()) {
++            main.post { updateMediaMetadata() }
++            return
++        }
++        if (destroyed || !loaded) return
++        val title = mediaTitle.ifEmpty { "Streamyfin" }
++        val metadata = MediaMetadata.Builder()
++            .putString(MediaMetadata.METADATA_KEY_TITLE, title)
++            .putLong(MediaMetadata.METADATA_KEY_DURATION, playbackDurationMs)
++            .build()
++        mediaSession.setMetadata(metadata)
++        syncPlaybackService(false)
++    }
++
++    private fun publishPlaybackState() {
++        if (Looper.myLooper() != Looper.getMainLooper()) {
++            main.post { publishPlaybackState() }
++            return
++        }
++        if (destroyed || !loaded) return
++        val actions = PlaybackState.ACTION_PLAY or PlaybackState.ACTION_PAUSE or
++            PlaybackState.ACTION_PLAY_PAUSE or PlaybackState.ACTION_STOP or
++            PlaybackState.ACTION_SKIP_TO_NEXT or PlaybackState.ACTION_SKIP_TO_PREVIOUS or
++            PlaybackState.ACTION_FAST_FORWARD or PlaybackState.ACTION_REWIND or
++            PlaybackState.ACTION_SEEK_TO
++        val state = if (playbackPaused) PlaybackState.STATE_PAUSED else PlaybackState.STATE_PLAYING
++        val speed = if (playbackPaused) 0.0f else playbackSpeed
++        val playbackState = PlaybackState.Builder()
++            .setActions(actions)
++            .setState(state, playbackPositionMs, speed, SystemClock.elapsedRealtime())
++            .build()
++        mediaSession.setPlaybackState(playbackState)
++        syncPlaybackService(false)
++    }
++
++    private fun syncPlaybackService(force: Boolean) {
++        if (Looper.myLooper() != Looper.getMainLooper()) {
++            main.post { syncPlaybackService(force) }
++            return
++        }
++        if (!audioOnly || source == null || destroyed) {
++            stopPlaybackService()
++            return
++        }
++        val title = mediaTitle.ifEmpty { "Streamyfin" }
++        if (!force && playbackServiceStarted && title == notifiedPlaybackTitle && playbackPaused == notifiedPlaybackPaused) {
++            return
++        }
++
++        val intent = Intent(appContext, PlaybackForegroundService::class.java)
++            .setAction(
++                if (playbackServiceStarted) PlaybackForegroundService.ACTION_UPDATE
++                else PlaybackForegroundService.ACTION_START,
++            )
++            .putExtra(PlaybackForegroundService.EXTRA_TITLE, title)
++            .putExtra(PlaybackForegroundService.EXTRA_PAUSED, playbackPaused)
++            .putExtra(PlaybackForegroundService.EXTRA_SESSION_TOKEN, mediaSession.sessionToken)
++        try {
++            if (playbackServiceStarted) {
++                appContext.startService(intent)
++            } else if (Build.VERSION.SDK_INT >= 26) {
++                appContext.startForegroundService(intent)
++                playbackServiceStarted = true
++            } else {
++                appContext.startService(intent)
++                playbackServiceStarted = true
++            }
++            notifiedPlaybackTitle = title
++            notifiedPlaybackPaused = playbackPaused
++        } catch (error: RuntimeException) {
++            playbackServiceStarted = false
++            notifiedPlaybackTitle = null
++            notifiedPlaybackPaused = null
++            Log.w("StreamyfinPlayback", "Could not start Android background playback service", error)
++        }
++    }
++
++    private fun stopPlaybackService() {
++        if (playbackServiceStarted) {
++            appContext.stopService(Intent(appContext, PlaybackForegroundService::class.java))
++        }
++        playbackServiceStarted = false
++        notifiedPlaybackTitle = null
++        notifiedPlaybackPaused = null
++    }
++
++    private fun clearMediaSession() {
++        if (Looper.myLooper() != Looper.getMainLooper()) {
++            main.post { clearMediaSession() }
++            return
++        }
++        mediaSession.setPlaybackState(
++            PlaybackState.Builder()
++                .setState(PlaybackState.STATE_NONE, PlaybackState.PLAYBACK_POSITION_UNKNOWN, 0.0f)
++                .build(),
++        )
++        mediaSession.setMetadata(null)
++        if (mediaSession.isActive) mediaSession.isActive = false
++        playbackPositionMs = 0
++        playbackDurationMs = 0
++        playbackPaused = true
++        playbackSpeed = 1.0f
++    }
++
++    private fun setOption(name: String, value: String) {
++        if (MPVLib.setOptionString(name, value) < 0) {
++            throw IllegalStateException("MPV option setup failed")
++        }
++    }
++
++    private fun isLocalPlaybackUrl(value: String): Boolean {
++        return try {
++            val uri = URI.create(value)
++            val scheme = uri.scheme
++            val host = uri.host
++            (scheme.equals("http", ignoreCase = true) || scheme.equals("https", ignoreCase = true)) &&
++                (host == "127.0.0.1" || host.equals("localhost", ignoreCase = true) || host == "::1" || host == "[::1]")
++        } catch (_: RuntimeException) {
++            false
++        }
++    }
++
++    private fun loadSource() {
++        val currentSource = source ?: return
++        if (destroyed || !surfaceAttached) return
++        if (!requestAudioFocus()) return
++        loaded = false
++        expectedStop = false
++        clearMediaSession()
++        syncPlaybackService(true)
++        MPVLib.command(arrayOf("loadfile", currentSource, "replace"))
++    }
++
++    private fun stop() {
++        if (destroyed) return
++        expectedStop = true
++        loaded = false
++        resumeOnAudioFocusGain = false
++        main.removeCallbacks(progressTick)
++        stopPlaybackService()
++        releaseAudioFocus()
++        clearMediaSession()
++        MPVLib.command(arrayOf("stop"))
++    }
++
++    private fun requestAudioFocus(): Boolean {
++        if (hasAudioFocus) return true
++        hasAudioFocus = audioManager.requestAudioFocus(audioFocusRequest) == AudioManager.AUDIOFOCUS_REQUEST_GRANTED
++        if (!hasAudioFocus) emitError("无法获取系统音频焦点")
++        return hasAudioFocus
++    }
++
++    private fun releaseAudioFocus() {
++        if (!hasAudioFocus) return
++        audioManager.abandonAudioFocusRequest(audioFocusRequest)
++        hasAudioFocus = false
++    }
++
++    private fun onAudioFocusChange(focusChange: Int) {
++        if (destroyed) return
++        if (focusChange == AudioManager.AUDIOFOCUS_GAIN) {
++            if (resumeOnAudioFocusGain && loaded) {
++                resumeOnAudioFocusGain = false
++                MPVLib.command(arrayOf("set", "pause", "no"))
++                playbackPaused = false
++                publishPlaybackState()
++                context.emit("audioFocus", eventMap("paused" to false))
++            }
++            return
++        }
++        if (focusChange == AudioManager.AUDIOFOCUS_LOSS ||
++            focusChange == AudioManager.AUDIOFOCUS_LOSS_TRANSIENT ||
++            focusChange == AudioManager.AUDIOFOCUS_LOSS_TRANSIENT_CAN_DUCK
++        ) {
++            if (loaded && MPVLib.getPropertyBoolean("pause") != true) {
++                resumeOnAudioFocusGain = focusChange != AudioManager.AUDIOFOCUS_LOSS
++                MPVLib.command(arrayOf("set", "pause", "yes"))
++                playbackPaused = true
++                publishPlaybackState()
++                context.emit("audioFocus", eventMap("paused" to true))
++            }
++            if (focusChange == AudioManager.AUDIOFOCUS_LOSS) {
++                resumeOnAudioFocusGain = false
++                releaseAudioFocus()
++            }
++        }
++    }
++
++    override fun command(name: String?, args: Any?) {
++        if (destroyed || name == null) return
++        val values = args as? Map<*, *> ?: emptyMap<Any?, Any?>()
++        try {
++            when (name) {
++                "seek" -> {
++                    val seconds = number(values["seconds"])
++                    require(finite(seconds) && seconds >= 0 && seconds <= MAX_SEEK_SECONDS)
++                    MPVLib.command(arrayOf("seek", seconds.toString(), "absolute+exact"))
++                }
++                "pause" -> {
++                    val paused = values["paused"] as? Boolean ?: throw IllegalArgumentException()
++                    resumeOnAudioFocusGain = false
++                    MPVLib.command(arrayOf("set", "pause", if (paused) "yes" else "no"))
++                    playbackPaused = paused
++                    publishPlaybackState()
++                }
++                "speed" -> {
++                    val speed = number(values["speed"])
++                    require(finite(speed) && speed >= 0.25 && speed <= 4.0)
++                    MPVLib.command(arrayOf("set", "speed", speed.toString()))
++                    playbackSpeed = speed.toFloat()
++                    publishPlaybackState()
++                    context.emit("speed", eventMap("value" to speed))
++                }
++                "volume" -> {
++                    val volume = number(values["volume"])
++                    require(finite(volume) && volume >= 0 && volume <= 100)
++                    MPVLib.command(arrayOf("set", "volume", volume.toString()))
++                }
++                "subtitle-delay" -> {
++                    val seconds = number(values["seconds"])
++                    require(finite(seconds) && seconds >= -10 && seconds <= 10)
++                    MPVLib.command(arrayOf("set", "sub-delay", seconds.toString()))
++                }
++                "subtitle-scale" -> {
++                    val scale = number(values["scale"])
++                    require(finite(scale) && scale >= 0.5 && scale <= 3.0)
++                    MPVLib.command(arrayOf("set", "sub-scale", scale.toString()))
++                }
++                "video-zoom" -> {
++                    val zoom = number(values["zoom"])
++                    require(finite(zoom) && zoom >= -1.0 && zoom <= 1.0)
++                    MPVLib.command(arrayOf("set", "video-zoom", zoom.toString()))
++                }
++                "select-audio-track" -> selectTrack("aid", values["id"])
++                "select-subtitle-track" -> selectTrack("sid", values["id"])
++                "disable-subtitles" -> {
++                    MPVLib.command(arrayOf("set", "sid", "no"))
++                    emitTracks()
++                }
++                "add-subtitle-file" -> {
++                    val rawUrl = values["url"] as? String ?: throw IllegalArgumentException()
++                    if (!isLocalSubtitleUrl(rawUrl)) throw IllegalArgumentException()
++                    MPVLib.command(arrayOf("sub-add", rawUrl, "select"))
++                    main.postDelayed({ emitTracks() }, 300)
++                }
++                "stop" -> stop()
++            }
++        } catch (_: RuntimeException) {
++            context.emit("controlError", eventMap("message" to "无法执行 MPV 播放控制"))
++        }
++    }
++
++    private fun number(value: Any?): Double {
++        return (value as? Number)?.toDouble() ?: throw IllegalArgumentException()
++    }
++
++    private fun isLocalSubtitleUrl(value: String): Boolean {
++        return try {
++            val uri = URI.create(value)
++            uri.scheme.equals("http", ignoreCase = true) &&
++                uri.host == "127.0.0.1" &&
++                uri.port > 0 &&
++                uri.rawUserInfo == null &&
++                uri.rawQuery == null &&
++                uri.rawFragment == null &&
++                uri.rawPath != null &&
++                uri.rawPath.startsWith("/")
++        } catch (_: RuntimeException) {
++            false
++        }
++    }
++
++    private fun selectTrack(property: String, value: Any?) {
++        val rawId = number(value)
++        require(finite(rawId) && rawId > 0 && rawId <= Int.MAX_VALUE && rawId == Math.rint(rawId))
++        MPVLib.command(arrayOf("set", property, rawId.toInt().toString()))
++        emitTracks()
++    }
++
++    private fun safeTrackText(value: String?): String? {
++        if (value.isNullOrEmpty() || value.any { it == '/' || it == '\\' || it == ':' }) return null
++        val safe = buildString {
++            for (character in value) {
++                if (length >= 100) break
++                if (!Character.isISOControl(character)) append(character)
++            }
++        }
++        return safe.ifEmpty { null }
++    }
++
++    private fun trackProperty(index: Int, name: String): Any? {
++        val property = "track-list/$index/$name"
++        if (name == "id" || name == "demux-channel-count") return MPVLib.getPropertyInt(property)
++        if (name in setOf("selected", "default", "forced", "hearing-impaired", "visual-impaired", "external")) {
++            return MPVLib.getPropertyBoolean(property) ?: false
++        }
++        return safeTrackText(MPVLib.getPropertyString(property))
++    }
++
++    private fun emitTracks() {
++        val count = MPVLib.getPropertyInt("track-list/count")
++        val audio = mutableListOf<Map<String, Any?>>()
++        val subtitles = mutableListOf<Map<String, Any?>>()
++        if (count != null && count >= 0 && count <= MAX_TRACKS) {
++            for (index in 0 until count) {
++                val type = MPVLib.getPropertyString("track-list/$index/type")
++                if (type != "audio" && type != "sub") continue
++                val id = trackProperty(index, "id")
++                if (id !is Int || id <= 0) continue
++                val track = linkedMapOf<String, Any?>(
++                    "id" to id,
++                    "title" to trackProperty(index, "title"),
++                    "lang" to trackProperty(index, "lang"),
++                    "codec" to trackProperty(index, "codec"),
++                    "selected" to trackProperty(index, "selected"),
++                    "default" to trackProperty(index, "default"),
++                    "forced" to trackProperty(index, "forced"),
++                    "hearingImpaired" to trackProperty(index, "hearing-impaired"),
++                    "visualImpaired" to trackProperty(index, "visual-impaired"),
++                    "demuxChannelCount" to trackProperty(index, "demux-channel-count"),
++                    "external" to trackProperty(index, "external"),
++                    "kind" to if (type == "audio") "audio" else "subtitle",
++                )
++                if (type == "audio") audio.add(track) else subtitles.add(track)
++            }
++        }
++        context.emit("tracks", linkedMapOf("audio" to audio, "subtitles" to subtitles))
++    }
++
++    private fun emitError(message: String) {
++        context.emit("error", eventMap("message" to message))
++    }
++
++    override fun eventProperty(property: String) = Unit
++
++    override fun eventProperty(property: String, value: Long) = Unit
++
++    override fun eventProperty(property: String, value: Boolean) {
++        if (property == "pause") {
++            playbackPaused = value
++            publishPlaybackState()
++        }
++    }
++
++    override fun eventProperty(property: String, value: Double) {
++        if (property == "speed" && finite(value) && value >= 0.25 && value <= 4.0) {
++            playbackSpeed = value.toFloat()
++            publishPlaybackState()
++        }
++    }
++
++    override fun eventProperty(property: String, value: String?) = Unit
++
++    override fun event(eventId: Int) {
++        if (destroyed) {
++            if (shutdownPending && eventId == MPVLib.Event.END_FILE) main.post(finishDestroyTask)
++            return
++        }
++        if (eventId == MPVLib.Event.FILE_LOADED) {
++            expectedStop = false
++            replacingSource = false
++            loaded = true
++            val rawDuration = MPVLib.getPropertyDouble("duration")
++            val duration = if (rawDuration == null || !finite(rawDuration) || rawDuration < 0) 0.0 else rawDuration
++            playbackPositionMs = 0
++            playbackDurationMs = toMillis(duration)
++            playbackPaused = MPVLib.getPropertyBoolean("pause") == true
++            val speed = MPVLib.getPropertyDouble("speed")
++            playbackSpeed = if (speed != null && finite(speed)) speed.toFloat() else 1.0f
++            main.post {
++                if (destroyed || !loaded) return@post
++                updateMediaMetadata()
++                mediaSession.isActive = true
++                publishPlaybackState()
++                syncPlaybackService(true)
++            }
++            context.emit("load", eventMap("duration" to duration))
++            emitTracks()
++            main.removeCallbacks(progressTick)
++            main.post(progressTick)
++        } else if (eventId == MPVLib.Event.END_FILE) {
++            if (replacingSource) {
++                replacingSource = false
++                return
++            }
++            // mpv clears this property as it enters idle, before this JNI callback runs.
++            val ended = loaded || MPVLib.getPropertyBoolean("eof-reached") == true
++            if (ended && !expectedStop) {
++                loaded = false
++                main.removeCallbacks(progressTick)
++                stopPlaybackService()
++                releaseAudioFocus()
++                clearMediaSession()
++                context.emit("end", emptyMap<String, Any>())
++            } else if (!expectedStop && source != null) {
++                loaded = false
++                main.removeCallbacks(progressTick)
++                stopPlaybackService()
++                releaseAudioFocus()
++                clearMediaSession()
++                emitError("MPV could not open the playback source")
++            } else if (expectedStop) {
++                loaded = false
++                main.removeCallbacks(progressTick)
++                stopPlaybackService()
++                context.emit("stopped", emptyMap<String, Any>())
++                expectedStop = false
++            }
++        } else if (eventId == MPVLib.Event.PLAYBACK_RESTART) {
++            emitTracks()
++        }
++    }
++
++    override fun surfaceCreated(holder: SurfaceHolder) {
++        if (destroyed) return
++        MPVLib.attachSurface(holder.surface)
++        surfaceAttached = true
++        setOption("force-window", "yes")
++        loadSource()
++    }
++
++    override fun surfaceChanged(holder: SurfaceHolder, format: Int, width: Int, height: Int) {
++        if (!destroyed && width > 0 && height > 0) {
++            MPVLib.setPropertyString("android-surface-size", "${width}x$height")
++        }
++    }
++
++    override fun surfaceDestroyed(holder: SurfaceHolder) {
++        if (destroyed || !surfaceAttached) return
++        setOption("force-window", "no")
++        MPVLib.detachSurface()
++        surfaceAttached = false
++    }
++
++    override fun destroy() = destroy(Runnable {})
++
++    override fun destroy(completion: Runnable) {
++        if (destroyed) {
++            completion.run()
++            return
++        }
++        destroyed = true
++        shutdownCompletion = completion
++        val wasLoaded = loaded
++        loaded = false
++        resumeOnAudioFocusGain = false
++        main.removeCallbacks(progressTick)
++        stopPlaybackService()
++        releaseAudioFocus()
++        clearMediaSession()
++        view.holder.removeCallback(this)
++        if (source != null && surfaceAttached && wasLoaded) {
++            shutdownPending = true
++            expectedStop = true
++            try {
++                MPVLib.command(arrayOf("stop"))
++            } catch (_: RuntimeException) {
++                finishDestroy()
++                return
++            }
++            main.postDelayed(finishDestroyTask, 1500)
++            return
++        }
++        finishDestroy()
++    }
++
++    private fun finishDestroy() {
++        if (Looper.myLooper() != Looper.getMainLooper()) {
++            main.post { finishDestroy() }
++            return
++        }
++        if (shutdownFinished) return
++        shutdownFinished = true
++        shutdownPending = false
++        main.removeCallbacks(finishDestroyTask)
++        MPVLib.removeObserver(this)
++        mediaSession.release()
++        try {
++            if (surfaceAttached) {
++                setOption("force-window", "no")
++                MPVLib.detachSurface()
++            }
++        } finally {
++            surfaceAttached = false
++            try {
++                MPVLib.destroy()
++            } finally {
++                shutdownCompletion.run()
++            }
++        }
++    }
++
++    private companion object {
++        const val MAX_TRACKS = 256
++        const val MAX_SEEK_SECONDS = 86_400.0
++
++        fun finite(value: Double): Boolean = !value.isNaN() && !value.isInfinite()
++
++        fun toMillis(seconds: Double): Long {
++            if (!finite(seconds) || seconds <= 0) return 0
++            val millis = seconds * 1000.0
++            return if (millis >= Long.MAX_VALUE) Long.MAX_VALUE else Math.round(millis)
++        }
++
++        fun eventMap(vararg values: Pair<String, Any?>): Map<String, Any?> = linkedMapOf(*values)
++    }
++}
+diff --git a/crates/nsh-platform-android/kotlin/com/longbridge/nsh/MpvComponentFactory.kt b/crates/nsh-platform-android/kotlin/com/longbridge/nsh/MpvComponentFactory.kt
+new file mode 100644
+index 0000000..1d4e159
+--- /dev/null
++++ b/crates/nsh-platform-android/kotlin/com/longbridge/nsh/MpvComponentFactory.kt
+@@ -0,0 +1,17 @@
++package com.longbridge.nsh
++
++import android.content.Context
++
++/** Converts missing or unloadable libmpv runtimes into a normal MPV error event. */
++object MpvComponentFactory {
++    @JvmStatic
++    fun create(androidContext: Context, componentContext: NshComponentContext): NshComponent {
++        return try {
++            MpvComponent(androidContext, componentContext)
++        } catch (_: LinkageError) {
++            MpvUnavailableComponent(androidContext, componentContext)
++        } catch (_: RuntimeException) {
++            MpvUnavailableComponent(androidContext, componentContext)
++        }
++    }
++}
+diff --git a/crates/nsh-platform-android/kotlin/com/longbridge/nsh/MpvUnavailableComponent.kt b/crates/nsh-platform-android/kotlin/com/longbridge/nsh/MpvUnavailableComponent.kt
+new file mode 100644
+index 0000000..ad6ca6f
+--- /dev/null
++++ b/crates/nsh-platform-android/kotlin/com/longbridge/nsh/MpvUnavailableComponent.kt
+@@ -0,0 +1,28 @@
++package com.longbridge.nsh
++
++import android.content.Context
++import android.graphics.Color
++import android.view.View
++
++/** Empty surface that asks the shared player state machine to select its system fallback. */
++class MpvUnavailableComponent(
++    androidContext: Context,
++    componentContext: NshComponentContext,
++) : NshComponent {
++    private val view = View(androidContext).apply { setBackgroundColor(Color.BLACK) }
++
++    init {
++        view.post {
++            componentContext.emit(
++                "error",
++                mapOf("message" to "MPV runtime could not be initialized"),
++            )
++        }
++    }
++
++    override fun view(): View = view
++
++    override fun setProp(name: String, value: Any?) = Unit
++
++    override fun destroy() = Unit
++}

@@ -1,0 +1,157 @@
+diff --git a/crates/nsh-platform-windows/src/access/uia.rs b/crates/nsh-platform-windows/src/access/uia.rs
+index 7e5cbf3c9e1ef7bb61a23f782de4994a3d19818a..732b479f2ba381a83c53ea274f72ae8fb46fa550 100644
+--- a/crates/nsh-platform-windows/src/access/uia.rs
++++ b/crates/nsh-platform-windows/src/access/uia.rs
+@@ -718,9 +718,9 @@ impl IRawElementProviderSimple_Impl for Element_Impl {
+                 Var::opt_str(super::help_of(&s.props.accessibility, Some(control)).as_deref())
+             }
+             UIA_IsEnabledPropertyId => Var::bool(!view.state().props.accessibility.state.disabled),
+-            UIA_IsKeyboardFocusablePropertyId => Var::bool(
+-                control.focusable() || view.state().events.contains(nsh_core::EventKind::Press),
+-            ),
++            UIA_IsKeyboardFocusablePropertyId => {
++                Var::bool(control.focusable() && crate::keyboard_focus::can_focus(view))
++            }
+             UIA_HasKeyboardFocusPropertyId => {
+                 Var::bool(super::focused(&t.surface).is_some_and(|f| f == *view))
+             }
+diff --git a/crates/nsh-platform-windows/src/keyboard_focus.rs b/crates/nsh-platform-windows/src/keyboard_focus.rs
+new file mode 100644
+index 0000000000000000000000000000000000000000..91d854fc8f59f1775c5f09a71bfcd329c9f10228
+--- /dev/null
++++ b/crates/nsh-platform-windows/src/keyboard_focus.rs
+@@ -0,0 +1,122 @@
++//! Migration spike for keyboard-focus eligibility in NSH 0.4's Windows backend.
++//!
++//! This slice deliberately covers eligibility only. It does not implement
++//! focus state, traversal, activation, or UIA's keyboard focus target.
++
++use nsh_core::{EventKind, PointerEvents, ViewKind};
++
++use crate::view::NshView;
++
++/// Whether a visible, enabled input or core focus stop can take keyboard focus.
++pub(crate) fn can_focus(view: &NshView) -> bool {
++    let state = view.state();
++    let enabled = !state.props.accessibility.state.disabled;
++    let is_input = state.kind == ViewKind::Input;
++    let takes_presses = state.events.contains(EventKind::Press);
++    let focus_stop = state.props.focus_stop(takes_presses);
++    drop(state);
++
++    enabled && (is_input || focus_stop) && shown(view)
++}
++
++fn shown(view: &NshView) -> bool {
++    let mut current = view.clone();
++    loop {
++        {
++            let state = current.state();
++            if state.style.hidden
++                || state.concealed
++                || state.props.accessibility.hidden
++                || state.props.pointer_events == PointerEvents::None
++            {
++                return false;
++            }
++        }
++        match current.parent_view() {
++            Some(parent) => current = parent,
++            None => return current.attached(),
++        }
++    }
++}
++
++#[cfg(test)]
++mod tests {
++    use nsh_core::{EventKind, NodeId, ViewKind};
++
++    use super::*;
++    use crate::{surface::Surface, view::NshView};
++
++    fn pressable(parent: &NshView, id: NodeId) -> NshView {
++        let view = NshView::new(id, ViewKind::View);
++        view.state_mut().events.set(EventKind::Press, true);
++        view.insert_before(parent, None);
++        view
++    }
++
++    #[test]
++    fn eligible_pressable_and_text_input_are_focus_stops() {
++        let surface = Surface::new(Default::default());
++        let button = pressable(&surface.root, 2);
++        let input = NshView::new(3, ViewKind::Input);
++        input.insert_before(&surface.root, None);
++
++        assert!(can_focus(&button));
++        assert!(can_focus(&input));
++    }
++
++    #[test]
++    fn explicitly_focusable_general_view_without_press_is_a_focus_stop() {
++        let surface = Surface::new(Default::default());
++        let slider = NshView::new(2, ViewKind::View);
++        slider.state_mut().props.accessibility.role = nsh_core::AccessibilityRole::Adjustable;
++        slider.state_mut().props.focusable = Some(true);
++        slider.insert_before(&surface.root, None);
++
++        assert!(matches!(
++            crate::access::control_for(&slider.state().props.accessibility, slider.kind(), false),
++            Some(crate::access::Control::Slider)
++        ));
++        assert!(can_focus(&slider));
++    }
++
++    #[test]
++    fn disabled_hidden_pointerless_and_non_pressable_views_are_rejected() {
++        let surface = Surface::new(Default::default());
++        let button = pressable(&surface.root, 2);
++        assert!(can_focus(&button));
++
++        button.state_mut().props.accessibility.state.disabled = true;
++        assert!(!can_focus(&button));
++        button.state_mut().props.accessibility.state.disabled = false;
++
++        button.state_mut().props.focusable = Some(false);
++        assert!(!can_focus(&button));
++        button.state_mut().props.focusable = None;
++
++        button.state_mut().style.hidden = true;
++        assert!(!can_focus(&button));
++        button.state_mut().style.hidden = false;
++
++        button.state_mut().props.pointer_events = PointerEvents::None;
++        assert!(!can_focus(&button));
++
++        let plain = NshView::new(3, ViewKind::View);
++        plain.insert_before(&surface.root, None);
++        assert!(!can_focus(&plain));
++    }
++
++    #[test]
++    fn hidden_or_pointerless_ancestor_excludes_pressable() {
++        let surface = Surface::new(Default::default());
++        let parent = NshView::new(2, ViewKind::View);
++        parent.insert_before(&surface.root, None);
++        let button = pressable(&parent, 3);
++
++        parent.state_mut().props.accessibility.hidden = true;
++        assert!(!can_focus(&button));
++        parent.state_mut().props.accessibility.hidden = false;
++
++        parent.state_mut().props.pointer_events = PointerEvents::None;
++        assert!(!can_focus(&button));
++    }
++}
+diff --git a/crates/nsh-platform-windows/src/lib.rs b/crates/nsh-platform-windows/src/lib.rs
+index 7f1bff799e71d5cbe2098f2bc5b80ea8836a1038..ad9f313a5d7393b637d6befa6643d8adf4c4c58b 100644
+--- a/crates/nsh-platform-windows/src/lib.rs
++++ b/crates/nsh-platform-windows/src/lib.rs
+@@ -40,6 +40,7 @@ mod geom;
+ mod gfx;
+ mod image;
+ mod input;
++mod keyboard_focus;
+ mod keymap;
+ mod mount;
+ mod native;

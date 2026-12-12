@@ -1,0 +1,255 @@
+diff --git a/crates/nsh-cli/src/rust_app.rs b/crates/nsh-cli/src/rust_app.rs
+index a4c8875..8c9edae 100644
+--- a/crates/nsh-cli/src/rust_app.rs
++++ b/crates/nsh-cli/src/rust_app.rs
+@@ -52,6 +52,7 @@ use std::{
+ 
+ use anyhow::{Context as _, bail};
+ use nsh_core::element::description::{Description, SetDescription};
++use sha2::{Digest, Sha256};
+ 
+ use crate::{runtime::Platform, ui};
+ 
+@@ -605,6 +606,165 @@ const NSH_CRATES: &[&str] = &[
+     "nsh-platform-gpui",
+ ];
+ 
++const WINDOWS_FOCUS_RUNTIME_ENV: &str = "NSH_WINDOWS_FOCUS_RUNTIME";
++const WINDOWS_FOCUS_RUNTIME_ARCHIVE_SHA256: &str =
++    "8FEDB0E34B3B1B3FEB321355ADB75F1A39AE9C372CC59613CFB66D4FA96B616D";
++const WINDOWS_FOCUS_RUNTIME_REVISION: &str = "76fa8a7fed47ea51aea01fa85bb40960be15d984";
++const WINDOWS_FOCUS_RUNTIME_PATCH_SHA256: &str =
++    "E849259AB03E9FF35A85350C88F42C9812B25CB1CE104F28D6B6AC1989368800";
++const WINDOWS_FOCUS_RUNTIME_LIFECYCLE_PATCH_SHA256: &str =
++    "D65AFF914068B315E7FF0FAF7BCFDFC86905070F304797D407DE163BD5E4537B";
++const WINDOWS_FOCUS_RUNTIME_PATCH_SET_SHA256: &str =
++    "33E6F58BAA6DD6979B52F493B18F2D340086D39BC8F5F181ACF9C12B7532584F";
++const WINDOWS_FOCUS_RUNTIME_TREE_SHA256: &str =
++    "A80281921E1923204B55C31ABD1087D974D4BDB9C9BA60AE524457AF391D6E9A";
++
++/// Reads the optional, script-verified Windows focus runtime and checks its
++/// fixed archive, source revision, patch set and complete prepared tree.
++fn windows_focus_runtime_override() -> anyhow::Result<Option<PathBuf>> {
++    let Some(value) = env::var_os(WINDOWS_FOCUS_RUNTIME_ENV) else {
++        return Ok(None);
++    };
++    let supplied = PathBuf::from(value);
++    if !supplied.is_absolute() {
++        bail!("{WINDOWS_FOCUS_RUNTIME_ENV} must be an absolute runtime path");
++    }
++    let runtime = dunce::canonicalize(&supplied).with_context(|| {
++        format!(
++            "cannot resolve {WINDOWS_FOCUS_RUNTIME_ENV}: {}",
++            supplied.display()
++        )
++    })?;
++    if runtime
++        .file_name()
++        .is_none_or(|name| name != "nsh-platform-windows-0.3.0")
++    {
++        bail!("{WINDOWS_FOCUS_RUNTIME_ENV} is not the fixed Windows runtime crate");
++    }
++    let stamp_path = runtime
++        .parent()
++        .context("Windows focus runtime has no prepared source directory")?
++        .join("bootstrap.json");
++    let stamp: serde_json::Value =
++        serde_json::from_slice(&fs::read(&stamp_path).with_context(|| {
++            format!("read Windows focus runtime stamp: {}", stamp_path.display())
++        })?)
++        .context("parse Windows focus runtime stamp")?;
++    if stamp.get("crate").and_then(serde_json::Value::as_str) != Some("nsh-platform-windows-0.3.0")
++    {
++        bail!("Windows focus runtime stamp names a different crate");
++    }
++    for (key, expected) in [
++        ("archiveSha256", WINDOWS_FOCUS_RUNTIME_ARCHIVE_SHA256),
++        ("upstreamRevision", WINDOWS_FOCUS_RUNTIME_REVISION),
++        ("patchSha256", WINDOWS_FOCUS_RUNTIME_PATCH_SHA256),
++        (
++            "lifecyclePatchSha256",
++            WINDOWS_FOCUS_RUNTIME_LIFECYCLE_PATCH_SHA256,
++        ),
++        ("patchSetSha256", WINDOWS_FOCUS_RUNTIME_PATCH_SET_SHA256),
++        ("preparedTreeSha256", WINDOWS_FOCUS_RUNTIME_TREE_SHA256),
++    ] {
++        if stamp.get(key).and_then(serde_json::Value::as_str) != Some(expected) {
++            bail!("Windows focus runtime stamp mismatch at {key}");
++        }
++    }
++    if focus_runtime_tree_sha256(&runtime)? != WINDOWS_FOCUS_RUNTIME_TREE_SHA256 {
++        bail!("Windows focus runtime source tree hash mismatch");
++    }
++    Ok(Some(runtime))
++}
++
++fn focus_runtime_tree_sha256(root: &Path) -> anyhow::Result<String> {
++    fn collect(
++        root: &Path,
++        directory: &Path,
++        files: &mut Vec<(String, PathBuf)>,
++    ) -> anyhow::Result<()> {
++        for entry in fs::read_dir(directory)? {
++            let entry = entry?;
++            let path = entry.path();
++            let kind = entry.file_type()?;
++            if kind.is_symlink() {
++                bail!(
++                    "Windows focus runtime source contains a symbolic link: {}",
++                    path.display()
++                );
++            }
++            if kind.is_dir() {
++                collect(root, &path, files)?;
++            } else if kind.is_file() {
++                let relative = path
++                    .strip_prefix(root)
++                    .context("Windows focus runtime file escaped its source tree")?
++                    .to_string_lossy()
++                    .replace('\\', "/");
++                files.push((relative, path));
++            }
++        }
++        Ok(())
++    }
++
++    let root = dunce::canonicalize(root).context("resolve Windows focus runtime source tree")?;
++    let mut files = Vec::new();
++    collect(&root, &root, &mut files)?;
++    files.sort_by(|left, right| left.0.cmp(&right.0));
++    let mut manifest = Vec::new();
++    for (relative, path) in files {
++        manifest.extend_from_slice(relative.as_bytes());
++        manifest.push(0);
++        manifest.extend_from_slice(hex_sha256(&fs::read(path)?).as_bytes());
++        manifest.push(b'\n');
++    }
++    Ok(hex_sha256(&manifest))
++}
++
++fn hex_sha256(bytes: &[u8]) -> String {
++    Sha256::digest(bytes)
++        .iter()
++        .map(|byte| format!("{byte:02x}"))
++        .collect()
++}
++
++fn focus_runtime_patch_line(path: &Path) -> anyhow::Result<String> {
++    let normalized = path.to_string_lossy().replace('\\', "/");
++    let quoted = serde_json::to_string(&normalized)
++        .context("serialize Windows focus runtime path for Cargo")?;
++    Ok(format!("nsh-platform-windows = {{ path = {quoted} }}\n"))
++}
++
++fn apply_windows_focus_runtime_patch(
++    patches: &mut String,
++    runtime: Option<&Path>,
++) -> anyhow::Result<()> {
++    if let Some(runtime) = runtime {
++        set_patch_entry(
++            patches,
++            "nsh-platform-windows",
++            &focus_runtime_patch_line(runtime)?,
++        );
++    }
++    Ok(())
++}
++
++fn set_patch_entry(patches: &mut String, package: &str, replacement: &str) {
++    let prefix = format!("{package} = ");
++    let mut output = String::with_capacity(patches.len() + replacement.len());
++    let mut replaced = false;
++    for line in patches.split_inclusive('\n') {
++        if !replaced && line.starts_with(&prefix) {
++            output.push_str(replacement);
++            replaced = true;
++        } else {
++            output.push_str(line);
++        }
++    }
++    if !replaced {
++        output.push_str(replacement);
++    }
++    *patches = output;
++}
++
+ /// The dependencies of the app's crate `c` on nsh's crates, as `cargo
+ /// metadata --no-deps` gives them (`name`, `req`, `path` for one by path).
+ fn nsh_dependencies(c: &AppCrate) -> anyhow::Result<Vec<serde_json::Value>> {
+@@ -1472,6 +1632,7 @@ opt-level = 3
+     fn write_workspace_manifest(&self, ws: &Path, base: &str, gpui: bool) -> anyhow::Result<()> {
+         let path = ws.join("Cargo.toml");
+         let mut manifest = base.to_owned();
++        let windows_focus_runtime = windows_focus_runtime_override()?;
+         // These run on every interaction. Keep Objective-C signature
+         // checks enabled, but optimize their parser as well as the bridge.
+         // App Rust code stays easy to debug.
+@@ -1480,19 +1641,29 @@ opt-level = 3
+                 "\n[profile.dev.package.{package}]\nopt-level = 3\n"
+             ));
+         }
++        let mut patches = String::new();
+         if let Some(source) = self.nsh.source() {
+-            manifest.push_str("\n[patch.crates-io]\n");
+-            let mut patches = String::new();
+             for name in NSH_CRATES
+                 .iter()
+                 .filter(|name| gpui || **name != "nsh-platform-gpui")
+                 .filter(|name| nsh_crate(source, name).join("Cargo.toml").is_file())
+             {
++                let source_path = if *name == "nsh-platform-windows" {
++                    windows_focus_runtime
++                        .clone()
++                        .unwrap_or_else(|| nsh_crate(source, name))
++                } else {
++                    nsh_crate(source, name)
++                };
+                 patches.push_str(&format!(
+                     "{name} = {{ path = {:?} }}\n",
+-                    nsh_crate(source, name).to_string_lossy()
++                    source_path.to_string_lossy()
+                 ));
+             }
++        }
++        apply_windows_focus_runtime_patch(&mut patches, windows_focus_runtime.as_deref())?;
++        if !patches.is_empty() {
++            manifest.push_str("\n[patch.crates-io]\n");
+             manifest.push_str(&patches);
+             if let Nsh::Git { url, .. } = &self.nsh {
+                 // The app still declares Git dependencies. Redirect those
+@@ -2114,7 +2285,34 @@ fn nsh_crate(source: &Path, name: &str) -> PathBuf {
+ mod tests {
+     use std::path::{Path, PathBuf};
+ 
+-    use super::{AppCrate, Nsh, RootConfig, RustApp};
++    use super::{AppCrate, Nsh, RootConfig, RustApp, apply_windows_focus_runtime_patch};
++
++    #[test]
++    fn windows_focus_runtime_patch_is_opt_in_and_escapes_toml_paths() {
++        let mut patches = "nsh-core = { path = \"C:/nsh/crates/nsh-core\" }\n".to_owned();
++        let default_patches = patches.clone();
++        apply_windows_focus_runtime_patch(&mut patches, None).unwrap();
++        assert_eq!(patches, default_patches);
++
++        let runtime = Path::new(r#"C:\Program Files\Streamyfin "focus""#);
++        apply_windows_focus_runtime_patch(&mut patches, Some(runtime)).unwrap();
++        assert!(patches.starts_with(&default_patches));
++        assert!(patches.contains(
++            "nsh-platform-windows = { path = \"C:/Program Files/Streamyfin \\\"focus\\\"\" }\n"
++        ));
++
++        let mut registry_patches = String::new();
++        apply_windows_focus_runtime_patch(&mut registry_patches, Some(runtime)).unwrap();
++        assert_eq!(
++            registry_patches,
++            "nsh-platform-windows = { path = \"C:/Program Files/Streamyfin \\\"focus\\\"\" }\n"
++        );
++
++        let mut existing = "nsh-platform-windows = { path = \"old\" }\n".to_owned();
++        apply_windows_focus_runtime_patch(&mut existing, Some(runtime)).unwrap();
++        assert_eq!(existing.matches("nsh-platform-windows =").count(), 1);
++        assert!(!existing.contains("old"));
++    }
+ 
+     /// An app in `dir` with `crates` (package, directory), built against
+     /// this checkout.

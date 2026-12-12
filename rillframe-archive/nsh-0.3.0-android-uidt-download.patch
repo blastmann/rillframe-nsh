@@ -1,0 +1,480 @@
+diff --git a/crates/nsh-cli/src/android.rs b/crates/nsh-cli/src/android.rs
+index 5dcdc3e..e388ab7 100644
+--- a/crates/nsh-cli/src/android.rs
++++ b/crates/nsh-cli/src/android.rs
+@@ -306,6 +306,8 @@ fn manifest_xml(apk: &Apk<'_>) -> String {
+     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_DATA_SYNC" />
+     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MEDIA_PLAYBACK" />
+     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
++    <uses-permission android:name="android.permission.RUN_USER_INITIATED_JOBS" />
++    <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
+     <application android:label="{label}"{icon}{cleartext}{banner}
+         android:extractNativeLibs="false"
+         android:enableOnBackInvokedCallback="true"
+@@ -327,6 +329,9 @@ fn manifest_xml(apk: &Apk<'_>) -> String {
+         <service android:name="com.longbridge.nsh.PlaybackForegroundService"
+             android:exported="false" android:stopWithTask="false"
+             android:foregroundServiceType="mediaPlayback" />
++        <service android:name="com.longbridge.nsh.DownloadJobService"
++            android:permission="android.permission.BIND_JOB_SERVICE"
++            android:exported="false" />
+     </application>
+ </manifest>
+ "#,
+@@ -615,6 +620,9 @@ mod tests {
+         assert!(manifest.contains("android.permission.FOREGROUND_SERVICE_DATA_SYNC"));
+         assert!(manifest.contains("android:foregroundServiceType=\"dataSync\""));
+         assert!(manifest.contains("com.longbridge.nsh.DownloadForegroundService"));
++        assert!(manifest.contains("android.permission.RUN_USER_INITIATED_JOBS"));
++        assert!(manifest.contains("android.permission.RECEIVE_BOOT_COMPLETED"));
++        assert!(manifest.contains("com.longbridge.nsh.DownloadJobService"));
+     }
+ 
+     #[test]
+diff --git a/crates/nsh-platform-android/java/com/longbridge/nsh/Native.java b/crates/nsh-platform-android/java/com/longbridge/nsh/Native.java
+index 6fd1f11..10d69cc 100644
+--- a/crates/nsh-platform-android/java/com/longbridge/nsh/Native.java
++++ b/crates/nsh-platform-android/java/com/longbridge/nsh/Native.java
+@@ -15,6 +15,10 @@ final class Native {
+     static native void downloadServiceInit(android.content.Context context);
+     /** Cancels active workers when Android ends the foreground download service. */
+     static native void downloadServiceTimeout();
++    /** Starts draining the durable queue from Android's user-initiated data job. */
++    static native void downloadJobStart(int jobId, long generation);
++    /** Stops Rust workers when JobScheduler asks the data job to pause. */
++    static native void downloadJobStop(long generation);
+ 
+     // Event kinds, in `nsh_core::EventKind` order.
+     static final int PRESS = 0;
+diff --git a/crates/nsh-platform-android/kotlin/com/longbridge/nsh/DownloadJobService.kt b/crates/nsh-platform-android/kotlin/com/longbridge/nsh/DownloadJobService.kt
+new file mode 100644
+index 0000000..9971f7e
+--- /dev/null
++++ b/crates/nsh-platform-android/kotlin/com/longbridge/nsh/DownloadJobService.kt
+@@ -0,0 +1,227 @@
++package com.longbridge.nsh
++
++import android.app.Notification
++import android.app.NotificationChannel
++import android.app.NotificationManager
++import android.app.job.JobInfo
++import android.app.job.JobParameters
++import android.app.job.JobScheduler
++import android.app.job.JobService
++import android.content.ComponentName
++import android.content.Context
++import android.os.Build
++import android.os.Handler
++import android.os.Looper
++import android.util.Log
++
++/** Runs the durable Rust download queue as an Android 14+ user-initiated transfer. */
++class DownloadJobService : JobService() {
++    override fun onStartJob(params: JobParameters): Boolean {
++        if (Build.VERSION.SDK_INT < 34) return false
++        val generation: Long
++        synchronized(LOCK) {
++            activeService = this
++            activeParameters = params
++            rescheduleAfterFinish = false
++            queueStopping = false
++            generation = ++nextGeneration
++            activeGeneration = generation
++        }
++        try {
++            createNotificationChannel()
++            setNotification(
++                params,
++                NOTIFICATION_ID,
++                notification(1),
++                JobService.JOB_END_NOTIFICATION_POLICY_DETACH,
++            )
++            Native.sessionStoreInit(applicationContext)
++            Native.downloadServiceInit(applicationContext)
++            Native.downloadJobStart(params.jobId, generation)
++            return true
++        } catch (error: UnsatisfiedLinkError) {
++            return failToStart(params, error)
++        } catch (error: RuntimeException) {
++            return failToStart(params, error)
++        }
++    }
++
++    override fun onStopJob(params: JobParameters): Boolean {
++        val jobId = params.jobId
++        val generation = synchronized(LOCK) {
++            if (activeParameters !== params) {
++                0L
++            } else {
++                activeService = null
++                activeParameters = null
++                rescheduleAfterFinish = false
++                activeGeneration.also {
++                    activeGeneration = 0L
++                    queueStopping = true
++                }
++            }
++        }
++        if (generation != 0L) {
++            try {
++                Native.downloadJobStop(generation)
++            } catch (error: UnsatisfiedLinkError) {
++                Log.w(TAG, "UIDT stop arrived before the Rust library loaded")
++            }
++        }
++        val retry = Build.VERSION.SDK_INT < 31 ||
++            (params.stopReason != JobParameters.STOP_REASON_CANCELLED_BY_APP &&
++                params.stopReason != JobParameters.STOP_REASON_USER)
++        Log.i(TAG, "UIDT job $jobId stopped; retry=$retry")
++        return retry
++    }
++
++    private fun failToStart(params: JobParameters, error: Throwable): Boolean {
++        Log.e(TAG, "UIDT download worker could not start (${error.javaClass.simpleName})")
++        synchronized(LOCK) {
++            if (activeParameters === params) {
++                activeService = null
++                activeParameters = null
++                rescheduleAfterFinish = false
++                activeGeneration = 0L
++                queueStopping = false
++            }
++        }
++        return false
++    }
++
++    private fun createNotificationChannel() {
++        if (Build.VERSION.SDK_INT < 26) return
++        val channel = NotificationChannel(
++            CHANNEL_ID,
++            "离线下载",
++            NotificationManager.IMPORTANCE_LOW,
++        ).apply {
++            description = "显示正在进行的 Jellyfin 离线下载"
++        }
++        getSystemService(NotificationManager::class.java)?.createNotificationChannel(channel)
++    }
++
++    private fun notification(count: Int): Notification {
++        val text = if (count > 0) "正在下载 $count 个媒体项目" else "正在处理下载队列"
++        return Notification.Builder(this, CHANNEL_ID)
++            .setSmallIcon(android.R.drawable.stat_sys_download)
++            .setContentTitle("Streamyfin 正在下载")
++            .setContentText(text)
++            .setCategory(Notification.CATEGORY_PROGRESS)
++            .setVisibility(Notification.VISIBILITY_PRIVATE)
++            .setOnlyAlertOnce(true)
++            .setOngoing(true)
++            .build()
++    }
++
++    companion object {
++        const val JOB_ID = 0x53464e
++        private const val TAG = "StreamyfinDownload"
++        private const val CHANNEL_ID = "offline_downloads"
++        private const val NOTIFICATION_ID = 74
++        private val LOCK = Any()
++        private var activeService: DownloadJobService? = null
++        private var activeParameters: JobParameters? = null
++        private var rescheduleAfterFinish = false
++        private var queueStopping = false
++        private var nextGeneration = 0L
++        private var activeGeneration = 0L
++
++        @JvmStatic
++        fun requestAnotherRun(newWork: Boolean): Boolean = synchronized(LOCK) {
++            if (activeParameters == null) return@synchronized false
++            if (newWork) rescheduleAfterFinish = true
++            true
++        }
++
++        @JvmStatic
++        fun isActive(): Boolean = synchronized(LOCK) {
++            activeParameters != null || queueStopping
++        }
++
++        @JvmStatic
++        fun finish(jobId: Int, generation: Long, reschedule: Boolean) {
++            Handler(Looper.getMainLooper()).post {
++                synchronized(LOCK) {
++                    val params = activeParameters
++                    val service = activeService
++                    if (params == null || service == null || params.jobId != jobId ||
++                        activeGeneration != generation
++                    ) return@synchronized
++                    val retry = reschedule || rescheduleAfterFinish
++                    activeService = null
++                    activeParameters = null
++                    rescheduleAfterFinish = false
++                    activeGeneration = 0L
++                    queueStopping = false
++                    try {
++                        service.jobFinished(params, retry)
++                    } catch (error: RuntimeException) {
++                        Log.w(TAG, "UIDT job could not finish (${error.javaClass.simpleName})")
++                    }
++                }
++            }
++        }
++
++        @JvmStatic
++        fun updateNotification(count: Int) {
++            Handler(Looper.getMainLooper()).post {
++                synchronized(LOCK) {
++                    val params = activeParameters ?: return@synchronized
++                    val service = activeService ?: return@synchronized
++                    try {
++                        service.setNotification(
++                            params,
++                            NOTIFICATION_ID,
++                            service.notification(count.coerceAtLeast(0)),
++                            JobService.JOB_END_NOTIFICATION_POLICY_DETACH,
++                        )
++                    } catch (error: RuntimeException) {
++                        Log.w(TAG, "UIDT notification could not update (${error.javaClass.simpleName})")
++                    }
++                }
++            }
++        }
++    }
++}
++
++/** Schedules and controls the UIDT job; Java calls this only as the NSH host bridge. */
++object DownloadJobScheduler {
++    @JvmStatic
++    fun scheduleUserInitiatedJob(context: Context?, newWork: Boolean): Int {
++        if (Build.VERSION.SDK_INT < 34) return 0
++        if (context == null) return -1
++        DownloadServiceController.requestNotificationPermission(context)
++        val scheduler = context.getSystemService(JobScheduler::class.java) ?: return -1
++        if (DownloadJobService.requestAnotherRun(newWork)) return 1
++        if (scheduler.getPendingJob(DownloadJobService.JOB_ID) != null) return 1
++        val job = JobInfo.Builder(
++            DownloadJobService.JOB_ID,
++            ComponentName(context, DownloadJobService::class.java),
++        )
++            .setUserInitiated(true)
++            .setRequiredNetworkType(JobInfo.NETWORK_TYPE_ANY)
++            .setPersisted(true)
++            .build()
++        return if (scheduler.schedule(job) == JobScheduler.RESULT_SUCCESS) 1 else -1
++    }
++
++    @JvmStatic
++    fun finishUserInitiatedJob(jobId: Int, generation: Long, reschedule: Boolean) {
++        DownloadJobService.finish(jobId, generation, reschedule)
++    }
++
++    @JvmStatic
++    fun isUserInitiatedJobActive(): Boolean = DownloadJobService.isActive()
++
++    @JvmStatic
++    fun updateUserInitiatedNotification(count: Int) {
++        DownloadJobService.updateNotification(count.coerceAtLeast(0))
++    }
++
++    @JvmStatic
++    fun cancelUserInitiatedJob(context: Context?) {
++        if (context == null || Build.VERSION.SDK_INT < 34) return
++        context.getSystemService(JobScheduler::class.java)?.cancel(DownloadJobService.JOB_ID)
++    }
++}
+diff --git a/crates/xtask/src/android.rs b/crates/xtask/src/android.rs
+index b31af28..1f391d9 100644
+--- a/crates/xtask/src/android.rs
++++ b/crates/xtask/src/android.rs
+@@ -1,5 +1,5 @@
+-//! Android runtime builds: Rust (`libnsh.so`) with the NDK, Java with
+-//! `javac` + `d8` from the SDK. No Gradle.
++//! Android runtime builds: Rust (`libnsh.so`) with the NDK, Java/Kotlin with
++//! `javac`/`kotlinc` + `d8` from the SDK. No Gradle.
+ 
+ use std::{
+     env, fs,
+@@ -132,15 +132,33 @@ pub(crate) fn build(release: bool, dev: bool, abis: &[String]) -> anyhow::Result
+         }
+     }
+     let java_dir = root().join("crates/nsh-platform-android/java");
++    let kotlin_dir = root().join("crates/nsh-platform-android/kotlin");
+     let mut sources = Vec::new();
+     collect(&java_dir, &mut sources)?;
++    collect(&kotlin_dir, &mut sources)?;
++    let kotlin = if sources
++        .iter()
++        .any(|source| source.extension().is_some_and(|ext| ext == "kt"))
++    {
++        Some(KotlinCompiler::find()?)
++    } else {
++        None
++    };
+     // The directories too: removing a source changes its directory.
+     let mut inputs = sources.clone();
+     collect_dirs(&java_dir, &mut inputs)?;
+-    if !up_to_date(&out.join("classes.dex"), &inputs) || !out.join("classes.jar").exists() {
+-        let step = term::Step::start("compiling the Java runtime");
+-        java(&sdk, &out, &sources)?;
+-        step.done("compiled the Java runtime");
++    collect_dirs(&kotlin_dir, &mut inputs)?;
++    if let Some(kotlin) = &kotlin {
++        inputs.push(kotlin.compiler.clone());
++        inputs.push(kotlin.stdlib.clone());
++    }
++    if !up_to_date(&out.join("classes.dex"), &inputs)
++        || !out.join("classes.jar").exists()
++        || (kotlin.is_some() && !out.join("kotlin-stdlib.jar").exists())
++    {
++        let step = term::Step::start("compiling the Android host");
++        java(&sdk, &out, &sources, kotlin.as_ref())?;
++        step.done("compiled the Android host");
+     }
+     term::note(out.strip_prefix(root()).unwrap_or(&out).display());
+     Ok(out)
+@@ -285,13 +303,84 @@ fn up_to_date(file: &Path, sources: &[PathBuf]) -> bool {
+         .all(|s| modified(s).is_some_and(|m| m <= built))
+ }
+ 
+-/// Compiles the Java runtime (`sources`) to `out/classes.dex`.
+-fn java(sdk: &Sdk, out: &Path, sources: &[PathBuf]) -> anyhow::Result<()> {
++struct KotlinCompiler {
++    compiler: PathBuf,
++    stdlib: PathBuf,
++}
++
++impl KotlinCompiler {
++    fn find() -> anyhow::Result<Self> {
++        let home = env::var_os("KOTLIN_HOME")
++            .map(PathBuf::from)
++            .context("KOTLIN_HOME must point to the Android Studio Kotlin compiler")?;
++        let bin = home.join("bin");
++        let compiler = bin.join(if cfg!(windows) {
++            "kotlinc.bat"
++        } else {
++            "kotlinc"
++        });
++        let stdlib = home.join("lib/kotlin-stdlib.jar");
++        if !compiler.is_file() {
++            bail!("Kotlin compiler not found: {}", compiler.display());
++        }
++        if !stdlib.is_file() {
++            bail!("Kotlin standard library not found: {}", stdlib.display());
++        }
++        Ok(Self { compiler, stdlib })
++    }
++}
++
++/// Compiles Java and Kotlin sources into the Android host's jar and dex.
++fn java(
++    sdk: &Sdk,
++    out: &Path,
++    sources: &[PathBuf],
++    kotlin: Option<&KotlinCompiler>,
++) -> anyhow::Result<()> {
+     let classes = out.join("classes");
+     if classes.exists() {
+         fs::remove_dir_all(&classes)?;
+     }
+     fs::create_dir_all(&classes)?;
++    let java_sources: Vec<_> = sources
++        .iter()
++        .filter(|source| source.extension().is_some_and(|ext| ext == "java"))
++        .collect();
++    let kotlin_sources: Vec<_> = sources
++        .iter()
++        .filter(|source| source.extension().is_some_and(|ext| ext == "kt"))
++        .collect();
++    if let (Some(kotlin), false) = (kotlin, kotlin_sources.is_empty()) {
++        let classpath = env::join_paths([sdk.android_jar(), kotlin.stdlib.clone()])
++            .context("build Kotlin compiler classpath")?;
++        let java_sources_root = root().join("crates/nsh-platform-android/java");
++        term::run(
++            Command::new(&kotlin.compiler)
++                .args([
++                    "-no-stdlib",
++                    "-no-reflect",
++                    "-jvm-target",
++                    "17",
++                    "-classpath",
++                ])
++                .arg(classpath)
++                .arg(format!(
++                    "-Xjava-source-roots={}",
++                    java_sources_root.display()
++                ))
++                .arg("-d")
++                .arg(&classes)
++                .args(kotlin_sources),
++        )?;
++        fs::copy(&kotlin.stdlib, out.join("kotlin-stdlib.jar"))?;
++    } else {
++        let _ = fs::remove_file(out.join("kotlin-stdlib.jar"));
++    }
++    let mut classpath_entries = vec![sdk.android_jar(), classes.clone()];
++    if let Some(kotlin) = kotlin {
++        classpath_entries.push(kotlin.stdlib.clone());
++    }
++    let classpath = env::join_paths(classpath_entries).context("build Java compiler classpath")?;
+     // Java 17 bytecode: d8 desugars it for every supported API level.
+     term::run(
+         Command::new("javac")
+@@ -303,10 +392,10 @@ fn java(sdk: &Sdk, out: &Path, sources: &[PathBuf]) -> anyhow::Result<()> {
+                 "UTF-8",
+                 "-classpath",
+             ])
+-            .arg(sdk.android_jar())
++            .arg(classpath)
+             .arg("-d")
+             .arg(&classes)
+-            .args(sources),
++            .args(java_sources),
+     )?;
+     // One jar for d8 rather than every class file: on Windows `d8.bat` runs
+     // through cmd.exe, whose command line ends at 8191 characters. It is
+@@ -321,21 +410,24 @@ fn java(sdk: &Sdk, out: &Path, sources: &[PathBuf]) -> anyhow::Result<()> {
+             .arg(&classes)
+             .arg("."),
+     )?;
+-    term::run(
+-        Command::new(
+-            sdk.build_tools
+-                .join(if cfg!(windows) { "d8.bat" } else { "d8" }),
+-        )
+-        .args(["--min-api", &MIN_SDK.to_string(), "--lib"])
++    let mut d8 = Command::new(
++        sdk.build_tools
++            .join(if cfg!(windows) { "d8.bat" } else { "d8" }),
++    );
++    d8.args(["--min-api", &MIN_SDK.to_string(), "--lib"])
+         .arg(sdk.android_jar())
+         .arg("--output")
+         .arg(out)
+-        .arg(&jar),
+-    )
++        .arg(&jar);
++    if kotlin.is_some() {
++        d8.arg(out.join("kotlin-stdlib.jar"));
++    }
++    term::run(&mut d8)
+ }
+ 
+ fn collect(dir: &Path, out: &mut Vec<PathBuf>) -> anyhow::Result<()> {
+-    collect_ext(dir, "java", out)
++    collect_ext(dir, "java", out)?;
++    collect_ext(dir, "kt", out)
+ }
+ 
+ /// `dir` and the directories in it.
+diff --git a/crates/xtask/src/dist.rs b/crates/xtask/src/dist.rs
+index 48de5bf..952d8bd 100644
+--- a/crates/xtask/src/dist.rs
++++ b/crates/xtask/src/dist.rs
+@@ -268,6 +268,10 @@ fn make_aar(built: &Path, abis: &[String], dev: bool, aar: &Path) -> anyhow::Res
+     )?;
+     fs::write(work.join("R.txt"), "")?;
+     copy(&built.join("classes.jar"), &work.join("classes.jar"))?;
++    let kotlin_stdlib = built.join("kotlin-stdlib.jar");
++    if kotlin_stdlib.is_file() {
++        copy(&kotlin_stdlib, &work.join("libs/kotlin-stdlib.jar"))?;
++    }
+     for abi in abis {
+         copy(
+             &built.join("lib").join(abi).join("libnsh.so"),

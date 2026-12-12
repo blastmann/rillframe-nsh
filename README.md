@@ -1,3 +1,23 @@
+# Rillframe / nsh
+
+Native Shell 0.4.0 with Rillframe host changes. Use the matching branch for each build. The CLI, Android and Windows trees are separate inputs. The linux-cli and linux-android branches append Linux build support to the respective CLI and Android inputs. The Windows branch contains keyboard focus changes. Android includes TV, media playback, download and session integration. External media libraries are not bundled.
+
+The archive directory preserves historical 0.3 patches, Kotlin sources and an experimental focus patch. They are not applied to the current branches. See LICENSE-APACHE. Rillframe changes are identified by the commits after upstream and distributed under Apache-2.0.
+
+[Upstream](https://github.com/longbridge/nsh) commit `e626a8dd8f8d8b277b9507cfd5ac74d0e67020f3`, tree `da4f3b1b04e8171da8c5831f0af4a0074ef8b65b`. The upstream branch is a single exact source snapshot without preceding history. This is an independent downstream repository.
+
+The main branch adds this guide and any archived material to `android`. For exact build inputs use the source branches below. Inspect changes with `git diff origin/upstream..origin/android`.
+
+| Source branch | Commit |
+| --- | --- |
+| cli | `dc5b286d6631c91f98b9a9be49196e254a82963a` |
+| linux-cli | `6d0b9f4113243bca31badb43259537899e738d61` |
+| android | `ab24364298785f12e79b59a63fdd4c77df12c3b6` |
+| linux-android | `8d73715dcdc6f6d96395b46cf195cf9b9c98c6ae` |
+| windows | `60880511016deca67430b8c6dc44af3615725b60` |
+
+---
+
 # Native Shell (NSH)
 
 **Build once, native everywhere.** Native Shell is a native UI framework for iOS, Android, macOS, Windows,

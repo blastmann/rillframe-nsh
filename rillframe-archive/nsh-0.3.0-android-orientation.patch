@@ -1,0 +1,316 @@
+diff --git a/crates/nsh-platform-android/java/com/longbridge/nsh/AppActivity.java b/crates/nsh-platform-android/java/com/longbridge/nsh/AppActivity.java
+index 91f59a7..dd9618f 100644
+--- a/crates/nsh-platform-android/java/com/longbridge/nsh/AppActivity.java
++++ b/crates/nsh-platform-android/java/com/longbridge/nsh/AppActivity.java
+@@ -8,6 +8,7 @@ import java.util.Collections;
+ /** The activity of packaged apps (`nsh package --target android`). */
+ public final class AppActivity extends Activity {
+     private NshView view;
++    private PipComponent pipComponent;
+ 
+     /** Created by the system from the manifest. */
+     public AppActivity() {}
+@@ -28,7 +29,10 @@ public final class AppActivity extends Activity {
+         } catch (UnsatisfiedLinkError ignored) {
+             // Other apps may not provide this optional app-specific JNI entry point.
+         }
+-        view.registerComponent("streamyfin.pip", context -> new PipComponent(this, view, context));
++        view.registerComponent("streamyfin.pip", context -> {
++            pipComponent = new PipComponent(this, view, context);
++            return pipComponent;
++        });
+         if (rustApp()) {
+             view.runRustApp("nsh");
+         } else view.loadAssetBundle("nsh");
+@@ -49,6 +53,7 @@ public final class AppActivity extends Activity {
+     public void onConfigurationChanged(android.content.res.Configuration config) {
+         super.onConfigurationChanged(config);
+         DevActivity.systemBars(this);
++        if (view != null) view.reapplyStatusBar();
+     }
+ 
+     @Override
+@@ -68,6 +73,7 @@ public final class AppActivity extends Activity {
+ 
+     @Override
+     protected void onDestroy() {
++        if (pipComponent != null) pipComponent.restoreOrientation();
+         view.destroy();
+         super.onDestroy();
+     }
+diff --git a/crates/nsh-platform-android/java/com/longbridge/nsh/DevActivity.java b/crates/nsh-platform-android/java/com/longbridge/nsh/DevActivity.java
+index 40bd715..2123aec 100644
+--- a/crates/nsh-platform-android/java/com/longbridge/nsh/DevActivity.java
++++ b/crates/nsh-platform-android/java/com/longbridge/nsh/DevActivity.java
+@@ -13,6 +13,7 @@ import android.os.Bundle;
+  */
+ public final class DevActivity extends Activity {
+     private NshView view;
++    private PipComponent pipComponent;
+     private NshTrust trust;
+ 
+     /** Created by the system from the manifest. */
+@@ -37,6 +38,10 @@ public final class DevActivity extends Activity {
+         // An app on its own, not a module embedded in another app: no limits.
+         view.useStandaloneLimits();
+         setContentView(view);
++        view.registerComponent("streamyfin.pip", context -> {
++            pipComponent = new PipComponent(this, view, context);
++            return pipComponent;
++        });
+         String pkg = getIntent().getStringExtra("package");
+         if (pkg != null) {
+             trust = new NshTrust(new java.io.File(getCacheDir(), "nsh-trust"));
+@@ -70,6 +75,7 @@ public final class DevActivity extends Activity {
+ 
+     @Override
+     protected void onDestroy() {
++        if (pipComponent != null) pipComponent.restoreOrientation();
+         view.destroy();
+         if (trust != null) trust.close();
+         super.onDestroy();
+diff --git a/crates/nsh-platform-android/java/com/longbridge/nsh/Mounter.java b/crates/nsh-platform-android/java/com/longbridge/nsh/Mounter.java
+index bae9c6c..686a1be 100644
+--- a/crates/nsh-platform-android/java/com/longbridge/nsh/Mounter.java
++++ b/crates/nsh-platform-android/java/com/longbridge/nsh/Mounter.java
+@@ -77,6 +77,14 @@ final class Mounter {
+                 == android.content.res.Configuration.UI_MODE_NIGHT_YES;
+     }
+ 
++    /** Reapplies the app's last status bar request after host configuration changes. */
++    void reapplyStatusBar() {
++        if (barStyle < 0) return;
++        boolean night = night();
++        SystemUi.statusBar(context, barStyle, barHidden, night);
++        for (ModalHost modal : shownModals) modal.statusBar(barStyle, barHidden, night);
++    }
++
+     /** A screen's options (`encode.rs` `screen_config`). */
+     static final class ScreenOptions {
+         String title, backTitle;
+diff --git a/crates/nsh-platform-android/java/com/longbridge/nsh/NshView.java b/crates/nsh-platform-android/java/com/longbridge/nsh/NshView.java
+index 3c465a4..f3c0208 100644
+--- a/crates/nsh-platform-android/java/com/longbridge/nsh/NshView.java
++++ b/crates/nsh-platform-android/java/com/longbridge/nsh/NshView.java
+@@ -628,6 +628,10 @@ public class NshView extends FrameLayout {
+         publishEnvironment(getRootWindowInsets());
+     }
+ 
++    void reapplyStatusBar() {
++        mounter.reapplyStatusBar();
++    }
++
+     private static Window windowOf(Context context) {
+         while (context instanceof ContextWrapper) {
+             if (context instanceof Activity) return ((Activity) context).getWindow();
+diff --git a/crates/nsh-platform-android/kotlin/com/longbridge/nsh/PipComponent.kt b/crates/nsh-platform-android/kotlin/com/longbridge/nsh/PipComponent.kt
+index 62be60f..ab3d2a2 100644
+--- a/crates/nsh-platform-android/kotlin/com/longbridge/nsh/PipComponent.kt
++++ b/crates/nsh-platform-android/kotlin/com/longbridge/nsh/PipComponent.kt
+@@ -2,12 +2,17 @@
+ 
+ import android.app.Activity
+ import android.app.PictureInPictureParams
++import android.content.pm.ActivityInfo
++import android.content.res.Configuration
+ import android.graphics.Rect
+ import android.os.Build
++import android.provider.Settings
+ import android.util.Rational
++import android.view.Surface
+ import android.view.SurfaceView
+ import android.view.TextureView
+ import android.view.View
+ import android.view.ViewGroup
+ import java.util.Collections
++import kotlin.math.abs
+
+@@ -18,12 +22,61 @@
+     private val context: NshComponentContext,
+ ) : NshComponent {
+     private val view = View(activity).apply { visibility = View.GONE }
++    private var previousRequestedOrientation = ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
++    private var previousAutoRotationEnabled = true
++    private var previousDisplayRotation = Surface.ROTATION_0
++    private var previousDisplayOrientation = Configuration.ORIENTATION_PORTRAIT
++    private var orientationCaptured = false
++    private var previousWindowBrightness: Float? = null
+ 
+     override fun view(): View = view
+ 
+     override fun setProp(name: String, value: Any?) = Unit
+ 
+     override fun command(name: String, args: Any?) {
++        if (name == "landscape") {
++            try {
++                if (!orientationCaptured) {
++                    previousRequestedOrientation = activity.requestedOrientation
++                    previousAutoRotationEnabled = try {
++                        Settings.System.getInt(
++                            activity.contentResolver,
++                            Settings.System.ACCELEROMETER_ROTATION,
++                            1,
++                        ) == 1
++                    } catch (_: RuntimeException) {
++                        true
++                    }
++                    previousDisplayRotation = activity.windowManager.defaultDisplay.rotation
++                    previousDisplayOrientation = activity.resources.configuration.orientation
++                    orientationCaptured = true
++                }
++                activity.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_LANDSCAPE
++            } catch (_: RuntimeException) {
++                emitError("系统未允许切换到横屏")
++            }
++            return
++        }
++        if (name == "restoreOrientation") {
++            restoreOrientation()
++            return
++        }
++        if (name == "adjustBrightness") {
++            adjustBrightness(args)
++            return
++        }
++        if (name == "readBrightness") {
++            readBrightness()
++            return
++        }
++        if (name == "setBrightness") {
++            setBrightness(args)
++            return
++        }
++        if (name == "restoreBrightness") {
++            restoreBrightness()
++            return
++        }
+         if (name != "enter") return
+         notifyTransition(true)
+         try {
+@@ -85,6 +130,126 @@
+         }
+     }
+ 
++    fun restoreOrientation() {
++        restoreBrightness()
++        if (!orientationCaptured) return
++        try {
++            activity.requestedOrientation = when {
++                previousRequestedOrientation != ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED ->
++                    previousRequestedOrientation
++                previousAutoRotationEnabled -> ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
++                else -> orientationForPreviousDisplay()
++            }
++        } catch (_: RuntimeException) {
++            emitError("无法恢复进入全屏前的屏幕方向")
++        } finally {
++            orientationCaptured = false
++        }
++    }
++
++    private fun orientationForPreviousDisplay(): Int {
++        val reversed = previousDisplayRotation == Surface.ROTATION_180 ||
++            previousDisplayRotation == Surface.ROTATION_270
++        return when (previousDisplayOrientation) {
++            Configuration.ORIENTATION_LANDSCAPE -> if (reversed) {
++                ActivityInfo.SCREEN_ORIENTATION_REVERSE_LANDSCAPE
++            } else {
++                ActivityInfo.SCREEN_ORIENTATION_LANDSCAPE
++            }
++            else -> if (reversed) {
++                ActivityInfo.SCREEN_ORIENTATION_REVERSE_PORTRAIT
++            } else {
++                ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
++            }
++        }
++    }
++
++    private fun adjustBrightness(args: Any?) {
++        val values = args as? Map<*, *> ?: return
++        val delta = (values["delta"] as? Number)?.toFloat() ?: return
++        if (!delta.isFinite()) return
++        activity.runOnUiThread {
++            val current = effectiveBrightness() ?: return@runOnUiThread
++            setWindowBrightness((current + delta).coerceIn(0f, 1f))
++        }
++    }
++
++    private fun readBrightness() {
++        activity.runOnUiThread {
++            val value = effectiveBrightness() ?: return@runOnUiThread
++            context.emit("brightness", Collections.singletonMap("value", value))
++        }
++    }
++
++    private fun setBrightness(args: Any?) {
++        val values = args as? Map<*, *> ?: return
++        val value = (values["value"] as? Number)?.toFloat() ?: return
++        if (!value.isFinite() || value !in 0f..1f) return
++        activity.runOnUiThread { setWindowBrightness(value) }
++    }
++
++    private fun effectiveBrightness(): Float? = try {
++        activity.window.attributes.screenBrightness
++            .takeIf { it.isFinite() && it in 0f..1f }
++            ?: systemBrightness()
++            ?: run {
++                emitBrightnessError("无法读取当前窗口亮度或系统亮度设置")
++                null
++            }
++    } catch (_: RuntimeException) {
++        emitBrightnessError("无法读取当前窗口亮度或系统亮度设置")
++        null
++    }
++
++    private fun setWindowBrightness(value: Float) {
++        try {
++            val window = activity.window
++            val attributes = window.attributes
++            val current = attributes.screenBrightness
++                .takeIf { it.isFinite() && it in 0f..1f }
++                ?: systemBrightness()
++            if (current != null && abs(current - value) < 0.001f) {
++                context.emit("brightness", Collections.singletonMap("value", current))
++                return
++            }
++            if (previousWindowBrightness == null) {
++                previousWindowBrightness = attributes.screenBrightness
++            }
++            attributes.screenBrightness = value
++            window.attributes = attributes
++            context.emit("brightness", Collections.singletonMap("value", value))
++        } catch (_: RuntimeException) {
++            emitBrightnessError("无法设置播放窗口亮度")
++        }
++    }
++
++    fun restoreBrightness() {
++        activity.runOnUiThread {
++            val previous = previousWindowBrightness ?: return@runOnUiThread
++            try {
++                val attributes = activity.window.attributes
++                attributes.screenBrightness = previous
++                activity.window.attributes = attributes
++            } catch (_: RuntimeException) {
++                emitError("无法恢复播放前的窗口亮度")
++            } finally {
++                previousWindowBrightness = null
++            }
++        }
++    }
++
++    private fun systemBrightness(): Float? = try {
++        Settings.System.getInt(activity.contentResolver, Settings.System.SCREEN_BRIGHTNESS, -1)
++            .takeIf { it in 0..255 }
++            ?.div(255f)
++    } catch (_: RuntimeException) {
++        null
++    }
++
++    private fun emitBrightnessError(message: String) {
++        context.emit("brightnessError", Collections.singletonMap("message", message))
++    }
++
+     private fun emitError(message: String) {
+         context.emit("error", Collections.singletonMap("message", message))
+     }

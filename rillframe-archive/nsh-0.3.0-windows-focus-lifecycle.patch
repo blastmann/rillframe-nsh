@@ -1,0 +1,36 @@
+diff --git a/src/access/uia.rs b/src/access/uia.rs
+index 9741736..e2ee7b1 100644
+--- a/src/access/uia.rs
++++ b/src/access/uia.rs
+@@ -484,7 +484,7 @@ impl IRawElementProviderSimple_Impl for Root_Impl {
+ /// The element holding the window's keyboard focus, if it is still active.
+ fn keyboard_target(surface: &Surface) -> Option<NshView> {
+     if crate::system::keyboard_modal(surface)
+-        || surface.input.window_focused.get() == Some(false)
++        || surface.input.window_focused.get() != Some(true)
+     {
+         None
+     } else {
+@@ -1166,6 +1166,7 @@ mod tests {
+             focus.insert(surface.key(), screen_reader_target.id());
+         });
+         assert!(crate::keyboard_focus::focus(&surface, &keyboard_target_view));
++        crate::text_input::window_focus(&surface, true);
+ 
+         assert_eq!(keyboard_target(&surface), Some(keyboard_target_view.clone()));
+         crate::access::FOCUS.with_borrow_mut(|focus| {
+@@ -1178,6 +1179,14 @@ mod tests {
+         let surface = crate::surface::Surface::new(Default::default());
+         let button = pressable(&surface.root, 2);
+         assert!(crate::keyboard_focus::focus(&surface, &button));
++        assert_eq!(surface.input.window_focused.get(), None);
++        assert_eq!(crate::keyboard_focus::focused(&surface), Some(button.clone()));
++        assert!(keyboard_target(&surface).is_none());
++
++        // WM_SETFOCUS confirms native activation without discarding the
++        // keyboard target established while the app was mounting.
++        crate::text_input::window_focus(&surface, true);
++        assert_eq!(keyboard_target(&surface), Some(button.clone()));
+         assert!(crate::keyboard_focus::key_down(
+             &surface,
+             &crate::input::KeyEvent {

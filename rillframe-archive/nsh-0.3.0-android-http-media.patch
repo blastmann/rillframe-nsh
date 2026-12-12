@@ -1,0 +1,26 @@
+diff --git a/crates/nsh-platform-android/java/com/longbridge/nsh/NshView.java b/crates/nsh-platform-android/java/com/longbridge/nsh/NshView.java
+index 3b177e1..d4900f8 100644
+--- a/crates/nsh-platform-android/java/com/longbridge/nsh/NshView.java
++++ b/crates/nsh-platform-android/java/com/longbridge/nsh/NshView.java
+@@ -916,6 +916,10 @@ public final class NshView extends FrameLayout implements ViewRoot {
+      * the dev server, read from the asset directory or from the APK).
+      */
+     void setMediaSource(android.media.MediaPlayer player, String uri) throws java.io.IOException {
++        if (uri.startsWith("http://") || uri.startsWith("https://")) {
++            player.setDataSource(uri);
++            return;
++        }
+         if (!uri.startsWith("asset:/")) {
+             player.setDataSource(getContext(), android.net.Uri.parse(uri));
+             return;
+@@ -926,9 +930,9 @@ public final class NshView extends FrameLayout implements ViewRoot {
+         String path = uri.substring(7);
+         String http = assetHttp;
+         File dir = assetDir;
+         String apk = assetApk;
+         if (http != null) {
+-            player.setDataSource(getContext(), android.net.Uri.parse(http + path));
++            player.setDataSource(http + path);
+         } else if (dir != null) {
+             player.setDataSource(new File(dir, path).getPath());
+         } else if (apk != null) {

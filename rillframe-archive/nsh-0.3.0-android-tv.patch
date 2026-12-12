@@ -1,0 +1,542 @@
+diff --git a/crates/nsh-cli/src/android.rs b/crates/nsh-cli/src/android.rs
+index dd2c572..a6ecab6 100644
+--- a/crates/nsh-cli/src/android.rs
++++ b/crates/nsh-cli/src/android.rs
+@@ -147,6 +147,8 @@ pub(crate) struct Apk<'a> {
+     pub(crate) activity: &'a str,
+     /// Development builds: debuggable, cleartext HTTP (the dev server).
+     pub(crate) dev: bool,
++    /// App metadata: user-configured cleartext HTTP server support.
++    pub(crate) allow_cleartext: bool,
+     /// A Rust app: its `libnsh.so` has the root, which `AppActivity` runs
+     /// instead of a bundle (manifest meta-data `com.longbridge.nsh.RUST`).
+     pub(crate) rust: bool,
+@@ -157,6 +159,8 @@ pub(crate) struct Apk<'a> {
+     pub(crate) runtime: &'a Path,
+     /// Launcher icon (square PNG).
+     pub(crate) icon: Option<&'a Path>,
++    /// Optional Android TV launcher banner (16:9 PNG, at least 320 × 180).
++    pub(crate) tv_banner: Option<&'a Path>,
+     /// Files under `assets/` in the APK: (path in the APK, contents).
+     pub(crate) assets: Vec<(String, Vec<u8>)>,
+     pub(crate) signing: Signing,
+@@ -175,20 +179,25 @@ pub(crate) enum Signing {
+ }
+ 
+ pub(crate) fn build_apk(sdk: &Sdk, apk: &Apk<'_>, out: &Path) -> anyhow::Result<()> {
+-    let work = out.with_extension("apk-work");
++    let work = out
++        .parent()
++        .unwrap_or_else(|| Path::new("."))
++        .join(format!("androidpackagework{}", std::process::id()));
+     if work.exists() {
+         fs::remove_dir_all(&work)?;
+     }
+     fs::create_dir_all(&work)?;
+ 
+-    // Resources: only the launcher icon.
++    // Launcher resources. The TV banner is kept at its authored resolution.
+     let mut flat = Vec::new();
++    let compiled = work.join("compiled");
++    if apk.icon.is_some() || apk.tv_banner.is_some() {
++        fs::create_dir_all(&compiled)?;
++    }
+     if let Some(icon) = apk.icon {
+         let res = work.join("res/mipmap-xxxhdpi");
+         fs::create_dir_all(&res)?;
+         resize_png(icon, &res.join("ic_launcher.png"), 192)?;
+-        let compiled = work.join("compiled");
+-        fs::create_dir_all(&compiled)?;
+         run(Command::new(sdk.tool("aapt2"))
+             .arg("compile")
+             .arg(res.join("ic_launcher.png"))
+@@ -198,6 +207,24 @@ pub(crate) fn build_apk(sdk: &Sdk, apk: &Apk<'_>, out: &Path) -> anyhow::Result<
+             flat.push(entry?.path());
+         }
+     }
++    if let Some(banner) = apk.tv_banner {
++        let res = work
++            .join("res")
++            .join("drawable-nodpi")
++            .join("tv_banner.png");
++        copy_tv_banner(banner, &res)?;
++        run(Command::new(sdk.tool("aapt2"))
++            .arg("compile")
++            .arg(&res)
++            .arg("-o")
++            .arg(&compiled))?;
++        for entry in fs::read_dir(&compiled)? {
++            let path = entry?.path();
++            if !flat.contains(&path) {
++                flat.push(path);
++            }
++        }
++    }
+ 
+     let manifest = work.join("AndroidManifest.xml");
+     fs::write(&manifest, manifest_xml(apk))?;
+@@ -241,7 +268,7 @@ fn manifest_xml(apk: &Apk<'_>) -> String {
+     } else {
+         ""
+     };
+-    let cleartext = if apk.dev {
++    let cleartext = if apk.dev || apk.allow_cleartext {
+         r#" android:usesCleartextTraffic="true""#
+     } else {
+         ""
+@@ -251,6 +278,21 @@ fn manifest_xml(apk: &Apk<'_>) -> String {
+     } else {
+         ""
+     };
++    let (tv_features, banner, tv_launcher) = if apk.tv_banner.is_some() {
++        (
++            r#"
++    <uses-feature android:name="android.software.leanback" android:required="false" />
++    <uses-feature android:name="android.hardware.touchscreen" android:required="false" />"#,
++            r#" android:banner="@drawable/tv_banner""#,
++            r#"
++            <intent-filter>
++                <action android:name="android.intent.action.MAIN" />
++                <category android:name="android.intent.category.LEANBACK_LAUNCHER" />
++            </intent-filter>"#,
++        )
++    } else {
++        ("", "", "")
++    };
+     let label = apk
+         .label
+         .replace('&', "&amp;")
+@@ -258,9 +300,9 @@ fn manifest_xml(apk: &Apk<'_>) -> String {
+         .replace('<', "&lt;");
+     format!(
+         r#"<?xml version="1.0" encoding="utf-8"?>
+-<manifest xmlns:android="http://schemas.android.com/apk/res/android" package="{package}">
++<manifest xmlns:android="http://schemas.android.com/apk/res/android" package="{package}">{tv_features}
+     <uses-permission android:name="android.permission.INTERNET" />
+-    <application android:label="{label}"{icon}{cleartext}
++    <application android:label="{label}"{icon}{cleartext}{banner}
+         android:extractNativeLibs="false"
+         android:enableOnBackInvokedCallback="true"
+         android:supportsRtl="true"
+@@ -268,3 +310,4 @@ fn manifest_xml(apk: &Apk<'_>) -> String {
+         <activity android:name="{activity}" android:exported="true"
++            android:supportsPictureInPicture="true"
+             android:windowSoftInputMode="adjustResize"
+             android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboard|keyboardHidden|navigation|uiMode|density|fontScale|locale|layoutDirection">
+@@ -272,6 +315,7 @@ fn manifest_xml(apk: &Apk<'_>) -> String {
+                 <action android:name="android.intent.action.MAIN" />
+                 <category android:name="android.intent.category.LAUNCHER" />
+             </intent-filter>
++{tv_launcher}
+         </activity>
+     </application>
+ </manifest>
+@@ -279,9 +322,29 @@ fn manifest_xml(apk: &Apk<'_>) -> String {
+         package = apk.package,
+         activity = apk.activity,
+         theme = if apk.dark { "" } else { ".Light" },
++        tv_features = tv_features,
++        banner = banner,
++        tv_launcher = tv_launcher,
+     )
+ }
+ 
++/// Copies a validated 16:9 PNG as an Android TV launcher banner.
++fn copy_tv_banner(src: &Path, dest: &Path) -> anyhow::Result<()> {
++    let (width, height) = image::image_dimensions(src)
++        .with_context(|| format!("read Android TV banner {}", src.display()))?;
++    if width < 320 || height < 180 || u64::from(width) * 9 != u64::from(height) * 16 {
++        bail!(
++            "Android TV banner {} must be a 16:9 PNG at least 320 × 180 (got {width} × {height})",
++            src.display()
++        );
++    }
++    if let Some(parent) = dest.parent() {
++        fs::create_dir_all(parent)?;
++    }
++    fs::copy(src, dest).with_context(|| format!("copy Android TV banner {}", src.display()))?;
++    Ok(())
++}
++
+ /// Copies `base` (manifest, resources) and adds the dex, the libraries
+ /// (stored: the system maps them in place) and the assets.
+ fn add_files(base: &Path, out: &Path, apk: &Apk<'_>) -> anyhow::Result<()> {
+@@ -481,10 +544,12 @@ mod tests {
+             version_code: 1,
+             activity: "com.longbridge.nsh.AppActivity",
+             dev: false,
++            allow_cleartext: false,
+             rust,
+             dark: false,
+             runtime: std::path::Path::new("."),
+             icon: None,
++            tv_banner: None,
+             assets: Vec::new(),
+             signing: super::Signing::Debug,
+         };
+@@ -496,6 +561,87 @@ mod tests {
+         let activity = manifest.find("<activity").unwrap();
+         let at = manifest.find(flag).unwrap();
+         assert!(application < at && at < activity, "{manifest}");
+-        assert!(!super::manifest_xml(&apk(false)).contains("com.longbridge.nsh.RUST"));
++        let mobile_manifest = super::manifest_xml(&apk(false));
++        assert!(!mobile_manifest.contains("com.longbridge.nsh.RUST"));
++        assert!(!mobile_manifest.contains("LEANBACK_LAUNCHER"));
++        assert!(!mobile_manifest.contains("android.software.leanback"));
++    }
++
++    #[test]
++    fn tv_manifest_keeps_touch_launcher_and_adds_tv_requirements() {
++        let apk = super::Apk {
++            package: "com.example.app",
++            label: "App",
++            version_name: "1.0",
++            version_code: 1,
++            activity: "com.longbridge.nsh.AppActivity",
++            dev: false,
++            allow_cleartext: false,
++            rust: false,
++            dark: false,
++            runtime: std::path::Path::new("."),
++            icon: None,
++            tv_banner: Some(std::path::Path::new("banner.png")),
++            assets: Vec::new(),
++            signing: super::Signing::Debug,
++        };
++        let manifest = super::manifest_xml(&apk);
++        for expected in [
++            "android.software.leanback\" android:required=\"false",
++            "android.hardware.touchscreen\" android:required=\"false",
++            "android:banner=\"@drawable/tv_banner\"",
++            "android.intent.category.LAUNCHER",
++            "android.intent.category.LEANBACK_LAUNCHER",
++        ] {
++            assert!(
++                manifest.contains(expected),
++                "missing {expected}: {manifest}"
++            );
++        }
++        assert!(manifest.contains("android:name=\"com.longbridge.nsh.AppActivity\""));
++    }
++
++    #[test]
++    fn cleartext_http_is_opt_in_for_release_manifests() {
++        let base = super::Apk {
++            package: "com.example.app",
++            label: "App",
++            version_name: "1.0",
++            version_code: 1,
++            activity: "com.longbridge.nsh.AppActivity",
++            dev: false,
++            allow_cleartext: false,
++            rust: false,
++            dark: false,
++            runtime: std::path::Path::new("."),
++            icon: None,
++            tv_banner: None,
++            assets: Vec::new(),
++            signing: super::Signing::Debug,
++        };
++        assert!(!super::manifest_xml(&base).contains("android:usesCleartextTraffic=\"true\""));
++        let configured = super::Apk {
++            allow_cleartext: true,
++            ..base
++        };
++        assert!(super::manifest_xml(&configured).contains("android:usesCleartextTraffic=\"true\""));
++    }
++
++    #[test]
++    fn tv_banner_resource_requires_a_minimum_16_by_9_png() {
++        let root = std::env::temp_dir().join(format!("nsh-tv-banner-{}", std::process::id()));
++        let _ = std::fs::remove_dir_all(&root);
++        std::fs::create_dir_all(&root).unwrap();
++        let valid = root.join("valid.png");
++        let dest = root.join("res/drawable-nodpi/tv_banner.png");
++        image::RgbaImage::new(320, 180).save(&valid).unwrap();
++        super::copy_tv_banner(&valid, &dest).unwrap();
++        assert_eq!(image::image_dimensions(&dest).unwrap(), (320, 180));
++
++        let invalid = root.join("invalid.png");
++        image::RgbaImage::new(320, 200).save(&invalid).unwrap();
++        let error = super::copy_tv_banner(&invalid, &root.join("bad.png")).unwrap_err();
++        assert!(error.to_string().contains("16:9 PNG"), "{error}");
++        std::fs::remove_dir_all(root).unwrap();
+     }
+ }
+diff --git a/crates/nsh-cli/src/dev.rs b/crates/nsh-cli/src/dev.rs
+index 012c18c..2b8eb00 100644
+--- a/crates/nsh-cli/src/dev.rs
++++ b/crates/nsh-cli/src/dev.rs
+@@ -114,6 +114,9 @@ impl DevSession {
+         if web {
+             ui::detail(format!("browsers: {}", self.web_url()));
+         }
++        if self.server.local_addr().ip().is_loopback() {
++            return;
++        }
+         for ip in lan_ips() {
+             ui::detail(format!(
+                 "devices on this network: ws://{ip}:{port}{WS_PATH}"
+@@ -129,6 +132,9 @@ impl DevSession {
+     pub(crate) fn print_web_url(&self) {
+         let port = self.server.local_addr().port();
+         ui::note(format!("open in a browser: {}", ui::link(&self.web_url())));
++        if self.server.local_addr().ip().is_loopback() {
++            return;
++        }
+         if let Some(ip) = lan_ips().first() {
+             ui::detail(ui::dim(format!("on this network: http://{ip}:{port}/")));
+         }
+@@ -423,9 +429,16 @@ fn install_commands(dir: &Path) -> Vec<(HostPlatform, String)> {
+ }
+ 
+ fn start_server(port: u16, assets_root: &Path, devices: Arc<Devices>) -> anyhow::Result<DevServer> {
++    let bind_ip = match std::env::var("NSH_DEV_HOST") {
++        Ok(host) => host
++            .parse::<Ipv4Addr>()
++            .context("NSH_DEV_HOST must be an IPv4 address")?,
++        Err(std::env::VarError::NotPresent) => Ipv4Addr::UNSPECIFIED,
++        Err(error) => return Err(error).context("read NSH_DEV_HOST"),
++    };
+     let mut last_err = None;
+     for port in port..port.saturating_add(PORT_ATTEMPTS) {
+-        let addr = SocketAddr::from(([0, 0, 0, 0], port));
++        let addr = SocketAddr::from((bind_ip, port));
+         let root = Some(assets_root.to_path_buf());
+         let devices = devices.clone();
+         match DevServer::start(addr, nsh_js::BYTECODE_VERSION, root, move |event| {
+diff --git a/crates/nsh-cli/src/package.rs b/crates/nsh-cli/src/package.rs
+index 3ea56fe..13bb8c8 100644
+--- a/crates/nsh-cli/src/package.rs
++++ b/crates/nsh-cli/src/package.rs
+@@ -108,6 +108,28 @@ pub(crate) struct AppConfig {
+     /// What the web's packages add to the page (`web.rs`).
+     #[serde(default)]
+     pub(crate) web: WebConfig,
++    /// Android-specific packaging options.
++    #[serde(default)]
++    pub(crate) android: AndroidConfig,
++}
++
++/// `nsh.json` `android`.
++#[derive(Debug, Default, Deserialize)]
++#[serde(rename_all = "camelCase", deny_unknown_fields)]
++pub(crate) struct AndroidConfig {
++    /// Permit the app to connect to user-configured HTTP servers.
++    #[serde(default)]
++    pub(crate) allow_cleartext: bool,
++    /// Android TV launcher support. Its presence enables the TV manifest entries.
++    pub(crate) tv: Option<AndroidTvConfig>,
++}
++
++/// `nsh.json` `android.tv`.
++#[derive(Debug, Deserialize)]
++#[serde(rename_all = "camelCase", deny_unknown_fields)]
++pub(crate) struct AndroidTvConfig {
++    /// Landscape PNG displayed by Android TV launchers (minimum 320 × 180, 16:9).
++    pub(crate) banner: PathBuf,
+ }
+ 
+ /// `nsh.json` `"web"`.
+@@ -155,6 +177,9 @@ pub(crate) fn read_config(entry: &Path) -> anyhow::Result<AppConfig> {
+         serde_json::from_str(&text).with_context(|| format!("invalid {}", path.display()))?;
+     config.icon = config.icon.map(|icon| dir.join(icon));
+     config.web.host = config.web.host.map(|host| dir.join(host));
++    if let Some(tv) = config.android.tv.as_mut() {
++        tv.banner = dir.join(&tv.banner);
++    }
+     Ok(config)
+ }
+ 
+@@ -448,10 +473,12 @@ fn package_android(
+             version_code: config.build.unwrap_or(1),
+             activity: "com.longbridge.nsh.AppActivity",
+             dev: false,
++            allow_cleartext: config.android.allow_cleartext,
+             rust: built.rust_root,
+             dark: config.appearance.as_deref() == Some("dark"),
+             runtime: &runtime,
+             icon: config.icon.as_deref(),
++            tv_banner: config.android.tv.as_ref().map(|tv| tv.banner.as_path()),
+             assets,
+             signing,
+         },
+@@ -1085,6 +1112,50 @@ mod tests {
+         fs::remove_dir_all(&root).unwrap();
+     }
+ 
++    #[test]
++    fn android_tv_banner_is_optional_and_resolved_from_nsh_json() {
++        let root =
++            std::env::temp_dir().join(format!("nsh-android-tv-config-{}", std::process::id()));
++        let app = root.join("app");
++        fs::create_dir_all(&app).unwrap();
++        let entry = app.join("App.tsx");
++        fs::write(app.join("nsh.json"), "{}").unwrap();
++        assert!(read_config(&entry).unwrap().android.tv.is_none());
++
++        fs::write(
++            app.join("nsh.json"),
++            r#"{"android":{"tv":{"banner":"art/tv.png"}}}"#,
++        )
++        .unwrap();
++        let banner = read_config(&entry).unwrap().android.tv.unwrap().banner;
++        assert_eq!(banner, app.join("art/tv.png"));
++
++        fs::write(
++            app.join("nsh.json"),
++            r#"{"android":{"tv":{"banner":"art/tv.png","unknown":true}}}"#,
++        )
++        .unwrap();
++        assert!(read_config(&entry).is_err());
++        fs::remove_dir_all(root).unwrap();
++    }
++
++    #[test]
++    fn android_allow_cleartext_is_opt_in() {
++        let root =
++            std::env::temp_dir().join(format!("nsh-android-cleartext-{}", std::process::id()));
++        fs::create_dir_all(&root).unwrap();
++        let entry = root.join("App.tsx");
++        fs::write(
++            root.join("nsh.json"),
++            r#"{"android":{"allowCleartext":true}}"#,
++        )
++        .unwrap();
++        assert!(read_config(&entry).unwrap().android.allow_cleartext);
++        fs::write(root.join("nsh.json"), r#"{"android":{}}"#).unwrap();
++        assert!(!read_config(&entry).unwrap().android.allow_cleartext);
++        fs::remove_dir_all(root).unwrap();
++    }
++
+     /// App icons are drawn at 1024 pixels, which `sips` alone cannot
+     /// convert.
+     #[cfg(target_os = "macos")]
+diff --git a/crates/nsh-cli/src/run.rs b/crates/nsh-cli/src/run.rs
+index 07bad80..9e5feb1 100644
+--- a/crates/nsh-cli/src/run.rs
++++ b/crates/nsh-cli/src/run.rs
+@@ -640,10 +640,12 @@ pub(crate) fn install_android_host(
+                 version_code: 1,
+                 activity: "com.longbridge.nsh.DevActivity",
+                 dev: true,
++                allow_cleartext: false,
+                 rust: false,
+                 dark: false,
+                 runtime,
+                 icon: None,
++                tv_banner: None,
+                 assets: Vec::new(),
+                 signing: Signing::Debug,
+             },
+diff --git a/crates/nsh-platform-android/java/com/longbridge/nsh/Mounter.java b/crates/nsh-platform-android/java/com/longbridge/nsh/Mounter.java
+index 4a84488..f384ed3 100644
+--- a/crates/nsh-platform-android/java/com/longbridge/nsh/Mounter.java
++++ b/crates/nsh-platform-android/java/com/longbridge/nsh/Mounter.java
+@@ -307,6 +307,7 @@ final class Mounter {
+                     if (v instanceof TextBox || v instanceof ImageBox) {
+                         v.setClickable(presses || (v instanceof TextBox && ((TextBox) v).hasLinks()));
+                     }
++                    configureDpad(id, v, presses || (v instanceof TextBox && ((TextBox) v).hasLinks()));
+                     break;
+                 }
+                 case IMAGE: {
+@@ -1920,6 +1921,9 @@ final class Mounter {
+         switch (kind) {
+             case 0:
+                 if (v instanceof InputBox) ((InputBox) v).focus();
++                else if (v != null && (v.getResources().getConfiguration().uiMode
++                        & android.content.res.Configuration.UI_MODE_TYPE_MASK)
++                        == android.content.res.Configuration.UI_MODE_TYPE_TELEVISION && v.isFocusable()) v.requestFocus();
+                 break;
+             case 1:
+                 if (v instanceof InputBox) {
+@@ -2199,6 +2200,52 @@ final class Mounter {
+         return (events.get(id) & (1L << kind)) != 0;
+     }
+ 
++    /** Makes pressable views reachable and activatable with a TV/keyboard D-pad. */
++    private void configureDpad(int id, View view, boolean pressable) {
++        if (!(view instanceof Box || view instanceof TextBox || view instanceof ImageBox)) return;
++        view.setFocusable(pressable);
++        view.setFocusableInTouchMode(false);
++        if (!pressable) {
++            view.setOnFocusChangeListener(null);
++            view.setOnKeyListener(null);
++            return;
++        }
++        boolean wasFocused = (currentStates.get(id) & STATE_FOCUSED) != 0;
++        view.setOnFocusChangeListener((v, focused) -> {
++            reportState(id, STATE_FOCUSED, focused);
++            int kind = focused ? Native.FOCUS : Native.BLUR;
++            if (wants(id, kind)) event(id, kind);
++        });
++        reportState(id, STATE_FOCUSED, view.hasFocus());
++        if (!wasFocused && view.hasFocus() && wants(id, Native.FOCUS)) event(id, Native.FOCUS);
++        view.setOnKeyListener((v, keyCode, event) -> {
++            if (keyCode != android.view.KeyEvent.KEYCODE_DPAD_CENTER
++                    && keyCode != android.view.KeyEvent.KEYCODE_ENTER
++                    && keyCode != android.view.KeyEvent.KEYCODE_SPACE) return false;
++            if (event.getAction() == android.view.KeyEvent.ACTION_DOWN) {
++                if (event.getRepeatCount() != 0) return true;
++                reportState(id, STATE_PRESSED, true);
++                if (wants(id, Native.PRESS_IN)) event(id, Native.PRESS_IN);
++                return true;
++            }
++            if (event.getAction() == android.view.KeyEvent.ACTION_UP) {
++                reportState(id, STATE_PRESSED, false);
++                if (wants(id, Native.PRESS_OUT)) event(id, Native.PRESS_OUT);
++                if (wants(id, Native.PRESS)) {
++                    if (view instanceof TextBox && ((TextBox) view).press != null) {
++                        ((TextBox) view).press.click();
++                    } else if (view instanceof ImageBox && ((ImageBox) view).press != null) {
++                        ((ImageBox) view).press.click();
++                    } else {
++                        event(id, Native.PRESS);
++                    }
++                }
++                return true;
++            }
++            return false;
++        });
++    }
++
+     /** Press callbacks claim a touch; visual feedback alone only observes it. */
+     boolean handlesPress(int id) {
+         return wants(id, Native.PRESS) || wants(id, Native.LONG_PRESS)
+diff --git a/crates/nsh-platform-android/java/com/longbridge/nsh/NshView.java b/crates/nsh-platform-android/java/com/longbridge/nsh/NshView.java
+index 1266511..8ab8947 100644
+--- a/crates/nsh-platform-android/java/com/longbridge/nsh/NshView.java
++++ b/crates/nsh-platform-android/java/com/longbridge/nsh/NshView.java
+@@ -186,12 +186,15 @@ public class NshView extends FrameLayout {
+         touches = new TouchTracker(mounter, this);
+         mounter.touchTrackers.add(touches);
+         setClipChildren(false);
+-        // Holds focus when no input does (see InputBox.blur).
++        boolean television = (getResources().getConfiguration().uiMode & Configuration.UI_MODE_TYPE_MASK)
++                == Configuration.UI_MODE_TYPE_TELEVISION;
++        // Phones keep focus on the host when no input does (see InputBox.blur).
++        // TVs start inside the app's pressable views so the remote can navigate immediately.
+         setFocusable(true);
+-        setFocusableInTouchMode(true);
++        setFocusableInTouchMode(!television);
+         // Not a visible focus target.
+         setDefaultFocusHighlightEnabled(false);
+-        setDescendantFocusability(FOCUS_BEFORE_DESCENDANTS);
++        setDescendantFocusability(television ? FOCUS_AFTER_DESCENDANTS : FOCUS_BEFORE_DESCENDANTS);
+         // Apps scroll inputs clear of the keyboard themselves: when the app
+         // sets no soft input mode, this makes the system resize (and report
+         // the keyboard as insets) instead of panning the window.
+diff --git a/crates/xtask/src/android.rs b/crates/xtask/src/android.rs
+index 1042c9a..b31af28 100644
+--- a/crates/xtask/src/android.rs
++++ b/crates/xtask/src/android.rs
+@@ -159,7 +159,7 @@ fn check_alignment(sdk: &Sdk, library: &Path) -> anyhow::Result<()> {
+             String::from_utf8_lossy(&output.stderr)
+         );
+     }
+-    check_load_alignment(&String::from_utf8(output.stdout)?)
++    check_load_alignment(&String::from_utf8_lossy(&output.stdout))
+         .with_context(|| format!("{} is not 16 KB aligned", library.display()))
+ }
+ 

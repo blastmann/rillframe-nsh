@@ -109,6 +109,27 @@ pub(crate) struct AppConfig {
     /// What the web's packages add to the page (`web.rs`).
     #[serde(default)]
     pub(crate) web: WebConfig,
+    /// Android-specific packaging options.
+    #[serde(default)]
+    pub(crate) android: AndroidConfig,
+}
+
+/// `nsh.json` `android`.
+#[derive(Debug, Default, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields, default)]
+pub(crate) struct AndroidConfig {
+    /// Permit the app to connect to user-configured HTTP servers.
+    pub(crate) allow_cleartext: bool,
+    /// Android TV launcher support. Its presence enables the TV manifest entries.
+    pub(crate) tv: Option<AndroidTvConfig>,
+}
+
+/// `nsh.json` `android.tv`.
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub(crate) struct AndroidTvConfig {
+    /// Landscape PNG displayed by Android TV launchers (minimum 320 × 180, 16:9).
+    pub(crate) banner: PathBuf,
 }
 
 impl AppConfig {
@@ -196,9 +217,16 @@ pub(crate) fn read_config(entry: &Path) -> anyhow::Result<AppConfig> {
     };
     let mut config: AppConfig =
         serde_json::from_str(&text).with_context(|| format!("invalid {}", path.display()))?;
-    config.icon = config.icon.map(|icon| dir.join(icon));
-    config.web.host = config.web.host.map(|host| dir.join(host));
+    resolve_config_paths(dir, &mut config);
     Ok(config)
+}
+
+fn resolve_config_paths(dir: &Path, config: &mut AppConfig) {
+    config.icon = config.icon.take().map(|icon| dir.join(icon));
+    config.web.host = config.web.host.take().map(|host| dir.join(host));
+    if let Some(tv) = config.android.tv.as_mut() {
+        tv.banner = dir.join(&tv.banner);
+    }
 }
 
 /// `nsh.json` `web.host` (`read_config` made it absolute), canonical: the
@@ -543,11 +571,13 @@ fn package_android(
             version_code: config.build.unwrap_or(1),
             activity: "com.longbridge.nsh.AppActivity",
             dev: false,
+            allow_cleartext: config.android.allow_cleartext,
             rust: built.rust_root,
             dark: config.appearance.as_deref() == Some("dark"),
             runtime: &runtime,
             abis: &abis,
             icon: config.icon.as_deref(),
+            tv_banner: config.android.tv.as_ref().map(|tv| tv.banner.as_path()),
             assets,
             signing,
         },
@@ -1140,6 +1170,25 @@ mod tests {
             .unwrap_err()
             .to_string();
         assert!(error.contains("x86_64"), "{error}");
+    }
+
+    #[test]
+    fn android_cleartext_defaults_closed_and_tv_banner_resolves_relative_to_nsh_json() {
+        let mut default: AppConfig = serde_json::from_str("{}").unwrap();
+        assert!(!default.android.allow_cleartext);
+        assert!(default.android.tv.is_none());
+
+        let mut configured: AppConfig = serde_json::from_str(
+            r#"{"android":{"allowCleartext":true,"tv":{"banner":"assets/tv-banner.png"}}}"#,
+        )
+        .unwrap();
+        resolve_config_paths(Path::new("apps/streamyfin"), &mut configured);
+        assert!(configured.android.allow_cleartext);
+        assert_eq!(
+            configured.android.tv.unwrap().banner,
+            Path::new("apps/streamyfin/assets/tv-banner.png")
+        );
+        assert!(serde_json::from_str::<AppConfig>(r#"{"android":{"unknown":true}}"#).is_err());
     }
 
     #[test]

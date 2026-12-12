@@ -1,8 +1,10 @@
 package com.longbridge.nsh;
 
 import android.app.Activity;
+import android.content.res.Configuration;
 import android.os.Build;
 import android.os.Bundle;
+import java.util.Collections;
 
 /**
  * The development host: runs the app served by `nsh dev` (`nsh run --target
@@ -49,6 +51,7 @@ public final class DevActivity extends Activity {
         // An app on its own, not a module embedded in another app: no limits.
         view.useStandaloneLimits();
         setContentView(view);
+        view.registerComponent("streamyfin.pip", context -> new PipComponent(this, view, context));
         String pkg = getIntent().getStringExtra("package");
         if (pkg != null) {
             trust = new NshTrust(new java.io.File(getCacheDir(), "nsh-trust"));
@@ -92,6 +95,14 @@ public final class DevActivity extends Activity {
     public void onConfigurationChanged(android.content.res.Configuration config) {
         super.onConfigurationChanged(config);
         systemBars(this);
+    }
+
+    @Override
+    public void onPictureInPictureModeChanged(boolean enabled, Configuration config) {
+        super.onPictureInPictureModeChanged(enabled, config);
+        if (view != null) {
+            view.send("pictureInPictureModeChanged", Collections.singletonMap("enabled", enabled));
+        }
     }
 
     /** Draw behind the system bars: the app gets them as `safeArea()`. */

@@ -1,7 +1,9 @@
 package com.longbridge.nsh;
 
 import android.app.Activity;
+import android.content.res.Configuration;
 import android.os.Bundle;
+import java.util.Collections;
 
 /** The activity of packaged apps (`nsh package --target android`). */
 public final class AppActivity extends Activity {
@@ -32,6 +34,7 @@ public final class AppActivity extends Activity {
         } catch (UnsatisfiedLinkError ignored) {
             // Other apps may not provide this optional app-specific JNI entry point.
         }
+        view.registerComponent("streamyfin.pip", context -> new PipComponent(this, view, context));
         if (rustApp()) {
             view.runRustApp("nsh");
         } else view.loadAssetBundle("nsh");
@@ -52,6 +55,14 @@ public final class AppActivity extends Activity {
     public void onConfigurationChanged(android.content.res.Configuration config) {
         super.onConfigurationChanged(config);
         DevActivity.systemBars(this);
+    }
+
+    @Override
+    public void onPictureInPictureModeChanged(boolean enabled, Configuration config) {
+        super.onPictureInPictureModeChanged(enabled, config);
+        if (view != null) {
+            view.send("pictureInPictureModeChanged", Collections.singletonMap("enabled", enabled));
+        }
     }
 
     /** Android 12 and older: the app gets the back button first. */

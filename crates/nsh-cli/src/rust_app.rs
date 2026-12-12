@@ -1912,6 +1912,16 @@ opt-level = \"s\"
             let lib = self.build_with(sdk.ndk_cargo(triple)?, &build)?;
             let dir = out.join("lib").join(&abi);
             fs::create_dir_all(&dir)?;
+            for entry in fs::read_dir(prebuilt.join("lib").join(&abi))? {
+                let entry = entry?;
+                let path = entry.path();
+                if entry.file_type()?.is_file()
+                    && path.extension().is_some_and(|extension| extension == "so")
+                    && path.file_name().is_some_and(|name| name != "libnsh.so")
+                {
+                    install(&path, &dir.join(entry.file_name()))?;
+                }
+            }
             let dest = dir.join("libnsh.so");
             if dev {
                 install(&lib, &dest)?;

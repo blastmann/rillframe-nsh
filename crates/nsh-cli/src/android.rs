@@ -322,12 +322,20 @@ fn manifest_xml(apk: &Apk<'_>) -> String {
         r#"<?xml version="1.0" encoding="utf-8"?>
 <manifest xmlns:android="http://schemas.android.com/apk/res/android" package="{package}">{tv_features}
     <uses-permission android:name="android.permission.INTERNET" />
+    <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_DATA_SYNC" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MEDIA_PLAYBACK" />
+    <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+    <uses-permission android:name="android.permission.RUN_USER_INITIATED_JOBS" />
+    <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
     <application android:label="{label}"{icon}{cleartext}{banner}
         android:extractNativeLibs="false"
         android:enableOnBackInvokedCallback="true"
         android:supportsRtl="true"
         android:theme="@android:style/Theme.Material{theme}.NoActionBar">{rust}
         <activity android:name="{activity}" android:exported="true"
+            android:supportsPictureInPicture="true"
             android:windowSoftInputMode="adjustResize"
             android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboard|keyboardHidden|navigation|uiMode|density|fontScale|locale|layoutDirection">
             <intent-filter>
@@ -336,6 +344,15 @@ fn manifest_xml(apk: &Apk<'_>) -> String {
             </intent-filter>
 {tv_launcher}
         </activity>
+        <service android:name="com.longbridge.nsh.PlaybackForegroundService"
+            android:exported="false" android:stopWithTask="false"
+            android:foregroundServiceType="mediaPlayback" />
+        <service android:name="com.longbridge.nsh.DownloadForegroundService"
+            android:exported="false" android:stopWithTask="false"
+            android:foregroundServiceType="dataSync" />
+        <service android:name="com.longbridge.nsh.DownloadJobService"
+            android:permission="android.permission.BIND_JOB_SERVICE"
+            android:exported="false" />
     </application>
 </manifest>
 "#,
@@ -440,9 +457,23 @@ fn add_files(base: &Path, out: &Path, apk: &Apk<'_>) -> anyhow::Result<()> {
                 available.join(", ")
             );
         }
-        let so = libs.join(abi).join("libnsh.so");
-        zip.start_file(format!("lib/{abi}/libnsh.so"), stored)?;
-        zip.write_all(&fs::read(&so)?)?;
+        let abi_dir = libs.join(abi);
+        let mut libraries = Vec::new();
+        for entry in fs::read_dir(&abi_dir)? {
+            let entry = entry?;
+            let path = entry.path();
+            if entry.file_type()?.is_file()
+                && path.extension().is_some_and(|extension| extension == "so")
+            {
+                libraries.push(path);
+            }
+        }
+        libraries.sort();
+        for library in libraries {
+            let name = library.file_name().context("native library name")?;
+            zip.start_file(format!("lib/{abi}/{}", name.to_string_lossy()), stored)?;
+            zip.write_all(&fs::read(&library)?)?;
+        }
     }
     for (path, bytes) in &apk.assets {
         // Bytecode and images are compressed already or small.
@@ -689,6 +720,14 @@ mod tests {
         assert!(manifest.contains("android:banner=\"@drawable/tv_banner\""));
         assert!(manifest.contains("android.intent.category.LEANBACK_LAUNCHER"));
         assert!(manifest.contains("android.intent.category.LAUNCHER"));
+    }
+
+    #[test]
+    fn manifest_declares_network_state_for_uidt_network_constraint() {
+        let manifest = super::manifest_xml(&base_apk());
+        assert!(manifest.contains(
+            r#"<uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />"#
+        ));
     }
 
     #[test]

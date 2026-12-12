@@ -616,7 +616,7 @@ fn java(
     if let Some(stdlib) = kotlin_stdlib {
         d8.arg(stdlib);
     }
-    term::run(d8)
+    term::run(&mut d8)
 }
 
 /// Compiles Java host sources against Android and optionally classes emitted earlier.

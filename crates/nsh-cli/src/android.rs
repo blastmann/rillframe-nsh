@@ -323,8 +323,11 @@ fn manifest_xml(apk: &Apk<'_>) -> String {
 <manifest xmlns:android="http://schemas.android.com/apk/res/android" package="{package}">{tv_features}
     <uses-permission android:name="android.permission.INTERNET" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_DATA_SYNC" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MEDIA_PLAYBACK" />
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+    <uses-permission android:name="android.permission.RUN_USER_INITIATED_JOBS" />
+    <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
     <application android:label="{label}"{icon}{cleartext}{banner}
         android:extractNativeLibs="false"
         android:enableOnBackInvokedCallback="true"
@@ -342,6 +345,12 @@ fn manifest_xml(apk: &Apk<'_>) -> String {
         <service android:name="com.longbridge.nsh.PlaybackForegroundService"
             android:exported="false" android:stopWithTask="false"
             android:foregroundServiceType="mediaPlayback" />
+        <service android:name="com.longbridge.nsh.DownloadForegroundService"
+            android:exported="false" android:stopWithTask="false"
+            android:foregroundServiceType="dataSync" />
+        <service android:name="com.longbridge.nsh.DownloadJobService"
+            android:permission="android.permission.BIND_JOB_SERVICE"
+            android:exported="false" />
     </application>
 </manifest>
 "#,

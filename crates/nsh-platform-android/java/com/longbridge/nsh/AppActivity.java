@@ -13,6 +13,7 @@ public final class AppActivity extends Activity {
     @Override
     protected void onCreate(Bundle state) {
         super.onCreate(state);
+        DownloadServiceController.attachActivity(this);
         DevActivity.edgeToEdge(this);
         view = new NshView(this);
         view.registerComponent("streamyfin.mpv", context -> MpvComponentFactory.create(this, context));
@@ -23,6 +24,11 @@ public final class AppActivity extends Activity {
         // optional app-specific storage before either runtime is started.
         try {
             Native.sessionStoreInit(getApplicationContext());
+        } catch (UnsatisfiedLinkError ignored) {
+            // Other apps may not provide this optional app-specific JNI entry point.
+        }
+        try {
+            Native.downloadServiceInit(getApplicationContext());
         } catch (UnsatisfiedLinkError ignored) {
             // Other apps may not provide this optional app-specific JNI entry point.
         }
@@ -57,6 +63,7 @@ public final class AppActivity extends Activity {
 
     @Override
     protected void onDestroy() {
+        DownloadServiceController.detachActivity(this);
         view.destroy();
         super.onDestroy();
     }

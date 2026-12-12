@@ -21,7 +21,18 @@ public final class DevActivity extends Activity {
     @Override
     protected void onCreate(Bundle state) {
         super.onCreate(state);
+        DownloadServiceController.attachActivity(this);
         edgeToEdge(this);
+        try {
+            Native.sessionStoreInit(getApplicationContext());
+        } catch (UnsatisfiedLinkError ignored) {
+            // A dev host may not provide this optional app-specific JNI entry point.
+        }
+        try {
+            Native.downloadServiceInit(getApplicationContext());
+        } catch (UnsatisfiedLinkError ignored) {
+            // A dev host may not provide this optional app-specific JNI entry point.
+        }
         boolean trace = getIntent().getBooleanExtra("trace", false);
         // A test session's app (`nsh test --target android`) keeps its data
         // in a directory of its own, empty when it starts.
@@ -71,6 +82,7 @@ public final class DevActivity extends Activity {
 
     @Override
     protected void onDestroy() {
+        DownloadServiceController.detachActivity(this);
         view.destroy();
         if (trust != null) trust.close();
         super.onDestroy();

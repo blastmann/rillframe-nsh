@@ -218,7 +218,7 @@ pub(crate) fn build_apk(sdk: &Sdk, apk: &Apk<'_>, out: &Path) -> anyhow::Result<
         fs::create_dir_all(&compiled)?;
     }
     if let Some(icon) = apk.icon {
-        let res = work.join("res/mipmap-xxxhdpi");
+        let res = work.join("res").join("mipmap-xxxhdpi");
         fs::create_dir_all(&res)?;
         resize_png(icon, &res.join("ic_launcher.png"), 192)?;
         run(Command::new(sdk.tool("aapt2"))
@@ -231,7 +231,7 @@ pub(crate) fn build_apk(sdk: &Sdk, apk: &Apk<'_>, out: &Path) -> anyhow::Result<
         }
     }
     if let Some(banner) = apk.tv_banner {
-        let res = work.join("res/drawable-xhdpi/tv_banner.png");
+        let res = work.join("res").join("drawable-xhdpi").join("tv_banner.png");
         copy_tv_banner(banner, &res)?;
         run(Command::new(sdk.tool("aapt2"))
             .arg("compile")

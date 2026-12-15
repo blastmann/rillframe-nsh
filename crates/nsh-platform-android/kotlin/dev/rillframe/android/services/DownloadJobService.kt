@@ -1,5 +1,7 @@
-package com.longbridge.nsh
+package dev.rillframe.android.services
 
+import com.longbridge.nsh.RillframeDownloadServiceBridge
+import com.longbridge.nsh.DownloadServiceController
 import android.app.Notification
 import android.app.NotificationChannel
 import android.app.NotificationManager
@@ -35,9 +37,9 @@ class DownloadJobService : JobService() {
                 notification(1),
                 JobService.JOB_END_NOTIFICATION_POLICY_DETACH,
             )
-            Native.sessionStoreInit(applicationContext)
-            Native.downloadServiceInit(applicationContext)
-            Native.downloadJobStart(params.jobId, generation)
+            RillframeDownloadServiceBridge.sessionStoreInit(applicationContext)
+            RillframeDownloadServiceBridge.downloadServiceInit(applicationContext)
+            RillframeDownloadServiceBridge.downloadJobStart(params.jobId, generation)
             return true
         } catch (error: UnsatisfiedLinkError) {
             return failToStart(params, error)
@@ -63,7 +65,7 @@ class DownloadJobService : JobService() {
         }
         if (generation != 0L) {
             try {
-                Native.downloadJobStop(generation)
+                RillframeDownloadServiceBridge.downloadJobStop(generation)
             } catch (error: UnsatisfiedLinkError) {
                 Log.w(TAG, "UIDT stop arrived before the Rust library loaded")
             }
@@ -187,6 +189,8 @@ class DownloadJobService : JobService() {
 
 /** Schedules and controls the UIDT job; Java calls this only as the NSH host bridge. */
 object DownloadJobScheduler {
+    private const val LEGACY_DOWNLOAD_JOB = "com.longbridge.nsh.DownloadJobService"
+
     @JvmStatic
     fun scheduleUserInitiatedJob(context: Context?, newWork: Boolean): Int {
         if (Build.VERSION.SDK_INT < 34) return 0
@@ -194,11 +198,14 @@ object DownloadJobScheduler {
         DownloadServiceController.requestNotificationPermission(context)
         val scheduler = context.getSystemService(JobScheduler::class.java) ?: return -1
         if (DownloadJobService.requestAnotherRun(newWork)) return 1
-        if (scheduler.getPendingJob(DownloadJobService.JOB_ID) != null) return 1
-        val job = JobInfo.Builder(
-            DownloadJobService.JOB_ID,
-            ComponentName(context, DownloadJobService::class.java),
-        )
+        val component = ComponentName(context, DownloadJobService::class.java)
+        val pending = scheduler.getPendingJob(DownloadJobService.JOB_ID)
+        if (pending != null) {
+            if (pending.service == component) return 1
+            // Scheduling the same ID replaces a persisted job from older app builds.
+            if (pending.service != ComponentName(context.packageName, LEGACY_DOWNLOAD_JOB)) return -1
+        }
+        val job = JobInfo.Builder(DownloadJobService.JOB_ID, component)
             .setUserInitiated(true)
             .setRequiredNetworkType(JobInfo.NETWORK_TYPE_ANY)
             .setPersisted(true)

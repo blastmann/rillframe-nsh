@@ -1,5 +1,7 @@
 package com.longbridge.nsh
 
+import dev.rillframe.android.services.DownloadForegroundService
+import dev.rillframe.android.services.DownloadJobScheduler
 import android.app.Activity
 import android.content.Context
 import android.content.Intent

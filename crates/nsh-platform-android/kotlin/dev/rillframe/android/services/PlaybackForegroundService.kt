@@ -1,4 +1,4 @@
-package com.longbridge.nsh
+package dev.rillframe.android.services
 
 import android.app.Notification
 import android.app.NotificationChannel

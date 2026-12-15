@@ -1,5 +1,6 @@
-package com.longbridge.nsh
+package dev.rillframe.android.services
 
+import com.longbridge.nsh.RillframeDownloadServiceBridge
 import android.app.Notification
 import android.app.NotificationChannel
 import android.app.NotificationManager
@@ -33,7 +34,7 @@ class DownloadForegroundService : Service() {
         // Android 15 caps dataSync foreground services at six hours per day.
         // Cancel Rust workers and preserve their validated partial files for retry.
         try {
-            Native.downloadServiceTimeout()
+            RillframeDownloadServiceBridge.downloadServiceTimeout()
         } catch (_: UnsatisfiedLinkError) {
             // Other NSH applications may not provide this optional native hook.
         }

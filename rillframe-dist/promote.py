@@ -13,13 +13,13 @@ import time
 import zipfile
 
 REPO = "blastmann/rillframe-nsh"
-RUN = "49430215384"
+RUN = "49437010751"
 ATTEMPT = "1"
 WORKFLOW = 454412015
-RECIPE = "ff4839a2f72a174e1abdf1847e899d4f0bb7e7ba"
+RECIPE = "2797322595d5f7ba0a27e056f72fabb80335948a"
 SOURCE = "6f67e33ef1525aff86c9b4b7f40c50f97405f2a2"
 TREE = "90e745c7b4d6e6ef90354b630c3f5df66e99ba39"
-TAG = "nsh-0.9.0-r1"
+TAG = "nsh-0.9.0-r2"
 ABIS = {"arm64-v8a": (2, 183), "armeabi-v7a": (1, 40), "x86_64": (2, 62)}
 NAMES = ("rillframe-nsh-0.9.0-windows-x64", "rillframe-nsh-0.9.0-linux-x64-android")
 
@@ -107,6 +107,14 @@ def verify_zip(path, android):
             if file.read(4)[:2] != (b"\x7fE" if android else b"MZ"):
                 raise ValueError("Invalid CLI binary")
         if android:
+            # The Linux CLI is used to assemble the Android APK. Run it on the
+            # same baseline as application CI before publishing this dependency.
+            with tempfile.TemporaryDirectory(prefix="nsh-ubuntu-baseline-") as d:
+                exe = Path(d) / "nsh"
+                exe.write_bytes(package.read(cli))
+                exe.chmod(0o755)
+                if subprocess.check_output([str(exe), "--version"], text=True).strip() != m["cliVersion"]:
+                    raise ValueError("Packaged Linux CLI failed its Ubuntu 24.04 smoke check")
             with package.open(scope + "classes.dex") as dex:
                 if dex.read(4) != b"dex\n":
                     raise ValueError("Invalid host DEX")
@@ -151,7 +159,7 @@ def main():
         existing = [item for item in gh_json("releases?per_page=100") if item["tag_name"] == TAG]
         if not existing:
             gh("release", "create", TAG, *(str(p) for p in paths), "--repo", REPO, "--target", RECIPE,
-               "--draft", "--latest=false", "--title", "Rillframe Native Shell 0.9.0 r1", "--notes", "\n\n".join(notes))
+               "--draft", "--latest=false", "--title", "Rillframe Native Shell 0.9.0 r2", "--notes", "\n\n".join(notes))
             existing = [item for item in gh_json("releases?per_page=100") if item["tag_name"] == TAG]
         if len(existing) != 1:
             raise ValueError("Release tag missing or repeated")

@@ -51,8 +51,25 @@ def main():
     source = out / "source"
     run("git", "-c", "core.autocrlf=false", "worktree", "add", "--detach", str(source), REV, cwd=root)
     env = dict(os.environ, RUSTUP_TOOLCHAIN="1.99.1", CARGO_TARGET_DIR=str(out / "cargo"))
-    for key in ("NSH_CHANNEL", "CARGO_PROFILE_RELEASE_LTO", "CARGO_PROFILE_RELEASE_CODEGEN_UNITS", "CARGO_PROFILE_RELEASE_OPT_LEVEL"):
+    for key in ("NSH_CHANNEL", "RUSTFLAGS", "CARGO_ENCODED_RUSTFLAGS", "CARGO_PROFILE_RELEASE_LTO", "CARGO_PROFILE_RELEASE_CODEGEN_UNITS", "CARGO_PROFILE_RELEASE_OPT_LEVEL"):
         env.pop(key, None)
+    # Do not embed the maintainer's filesystem layout into published tools.
+    home = Path.home().resolve()
+    registry = Path(env.get("CARGO_HOME", home / ".cargo")).resolve()
+    sysroot = Path(run("rustc", "--print", "sysroot", cwd=source, env=env, capture=True).strip())
+    remaps = {
+        out: "/build/nsh-dist", registry: "/build/cargo", sysroot: "/build/rust", home: "/build/home",
+    }
+    rustflags = [f"--remap-path-prefix={path}={label}"
+                 for path, label in sorted(remaps.items(), key=lambda x: -len(str(x[0])))]
+    if windows:
+        rustflags += ["-C", "link-arg=/PDBALTPATH:%_PDB%"]
+        env["CL"] = " ".join(f'/pathmap:"{path}={label}"' for path, label in remaps.items())
+    else:
+        # Android xtask applies its own target flags; normalize native C/C++ paths too.
+        extra = " ".join(f"-ffile-prefix-map={path}={label}" for path, label in remaps.items())
+        env.update(CFLAGS=extra, CXXFLAGS=extra)
+    env["CARGO_ENCODED_RUSTFLAGS"] = "\x1f".join(rustflags)
     if not run("rustc", "--version", cwd=source, env=env, capture=True).startswith("rustc 1.99.1 "):
         raise RuntimeError("Expected Rust 1.99.1")
     cli_env = dict(env, CARGO_PROFILE_RELEASE_LTO="off",
@@ -88,6 +105,14 @@ def main():
     files["manifest.json"] = manifest
     label = "windows-x64" if windows else "linux-x64-android" if args.android else "linux-x64"
     archive = out / f"rillframe-nsh-0.9.0-{label}.zip"
+    # Check the public payload, not build logs or the local Cargo tree.
+    needles = [value for path in remaps for value in (str(path), path.as_posix())]
+    for name, file in files.items():
+        if Path(name).suffix in (".exe", ".so", ".dbg") or name == "bin/nsh":
+            data = file.read_bytes().lower()
+            if any(search.lower().encode(codec) in data
+                   for search in needles for codec in ("utf-8", "utf-16-le")):
+                raise RuntimeError(f"Build path survived remapping in {name}; do not publish")
     write_zip(archive, files)
     print(f"{digest(archive)}  {archive.name}")
 

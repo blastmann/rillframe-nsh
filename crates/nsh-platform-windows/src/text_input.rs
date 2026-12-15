@@ -2661,6 +2661,9 @@ pub(crate) fn char_input(surface: &Rc<Surface>, text: &str) {
 /// The window got (or lost) the keyboard focus: the focused field keeps
 /// the focus (an app in the background keeps its field), without a caret.
 pub(crate) fn window_focus(surface: &Rc<Surface>, focused_window: bool) {
+    if !focused_window {
+        crate::keyboard::cancel_activation(surface);
+    }
     FOCUS.with(|f| f.borrow_mut().entry(surface.key()).or_default().inactive = !focused_window);
     if let Some(view) = focused(surface)
         && let Some(input) = input_of(&view)

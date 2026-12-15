@@ -494,7 +494,7 @@ impl Mounter {
         match command {
             // A field edits; a focusable custom view takes the keyboard
             // focus as Tab gives it.
-            Command::Focus => match view {
+            Command::Focus => match view.filter(|v| crate::keyboard::may_focus(surface, v)) {
                 Some(view) if view.kind() == ViewKind::Input => crate::text_input::focus(view),
                 Some(view) if view.id() != ROOT_ID => {
                     crate::keyboard::focus_control(surface, view);

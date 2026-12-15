@@ -1724,6 +1724,9 @@ pub(crate) fn key(surface: &Rc<Surface>, event: KeyEvent) -> bool {
         // The view with the focus hears the release, whichever view (or
         // none) heard the press.
         crate::keyboard::release(surface, &event);
+        if crate::keyboard::finish_activation(surface, &event) {
+            return true;
+        }
         // `DefWindowProc` opens the window menu when Alt is released after
         // it saw no other key: swallow the release once Alt + key was ours.
         return event.vk == VK_MENU && input.alt_combo.replace(false);
@@ -1837,10 +1840,7 @@ fn collect_stops(view: &NshView, out: &mut Vec<NshView>) {
         if skipped(view) {
             return false;
         }
-        let field = view.state().kind == ViewKind::Input;
-        // A field in a `display: none` view has no area, as a custom stop
-        // there has none (`keyboard::has_area`).
-        (field && crate::keyboard::has_area(view)) || crate::keyboard::is_stop(view)
+        crate::keyboard::tab_stop(view)
     }));
 }
 

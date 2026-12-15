@@ -1665,6 +1665,15 @@ pub(crate) fn focus_scope(surface: &Surface) -> NshView {
     surface.nav.borrow().focus_scope(surface)
 }
 
+/// A UIA focus query may reenter while a modal is changing the stack.
+/// Wait for the new scope to exist before granting keyboard focus.
+pub(crate) fn allows_focus(surface: &Surface, view: &NshView) -> bool {
+    surface
+        .nav
+        .try_borrow()
+        .is_ok_and(|nav| is_ancestor(&nav.focus_scope(surface), view))
+}
+
 /// Window `window` of the app's own opened: the modals presented for it
 /// earlier in the batch (a dialog open from the first render is inserted
 /// before the window that holds it) were hosted by the surface's root,

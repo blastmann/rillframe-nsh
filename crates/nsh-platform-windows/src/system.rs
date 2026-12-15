@@ -2195,6 +2195,9 @@ pub(crate) fn show_dialog(surface: &Rc<Surface>, window: NodeId, dialog: &AlertD
         closing: Cell::new(false),
         labels: buttons.iter().map(|b| b.text.clone()).collect(),
     });
+    if window == surface.input_root().id() {
+        crate::keyboard::cancel_activation(surface);
+    }
     add_overlay(surface, serial, OverlayKind::Dialog(item));
 }
 

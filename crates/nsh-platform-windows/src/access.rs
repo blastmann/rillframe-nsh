@@ -206,27 +206,6 @@ impl Control {
         )
     }
 
-    /// Controls that take the keyboard focus.
-    fn focusable(self) -> bool {
-        matches!(
-            self,
-            Control::Button
-                | Control::Hyperlink
-                | Control::Edit
-                | Control::SearchBox
-                | Control::Slider
-                | Control::CheckBox
-                | Control::ComboBox
-                | Control::MenuItem
-                | Control::RadioButton
-                | Control::Spinner
-                | Control::Switch
-                | Control::TabItem
-                | Control::ListItem
-                | Control::TreeItem
-        )
-    }
-
     /// What the control is called where UIA's name for its control type
     /// does not fit.
     fn localized(self) -> Option<&'static str> {

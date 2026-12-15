@@ -764,8 +764,7 @@ impl IRawElementProviderFragmentRoot_Impl for Root_Impl {
         // open popup's views share their window's.
         let keys =
             crate::popup::exposed(&surface, self.window).map_or(self.window, |p| p.host_root);
-        let focused =
-            crate::keyboard::focused_in(&surface, keys).or_else(|| super::focused(&surface));
+        let focused = crate::keyboard::keyboard_target(&surface, keys);
         match focused.filter(|v| tree_of(&surface, v) == self.window) {
             Some(v) => Ok(element(self.key, &v)),
             None => none(),
@@ -956,13 +955,12 @@ impl IRawElementProviderSimple_Impl for Element_Impl {
                 Var::opt_str(view.state().props.accessibility.description.as_deref())
             }
             UIA_IsEnabledPropertyId => Var::bool(!view.state().props.accessibility.state.disabled),
-            UIA_IsKeyboardFocusablePropertyId => Var::bool(
-                control.focusable() || view.state().events.contains(nsh_core::EventKind::Press),
-            ),
+            UIA_IsKeyboardFocusablePropertyId => Var::bool(crate::keyboard::tab_stop(view)),
             UIA_HasKeyboardFocusPropertyId => {
-                let focused = crate::keyboard::focused_in(&t.surface, window_of(&t.surface, view))
-                    .or_else(|| crate::text_input::focused(&t.surface));
-                Var::bool(focused.is_some_and(|f| f == *view))
+                let window = window_of(&t.surface, view);
+                Var::bool(
+                    crate::keyboard::keyboard_target(&t.surface, window).as_ref() == Some(view),
+                )
             }
             UIA_IsOffscreenPropertyId => {
                 Var::bool(!placement(view).is_some_and(|(_, shown)| shown))
@@ -1118,13 +1116,14 @@ impl IRawElementProviderFragment_Impl for Element_Impl {
 
     fn SetFocus(&self) -> Result<()> {
         let t = self.target()?;
+        if !crate::keyboard::may_focus(&t.surface, &t.view) {
+            return Err(not_available());
+        }
         if t.view.kind() == ViewKind::Input {
             crate::text_input::focus(&t.view);
             super::focus_changed(&t.surface, &t.view);
         } else if !crate::keyboard::focus_control(&t.surface, &t.view) {
-            // A stop of the keyboard takes the focus as Tab gives it; the
-            // others keep UI Automation's focus alone.
-            super::focus(&t.surface, &t.view);
+            return Err(not_available());
         }
         Ok(())
     }

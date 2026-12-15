@@ -73,10 +73,14 @@ pub(crate) struct Keyboard {
     /// The focused custom view of each native window, by the window's root
     /// node ([`ROOT_ID`](nsh_core::ROOT_ID) for the main window).
     focus: RefCell<FxHashMap<NodeId, NshView>>,
+    /// Return/Space stays pressed until release. Only the foreground
+    /// window can hold a physical key; losing focus cancels its press.
+    activation: RefCell<Option<(u16, NshView)>>,
 }
 
 /// The app stopped: its views are gone with it.
 pub(crate) fn reset(surface: &Surface) {
+    surface.keyboard.activation.borrow_mut().take();
     surface.keyboard.focus.borrow_mut().clear();
 }
 
@@ -95,6 +99,39 @@ pub(crate) fn is_stop(view: &NshView) -> bool {
         }
     }
     has_area(view) && targetable(view)
+}
+
+/// The same eligibility rules for Tab and UIA, including text fields.
+pub(crate) fn tab_stop(view: &NshView) -> bool {
+    if view.kind() == ViewKind::Input {
+        return view.state().props.focusable != Some(false) && has_area(view) && targetable(view);
+    }
+    is_stop(view)
+}
+
+/// An explicit focus request may address an input excluded from Tab, but
+/// never a control behind the current window's modal or a system dialog.
+pub(crate) fn may_focus(surface: &Surface, view: &NshView) -> bool {
+    let eligible = if view.kind() == ViewKind::Input {
+        has_area(view) && targetable(view)
+    } else {
+        is_stop(view)
+    };
+    eligible
+        && crate::navigation::allows_focus(surface, view)
+        && !crate::system::dialog_shown(surface)
+}
+
+/// The active window's keyboard target, independent of screen-reader focus.
+pub(crate) fn keyboard_target(surface: &Surface, window: NodeId) -> Option<NshView> {
+    let view = focused_in(surface, window).or_else(|| crate::text_input::focused(surface))?;
+    let hwnd = crate::app_window::hwnd_showing(surface, &view);
+    // SAFETY: GetFocus reads this thread's active keyboard window.
+    (window_of(surface, &view) == window
+        && !hwnd.is_invalid()
+        && unsafe { GetFocus() } == hwnd
+        && may_focus(surface, &view))
+    .then_some(view)
 }
 
 /// Whether `view` has an area. `display: none` lays out each view it holds
@@ -141,7 +178,7 @@ pub(crate) fn release_hidden_focus(surface: &Surface) {
         .focus
         .borrow()
         .iter()
-        .filter(|(_, view)| view.attached() && !seen(view))
+        .filter(|(_, view)| view.attached() && !is_stop(view))
         .map(|(window, _)| *window)
         .collect();
     for window in hidden {
@@ -157,6 +194,8 @@ fn targetable(view: &NshView) -> bool {
         {
             let state = view.state();
             if state.style.hidden
+                || state.props.accessibility.hidden
+                || state.props.accessibility.state.disabled
                 || state.concealed
                 || state.props.pointer_events == PointerEvents::None
                 || state.live.as_ref().is_some_and(|live| live.dying())
@@ -431,6 +470,15 @@ pub(crate) fn blur_within(surface: &Surface, ancestor: &NshView) {
 /// `view` (or one of its views) is gone: forget the focus without an
 /// event (a removed view has no one to tell).
 pub(crate) fn forget(surface: &Surface, view: &NshView) {
+    if surface
+        .keyboard
+        .activation
+        .borrow()
+        .as_ref()
+        .is_some_and(|(_, held)| within(held, view))
+    {
+        surface.keyboard.activation.borrow_mut().take();
+    }
     surface
         .keyboard
         .focus
@@ -440,6 +488,9 @@ pub(crate) fn forget(surface: &Surface, view: &NshView) {
 
 /// The window showing dialog root `window` was destroyed.
 pub(crate) fn forget_window(surface: &Surface, window: NodeId) {
+    if let Some(view) = surface.keyboard.focus.borrow().get(&window) {
+        cancel_if_held(surface, view);
+    }
     surface.keyboard.focus.borrow_mut().remove(&window);
 }
 
@@ -458,6 +509,7 @@ fn within(view: &NshView, ancestor: &NshView) -> bool {
 /// Reports the blur of `view`: its `focus:` state goes off and a `Blur`
 /// event follows.
 fn blur_view(surface: &Surface, view: &NshView) {
+    cancel_if_held(surface, view);
     crate::input::set_state(surface, view, nsh_core::tailwind::state::FOCUSED, false);
     surface.event(view.id(), EventKind::Blur, EventPayload::None);
     view.changed();
@@ -961,9 +1013,60 @@ pub(crate) fn activate(surface: &std::rc::Rc<Surface>, event: &KeyEvent) -> bool
     let Some(view) = focused_control(surface) else {
         return false;
     };
-    // A held key presses once: its auto-repeats stay the control's without
-    // pressing it again, as on macOS and Linux.
-    if !event.repeat {
+    if let Some((held, _)) = surface.keyboard.activation.borrow().as_ref() {
+        return event.vk == *held;
+    }
+    if !event.repeat && may_focus(surface, &view) {
+        *surface.keyboard.activation.borrow_mut() = Some((event.vk, view.clone()));
+        set_pressed(surface, &view, true);
+    }
+    true
+}
+
+fn set_pressed(surface: &Surface, view: &NshView, pressed: bool) {
+    crate::input::set_state(surface, view, nsh_core::tailwind::state::PRESSED, pressed);
+    let kind = if pressed {
+        EventKind::PressDown
+    } else {
+        EventKind::PressUp
+    };
+    if view.state().events.contains(kind) {
+        surface.event(view.id(), kind, EventPayload::None);
+    }
+    view.changed();
+}
+
+fn cancel_if_held(surface: &Surface, view: &NshView) {
+    if surface
+        .keyboard
+        .activation
+        .borrow()
+        .as_ref()
+        .is_some_and(|(_, held)| held == view)
+    {
+        cancel_activation(surface);
+    }
+}
+
+pub(crate) fn cancel_activation(surface: &Surface) {
+    let held = surface.keyboard.activation.borrow_mut().take();
+    if let Some((_, view)) = held {
+        set_pressed(surface, &view, false);
+    }
+}
+
+/// Finish only a matching press. A changed focus or dialog cancels the action.
+pub(crate) fn finish_activation(surface: &Surface, event: &KeyEvent) -> bool {
+    let Some((_, view)) = surface
+        .keyboard
+        .activation
+        .borrow_mut()
+        .take_if(|(key, _)| *key == event.vk)
+    else {
+        return false;
+    };
+    set_pressed(surface, &view, false);
+    if focused_control(surface).as_ref() == Some(&view) && may_focus(surface, &view) {
         surface.event(view.id(), EventKind::Press, EventPayload::None);
     }
     true
@@ -1463,13 +1566,44 @@ mod tests {
         );
         assert!(focused_control(&surface).is_some());
         surface.record_events();
-        assert!(activate(&surface, &key(0x0D)), "Return");
-        assert!(activate(&surface, &key(0x20)), "Space");
+        for vk in [0x0D, 0x20] {
+            assert!(crate::input::key(&surface, key(vk)));
+            assert!(surface.take_events().is_empty(), "press waits for release");
+            assert!(crate::input::key(
+                &surface,
+                KeyEvent {
+                    down: false,
+                    ..key(vk)
+                }
+            ));
+            assert_eq!(
+                surface.take_events(),
+                vec![(view.id(), EventKind::Press, EventPayload::None)]
+            );
+        }
+        view.state_mut().events.set(EventKind::PressDown, true);
+        view.state_mut().events.set(EventKind::PressUp, true);
+        assert!(activate(&surface, &key(0x20)));
+        assert!(activate(
+            &surface,
+            &KeyEvent {
+                repeat: true,
+                ..key(0x20)
+            }
+        ));
+        crate::text_input::window_focus(&surface, false);
+        assert!(!finish_activation(
+            &surface,
+            &KeyEvent {
+                down: false,
+                ..key(0x20)
+            }
+        ));
         assert_eq!(
             surface.take_events(),
             vec![
-                (view.id(), EventKind::Press, EventPayload::None),
-                (view.id(), EventKind::Press, EventPayload::None),
+                (view.id(), EventKind::PressDown, EventPayload::None),
+                (view.id(), EventKind::PressUp, EventPayload::None),
             ]
         );
         // Auto-repeats stay consumed by the control without pressing it again.
@@ -1639,6 +1773,7 @@ mod tests {
             focused_in(&surface, ROOT_ID).is_none(),
             "the modal takes the keyboard from the view behind it"
         );
+        assert!(!may_focus(&surface, &view));
         crate::navigation::dismiss(&surface, &dialog);
         assert_eq!(
             focused_in(&surface, ROOT_ID).as_ref(),

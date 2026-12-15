@@ -1,5 +1,5 @@
-//! Android runtime builds: Rust (`libnsh.so`) with the NDK, Java with
-//! `javac` + `d8` from the SDK. No Gradle.
+//! Android runtime builds: Rust (`libnsh.so`) with the NDK, the Java and Kotlin host with
+//! `kotlinc`, `javac` + `d8` from the SDK. No Gradle.
 
 use std::{
     env, fs,
@@ -14,11 +14,9 @@ use crate::term;
 /// ABIs built by default: phones' 64-bit and 32-bit processes, and the
 /// emulators of x86-64 hosts.
 pub(crate) const ABIS: [&str; 3] = ["arm64-v8a", "armeabi-v7a", "x86_64"];
-/// Minimum Android API level (Android 8.0). Android 8.x gets what API 28
-/// added another way: weights from Roboto's named families, text measured
-/// without `PrecomputedText`, shadows drawn in software
-/// (docs/dev/pitfalls.md, "Android 8").
-pub(crate) const MIN_SDK: u32 = 26;
+/// Rillframe and its native libraries retain Android 9 as their minimum.
+pub(crate) const MIN_SDK: u32 = 28;
+mod kotlin_host;
 /// The SDK platform compiled against.
 pub(crate) const COMPILE_SDK: u32 = 35;
 
@@ -180,17 +178,7 @@ pub(crate) fn build(release: bool, dev: bool, abis: &[String]) -> anyhow::Result
         )?;
         check_elf(&sdk, &dest)?;
     }
-    let java_dir = root().join("crates/nsh-platform-android/java");
-    let mut sources = Vec::new();
-    collect(&java_dir, &mut sources)?;
-    // The directories too: removing a source changes its directory.
-    let mut inputs = sources.clone();
-    collect_dirs(&java_dir, &mut inputs)?;
-    if !up_to_date(&out.join("classes.dex"), &inputs) || !out.join("classes.jar").exists() {
-        let step = term::Step::start("compiling the Java runtime");
-        java(&sdk, &out, &sources)?;
-        step.done("compiled the Java runtime");
-    }
+    kotlin_host::build(&sdk, &out)?;
     term::note(out.strip_prefix(root()).unwrap_or(&out).display());
     Ok(out)
 }
@@ -422,62 +410,6 @@ fn up_to_date(file: &Path, sources: &[PathBuf]) -> bool {
         .all(|s| modified(s).is_some_and(|m| m <= built))
 }
 
-/// Compiles the Java runtime (`sources`) to `out/classes.dex`.
-fn java(sdk: &Sdk, out: &Path, sources: &[PathBuf]) -> anyhow::Result<()> {
-    let classes = out.join("classes");
-    if classes.exists() {
-        fs::remove_dir_all(&classes)?;
-    }
-    fs::create_dir_all(&classes)?;
-    // Java 17 bytecode: d8 desugars it for every supported API level.
-    term::run(
-        jdk("javac")
-            .args([
-                "--release",
-                "17",
-                "-Xlint:-options",
-                "-encoding",
-                "UTF-8",
-                "-classpath",
-            ])
-            .arg(sdk.android_jar())
-            .arg("-d")
-            .arg(&classes)
-            .args(sources),
-    )?;
-    // One jar for d8 rather than every class file: on Windows `d8.bat` runs
-    // through cmd.exe, whose command line ends at 8191 characters. It is
-    // also the AAR's `classes.jar` (Gradle projects dex it themselves).
-    let jar = out.join("classes.jar");
-    let _ = fs::remove_file(&jar);
-    term::run(
-        jdk("jar")
-            .arg("cf")
-            .arg(&jar)
-            .arg("-C")
-            .arg(&classes)
-            .arg("."),
-    )?;
-    let mut d8 = Command::new(
-        sdk.build_tools
-            .join(if cfg!(windows) { "d8.bat" } else { "d8" }),
-    );
-    d8.args(["--min-api", &MIN_SDK.to_string(), "--lib"])
-        .arg(sdk.android_jar())
-        .arg("--output")
-        .arg(out)
-        .arg(&jar);
-    // `d8.bat` runs the `java` it finds on the PATH: the JDK's bin first.
-    if let Some(home) = env::var_os("JAVA_HOME").map(PathBuf::from) {
-        let mut paths = vec![home.join("bin")];
-        paths.extend(env::split_paths(&env::var_os("PATH").unwrap_or_default()));
-        if let Ok(path) = env::join_paths(paths) {
-            d8.env("PATH", path);
-        }
-    }
-    term::run(&mut d8)
-}
-
 /// A JDK tool (`javac`, `jar`): JAVA_HOME's rather than the PATH's, where a
 /// machine that builds Android apps usually keeps a JDK.
 fn jdk(command: &str) -> Command {
@@ -491,22 +423,6 @@ fn jdk(command: &str) -> Command {
         .map(|home| home.join("bin").join(&exe))
         .filter(|tool| tool.exists());
     Command::new(from_home.unwrap_or_else(|| PathBuf::from(&exe)))
-}
-
-fn collect(dir: &Path, out: &mut Vec<PathBuf>) -> anyhow::Result<()> {
-    collect_ext(dir, "java", out)
-}
-
-/// `dir` and the directories in it.
-fn collect_dirs(dir: &Path, out: &mut Vec<PathBuf>) -> anyhow::Result<()> {
-    out.push(dir.to_owned());
-    for entry in fs::read_dir(dir).with_context(|| format!("read {}", dir.display()))? {
-        let path = entry?.path();
-        if path.is_dir() {
-            collect_dirs(&path, out)?;
-        }
-    }
-    Ok(())
 }
 
 fn collect_ext(dir: &Path, ext: &str, out: &mut Vec<PathBuf>) -> anyhow::Result<()> {

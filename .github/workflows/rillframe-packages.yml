@@ -1,0 +1,85 @@
+name: Rillframe standalone NSH packages
+on:
+  push:
+    branches: [rillframe-nsh-0.9]
+    paths:
+      - rillframe-dist/**
+      - .github/workflows/rillframe-packages.yml
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  windows:
+    runs-on: windows-latest
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions-rust-lang/setup-rust-toolchain@a188e68d0fd2bd36ad51dccb2b07ba6e75105f30
+        with:
+          toolchain: 1.99.1-x86_64-pc-windows-msvc
+          cache: false
+          override: false
+          build-warnings: ''
+      - run: python rillframe-dist/build.py --out rillframe-output
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+        with:
+          name: rillframe-nsh-0.9.0-windows-x64
+          path: rillframe-output/rillframe-nsh-0.9.0-windows-x64.zip
+          if-no-files-found: error
+          compression-level: 0
+  android:
+    runs-on: ubuntu-latest
+    timeout-minutes: 150
+    env:
+      CARGO_BUILD_JOBS: 4
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-java@dded0888837ed1f317902acf8a20df0ad188d165
+        with:
+          distribution: temurin
+          java-version: '21'
+      - uses: actions-rust-lang/setup-rust-toolchain@a188e68d0fd2bd36ad51dccb2b07ba6e75105f30
+        with:
+          toolchain: 1.99.1
+          target: aarch64-linux-android,armv7-linux-androideabi,x86_64-linux-android
+          cache: false
+          override: false
+          build-warnings: ''
+      - name: Install Linux build libraries
+        run: sudo apt-get update && sudo apt-get install -y libgtk-4-dev libasound2-dev libwayland-dev pkg-config
+      - name: Install pinned Android and Kotlin toolchains
+        shell: bash
+        run: |
+          sdk="$RUNNER_TEMP/android-sdk"
+          mkdir -p "$sdk/cmdline-tools"
+          curl --fail --location --retry 3 https://dl.google.com/android/repository/commandlinetools-linux-11076708_latest.zip -o "$RUNNER_TEMP/android-cli.zip"
+          echo "2d2d50857e4eb553af5a6dc3ad507a17adf43d115264b1afc116f95c92e5e258  $RUNNER_TEMP/android-cli.zip" | sha256sum --check
+          unzip -q "$RUNNER_TEMP/android-cli.zip" -d "$sdk/cmdline-tools"
+          mv "$sdk/cmdline-tools/cmdline-tools" "$sdk/cmdline-tools/latest"
+          manager="$sdk/cmdline-tools/latest/bin/sdkmanager"
+          (yes || true) | "$manager" --sdk_root="$sdk" --licenses >/dev/null
+          "$manager" --sdk_root="$sdk" 'platforms;android-35' 'build-tools;35.0.0' 'ndk;30.0.16248370'
+          ndk="$sdk/ndk/30.0.16248370"
+          bin="$ndk/toolchains/llvm/prebuilt/linux-x86_64/bin"
+          echo "ANDROID_HOME=$sdk" >> "$GITHUB_ENV"
+          echo "ANDROID_NDK_HOME=$ndk" >> "$GITHUB_ENV"
+          echo "CXX_aarch64_linux_android=$bin/aarch64-linux-android28-clang++" >> "$GITHUB_ENV"
+          echo "CXX_armv7_linux_androideabi=$bin/armv7a-linux-androideabi28-clang++" >> "$GITHUB_ENV"
+          echo "CXX_x86_64_linux_android=$bin/x86_64-linux-android28-clang++" >> "$GITHUB_ENV"
+          curl --fail --location --retry 3 https://github.com/JetBrains/kotlin/releases/download/v2.1.20/kotlin-compiler-2.1.20.zip -o "$RUNNER_TEMP/kotlin.zip"
+          echo "a118197b0de55ffab2bc8d5cd03a5e39033cfb53383d6931bc761dec0784891a  $RUNNER_TEMP/kotlin.zip" | sha256sum --check
+          unzip -q "$RUNNER_TEMP/kotlin.zip" -d "$RUNNER_TEMP/kotlin"
+          echo "KOTLIN_HOME=$RUNNER_TEMP/kotlin/kotlinc" >> "$GITHUB_ENV"
+      - run: python3 rillframe-dist/build.py --out rillframe-output --android
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+        with:
+          name: rillframe-nsh-0.9.0-linux-x64-android
+          path: rillframe-output/rillframe-nsh-0.9.0-linux-x64-android.zip
+          if-no-files-found: error
+          compression-level: 0

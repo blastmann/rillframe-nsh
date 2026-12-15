@@ -864,6 +864,14 @@ pub(crate) fn keep_app_android_elements(
     }
 }
 
+// The patched host supplies these three private services. Match the complete
+// declarations so no other component, attribute or child gets the exception.
+const RILLFRAME_SERVICES: [&str; 3] = [
+    r#"<service android:name="com.longbridge.nsh.PlaybackForegroundService" android:exported="false" android:stopWithTask="false" android:foregroundServiceType="mediaPlayback" />"#,
+    r#"<service android:name="com.longbridge.nsh.DownloadForegroundService" android:exported="false" android:stopWithTask="false" android:foregroundServiceType="dataSync" />"#,
+    r#"<service android:name="com.longbridge.nsh.DownloadJobService" android:permission="android.permission.BIND_JOB_SERVICE" android:exported="false" />"#,
+];
+
 /// What makes the app's own manifest entry `xml`, one allowed element,
 /// unfit for the manifest NSH writes: a `tools:` attribute, which only a
 /// manifest merger reads and `aapt2` refuses unbound; or a name NSH
@@ -874,7 +882,7 @@ fn app_entry_problem(xml: &str) -> Option<String> {
             "{xml:?}: `tools:` attributes are for libraries' manifests, not nsh.json: leave them out"
         ));
     }
-    if xml.contains("\"com.longbridge.nsh.") {
+    if xml.contains("\"com.longbridge.nsh.") && !RILLFRAME_SERVICES.contains(&xml.trim()) {
         return Some(format!(
             "{xml:?}: names under `com.longbridge.nsh.` are NSH's own"
         ));
@@ -1617,6 +1625,23 @@ mod tests {
             ),
             "{error}"
         );
+    }
+
+    #[test]
+    fn only_the_three_private_host_services_may_use_the_reserved_namespace() {
+        let mut application = super::RILLFRAME_SERVICES.map(str::to_owned).to_vec();
+        let expected = application.clone();
+        application.extend([
+            expected[0].replace("PlaybackForegroundService", "OtherService"),
+            expected[1].replace("exported=\"false\"", "exported=\"true\""),
+            expected[2].replace("android.permission.BIND_JOB_SERVICE", "other"),
+            expected[2].replace("<service ", "<receiver "),
+            expected[0].replace("/>", "><meta-data android:name=\"x\"/></service>"),
+        ]);
+        let mut ignored = Vec::new();
+        keep_app_android_elements(&mut Vec::new(), &mut application, &mut ignored);
+        assert_eq!(application, expected);
+        assert_eq!(ignored.len(), 5);
     }
 
     #[test]

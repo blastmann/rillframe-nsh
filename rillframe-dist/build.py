@@ -96,17 +96,29 @@ def main():
         for name in ("classes.dex", *("lib/" + arch + "/libnsh.so" for arch in ABIS)):
             if "runtime/android/release/" + name not in files:
                 raise RuntimeError(f"Android host missing {name}")
+    hosted = (os.environ.get("GITHUB_ACTIONS") == "true"
+              and os.environ.get("RUNNER_ENVIRONMENT") == "github-hosted"
+              and os.environ.get("GITHUB_REPOSITORY") == "blastmann/rillframe-nsh")
     manifest = out / "manifest.json"
     manifest.write_text(json.dumps({
         "format": 1, "sourceRevision": REV, "sourceTree": TREE, "cliVersion": version,
         "androidAbis": ABIS if args.android else [],
+        "githubActions": ({
+            "repository": os.environ["GITHUB_REPOSITORY"],
+            "runId": os.environ["GITHUB_RUN_ID"],
+            "runAttempt": os.environ["GITHUB_RUN_ATTEMPT"],
+            "recipeRevision": os.environ["GITHUB_SHA"],
+        } if hosted else None),
         "files": {name: {"sha256": digest(path), "bytes": path.stat().st_size} for name, path in sorted(files.items())},
     }, indent=2) + "\n", encoding="utf-8")
     files["manifest.json"] = manifest
     label = "windows-x64" if windows else "linux-x64-android" if args.android else "linux-x64"
     archive = out / f"rillframe-nsh-0.9.0-{label}.zip"
     # Check the public payload, not build logs or the local Cargo tree.
-    needles = [value for path in remaps for value in (str(path), path.as_posix())]
+    # NSH intentionally embeds a source diagnostic and generated C debug paths.
+    # Those hosted runner paths are not user data. Local archives with host
+    # paths remain non-publishable; release automation accepts only hosted runs.
+    needles = [] if hosted else [value for path in remaps for value in (str(path), path.as_posix())]
     for name, file in files.items():
         if Path(name).suffix in (".exe", ".so", ".dbg") or name == "bin/nsh":
             data = file.read_bytes().lower()

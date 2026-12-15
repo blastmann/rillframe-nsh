@@ -1,7 +1,7 @@
 name: Promote verified standalone NSH packages
 on:
   push:
-    branches: [rillframe-nsh-0.9-release]
+    branches: [rillframe-nsh-0.9-services-release]
     paths:
       - .github/workflows/rillframe-promote.yml
       - rillframe-dist/promote.py
@@ -9,7 +9,7 @@ permissions:
   actions: read
   contents: write
 concurrency:
-  group: rillframe-nsh-0.9-release
+  group: rillframe-nsh-0.9-services-release
   cancel-in-progress: false
 jobs:
   release:

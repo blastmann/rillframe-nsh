@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Promote two pinned GitHub-hosted build artifacts, without rebuilding them."""
 import hashlib
+import io
 import json
 import os
 from pathlib import Path, PurePosixPath
@@ -13,13 +14,13 @@ import time
 import zipfile
 
 REPO = "blastmann/rillframe-nsh"
-RUN = "49437010751"
+RUN = "49439549867"
 ATTEMPT = "1"
 WORKFLOW = 454412015
-RECIPE = "2797322595d5f7ba0a27e056f72fabb80335948a"
-SOURCE = "6f67e33ef1525aff86c9b4b7f40c50f97405f2a2"
-TREE = "90e745c7b4d6e6ef90354b630c3f5df66e99ba39"
-TAG = "nsh-0.9.0-r2"
+RECIPE = "32f5f5875454d749007843d888248f1b67ca8a82"
+SOURCE = "00f0c4f26f1b6df853d8039f6dff98053bfc8c40"
+TREE = "013e422c13906fe2d2f89cf75e46d6129ff42ed1"
+TAG = "nsh-0.9.0-r3"
 ABIS = {"arm64-v8a": (2, 183), "armeabi-v7a": (1, 40), "x86_64": (2, 62)}
 NAMES = ("rillframe-nsh-0.9.0-windows-x64", "rillframe-nsh-0.9.0-linux-x64-android")
 
@@ -78,7 +79,7 @@ def verify_zip(path, android):
             raise ValueError("Oversized NSH manifest")
         m = json.loads(package.read("manifest.json"))
         actual = (m["format"], m["sourceRevision"], m["sourceTree"], m["cliVersion"], m["androidAbis"])
-        expected = (1, SOURCE, TREE, "nsh 0.9.0 (6f67e33)", list(ABIS) if android else [])
+        expected = (1, SOURCE, TREE, "nsh 0.9.0 (00f0c4f)", list(ABIS) if android else [])
         if actual != expected or m["githubActions"] != {
             "repository": REPO, "runId": RUN, "runAttempt": ATTEMPT, "recipeRevision": RECIPE,
         }:
@@ -115,6 +116,12 @@ def verify_zip(path, android):
                 exe.chmod(0o755)
                 if subprocess.check_output([str(exe), "--version"], text=True).strip() != m["cliVersion"]:
                     raise ValueError("Packaged Linux CLI failed its Ubuntu 24.04 smoke check")
+            with zipfile.ZipFile(io.BytesIO(package.read(scope + "classes.jar"))) as jar:
+                classes = set(jar.namelist())
+                for component in ("PlaybackForegroundService", "DownloadForegroundService", "DownloadJobService"):
+                    if (f"dev/rillframe/android/services/{component}.class" not in classes
+                            or f"com/longbridge/nsh/{component}.class" in classes):
+                        raise ValueError(f"Unexpected service class in release: {component}")
             with package.open(scope + "classes.dex") as dex:
                 if dex.read(4) != b"dex\n":
                     raise ValueError("Invalid host DEX")
@@ -126,13 +133,13 @@ def verify_zip(path, android):
 
 
 def main():
-    if os.environ.get("GITHUB_REPOSITORY") != REPO or os.environ.get("GITHUB_REF_NAME") != "rillframe-nsh-0.9-release":
+    if os.environ.get("GITHUB_REPOSITORY") != REPO or os.environ.get("GITHUB_REF_NAME") != "rillframe-nsh-0.9-services-release":
         raise RuntimeError("Only the dedicated release workflow may promote packages")
     deadline = time.monotonic() + 70 * 60
     while True:
         run = gh_json(f"actions/runs/{RUN}")
         if (run["head_sha"], run["workflow_id"], run["head_branch"], str(run["run_attempt"])) != (
-                RECIPE, WORKFLOW, "rillframe-nsh-0.9", ATTEMPT):
+                RECIPE, WORKFLOW, "rillframe-nsh-0.9-services", ATTEMPT):
             raise ValueError("Unexpected build run identity")
         if run["status"] == "completed":
             if run["conclusion"] != "success":
@@ -159,7 +166,7 @@ def main():
         existing = [item for item in gh_json("releases?per_page=100") if item["tag_name"] == TAG]
         if not existing:
             gh("release", "create", TAG, *(str(p) for p in paths), "--repo", REPO, "--target", RECIPE,
-               "--draft", "--latest=false", "--title", "Rillframe Native Shell 0.9.0 r2", "--notes", "\n\n".join(notes))
+               "--draft", "--latest=false", "--title", "Rillframe Native Shell 0.9.0 r3", "--notes", "\n\n".join(notes))
             existing = [item for item in gh_json("releases?per_page=100") if item["tag_name"] == TAG]
         if len(existing) != 1:
             raise ValueError("Release tag missing or repeated")

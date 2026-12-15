@@ -971,6 +971,7 @@ final class Mounter {
         for (int i = 0; i < views.size(); i++) {
             View v = views.valueAt(i);
             releaseImages(v);
+            if (v instanceof VideoBox) ((VideoBox) v).destroy();
             if (v instanceof ComponentBox) ((ComponentBox) v).destroy();
             if (v instanceof WebBox) ((WebBox) v).destroy();
             if (v instanceof ScrollBox) {

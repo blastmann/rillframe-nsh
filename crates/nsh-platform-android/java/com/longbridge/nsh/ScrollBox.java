@@ -1345,6 +1345,7 @@ final class ScrollBox extends FrameLayout implements Node {
 
     /** Scrolling came to rest (no API for it: no change for a moment). */
     private void settled() {
+        if (unmounted || mounter.handle() == 0 || mounter.view(id) != this) return;
         hostAnimating = false;
         if (touching) {
             postDelayed(settled, 120);

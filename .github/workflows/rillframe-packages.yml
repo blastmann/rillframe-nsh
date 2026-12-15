@@ -31,7 +31,7 @@ jobs:
           if-no-files-found: error
           compression-level: 0
   android:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     timeout-minutes: 150
     env:
       CARGO_BUILD_JOBS: 4

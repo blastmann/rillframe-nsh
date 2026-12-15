@@ -9,8 +9,8 @@ import subprocess
 import sys
 import zipfile
 
-REV = "6f67e33ef1525aff86c9b4b7f40c50f97405f2a2"
-TREE = "90e745c7b4d6e6ef90354b630c3f5df66e99ba39"
+REV = "00f0c4f26f1b6df853d8039f6dff98053bfc8c40"
+TREE = "013e422c13906fe2d2f89cf75e46d6129ff42ed1"
 ABIS = ["arm64-v8a", "armeabi-v7a", "x86_64"]
 
 
@@ -88,6 +88,12 @@ def main():
     files = {"bin/" + filename: cli, "LICENSE-APACHE": source / "LICENSE-APACHE"}
     if args.android:
         android = source / "target" / "android" / "release"
+        with zipfile.ZipFile(android / "classes.jar") as jar:
+            classes = set(jar.namelist())
+            for component in ("PlaybackForegroundService", "DownloadForegroundService", "DownloadJobService"):
+                if (f"dev/rillframe/android/services/{component}.class" not in classes
+                        or f"com/longbridge/nsh/{component}.class" in classes):
+                    raise ValueError(f"Unexpected Android service namespace: {component}")
         for file in android.rglob("*"):
             if file.is_symlink():
                 raise ValueError(f"Unexpected Android host link {file}")

@@ -1,7 +1,7 @@
 name: Rillframe standalone NSH packages
 on:
   push:
-    branches: [rillframe-nsh-0.9]
+    branches: [rillframe-nsh-0.9-services]
     paths:
       - rillframe-dist/**
       - .github/workflows/rillframe-packages.yml

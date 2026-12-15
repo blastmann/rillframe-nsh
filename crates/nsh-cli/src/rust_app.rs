@@ -5590,6 +5590,16 @@ opt-level = \"s\"
             let lib = self.build_with(cargo, &build)?;
             let dir = out.join("lib").join(&abi);
             fs::create_dir_all(&dir)?;
+            for entry in fs::read_dir(prebuilt.join("lib").join(&abi))? {
+                let entry = entry?;
+                let path = entry.path();
+                if entry.file_type()?.is_file()
+                    && path.extension().is_some_and(|ext| ext == "so")
+                    && entry.file_name() != "libnsh.so"
+                {
+                    install(&path, &dir.join(entry.file_name()))?;
+                }
+            }
             let dest = dir.join("libnsh.so");
             // `symbols/<abi>` keeps the library whole, for `ndk-stack`,
             // debuggers and Play Console.

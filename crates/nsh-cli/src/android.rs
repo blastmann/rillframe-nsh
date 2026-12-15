@@ -63,8 +63,8 @@ fn valid_application_id(id: &str) -> bool {
 
 pub(crate) use libraries::{Library, file_sha256};
 
-/// Minimum Android version (API 26, Android 8.0), as the runtime is built.
-pub(crate) const MIN_SDK: u32 = 26;
+/// The app and its native media libraries target Android 9 or later.
+pub(crate) const MIN_SDK: u32 = 28;
 /// The Android version apps target unless `nsh.json` `android.targetSdk`
 /// names another (API 35, Android 15: what Google Play requires).
 pub(crate) const DEFAULT_TARGET_SDK: u32 = 35;
@@ -315,6 +315,8 @@ pub(crate) struct Apk<'a> {
     /// builds (the dev server's assets) and apps whose `nsh.json` sets
     /// `android.usesCleartextTraffic`.
     pub(crate) cleartext: bool,
+    pub(crate) tv_banner: Option<&'a Path>,
+    pub(crate) picture_in_picture: bool,
     /// The app's data may leave the device: Android's default, and the
     /// development host's. Off (`nsh.json` `android.allowBackup`), the
     /// manifest has `android:allowBackup="false"`, which keeps the data out
@@ -649,6 +651,23 @@ pub(crate) fn build(sdk: &Sdk, apk: &Apk<'_>, format: Format, out: &Path) -> any
         for entry in fs::read_dir(&compiled)? {
             flat.push(entry?.path());
         }
+    }
+
+    if let Some(banner) = apk.tv_banner {
+        let dir = work.join("res").join("drawable-xhdpi");
+        fs::create_dir_all(&dir)?;
+        let path = dir.join("tv_banner.png");
+        let png = image::load_from_memory_with_format(&fs::read(banner)?, image::ImageFormat::Png)
+            .with_context(|| format!("decode Android TV banner {}", banner.display()))?;
+        if png.width() < 320 || u64::from(png.width()) * 9 != u64::from(png.height()) * 16 {
+            bail!(
+                "Android TV banner {} must be a 16:9 PNG at least 320 × 180",
+                banner.display()
+            );
+        }
+        png.resize_exact(320, 180, image::imageops::FilterType::Lanczos3)
+            .save(&path)?;
+        flat.extend(compile_resources(sdk, &[path], &work.join("compiled-tv"))?);
     }
 
     // The launch screen: the theme the manifest names and what it uses.
@@ -1109,6 +1128,26 @@ fn manifest_xml(
         }
         None => "",
     };
+    let pip = if apk.picture_in_picture {
+        r#" android:supportsPictureInPicture="true""#
+    } else {
+        ""
+    };
+    let (features, banner, launcher) = if apk.tv_banner.is_some() {
+        (
+            r#"
+    <uses-feature android:name="android.software.leanback" android:required="false" />
+    <uses-feature android:name="android.hardware.touchscreen" android:required="false" />"#,
+            r#" android:banner="@drawable/tv_banner""#,
+            r#"
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LEANBACK_LAUNCHER" />
+            </intent-filter>"#,
+        )
+    } else {
+        ("", "", "")
+    };
     let cleartext = if apk.cleartext {
         r#" android:usesCleartextTraffic="true""#
     } else {
@@ -1229,7 +1268,7 @@ fn manifest_xml(
     let components = &additions.application;
     format!(
         r#"<?xml version="1.0" encoding="utf-8"?>
-<manifest xmlns:android="http://schemas.android.com/apk/res/android" package="{package}">{permissions}
+<manifest xmlns:android="http://schemas.android.com/apk/res/android" package="{package}">{features}{permissions}
     <!-- Text actions (Translate and the like) the selection menu offers,
         as TextView's: Android 11+ hides other apps' activities otherwise. -->
     <queries>
@@ -1238,7 +1277,7 @@ fn manifest_xml(
             <data android:mimeType="text/plain" />
         </intent>{queries}
     </queries>
-    <application android:label="{label}"{icon}{cleartext}{backup}
+    <application android:label="{label}"{icon}{cleartext}{backup}{banner}
         android:extractNativeLibs="{extract}"
         android:enableOnBackInvokedCallback="true"
         android:supportsRtl="true"
@@ -1250,13 +1289,13 @@ fn manifest_xml(
             android:authorities="{package}.files"
             android:exported="false"
             android:grantUriPermissions="true" />
-        <activity android:name="{activity}" android:exported="true"{launch_mode}
+        <activity android:name="{activity}" android:exported="true"{launch_mode}{pip}
             android:windowSoftInputMode="adjustResize"
             android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboard|keyboardHidden|navigation|uiMode|density|fontScale|locale|layoutDirection">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />
                 <category android:name="android.intent.category.LAUNCHER" />
-            </intent-filter>{schemes}{links}{shares}
+            </intent-filter>{launcher}{schemes}{links}{shares}
         </activity>{components}
     </application>
 </manifest>
@@ -1539,9 +1578,22 @@ fn add_files(
                 available.join(", ")
             );
         }
-        let so = libs.join(abi).join("libnsh.so");
-        zip.start_file(format!("{}/{abi}/libnsh.so", layout.lib), lib)?;
-        zip.write_all(&fs::read(&so)?)?;
+        // Include the native dependencies from the verified runtime, in a stable order.
+        let mut libraries = Vec::new();
+        for entry in fs::read_dir(libs.join(abi))? {
+            let entry = entry?;
+            if entry.file_type()?.is_file()
+                && entry.path().extension().is_some_and(|ext| ext == "so")
+            {
+                libraries.push(entry.file_name());
+            }
+        }
+        libraries.sort();
+        for library in libraries {
+            let name = library.to_str().context("non-UTF-8 Android library name")?;
+            zip.start_file(format!("{}/{abi}/{name}", layout.lib), lib)?;
+            zip.write_all(&fs::read(libs.join(abi).join(library))?)?;
+        }
         for (name, bytes) in libraries::native_for(&java.native, abi)? {
             zip.start_file(format!("{}/{abi}/{name}", layout.lib), lib)?;
             zip.write_all(bytes)?;
@@ -2281,6 +2333,8 @@ mod tests {
             activity: "com.longbridge.nsh.AppActivity",
             dev: false,
             cleartext: false,
+            tv_banner: None,
+            picture_in_picture: false,
             backup: true,
             notifications,
             microphone: false,
@@ -2690,6 +2744,27 @@ mod tests {
     }
 
     #[test]
+    fn tv_launcher_and_picture_in_picture_are_opt_in() {
+        let default = manifest_of(&apk(false, false));
+        assert!(!default.contains("LEANBACK_LAUNCHER"));
+        assert!(!default.contains("supportsPictureInPicture"));
+        let manifest = manifest_of(&super::Apk {
+            tv_banner: Some(std::path::Path::new("banner.png")),
+            picture_in_picture: true,
+            ..apk(false, false)
+        });
+        for part in [
+            "android.intent.category.LAUNCHER",
+            "android.intent.category.LEANBACK_LAUNCHER",
+            r#"android.hardware.touchscreen" android:required="false""#,
+            r#"android:banner="@drawable/tv_banner""#,
+            r#"android:supportsPictureInPicture="true""#,
+        ] {
+            assert!(manifest.contains(part), "{part}: {manifest}");
+        }
+    }
+
+    #[test]
     fn a_release_apk_compresses_its_native_libraries() {
         use super::{Format, compressed_libraries};
         let release = apk(false, false);
@@ -2702,6 +2777,7 @@ mod tests {
         assert!(!compressed_libraries(&release, Format::Aab));
 
         let (dir, base) = runtime_and_base("compressed");
+        std::fs::write(dir.join("runtime/lib/arm64-v8a/libmpv.so"), b"mpv").unwrap();
         let runtime = dir.join("runtime");
         let apk = super::Apk {
             runtime: &runtime,
@@ -2717,6 +2793,7 @@ mod tests {
             let mut archive = zip::ZipArchive::new(std::fs::File::open(&out).unwrap()).unwrap();
             let lib = archive.by_name("lib/arm64-v8a/libnsh.so").unwrap();
             assert_eq!(lib.compression(), method);
+            assert_eq!(read(&out, "lib/arm64-v8a/libmpv.so"), b"mpv");
             // The system extracts compressed libraries; stored ones it maps
             // in place from the APK.
             let manifest = super::manifest_xml(&apk, &java.manifest, compressed);

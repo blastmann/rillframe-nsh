@@ -1364,7 +1364,7 @@ mod tests {
                 "--intermediate",
                 "--release",
                 "--min-api",
-                "26",
+                "28",
                 "--lib",
                 "/sdk/platforms/android-35/android.jar",
                 "--output",
@@ -1386,7 +1386,7 @@ mod tests {
             [
                 "--debug",
                 "--min-api",
-                "26",
+                "28",
                 "--output",
                 "/work/libraries-dex",
                 "/cache/a/classes.dex",

@@ -406,6 +406,10 @@ pub(crate) fn linux_desktop_entry(
 #[derive(Debug, Default, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub(crate) struct AndroidConfig {
+    /// Optional TV launcher and picture-in-picture support.
+    pub(crate) tv: Option<AndroidTv>,
+    #[serde(default)]
+    pub(crate) supports_picture_in_picture: bool,
     /// The API level the app targets (`targetSdkVersion`; default
     /// [`android::DEFAULT_TARGET_SDK`]), which it also compiles against:
     /// the SDK must have its platform.
@@ -461,6 +465,11 @@ pub(crate) struct AndroidConfig {
     pub(crate) launch_screen: Option<crate::apple::LaunchScreen>,
 }
 
+#[derive(Debug, Deserialize)]
+pub(crate) struct AndroidTv {
+    banner: PathBuf,
+}
+
 impl AndroidConfig {
     /// `allowBackup`: `true` unless the app turns it off.
     pub(crate) fn allow_backup(&self) -> bool {
@@ -487,7 +496,7 @@ impl AndroidConfig {
         let level = self.target_sdk.unwrap_or(DEFAULT_TARGET_SDK);
         if level < MIN_SDK {
             bail!(
-                "nsh.json android.targetSdk {level} is below the minimum, {MIN_SDK} (Android 8.0)"
+                "nsh.json android.targetSdk {level} is below the minimum, {MIN_SDK} (Android 9)"
             );
         }
         Ok(level)
@@ -1182,6 +1191,9 @@ pub(crate) fn read_config(entry: &Path) -> anyhow::Result<AppConfig> {
             "logDir: `{dir}` is neither an absolute path nor `${{homeDir}}/...` (no `..`, no other `${{...}}`)"
         ));
         config.log_dir = None;
+    }
+    if let Some(tv) = &mut config.android.tv {
+        tv.banner = dir.join(&tv.banner);
     }
     for library in &mut config.android.libraries {
         library.path = dir.join(&library.path);
@@ -2153,6 +2165,8 @@ fn package_android(
             activity: "com.longbridge.nsh.AppActivity",
             dev: options.development,
             cleartext: config.android.uses_cleartext_traffic,
+            tv_banner: config.android.tv.as_ref().map(|tv| tv.banner.as_path()),
+            picture_in_picture: config.android.supports_picture_in_picture,
             backup: config.android.allow_backup(),
             notifications: config.notifications(),
             microphone: config.web_media("microphone"),

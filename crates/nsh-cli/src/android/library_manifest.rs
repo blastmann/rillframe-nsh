@@ -838,8 +838,8 @@ mod tests {
                 "needs its own Application class `.PushApplication`, which NSH apps do not run",
             ),
             (
-                r#"<uses-sdk android:minSdkVersion="28" />"#,
-                "runs on Android API level 28 and later (its minSdkVersion), NSH apps on 26",
+                r#"<uses-sdk android:minSdkVersion="29" />"#,
+                "runs on Android API level 29 and later (its minSdkVersion), NSH apps on 28",
             ),
             (
                 r#"<instrumentation android:name="x.Runner" android:targetPackage="x" />"#,
@@ -1155,6 +1155,8 @@ mod tests {
             activity: "com.example.Main",
             dev: false,
             cleartext: false,
+            tv_banner: None,
+            picture_in_picture: false,
             backup: true,
             notifications: false,
             microphone: false,

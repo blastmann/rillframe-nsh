@@ -59,7 +59,8 @@ def elf_loads(data, abi):
 def valid_entry(info):
     name = info.filename
     path = PurePosixPath(name)
-    return bool(re.fullmatch(r"[A-Za-z0-9._+/-]+", name) and str(path) == name
+    return bool((re.fullmatch(r"[A-Za-z0-9._+/-]+", name)
+                 or re.fullmatch(r"runtime/android/release/classes/(?:[A-Za-z0-9._+-]+/)*[A-Za-z0-9_$]+[.]class", name)) and str(path) == name
                 and not path.is_absolute() and ".." not in path.parts and not info.is_dir()
                 and stat.S_IFMT(info.external_attr >> 16) in (0, stat.S_IFREG))
 

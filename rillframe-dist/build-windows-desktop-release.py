@@ -14,7 +14,8 @@ HERE = Path(__file__).resolve().parent
 REPO = HERE.parent
 REPOSITORY = "blastmann/rillframe-nsh"
 WORKFLOW = ".github/workflows/rillframe-windows-desktop-release-build.yml"
-SOURCE_REF = "refs/heads/codex/windows-desktop-release-source-r1"
+SOURCE_REF = "refs/heads/main"
+ENGINE_REF = "refs/heads/codex/windows-desktop-release-source-r1"
 SOURCE = "a8ebc845274f0780a5138e8e693568ec8ee54648"
 TREE = "49ce52c51225badedced905e53923f578915b071"
 LOCK = "1c2566cf97a4ee28fde21e17cc8461d9d18a587c6f323d21852e2f507f884042"
@@ -31,7 +32,7 @@ HEADERS = {
     "include/nsh_desktop_embed_v1.h", "include/nsh_windows_d3d11_target_v1.h",
     "include/nsh_windows_d3d11_target_v2.h", "LICENSE-APACHE",
 }
-NOTICE = re.compile(r"licenses/[A-Za-z0-9._+-]{1,110}/[A-Za-z0-9._+-]{1,130}\Z")
+NOTICE = re.compile(r"licenses/[A-Za-z0-9][A-Za-z0-9._+-]{0,109}/[A-Za-z0-9][A-Za-z0-9._+-]{0,129}\Z")
 HASH = re.compile(r"[0-9a-f]{64}\Z")
 inspect_pe = runpy.run_path(str(HERE / "windows-desktop-pe.py"))["inspect_file"]
 
@@ -52,7 +53,9 @@ def read_json(body):
                 raise ValueError(f"Duplicate JSON key {key}")
             result[key] = value
         return result
-    return json.loads(body.decode("utf-8"), object_pairs_hook=unique_pairs)
+    def nonfinite(value):
+        raise ValueError(f"Non-finite JSON number {value}")
+    return json.loads(body.decode("utf-8"), object_pairs_hook=unique_pairs, parse_constant=nonfinite)
 
 
 def endpoints(cwd, *args):
@@ -135,6 +138,10 @@ def hosted_identity():
 
 
 def package(out, dll, raw_policy, raw_bom, members, identity, graph_ids):
+    if not 0 < len(raw_policy) <= 2 << 20 or not 0 < len(raw_bom) <= 2 << 20 or not 0 < len(dll) <= 64 << 20:
+        raise ValueError("Stable input exceeds reviewed verifier bounds")
+    if any(not 0 < len(body) <= 512 << 10 for body in members.values()):
+        raise ValueError("Reviewed notice/header outside verifier bounds")
     reviewed_legal(read_json(raw_policy), read_json(raw_bom), raw_bom, members, graph_ids)
     identity = {**identity, "reviewPolicySha256": sha(raw_policy)}
     payload = {**members, DLL: dll, BOM: raw_bom}
@@ -142,9 +149,12 @@ def package(out, dll, raw_policy, raw_bom, members, identity, graph_ids):
                 "target": TARGET, "abiMajor": 1, "features": FEATURES, "bomSha256": sha(raw_bom),
                 "files": {key: file_entry(value) for key, value in payload.items()}}
     out.mkdir(exist_ok=False)
+    manifest_raw = json_bytes(manifest)
+    if len(manifest_raw) > 2 << 20 or len(manifest_raw) + sum(map(len, payload.values())) > 96 << 20:
+        raise ValueError("Expanded stable ZIP exceeds verifier bounds")
     archive = out / ARCHIVE
     with zipfile.ZipFile(archive, "x", compression=zipfile.ZIP_DEFLATED, compresslevel=6) as dest:
-        for name, value in sorted({**payload, "provenance.json": json_bytes(manifest)}.items()):
+        for name, value in sorted({**payload, "provenance.json": manifest_raw}.items()):
             zi = zipfile.ZipInfo(name, (1980, 1, 1, 0, 0, 0))
             zi.external_attr = 0o100644 << 16
             dest.writestr(zi, value, compress_type=zipfile.ZIP_DEFLATED, compresslevel=6)
@@ -164,7 +174,7 @@ def build(args):
     if sha(args.compiler.read_bytes()) != FIXTURE_CLI:
         raise ValueError("Fixture compiler differs from reviewed release")
     hosted = hosted_identity() if os.environ.get("GITHUB_ACTIONS") == "true" else None
-    ref = SOURCE_REF.replace("refs/heads/", "refs/remotes/origin/", 1) if hosted else SOURCE
+    ref = ENGINE_REF.replace("refs/heads/", "refs/remotes/origin/", 1) if hosted else SOURCE
     if endpoints(REPO, "rev-parse", ref) != SOURCE or endpoints(REPO, "rev-parse", SOURCE + "^{tree}") != TREE:
         raise ValueError("Engine public source ref or tree differs")
     work = args.out.resolve()

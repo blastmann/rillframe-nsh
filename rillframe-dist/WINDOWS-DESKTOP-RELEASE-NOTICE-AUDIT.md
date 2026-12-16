@@ -131,3 +131,40 @@ terms; never substitute a guessed copyright owner.
   references. Header version and copyright end year vary; do not assert the
   Rust author specified which tag was copied. No proof of exact linked
   omission, independent of the normal-edge graph.
+
+## Native output cross-check
+
+Actual pre-pin local DLL SHA-256
+c9eec9fca7fdc3b4164129180b9dfff7ee5b77fb1fde35962a0db6bd9e75b467
+reports NotSigned under Windows Authenticode. Standalone public DLL identity
+uses exact hosted provenance and hash; authentic signed MSIX is a separate
+app-side hard gate. Local build outputs and emitted cargo:rustc-link-lib
+records identify these integration archives (not proof every member links):
+
+* QuickJS static quickjs.lib SHA-256 5a9179974558c887e73de8435c642f71416f8859fa2aa99a311454dd3952cd02.
+  The sys crate's verified embedded quickjs/LICENSE is not the license for
+  its Rust glue/patches. The exact Longbridge rquickjs root MIT license is
+  also now bound to the sys crate's own .cargo_vcs_info identity (17 exact
+  reference records, of which 16 filled empty notices).
+* Ring main ring_core_0_17_14_.lib SHA-256
+  1fa5748b916382bab76a3ebb2f269065a30a3c67b7acea1dd73bd95b4c5535e2;
+  emitted link directives also list __test.lib SHA-256
+  12955b128149ce47b4ce4b55dfbcee76a944fe4d84cfcea72c8909d94f1a9f78.
+  Do not infer __test object contribution from link directive alone.
+  Retain verified ring root terms, LICENSE-BoringSSL, LICENSE-other-bits
+  and explicit Fiat/once_cell paths in the review output. Exact new
+  linker/map evidence must classify any test-only object/link usage.
+* Zstd static zstd.lib SHA-256 a0d8506fd8c9929d435093d5ee298f67fbefeb15b76db4f15020ca17638a66d2.
+  Preserve verified root binding notices and the upstream zstd/COPYING and
+  zstd/LICENSE original texts for reviewer selection under the upstream
+  dual-license choice; no claim about obligations from build metadata.
+* Normal/build feature tree for the exact Windows producer does not enable
+  nsh-base/math, hence the feature-gated KaTeX font pack is not compiled
+  through that input. The Pacifico literals in Windows source are test-only.
+  LLRT Rust API declarations are not at the same cfg gate; retain their
+  previously pinned text/Apache origin conservatively rather than assume
+  LTO drops the type text. Exclude example/testing font files from ZIP.
+* Windows import archives appear from OS bindings; direct imports identified
+  earlier do not expose unrelated media_runtime artifacts and don't prove
+  dynamic-library usage. Final stable workflow must repeat dependency
+  inspection on exact bytes submitted to attestation.

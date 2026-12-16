@@ -271,5 +271,19 @@
         "size": 1104
       }
     }
+  },
+  {
+    "key": "quickjs-jit-sys-0.14.2",
+    "repo": "longbridge/rquickjs",
+    "rev": "c4d75b659ee2ef3e510e222203607b988fba494a",
+    "path": "sys",
+    "archive": "44983d24261238e3db9f543729c1ec806dc199f7dd360560699498608ff7cfb8",
+    "upstream": {
+      "LICENSE": {
+        "blob": "3aa726b708598dbbf587e7ca2dcd0eff4987bef7",
+        "sha256": "976ad3d07927343ab99b31510625acba89eac8e0e517c712925620ddeda91b70",
+        "size": 1111
+      }
+    }
   }
 ]

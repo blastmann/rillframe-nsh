@@ -87,5 +87,25 @@ class HomebrewFormulaTest(unittest.TestCase):
         self.assertEqual(output.read_text(), "existing formula")
 
 
+class PackageWorkflowTest(unittest.TestCase):
+    def test_windows_engine_publication_skips_package_jobs(self):
+        path = Path(__file__).resolve().parents[1] / "workflows" / "packages.yml"
+        check, homebrew = path.read_text(encoding="utf-8").split("\n  homebrew:\n", 1)
+        self.assertIn(
+            "    if: >-\n"
+            "      github.event_name != 'release' ||\n"
+            "      (!github.event.release.prerelease &&\n"
+            "       !startsWith(github.event.release.tag_name, 'nsh-0.9.0-windows-desktop-v1-r'))\n",
+            check,
+        )
+        # Default success() dependency semantics prevent a skipped check from
+        # scheduling the write-capable job; keep its other triggers intact.
+        self.assertIn(
+            "    needs: check\n"
+            "    if: github.event_name == 'release' || github.event_name == 'workflow_dispatch'\n",
+            homebrew,
+        )
+
+
 if __name__ == "__main__":
     unittest.main()

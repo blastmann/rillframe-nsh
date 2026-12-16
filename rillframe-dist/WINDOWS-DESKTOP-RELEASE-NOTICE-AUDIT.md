@@ -223,3 +223,20 @@ They are intentionally classified `requires-specific-policy-review`, not
 treated as silently resolved package-native notices. Verified index SHA-256
 2ed8ccd79206de5e9f15d14e81b8f3621ce094aa212c25172ef89eb4a801173a covers
 all 443 graph entries and these supplemental review records, not legal approval.
+
+## Fresh local native evidence
+
+The a8ebc8452 post-CRC DLL compiled from a fresh isolated directory in
+7m07s, exact SHA-256
+1880dff6699395e177bce49cb357850561102bee185611413328f29274bdf892 (46,075,904
+bytes), and independently passed the packaged JS round-trip, event,
+bounds, owner and retire assertions. The PE verifier observed three
+exact named exports and 41 normal imports, zero delay imports and
+no forwarded exports. The local link-map SHA-256 was
+c08126f818ae7bb59f60f0f9deae208c67179bcb9efbaf640b0d9aca4008c814.
+Actual map lines corroborate retained QuickJS, zstd, ring x64 functions
+and WGL plus the crc32c architecture-specific checksum and stdlib
+hasher. No explicit crc32c_combine, gf2_matrix, KaTeX, Pacifico or ring
+test archive symbols were observed; a missing symbol is not a formal
+absence proof under compiler optimization, and does not waive licensing
+review. The raw map remains private to the isolated local run.

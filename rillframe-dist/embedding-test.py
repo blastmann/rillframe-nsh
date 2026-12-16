@@ -7,6 +7,7 @@ import unittest
 import zipfile
 
 from build import ABIS, verify_embedding
+from embed_engine import BRIDGE
 
 
 class Embedding(unittest.TestCase):
@@ -16,18 +17,21 @@ class Embedding(unittest.TestCase):
                 file = Path(d) / f"{strip_bridge}-{alignment}.aar"
                 classes = io.BytesIO()
                 with zipfile.ZipFile(classes, "w") as jar:
-                    jar.writestr("com/longbridge/nsh/NshView.class", b"")
-                    if not strip_bridge:
-                        jar.writestr("com/longbridge/nsh/NshHostReply.class", b"")
+                    for name in BRIDGE:
+                        if not strip_bridge or not name.endswith("NshHostReply.class"):
+                            jar.writestr(name, b"\xca\xfe\xba\xbe-test-class")
                 with zipfile.ZipFile(file, "x") as aar:
-                    for name in ("AndroidManifest.xml", "proguard.txt", "R.txt"):
+                    aar.writestr("AndroidManifest.xml",
+                                 '<manifest xmlns:android="http://schemas.android.com/apk/res/android" '
+                                 'package="com.longbridge.nsh"><uses-sdk android:minSdkVersion="28"/></manifest>')
+                    for name in ("proguard.txt", "R.txt"):
                         aar.writestr(name, b"")
                     aar.writestr("classes.jar", classes.getvalue())
                     aar.writestr("jni/", b"")
                     for abi, machine in zip(ABIS, (183, 40, 62)):
                         header = bytearray(128)
                         header[:6] = b"\x7fELF" + bytes([1 if machine == 40 else 2, 1])
-                        struct.pack_into("<H", header, 18, machine)
+                        struct.pack_into("<HH", header, 16, 3, machine)
                         if machine == 40:
                             struct.pack_into("<I", header, 28, 64)
                             struct.pack_into("<HH", header, 42, 32, 1)
@@ -40,10 +44,10 @@ class Embedding(unittest.TestCase):
                         aar.writestr(f"jni/{abi}/", b"")
                         aar.writestr(f"jni/{abi}/libnsh.so", header)
                 if strip_bridge:
-                    with self.assertRaisesRegex(ValueError, "missing prebuilt host bridge"):
+                    with self.assertRaisesRegex(ValueError, "Missing prebuilt engine host bridge"):
                         verify_embedding(file)
                 elif alignment < 16384:
-                    with self.assertRaisesRegex(ValueError, "no 16 KiB"):
+                    with self.assertRaisesRegex(ValueError, "No 16 KiB"):
                         verify_embedding(file)
                 else:
                     verify_embedding(file)

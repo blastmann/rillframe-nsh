@@ -1,18 +1,17 @@
 #!/usr/bin/env python3
 """Build standalone Rillframe NSH packages without the application checkout."""
 import argparse
-import io
 import hashlib
 import json
 import os
+import shutil
 from pathlib import Path
-import struct
 import subprocess
 import sys
 import zipfile
 
-REV = "00f0c4f26f1b6df853d8039f6dff98053bfc8c40"
-TREE = "013e422c13906fe2d2f89cf75e46d6129ff42ed1"
+from embed_engine import BASE_REV as REV, BASE_TREE as TREE, ENGINE_REV, ENGINE_TREE, PROJECTION, verify_engine_aar
+
 ABIS = ["arm64-v8a", "armeabi-v7a", "x86_64"]
 
 
@@ -35,45 +34,8 @@ def write_zip(path, files):
 
 
 def verify_embedding(aar, abis=ABIS):
-    required = {"AndroidManifest.xml", "classes.jar", "proguard.txt", "R.txt"}
-    libraries = {f"jni/{abi}/libnsh.so" for abi in abis}
-    directories = {"jni/", *(f"jni/{abi}/" for abi in abis)}
-    with zipfile.ZipFile(aar) as package:
-        names = package.namelist()
-        if (len(set(names)) != len(names) or required | libraries != set(names) - directories):
-            raise ValueError("unexpected Android embedding AAR layout")
-        if b"usesCleartextTraffic" in package.read("AndroidManifest.xml"):
-            raise ValueError("release AAR must not include development cleartext policy")
-        with zipfile.ZipFile(io.BytesIO(package.read("classes.jar"))) as jar:
-            if not {"com/longbridge/nsh/NshView.class", "com/longbridge/nsh/NshHostReply.class"} <= set(jar.namelist()):
-                raise ValueError("missing prebuilt host bridge")
-        for abi in abis:
-            machine = dict(zip(ABIS, (183, 40, 62)))[abi]
-            with package.open(f"jni/{abi}/libnsh.so") as handle:
-                header = handle.read(65536)
-            if header[:6] != b"\x7fELF" + bytes([1 if abi == "armeabi-v7a" else 2, 1]) or int.from_bytes(header[18:20], "little") != machine:
-                raise ValueError(f"wrong ELF architecture for {abi}")
-            if machine == 40:
-                phoff, = struct.unpack_from("<I", header, 28)
-                width, count = struct.unpack_from("<HH", header, 42)
-                layout, offsets = "<I", (4, 8, 28)
-            else:
-                phoff, = struct.unpack_from("<Q", header, 32)
-                width, count = struct.unpack_from("<HH", header, 54)
-                layout, offsets = "<Q", (8, 16, 48)
-            if not count or width < offsets[-1] + struct.calcsize(layout) or phoff + width * count > len(header):
-                raise ValueError(f"invalid ELF program headers for {abi}")
-            loads = 0
-            for row in range(count):
-                at = phoff + row * width
-                if struct.unpack_from("<I", header, at)[0] != 1:
-                    continue
-                loads += 1
-                offset, address, alignment = (struct.unpack_from(layout, header, at + i)[0] for i in offsets)
-                if alignment < 16384 or (offset - address) % 16384:
-                    raise ValueError(f"no 16 KiB ELF LOAD alignment for {abi}")
-            if not loads:
-                raise ValueError(f"missing ELF LOAD segments for {abi}")
+    verify_engine_aar(aar, abis)
+
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
@@ -93,6 +55,16 @@ def main():
     tree = run("git", "rev-parse", REV + "^{tree}", cwd=root, capture=True).strip()
     if tree != TREE:
         raise RuntimeError("Unexpected pinned source tree")
+    if args.android_embed:
+        # The clean source ref must already be reachable after the public
+        # checkout (fetch-depth 0); never build a substitute branch tip.
+        try:
+            identity = run("git", "show", "--no-patch", "--format=%H%n%T%n%P", ENGINE_REV,
+                           cwd=root, capture=True).splitlines()
+        except subprocess.CalledProcessError as error:
+            raise RuntimeError("Reviewed clean engine source commit is not available to this checkout") from error
+        if identity != [ENGINE_REV, ENGINE_TREE, REV]:
+            raise RuntimeError("Wrong clean Android engine source, tree or base")
     out.mkdir(parents=True, exist_ok=False)
     source = out / "source"
     run("git", "-c", "core.autocrlf=false", "worktree", "add", "--detach", str(source), REV, cwd=root)
@@ -181,21 +153,33 @@ def main():
     print(f"{digest(archive)}  {archive.name}")
 
     if args.android_embed:
-        run("cargo", "run", "--locked", "-p", "xtask", "--", "android-embed", "--no-dev", *abi, cwd=source, env=env)
-        aar = source / "dist/nsh/embed/android/nsh.aar"
+        # The optional clean engine is an independently reviewed child of
+        # the legacy source, not the source used for the two standard ZIPs.
+        engine = out / "engine-source"
+        run("git", "-c", "core.autocrlf=false", "worktree", "add", "--detach", str(engine), ENGINE_REV, cwd=root)
+        engine_target = dict(env, CARGO_TARGET_DIR=str(out / "engine-cargo"))
+        run("cargo", "run", "--locked", "-p", "xtask", "--", "android-embed", "--no-dev", *abi, cwd=engine, env=engine_target)
+        if run("git", "status", "--porcelain", cwd=engine, capture=True).strip():
+            raise RuntimeError("Build changed pinned clean engine source")
+        aar = engine / "dist/nsh/embed/android/nsh.aar"
         verify_embedding(aar)
+        with zipfile.ZipFile(aar) as artifact, artifact.open("classes.jar") as src, (out / "engine-classes.jar").open("xb") as dst:
+            shutil.copyfileobj(src, dst)
+        run(sys.executable, "-B", "rillframe-dist/check-clean-embed.py", str(out / "engine-classes.jar"), cwd=engine)
         entry = out / "android-embed"
         entry.mkdir()
         target = entry / "nsh.aar"
         with aar.open("rb") as src, target.open("xb") as dst:
-            import shutil
             shutil.copyfileobj(src, dst)
         (entry / "provenance.json").write_text(json.dumps({
-            "format": 1, "sourceRevision": REV, "sourceTree": TREE,
+            "format": 2, **PROJECTION,
             "androidAbis": ABIS, "sha256": digest(target),
             "githubActions": json.loads(manifest.read_text(encoding="utf-8"))["githubActions"],
         }, indent=2) + "\n", encoding="utf-8")
-        (entry / "LICENSE-APACHE").write_bytes((source / "LICENSE-APACHE").read_bytes())
+        license_bytes = (engine / "LICENSE-APACHE").read_bytes()
+        if license_bytes != (source / "LICENSE-APACHE").read_bytes():
+            raise RuntimeError("Unexpected clean Android engine license change")
+        (entry / "LICENSE-APACHE").write_bytes(license_bytes)
 
 if __name__ == "__main__":
     main()

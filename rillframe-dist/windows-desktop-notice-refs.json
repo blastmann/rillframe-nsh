@@ -1,0 +1,289 @@
+[
+  {
+    "key": "alloc-stdlib-0.3.0",
+    "repo": "dropbox/rust-alloc-no-stdlib",
+    "rev": "0a81fd6928ea3b33c8cd484aa4575d50ffb98012",
+    "path": "alloc-stdlib",
+    "archive": "0b5c1865780388bfa186411ab5f247819487fc4864c6e9c3106611fa347586e1",
+    "upstream": {
+      "LICENSE": {
+        "blob": "cd496ba72eb37e83a44958358d1f89a8a28cbc15",
+        "sha256": "c0c56f26d9c051cac4d200c34c84e7ae9aaa853e01a982a1df08b09931e518ae",
+        "size": 1483
+      }
+    }
+  },
+  {
+    "key": "base64-simd-0.8.0",
+    "repo": "Nugine/simd",
+    "rev": "d74c030d9dc4f3cae02146d1f497ff62726ef09a",
+    "path": "crates/base64-simd",
+    "archive": "339abbe78e73178762e23bea9dfd08e697eb3f3301cd4be981c0f78ba5859195",
+    "upstream": {
+      "LICENSE": {
+        "blob": "2c7eabb59093ea117d73b20effdd0414f87b2af2",
+        "sha256": "71674605ec4c087fe9eb534e3e4f9e26eb2e4aabcd76a29fd156c6a844d44b3d",
+        "size": 1062
+      }
+    }
+  },
+  {
+    "key": "crc32c-0.6.8",
+    "repo": "zowens/crc32c",
+    "rev": "254a861f7cc71bfe455e86f0e1d86e3c83c33390",
+    "path": "",
+    "archive": "3a47af21622d091a8f0fb295b88bc886ac74efcc613efc19f5d0b21de5c89e47",
+    "upstream": {}
+  },
+  {
+    "key": "gl_generator-0.14.0",
+    "repo": "rust-windowing/gl-rs",
+    "rev": "ea503e8d5fb6d73c6030e6191ce738cd3bf3433e",
+    "path": "",
+    "archive": "1a95dfc23a2b4a9a2f5ab41d194f8bfda3cabec42af4e39f08c339eb2a0c124d",
+    "upstream": {
+      "LICENSE": {
+        "blob": "d645695673349e3947e8e5ae42332d0ac3164cd7",
+        "sha256": "cfc7749b96f63bd31c3c42b5c471bf756814053e847c10f3eb003417bc523d30",
+        "size": 11358
+      }
+    }
+  },
+  {
+    "key": "gpu-descriptor-0.3.2",
+    "repo": "zakarumych/gpu-descriptor",
+    "rev": "bb28b4e55b742e0ea3e7a0968e7ee6287ba0e06a",
+    "path": "gpu-descriptor",
+    "archive": "b89c83349105e3732062a895becfc71a8f921bb71ecbbdd8ff99263e3b53a0ca",
+    "upstream": {
+      "COPYING": {
+        "blob": "9eca5fed017db6917cc476f67dcff36b0364bd48",
+        "sha256": "f72143f7e9d9fb8bd336b139fa22f825a299591c29f2f7338c5566347b137613",
+        "size": 352
+      },
+      "license/APACHE": {
+        "blob": "cfaf4615fc4eafe17df4df25b135ae82a73f142d",
+        "sha256": "6bec8c944a6d4251be50ac86bb4ca360bcce5aea472505dee2800e160bf1cdbf",
+        "size": 574
+      },
+      "license/MIT": {
+        "blob": "6fb305333b5577c09ea210cdf2e1fcf6793e9b01",
+        "sha256": "5226e27d5fbc683db56c52853cdb9d15b69abadb525a60f95c862c2dbd77cdc8",
+        "size": 1080
+      }
+    }
+  },
+  {
+    "key": "gpu-descriptor-types-0.2.0",
+    "repo": "zakarumych/gpu-descriptor",
+    "rev": "9f2fb9546591322e7b77ee1e79385e01effd85e4",
+    "path": "types",
+    "archive": "fdf242682df893b86f33a73828fb09ca4b2d3bb6cc95249707fc684d27484b91",
+    "upstream": {
+      "COPYING": {
+        "blob": "9eca5fed017db6917cc476f67dcff36b0364bd48",
+        "sha256": "f72143f7e9d9fb8bd336b139fa22f825a299591c29f2f7338c5566347b137613",
+        "size": 352
+      },
+      "license/APACHE": {
+        "blob": "cfaf4615fc4eafe17df4df25b135ae82a73f142d",
+        "sha256": "6bec8c944a6d4251be50ac86bb4ca360bcce5aea472505dee2800e160bf1cdbf",
+        "size": 574
+      },
+      "license/MIT": {
+        "blob": "6fb305333b5577c09ea210cdf2e1fcf6793e9b01",
+        "sha256": "5226e27d5fbc683db56c52853cdb9d15b69abadb525a60f95c862c2dbd77cdc8",
+        "size": 1080
+      }
+    }
+  },
+  {
+    "key": "hex-simd-0.8.0",
+    "repo": "Nugine/simd",
+    "rev": "d74c030d9dc4f3cae02146d1f497ff62726ef09a",
+    "path": "crates/hex-simd",
+    "archive": "1f7685beb53fc20efc2605f32f5d51e9ba18b8ef237961d1760169d2290d3bee",
+    "upstream": {
+      "LICENSE": {
+        "blob": "2c7eabb59093ea117d73b20effdd0414f87b2af2",
+        "sha256": "71674605ec4c087fe9eb534e3e4f9e26eb2e4aabcd76a29fd156c6a844d44b3d",
+        "size": 1062
+      }
+    }
+  },
+  {
+    "key": "hexf-parse-0.2.1",
+    "repo": "lifthrasiir/hexf",
+    "rev": "4225763d744183d720f575ae96d04161b4d08ea0",
+    "path": "",
+    "archive": "dfa686283ad6dd069f105e5ab091b04c62850d3e4cf5d67debad1933f55023df",
+    "upstream": {}
+  },
+  {
+    "key": "khronos_api-3.1.0",
+    "repo": "rust-windowing/gl-rs",
+    "rev": "f150967b1c44ae888e6676f93f639ebc82771bdc",
+    "path": "",
+    "archive": "e2db585e1d738fc771bf08a151420d3ed193d9d895a36df7f6f8a9456b911ddc",
+    "upstream": {
+      "LICENSE": {
+        "blob": "d645695673349e3947e8e5ae42332d0ac3164cd7",
+        "sha256": "cfc7749b96f63bd31c3c42b5c471bf756814053e847c10f3eb003417bc523d30",
+        "size": 11358
+      }
+    }
+  },
+  {
+    "key": "mac-0.1.1",
+    "repo": "reem/rust-mac",
+    "rev": null,
+    "path": "",
+    "archive": "c41e0c4fef86961ac6d6f8a82609f55f31b05e4fce149ac5710e439df7619ba4",
+    "upstream": {}
+  },
+  {
+    "key": "profiling-1.0.18",
+    "repo": "aclysma/profiling",
+    "rev": "8271551172eb6fa4cba47369aedd93790c623df9",
+    "path": "profiling",
+    "archive": "3d595e54a326bc53c1c197b32d295e14b169e3cfeaa8dc82b529f947fba6bcf5",
+    "upstream": {
+      "LICENSE-APACHE": {
+        "blob": "139dce95d473c201a8561ef17536314d8b8cda65",
+        "sha256": "10d30a673cd5e9349bdc02aeb48f14b3386d27d0da32df8f0a555d4aa16aa551",
+        "size": 10818
+      },
+      "LICENSE-MIT": {
+        "blob": "6a84e059ad8b43e03c2b06bc2af4dc1d8442808d",
+        "sha256": "c8167fdeeed46d3f244d3f85c5bf998ce889343691c32be2c61a8bc4b5c08333",
+        "size": 1093
+      }
+    }
+  },
+  {
+    "key": "quickjs-jit-core-0.14.2",
+    "repo": "longbridge/rquickjs",
+    "rev": "c4d75b659ee2ef3e510e222203607b988fba494a",
+    "path": "core",
+    "archive": "c3dbd3a4da98e06d0bbc0f65a4719155b7923461194c3b26860b87e1568aff09",
+    "upstream": {
+      "LICENSE": {
+        "blob": "3aa726b708598dbbf587e7ca2dcd0eff4987bef7",
+        "sha256": "976ad3d07927343ab99b31510625acba89eac8e0e517c712925620ddeda91b70",
+        "size": 1111
+      }
+    }
+  },
+  {
+    "key": "quickjs-jit-macro-0.14.2",
+    "repo": "longbridge/rquickjs",
+    "rev": "c4d75b659ee2ef3e510e222203607b988fba494a",
+    "path": "macro",
+    "archive": "0e8f4ad21cdeaceb5e65e5b8ae8a3695a4a1b4e368a5dc65709da27d03110bbb",
+    "upstream": {
+      "LICENSE": {
+        "blob": "3aa726b708598dbbf587e7ca2dcd0eff4987bef7",
+        "sha256": "976ad3d07927343ab99b31510625acba89eac8e0e517c712925620ddeda91b70",
+        "size": 1111
+      }
+    }
+  },
+  {
+    "key": "rust-i18n-macro-4.2.4",
+    "repo": "longbridge/rust-i18n",
+    "rev": "5f3ea5ba03395f2f2908e3587e01788cfdfd3555",
+    "path": "crates/macro",
+    "archive": "d54a28dd9d46108d56b9f0c85b220908844233e561c03087890325104f90f2c6",
+    "upstream": {
+      "LICENSE": {
+        "blob": "b276fc5af9586ff23f664513917341f41960a33e",
+        "sha256": "d6fde6c28ecbccfc7f6d97c0badbb14bbea2cc8f5e81a8c1537204bdfed9a6d5",
+        "size": 1067
+      }
+    }
+  },
+  {
+    "key": "rust-i18n-support-4.2.4",
+    "repo": "longbridge/rust-i18n",
+    "rev": "5f3ea5ba03395f2f2908e3587e01788cfdfd3555",
+    "path": "crates/support",
+    "archive": "e806c2a9701cbd6043992cd935c30cb1fdb128fa15e7b506f3b46f97045737c0",
+    "upstream": {
+      "LICENSE": {
+        "blob": "b276fc5af9586ff23f664513917341f41960a33e",
+        "sha256": "d6fde6c28ecbccfc7f6d97c0badbb14bbea2cc8f5e81a8c1537204bdfed9a6d5",
+        "size": 1067
+      }
+    }
+  },
+  {
+    "key": "spirv-0.4.0+sdk-1.4.341.0",
+    "repo": "gfx-rs/rspirv",
+    "rev": "8afc3d0ac8e158128cd1410bb2e4b4c26ab11bb4",
+    "path": "spirv",
+    "archive": "d9571ea910ebd84c86af4b3ed27f9dbdc6ad06f17c5f96146b2b671e2976744f",
+    "upstream": {
+      "LICENSE": {
+        "blob": "d645695673349e3947e8e5ae42332d0ac3164cd7",
+        "sha256": "cfc7749b96f63bd31c3c42b5c471bf756814053e847c10f3eb003417bc523d30",
+        "size": 11358
+      }
+    }
+  },
+  {
+    "key": "taffy-0.16.0",
+    "repo": "DioxusLabs/taffy",
+    "rev": "497de49c200daee81a18ce627bec98d5340ae57a",
+    "path": "",
+    "archive": "cae92eb1b204bfd239b5c463e1bd2c3ce4913d2d3abfb5c64f5cfee9d65e5c68",
+    "upstream": {
+      "LICENSE": {
+        "blob": "f6b3d8f95569d0dfca076b6b24901b2a4a89aca8",
+        "sha256": "f97daf1a0124413dccf399a4e6626b4b74acd05282f80b6d64ac82225650b77a",
+        "size": 1100
+      }
+    }
+  },
+  {
+    "key": "vsimd-0.8.0",
+    "repo": "Nugine/simd",
+    "rev": "d74c030d9dc4f3cae02146d1f497ff62726ef09a",
+    "path": "crates/vsimd",
+    "archive": "5c3082ca00d5a5ef149bb8b555a72ae84c9c59f7250f013ac822ac2e49b19c64",
+    "upstream": {
+      "LICENSE": {
+        "blob": "2c7eabb59093ea117d73b20effdd0414f87b2af2",
+        "sha256": "71674605ec4c087fe9eb534e3e4f9e26eb2e4aabcd76a29fd156c6a844d44b3d",
+        "size": 1062
+      }
+    }
+  },
+  {
+    "key": "wuff-0.2.10",
+    "repo": "nicoburns/wuff",
+    "rev": "0bb77cb3448100b8f560abf796014c8b85d75e23",
+    "path": "wuff",
+    "archive": "f6a992b57b3d1ee972b2e3fd9225e44793104d49818836dd812d5459187712dd",
+    "upstream": {
+      "LICENSE": {
+        "blob": "b463808a81e185c35bc4a63c3b1da4ae54c6f5f4",
+        "sha256": "4b373ba4395e35d44ba1f41202c179b57ca3c5ba5e4a1aaafa1547aede7e1eb7",
+        "size": 1104
+      }
+    }
+  },
+  {
+    "key": "quickjs-jit-sys-0.14.2",
+    "repo": "longbridge/rquickjs",
+    "rev": "c4d75b659ee2ef3e510e222203607b988fba494a",
+    "path": "sys",
+    "archive": "44983d24261238e3db9f543729c1ec806dc199f7dd360560699498608ff7cfb8",
+    "upstream": {
+      "LICENSE": {
+        "blob": "3aa726b708598dbbf587e7ca2dcd0eff4987bef7",
+        "sha256": "976ad3d07927343ab99b31510625acba89eac8e0e517c712925620ddeda91b70",
+        "size": 1111
+      }
+    }
+  }
+]

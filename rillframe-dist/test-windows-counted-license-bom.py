@@ -1,0 +1,86 @@
+"""Offline synthetic archive and source-pin tests."""
+import hashlib
+import importlib.util
+import io
+from pathlib import Path
+import tarfile
+import tempfile
+import unittest
+
+spec = importlib.util.spec_from_file_location("bom", Path(__file__).with_name("audit-windows-counted-license-bom.py"))
+bom = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(bom)
+
+
+class LicenseEvidenceTests(unittest.TestCase):
+    def setUp(self):
+        directory = tempfile.TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        self.path = Path(directory.name) / "crate-demo.crate"
+
+    def make(self, records):
+        with tarfile.open(self.path, "w:gz") as archive:
+            for path, data, typ in records:
+                entry = tarfile.TarInfo("crate-demo-1.0.0/" + path)
+                entry.type = typ
+                if typ == tarfile.REGTYPE:
+                    entry.size = len(data)
+                else:
+                    entry.linkname = "outside"
+                archive.addfile(entry, io.BytesIO(data) if typ == tarfile.REGTYPE else None)
+        return hashlib.sha256(self.path.read_bytes()).hexdigest()
+
+    def verify(self, key, declared=None, special=()):
+        return bom.scan_archive(self.path, key, "crate-demo-1.0.0", declared, special)
+
+    def test_selects_exact_notice_candidates_only(self):
+        pin = self.make([("LICENSE-MIT", b"notice", tarfile.REGTYPE),
+                         ("nested/OTHER", b"specified", tarfile.REGTYPE),
+                         ("nested/LICENSE-SECRET", b"do not select", tarfile.REGTYPE),
+                         ("README.md", b"do not select", tarfile.REGTYPE)])
+        records, missing = self.verify(pin, "nested/OTHER")
+        self.assertEqual(set(records), {"LICENSE-MIT", "nested/OTHER"})
+        self.assertEqual(records["LICENSE-MIT"]["sha256"], hashlib.sha256(b"notice").hexdigest())
+        self.assertFalse(missing)
+
+    def test_fails_wrong_archive_identity_before_inspecting(self):
+        self.make([("LICENSE", b"notice", tarfile.REGTYPE)])
+        with self.assertRaisesRegex(ValueError, "checksum"):
+            self.verify("0" * 64)
+
+    def test_rejects_duplicate_or_linked_license_evidence(self):
+        duplicates = [("LICENSE", b"notice", tarfile.REGTYPE)] * 2
+        for entries in (duplicates, [("LICENSE", b"", tarfile.SYMTYPE)], [("LICENSE", b"", tarfile.LNKTYPE)]):
+            with self.subTest(entries=entries), self.assertRaisesRegex(ValueError, "Ambiguous"):
+                self.verify(self.make(entries))
+
+    def test_reports_missing_embedded_and_rejects_traversal(self):
+        pin = self.make([("LICENSE", b"notice", tarfile.REGTYPE)])
+        records, missing = self.verify(pin, "declared/COPYING", ("native/NOTICE",))
+        self.assertIn("LICENSE", records)
+        self.assertEqual(missing, ["declared/COPYING", "native/NOTICE"])
+        for name in ("../LICENSE", "C:/LICENSE", "/LICENSE", "path\\LICENSE"):
+            with self.assertRaises(ValueError):
+                bom.notice_path(name)
+
+
+    def test_supplement_checks_published_revision_and_cache_without_copying(self):
+        revision = "a" * 40
+        valid = b'{"git":{"sha1":"' + revision.encode() + b'"}}'
+        self.make([(".cargo_vcs_info.json", valid, tarfile.REGTYPE)])
+        text = b"reviewed upstream license reference"
+        digest = hashlib.sha256(text).hexdigest()
+        (self.path.parent / digest).write_bytes(text)
+        rule = {"type": "upstream", "crates": ["crate-demo-1.0.0"], "repo": "acme/demo",
+                "rev": revision, "files": {"LICENSE": digest}}
+        pkg = {"name": "crate-demo", "version": "1.0.0", "repository":"https://github.com/acme/demo"}
+        status = lambda rules: bom.supplement_matches(pkg, self.path, "crate-demo-1.0.0", rules, self.path.parent)[0]
+        self.assertIn("verified offline", status([rule])["status"])
+        self.assertEqual(status([dict(rule, rev="b" * 40)])["status"], "crate published revision not matched")
+        (self.path.parent / digest).write_bytes(b"changed")
+        self.assertIn("hashed differently", status([rule])["status"])
+        self.assertFalse((self.path.parent / "LICENSE").exists())
+
+
+if __name__ == "__main__":
+    unittest.main()

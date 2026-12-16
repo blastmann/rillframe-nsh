@@ -240,3 +240,15 @@ hasher. No explicit crc32c_combine, gf2_matrix, KaTeX, Pacifico or ring
 test archive symbols were observed; a missing symbol is not a formal
 absence proof under compiler optimization, and does not waive licensing
 review. The raw map remains private to the isolated local run.
+
+The full isolated local dry run then finished with exit 0. The pinned native
+D3D11 owner/device lease test built in 4m31s and passed 1/1 (0.30s test).
+Review-only evidence was emitted, no release receipt or ZIP because the
+reviewed policy is absent, and no hosting operation was attempted.
+The producer/promoter format was also checked independently in local WSL:
+the producer emitted an outer fixture containing a deliberately
+nonfunctional synthetic engine, and the promoter's policy/data parser
+accepted exactly that schema only. This proves parser interoperability,
+not hosted authentication or publish authorization. Receipt sourceRef is
+the main invocation ref, while the separate checked engine ref is pinned
+and represented by exact sourceRevision, sourceTree and cargoLockSha256.

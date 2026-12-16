@@ -26,6 +26,10 @@ on:
         description: Versioned tag (nsh-0.9.0-rN)
         required: true
         type: string
+      android_embed:
+        description: Also verify or promote the same run's standalone Android embedding AAR (r4+)
+        type: boolean
+        default: false
       publish:
         description: Publish immutable verified assets (default dry run)
         type: boolean
@@ -43,6 +47,7 @@ env:
   RELEASE_SOURCE: ${{ inputs.source }}
   RELEASE_TREE: ${{ inputs.tree }}
   RELEASE_TAG: ${{ inputs.tag }}
+  RELEASE_ANDROID_EMBED: ${{ inputs.android_embed }}
 jobs:
   validate:
     runs-on: ubuntu-24.04
@@ -54,7 +59,11 @@ jobs:
       - name: Dry run against hosted artifacts
         env:
           GH_TOKEN: ${{ github.token }}
-        run: python3 rillframe-dist/promote.py --run "$RELEASE_RUN" --attempt "$RELEASE_ATTEMPT" --recipe "$RELEASE_RECIPE" --source "$RELEASE_SOURCE" --tree "$RELEASE_TREE" --tag "$RELEASE_TAG"
+        shell: bash
+        run: |
+          args=()
+          if [[ "$RELEASE_ANDROID_EMBED" == "true" ]]; then args+=(--android-embed); fi
+          python3 -B rillframe-dist/promote.py --run "$RELEASE_RUN" --attempt "$RELEASE_ATTEMPT" --recipe "$RELEASE_RECIPE" --source "$RELEASE_SOURCE" --tree "$RELEASE_TREE" --tag "$RELEASE_TAG" "${args[@]}"
   publish:
     if: inputs.publish && github.ref_name == 'main'
     needs: validate
@@ -70,4 +79,8 @@ jobs:
       - name: Verify again and publish
         env:
           GH_TOKEN: ${{ github.token }}
-        run: python3 rillframe-dist/promote.py --publish --run "$RELEASE_RUN" --attempt "$RELEASE_ATTEMPT" --recipe "$RELEASE_RECIPE" --source "$RELEASE_SOURCE" --tree "$RELEASE_TREE" --tag "$RELEASE_TAG"
+        shell: bash
+        run: |
+          args=()
+          if [[ "$RELEASE_ANDROID_EMBED" == "true" ]]; then args+=(--android-embed); fi
+          python3 -B rillframe-dist/promote.py --publish --run "$RELEASE_RUN" --attempt "$RELEASE_ATTEMPT" --recipe "$RELEASE_RECIPE" --source "$RELEASE_SOURCE" --tree "$RELEASE_TREE" --tag "$RELEASE_TAG" "${args[@]}"

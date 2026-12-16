@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Promote two pinned GitHub-hosted build artifacts, without rebuilding them."""
+"""Promote pinned GitHub-hosted NSH artifacts without rebuilding them."""
 import argparse
 import hashlib
 import io
@@ -169,6 +169,7 @@ def main():
     for key in ("run", "attempt", "recipe", "source", "tree", "tag"):
         parser.add_argument("--" + key, required=True)
     parser.add_argument("--archive-dir", type=Path, help="local evidence, dry run only")
+    parser.add_argument("--android-embed", action="store_true", help="also promote the standalone Android embedding AAR")
     parser.add_argument("--publish", action="store_true")
     args = parser.parse_args()
     RUN, ATTEMPT, RECIPE, SOURCE, TREE, TAG = (args.run, args.attempt, args.recipe, args.source, args.tree, args.tag)
@@ -176,6 +177,8 @@ def main():
             or not all(re.fullmatch(r"[a-f0-9]{40}", v) for v in (RECIPE, SOURCE, TREE))
             or not re.fullmatch(r"nsh-0\.9\.0-r[1-9][0-9]*", TAG)):
         parser.error("invalid version or source/run pins")
+    if args.android_embed and int(TAG.rsplit("-r", 1)[1]) < 4:
+        parser.error("Embedding is only available with new versioned tags starting at nsh-0.9.0-r4")
     if args.publish and (args.archive_dir or os.environ.get("GITHUB_REPOSITORY") != REPO
             or os.environ.get("GITHUB_EVENT_NAME") != "workflow_dispatch"
             or os.environ.get("GITHUB_WORKFLOW_REF", "").split("@")[0] !=
@@ -190,6 +193,11 @@ def main():
         if (run["head_sha"], run["workflow_id"], run["head_branch"], str(run["run_attempt"])) != (
                 RECIPE, WORKFLOW, "rillframe-nsh-0.9-services", ATTEMPT):
             raise ValueError("Unexpected build run identity")
+        if args.android_embed and (run["id"], run["event"], run["path"],
+                                   (run.get("head_repository") or {}).get("full_name"),
+                                   (run.get("repository") or {}).get("full_name")) != (
+                int(RUN), "workflow_dispatch", ".github/workflows/rillframe-packages.yml", REPO, REPO):
+            raise ValueError("Embedding requires the same repository's explicit standalone build dispatch")
         if run["status"] == "completed":
             if run["conclusion"] != "success":
                 raise ValueError("Pinned standalone build did not succeed")
@@ -207,6 +215,18 @@ def main():
             path = (args.archive_dir or directory) / f"{name}.zip"
             digests[path.name] = "sha256:" + verify_zip(path, name.endswith("-android"))
             paths.append(path)
+        if args.android_embed:
+            import embed_release
+            with zipfile.ZipFile(paths[0]) as windows:
+                license_sha = hashlib.sha256(windows.read("LICENSE-APACHE")).hexdigest()
+            proof = {
+                "sourceRevision": SOURCE, "sourceTree": TREE,
+                "githubActions": {"repository": REPO, "runId": RUN, "runAttempt": ATTEMPT, "recipeRevision": RECIPE},
+            }
+            stage = args.archive_dir / "android-embed" if args.archive_dir else embed_release.download(RUN, RECIPE, directory, gh_json)
+            path = directory / embed_release.ASSET
+            digests[path.name] = "sha256:" + embed_release.verify_directory(stage, path, proof, license_sha, elf_loads)
+            paths.append(path)
         if not args.publish:
             print(json.dumps({"dryRun": True, "tag": TAG, "assets": digests}, indent=2))
             return
@@ -217,9 +237,11 @@ def main():
             *(f"{name}: {digest}" for name, digest in digests.items()),
         ]
         existing = release_entries()
+        if args.android_embed and existing:
+            raise ValueError("Embedding must use a new release tag; published releases and drafts are not extended")
         preflight_tag(existing)
         if not existing:
-            gh("release", "create", TAG, *(str(p) for p in paths), "--repo", REPO, "--verify-tag",
+            gh("release", "create", TAG, *(str(p) for p in paths), "--repo", REPO, "--verify-tag", "--target", RECIPE,
                "--draft", "--latest=false", "--title", f"Rillframe Native Shell {TAG.removeprefix('nsh-')}", "--notes", "\n\n".join(notes))
             existing = release_entries()
         if len(existing) != 1:

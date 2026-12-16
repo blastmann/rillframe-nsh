@@ -16,3 +16,29 @@ The standalone producer remains independently verified on its services
 branch; main is only the promotion entrypoint. Do not overwrite versioned
 GitHub Releases. For local read-only verification use promote.py with all
 required inputs and --archive-dir if verified copies exist.
+
+## Optional Android embedding AAR
+
+The default promotes the same Windows and Linux/Android toolchain assets as
+r3. To add the standalone Android embedding library, explicitly enable
+`android_embed` on the independent producer's manual dispatch and wait for
+its success. In the manual promoter on `main`, supply that exact run,
+attempt, recipe, source and tree, and enable `android_embed` with a new
+`nsh-0.9.0-rN` tag (N >= 4). Dry-run first; enable publishing only after review.
+
+The third asset is `rillframe-nsh-0.9.0-android-embed.zip` under the immutable
+versioned tag. It contains the original `nsh.aar`, the producer's
+`provenance.json`, and `LICENSE-APACHE`, byte-for-byte, in a normalized ZIP.
+It does not contain an application, media binaries, keys or a client checkout.
+The promoter verifies the downloaded Actions archive hash, exact hosted run
+and attempt, AAR hash and NSH source, license matching the same run's verified
+Windows package, Android API 28 and public host bridge classes, and 16 KiB
+ELF LOAD alignment for arm64-v8a, armeabi-v7a and x86_64. Pin the versioned
+release URL and ZIP SHA-256; the embedded provenance pins the inner AAR.
+
+Existing releases and drafts are not extended with an AAR. For local
+read-only verification of independently downloaded evidence, add
+`--android-embed` and put the AAR, provenance, and Apache notice in
+`android-embed/` under `--archive-dir` alongside the two existing archives.
+This local mode cannot publish. Device/application integration is separate
+from dependency promotion.

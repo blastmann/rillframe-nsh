@@ -1,0 +1,73 @@
+name: Promote verified standalone NSH packages
+on:
+  workflow_dispatch:
+    inputs:
+      run:
+        description: Successful standalone build run ID
+        required: true
+        type: string
+      attempt:
+        description: Verified build attempt
+        required: true
+        type: string
+      recipe:
+        description: Exact packaging recipe commit
+        required: true
+        type: string
+      source:
+        description: Exact NSH runtime source commit
+        required: true
+        type: string
+      tree:
+        description: Exact NSH runtime source tree
+        required: true
+        type: string
+      tag:
+        description: Versioned tag (nsh-0.9.0-rN)
+        required: true
+        type: string
+      publish:
+        description: Publish immutable verified assets (default dry run)
+        type: boolean
+        default: false
+permissions:
+  actions: read
+  contents: read
+concurrency:
+  group: main
+  cancel-in-progress: false
+env:
+  RELEASE_RUN: ${{ inputs.run }}
+  RELEASE_ATTEMPT: ${{ inputs.attempt }}
+  RELEASE_RECIPE: ${{ inputs.recipe }}
+  RELEASE_SOURCE: ${{ inputs.source }}
+  RELEASE_TREE: ${{ inputs.tree }}
+  RELEASE_TAG: ${{ inputs.tag }}
+jobs:
+  validate:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 80
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - name: Dry run against hosted artifacts
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 rillframe-dist/promote.py --run "$RELEASE_RUN" --attempt "$RELEASE_ATTEMPT" --recipe "$RELEASE_RECIPE" --source "$RELEASE_SOURCE" --tree "$RELEASE_TREE" --tag "$RELEASE_TAG"
+  publish:
+    if: inputs.publish && github.ref_name == 'main'
+    needs: validate
+    runs-on: ubuntu-24.04
+    timeout-minutes: 80
+    permissions:
+      actions: read
+      contents: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - name: Verify again and publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 rillframe-dist/promote.py --publish --run "$RELEASE_RUN" --attempt "$RELEASE_ATTEMPT" --recipe "$RELEASE_RECIPE" --source "$RELEASE_SOURCE" --tree "$RELEASE_TREE" --tag "$RELEASE_TAG"

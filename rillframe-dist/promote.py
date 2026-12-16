@@ -217,6 +217,13 @@ def main():
             paths.append(path)
         if args.android_embed:
             import embed_release
+            from embed_engine import BASE_REV, BASE_TREE, ENGINE_REV, ENGINE_TREE
+            if (SOURCE, TREE) != (BASE_REV, BASE_TREE):
+                raise ValueError("Legacy packages must match the reviewed clean engine projection base")
+            clean = gh_json(f"git/commits/{ENGINE_REV}")
+            if (clean["sha"], clean["tree"]["sha"], [p["sha"] for p in clean["parents"]]) != (
+                    ENGINE_REV, ENGINE_TREE, [BASE_REV]):
+                raise ValueError("Reviewed clean embedding source lineage does not match its public Git tree")
             with zipfile.ZipFile(paths[0]) as windows:
                 license_sha = hashlib.sha256(windows.read("LICENSE-APACHE")).hexdigest()
             proof = {

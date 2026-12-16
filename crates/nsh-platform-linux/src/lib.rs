@@ -90,3 +90,6 @@ pub use crate::{
     native::{ComponentContext, ComponentFactory, Components, NativeComponent},
     presenting::{native_view, presenting_window},
 };
+
+#[cfg(all(target_os = "linux", feature = "desktop-embed-abi"))]
+mod desktop_embed;

@@ -13,6 +13,8 @@ repository.workspace = true
 workspace = true
 
 [features]
+# Evaluation only; no desktop ABI export in ordinary GTK builds.
+desktop-embed-abi = ["js"]
 default = ["js", "shader", "editor", "emoji-picker", "highlight", "math", "plot", "rich-editor", "term", "zlib", "crypto", "websocket", "updater", "svg", "net", "sound", "webp"]
 # JS apps (bundles, signed packages); without it, the library only runs a
 # Rust app and links no QuickJS.

@@ -129,6 +129,12 @@ def supplement_matches(package, archive, prefix, rules, cache):
         result.append(match)
     return result
 
+def cargo_metadata_arguments(offline):
+    return ["metadata", *(["--offline"] if offline else []), "--locked", "--format-version", "1",
+            "--filter-platform", TARGET, "--no-default-features",
+            "--features", "nsh-platform-windows/" + FEATURES.replace(",", ",nsh-platform-windows/")]
+
+
 def audit(root, rules=(), cache=None):
     rev = git(root, "rev-parse", "HEAD").decode().strip()
     tree = git(root, "rev-parse", "HEAD^{tree}").decode().strip()
@@ -136,9 +142,7 @@ def audit(root, rules=(), cache=None):
     if (root / "Cargo.lock").read_bytes().replace(b"\r\n", b"\n") != lock:
         raise ValueError("Expected exact locked source")
     packages = tomllib.loads(lock.decode())["package"]
-    meta = json.loads(cargo(root, "metadata", "--offline", "--locked", "--format-version", "1",
-                            "--filter-platform", TARGET, "--no-default-features",
-                            "--features", "nsh-platform-windows/" + FEATURES.replace(",", ",nsh-platform-windows/")))["packages"]
+    meta = json.loads(cargo(root, *cargo_metadata_arguments(offline=True)))["packages"]
     normal = graph(root, "normal")
     both = graph(root, "normal,build")
     records = []
@@ -199,10 +203,20 @@ def audit(root, rules=(), cache=None):
             "packages": records}
 
 
+def prepared_audit(root, rules=(), cache=None, prepare=False, run=subprocess.run):
+    if prepare:
+        # Only fetch metadata of this exact locked target and features.
+        # The inventory and notice hashes are still generated offline.
+        run(["cargo", *cargo_metadata_arguments(offline=False)], cwd=root,
+            stdout=subprocess.DEVNULL, check=True)
+    return audit(root, rules, cache)
+
+
 def main():
     p = argparse.ArgumentParser(description=__doc__)
     p.add_argument("source", type=Path)
     p.add_argument("output", type=Path)
+    p.add_argument("--prepare-locked", action="store_true", help="warm the exact locked metadata cache, then audit offline")
     p.add_argument("--supplement-lock", type=Path)
     p.add_argument("--supplement-sha")
     p.add_argument("--supplement-cache", type=Path)
@@ -216,7 +230,7 @@ def main():
         if len(raw) > LIMIT or sha(raw) != args.supplement_sha:
             raise ValueError("Unexpected supplement lock identity")
         rules = json.loads(raw)
-    result = audit(args.source.resolve(), rules, args.supplement_cache)
+    result = prepared_audit(args.source.resolve(), rules, args.supplement_cache, args.prepare_locked)
     result["supplementLockSha256"] = args.supplement_sha
     with args.output.open("x", encoding="utf-8", newline="\n") as f:
         json.dump(result, f, indent=2, sort_keys=True)

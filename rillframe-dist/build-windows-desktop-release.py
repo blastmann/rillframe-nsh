@@ -240,7 +240,8 @@ def build(args):
         raise ValueError("Pinned build checkout modified")
     cargo_evidence = work / "cargo-review.json"
     subprocess.run([sys.executable, str(HERE / "audit-windows-counted-license-bom.py"), str(source),
-                    str(cargo_evidence)], cwd=work, env=env, check=True)
+                    str(cargo_evidence), *([] if args.offline else ["--prepare-locked"])],
+                   cwd=work, env=env, check=True)
     evidence = read_json(cargo_evidence.read_bytes())
     if not args.reviewed:
         print(json.dumps({"status": "verification-only: reviewed notice policy absent",

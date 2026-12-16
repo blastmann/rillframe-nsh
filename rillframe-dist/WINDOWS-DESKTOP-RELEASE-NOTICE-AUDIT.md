@@ -319,3 +319,33 @@ a separate release consumer gate. The exact Windows Cargo graph was
 This is local producer verification, not GitHub provenance or an
 official release package. Reviewed policy was still absent so no input
 ZIP or attestation receipt was created, and no bytes were uploaded.
+
+## Cold hosted metadata cache correction
+
+The pre-normalization Windows dry run
+https://github.com/blastmann/rillframe-nsh/actions/runs/49827885097
+(attempt 1) compiled the DLL and passed the native ABI and D3D11 lease
+check, then failed on the offline Cargo inventory: its target-filtered
+metadata resolution needed anstream 1.0.0, missing from the compile
+cache. GitHub returned zero artifacts. It did not establish an official
+release receipt; it will not be rerun to mask the problem.
+
+Online verification now warms only the exact same locked metadata query
+(target filter x86_64-pc-windows-msvc and the same feature set). The
+inventory and source/archive/notice checks then execute offline, exactly
+as before; an authentication or fetch failure stops the workflow rather
+than falling back. Offline builds do not run the warm-up and still
+require a cache provisioned for the same query. No application lock or
+feature pin changed.
+
+A local cold-cache reproduction cloned the isolated index and crate
+cache except anstream, then invoked the same target-filtered query:
+offline failed as reported; the exact locked online metadata warm-up
+downloaded only the missing anstream archive; the offline audit then
+succeeded at the same 418/443 package scope. The resulting JSON was
+byte-identical to the already-warm normalized proof
+(SHA-256 71dbaaefab205e1ff615c4cb4cb48c7d4b75ff8b76eebc35464524810d087b2e).
+The extra archive is metadata resolution evidence, not a new linked
+package. Synthetic tests prove no online preparation for an offline
+audit, identical prefetch/offline target and features, and no audit
+fallback after fetch/auth failure.

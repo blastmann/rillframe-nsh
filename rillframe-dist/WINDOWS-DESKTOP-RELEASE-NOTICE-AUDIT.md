@@ -252,3 +252,44 @@ accepted exactly that schema only. This proves parser interoperability,
 not hosted authentication or publish authorization. Receipt sourceRef is
 the main invocation ref, while the separate checked engine ref is pinned
 and represented by exact sourceRevision, sourceTree and cargoLockSha256.
+
+## Local path-disclosure blocker and normalization follow-up
+
+The first locally built proof at SHA-256 1880dff6… is not a distributable
+DLL. The path scanner rejected 1020 ASCII private-tree marker occurrences
+from mixed Rust remaps and five UTF-16 native-source paths, with no raw
+local paths emitted. The five native diagnostics correspond to QuickJS's
+quickjs.c, libregexp.c, libunicode.c, dtoa.c and included cutils.h.
+This does not invalidate the synthetic ABI behavior tested earlier.
+
+The producer now computes both separator variants and drive-letter case
+variants. Rust's last matching prefix wins, so order broad-to-specific.
+Microsoft C compiler takes the first matching prefix, so order
+specific-to-broad. Native CL needs /experimental:deterministic before
+/pathmap; without it, the actual compiler warns and ignores /pathmap,
+and wide assert diagnostics leak generated OUT_DIR paths. QuickJS
+overwrites CFLAGS internally, so use CL itself for native mapping. Use
+linker /Brepro and a generic basename for the alternate PDB reference.
+Diagnostics retain the relative file and line, rather than stripping
+them or rewriting the already-built DLL.
+
+For hosted verification, require the actual GitHub workspace, contained
+runner scratch build roots, and a dedicated runner scratch Cargo home.
+The generic ASCII/UTF16LE scanner checks both alignments, Windows
+user/hosted workspace patterns and exact current runtime path signals.
+It logs only marker classes/counts. Any match stops before packaging
+or attestation. A fixed naming scheme does not waive this verification.
+
+Independent non-Cargo MSVC probes confirmed ignored /pathmap without
+deterministic mode, correct precedence, and identical native fixture
+DLLs built in two distinct directories with spaces (SHA-256
+fa819cabaf9cbbc53f0dce09d293aab4148d7f3384950596f37a4fd). Both narrow
+and wide diagnostics returned the same normalized source filename.
+Rust MIR compiler probes separately confirmed remap order. Seven
+synthetic disclosure tests passed. The full NSH fix still needs fresh
+hosted verification; these focused probes are not a promise that its
+full build will be byte-identical across different runner images or SDKs.
+
+Compiler references: https://learn.microsoft.com/en-us/cpp/build/reference/cl-environment-variables
+and https://blog.llvm.org/2019/11/deterministic-builds-with-clang-and-lld.html
+(operational behavior above verified with the actual Microsoft toolchain).

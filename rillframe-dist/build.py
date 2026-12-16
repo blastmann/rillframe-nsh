@@ -6,6 +6,7 @@ import hashlib
 import json
 import os
 from pathlib import Path
+import struct
 import subprocess
 import sys
 import zipfile
@@ -49,10 +50,30 @@ def verify_embedding(aar, abis=ABIS):
         for abi in abis:
             machine = dict(zip(ABIS, (183, 40, 62)))[abi]
             with package.open(f"jni/{abi}/libnsh.so") as handle:
-                header = handle.read(20)
+                header = handle.read(65536)
             if header[:6] != b"\x7fELF" + bytes([1 if abi == "armeabi-v7a" else 2, 1]) or int.from_bytes(header[18:20], "little") != machine:
                 raise ValueError(f"wrong ELF architecture for {abi}")
-
+            if machine == 40:
+                phoff, = struct.unpack_from("<I", header, 28)
+                width, count = struct.unpack_from("<HH", header, 42)
+                layout, offsets = "<I", (4, 8, 28)
+            else:
+                phoff, = struct.unpack_from("<Q", header, 32)
+                width, count = struct.unpack_from("<HH", header, 54)
+                layout, offsets = "<Q", (8, 16, 48)
+            if not count or width < offsets[-1] + struct.calcsize(layout) or phoff + width * count > len(header):
+                raise ValueError(f"invalid ELF program headers for {abi}")
+            loads = 0
+            for row in range(count):
+                at = phoff + row * width
+                if struct.unpack_from("<I", header, at)[0] != 1:
+                    continue
+                loads += 1
+                offset, address, alignment = (struct.unpack_from(layout, header, at + i)[0] for i in offsets)
+                if alignment < 16384 or (offset - address) % 16384:
+                    raise ValueError(f"no 16 KiB ELF LOAD alignment for {abi}")
+            if not loads:
+                raise ValueError(f"missing ELF LOAD segments for {abi}")
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)

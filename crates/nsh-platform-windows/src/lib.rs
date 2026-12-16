@@ -36,6 +36,8 @@ mod canvas;
 mod chrome;
 mod compose;
 mod decor;
+#[cfg(feature = "desktop-embed")]
+mod desktop_embed;
 #[cfg(feature = "dev")]
 pub mod dev;
 mod file_drop;

@@ -28,6 +28,39 @@ def gh_json(route):
     return json.loads(gh("api", f"repos/{REPO}/{route}"))
 
 
+def tag_ref():
+    route = f"repos/{REPO}/git/ref/tags/{TAG}"
+    result = subprocess.run(["gh", "api", "--include", route], capture_output=True, text=True)
+    if result.returncode:
+        first = result.stdout.splitlines()[0] if result.stdout else ""
+        if re.fullmatch(r"HTTP/\S+ 404(?: .*)?", first):
+            return None
+        raise RuntimeError("Could not verify release tag ref")
+    return json.loads(result.stdout.split("`n`n", 1)[1])
+
+
+def verify_tag(ref):
+    obj = (ref or {}).get("object", {})
+    if ((ref or {}).get("ref"), obj.get("type"), obj.get("sha")) != (
+        f"refs/tags/{TAG}", "commit", RECIPE
+    ):
+        raise ValueError("Release tag does not point to the exact recipe commit")
+
+
+def release_entries():
+    response = gh("api", "--paginate", "--slurp", f"repos/{REPO}/releases?per_page=100")
+    return [item for page in json.loads(response) for item in page if item["tag_name"] == TAG]
+
+
+def preflight_tag(existing):
+    ref = tag_ref()
+    if ref is None and not existing:
+        gh("api", "--method", "POST", f"repos/{REPO}/git/refs",
+           "-f", f"ref=refs/tags/{TAG}", "-f", f"sha={RECIPE}")
+        ref = tag_ref()
+    verify_tag(ref)
+
+
 def elf_loads(data, abi):
     if data[:4] != b"\x7fELF" or data[5] != 1 or (data[4], struct.unpack_from("<H", data, 18)[0]) != ABIS[abi]:
         raise ValueError(f"Unexpected Android ELF identity: {abi}")
@@ -180,11 +213,12 @@ def main():
             "Includes NSH toolchain and Android host, not the Rillframe app or its signing keys.",
             *(f"{name}: {digest}" for name, digest in digests.items()),
         ]
-        existing = [item for item in gh_json("releases?per_page=100") if item["tag_name"] == TAG]
+        existing = release_entries()
+        preflight_tag(existing)
         if not existing:
-            gh("release", "create", TAG, *(str(p) for p in paths), "--repo", REPO, "--target", RECIPE,
+            gh("release", "create", TAG, *(str(p) for p in paths), "--repo", REPO, "--verify-tag",
                "--draft", "--latest=false", "--title", f"Rillframe Native Shell {TAG.removeprefix('nsh-')}", "--notes", "\n\n".join(notes))
-            existing = [item for item in gh_json("releases?per_page=100") if item["tag_name"] == TAG]
+            existing = release_entries()
         if len(existing) != 1:
             raise ValueError("Release tag missing or repeated")
         release = existing[0]
@@ -192,11 +226,14 @@ def main():
         if release["target_commitish"] != RECIPE or remote != digests or len(release["assets"]) != len(paths):
             raise ValueError("Draft or published release has different assets or target")
         if release["draft"]:
+            verify_tag(tag_ref())
             print(gh("release", "edit", TAG, "--repo", REPO, "--draft=false", "--latest=false"))
         verify = gh_json(f"releases/tags/{TAG}")
-        ref = gh_json(f"git/ref/tags/{TAG}")
-        if verify["draft"] or ref["object"]["sha"] != RECIPE:
-            raise ValueError("Published release tag or state could not be verified")
+        verify_tag(tag_ref())
+        published = {a["name"]: a["digest"] for a in verify["assets"] if a["state"] == "uploaded"}
+        if (verify["draft"] or verify["prerelease"] or published != digests
+                or len(verify["assets"]) != len(paths)):
+            raise ValueError("Published release assets or state could not be verified")
         print(json.dumps(digests, indent=2))
 
 

@@ -66,7 +66,8 @@ def scan_archive(path, expected, prefix, declared, special):
 
 
 def cargo(root, *args):
-    return subprocess.check_output(["cargo", *args], cwd=root, text=True)
+    # Cargo metadata emits UTF-8 JSON regardless of the Windows ANSI code page.
+    return subprocess.check_output(["cargo", *args], cwd=root, encoding="utf-8")
 
 
 def git(root, *args):

@@ -1,5 +1,6 @@
 """Offline argument and publication-gate tests; no GitHub requests."""
 import importlib.util
+import json
 from unittest.mock import patch
 import os
 import subprocess
@@ -51,7 +52,20 @@ class TagPreflight(unittest.TestCase):
             self.module.preflight_tag([{"draft": False}])
             writes.assert_not_called()
 
-    def test_403_is_not_treated_as_missing(self):
+    def test_successful_http_response_parses_both_wire_newlines(self):
+        ref = {"ref": "refs/tags/nsh-0.9.0-r3", "object": {"type": "commit", "sha": "a"*40}}
+        for separator in ("\n", "\r\n"):
+            stdout = separator.join(("HTTP/2.0 200 OK", "Content-Type: application/json", "", json.dumps(ref)))
+            with self.subTest(separator=repr(separator)), patch.object(
+                subprocess, "run", return_value=subprocess.CompletedProcess([], 0, stdout, "")
+            ):
+                self.assertEqual(self.module.tag_ref(), ref)
+
+    def test_malformed_success_headers_fail_closed(self):
+        with patch.object(subprocess, "run", return_value=subprocess.CompletedProcess([], 0, "not HTTP", "")):
+            with self.assertRaisesRegex(RuntimeError, "Unexpected response"):
+                self.module.tag_ref()
+
         with patch.object(subprocess, "run", return_value=subprocess.CompletedProcess([], 1, "HTTP/2.0 403\n", "")):
             with self.assertRaisesRegex(RuntimeError, "verify release tag"):
                 self.module.tag_ref()

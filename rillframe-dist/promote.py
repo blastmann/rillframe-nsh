@@ -36,7 +36,10 @@ def tag_ref():
         if re.fullmatch(r"HTTP/\S+ 404(?: .*)?", first):
             return None
         raise RuntimeError("Could not verify release tag ref")
-    return json.loads(result.stdout.split("`n`n", 1)[1])
+    _, separator, body = result.stdout.replace("\r\n", "\n").partition("\n\n")
+    if not separator:
+        raise RuntimeError("Unexpected response verifying release tag ref")
+    return json.loads(body)
 
 
 def verify_tag(ref):

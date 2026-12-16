@@ -60,3 +60,24 @@ native source inventories, any emitted generated/native/data inputs, declared
 obligations, exact final PE imports, release build receipt/attestations and
 release artifact notices still need accountable closure. No legal conclusion
 or official-release eligibility is asserted.
+
+## Reversible compatible CRC patch after the baseline
+
+Unpushed source-only candidate a8ebc8452 (parent 4373ac78) changes just two
+Cargo.lock lines. In separate Cargo storage the Windows 418/443 graph has
+exactly one substitution: crc32c 0.6.8 to 0.6.9, still reached from
+quickjs-jit-stdlib. Official unyanked 0.6.9 crate matches SHA-256
+7f132a176423ee852e8f0a35d43088d1850966b50745be818a88b76f64b1c6cb and published
+VCS commit 3098a6edd7b1cb28198e3048889907b7160043e4; its attributable terms are
+LICENSE-APACHE cfc7749b96f63bd31c3c42b5c471bf756814053e847c10f3eb003417bc523d30
+and LICENSE-MIT 10ee639af58890becf8c0751984e576cf6ef7d3f619cbfc47603d7be5eb77e01
+(SHA-256). An independent x64 optimized Rust foreign-caller test against each
+exact version matched known CRC-32C 0xe3069283, incremental writes and all split
+combine positions across four vectors. This is not an NSH DLL rebuild.
+
+The new project terms do not remove the Zlib-derived combine.rs attribution
+obligation. Close that record separately, or verify and review precisely which
+code the final linker retained; do not infer omission from one caller. Current
+reference lock intentionally belongs to the reviewed baseline. Change its
+source identity/record set and build anew for a future output, rather than
+relabel the earlier dry-run or treat an old graph's evidence as the new graph.

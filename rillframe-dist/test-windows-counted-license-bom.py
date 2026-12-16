@@ -2,6 +2,9 @@
 import hashlib
 import importlib.util
 import io
+import json
+import locale
+import sys
 from pathlib import Path
 import tarfile
 import subprocess
@@ -83,6 +86,24 @@ class LicenseEvidenceTests(unittest.TestCase):
         self.assertIn("hashed differently", status([rule])["status"])
         self.assertFalse((self.path.parent / "LICENSE").exists())
 
+
+    def test_cargo_utf8_metadata_survives_windows_ansi_code_page(self):
+        fields = {"packages": [{"license": "Apache-2.0", "description": "\u3041\u672c\u6587",
+                                "manifest_path": "C:/Users/\u6d4b\u8bd5/Cargo.toml"}]}
+        payload = json.dumps(fields, ensure_ascii=False).encode("utf-8")
+        self.assertIn(b"\x81", payload)
+        with self.assertRaises(UnicodeDecodeError):
+            payload.decode("cp1252")
+        original = subprocess.check_output
+
+        def fake_cargo(args, **kwargs):
+            self.assertEqual(args, ["cargo", "metadata", "--locked"])
+            writer = [sys.executable, "-c", f"import sys; sys.stdout.buffer.write({payload!r})"]
+            return original(writer, **kwargs)
+
+        with patch.object(subprocess, "check_output", side_effect=fake_cargo), \
+                patch.object(locale, "getencoding", return_value="cp1252"):
+            self.assertEqual(json.loads(bom.cargo(self.path.parent, "metadata", "--locked")), fields)
 
     def test_cold_metadata_prefetch_warms_same_target_and_offline_scope(self):
         marker = self.path.parent / "warm"

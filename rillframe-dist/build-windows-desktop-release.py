@@ -81,10 +81,10 @@ def reviewed_legal(policy, bom_data, raw_bom, exact_notice, graph_ids):
              "lockSha256": LOCK, "features": FEATURES, "bomSha256": sha(raw_bom),
              "auditedPackageCount": len(graph_ids), "sourceReviewed": True,
              "completeThirdPartyNoticeBundle": True}
-    if set(policy) != set(fixed) | {"staticMembers"} or any(policy[k] != v for k, v in fixed.items()):
+    if set(policy) != set(fixed) | {"staticMembers"} or any(type(policy[k]) is not type(v) or policy[k] != v for k, v in fixed.items()):
         raise ValueError("Exact reviewed policy is missing or incorrect")
     no_hash = {k: fixed[k] for k in ("format", "target", "sourceRevision", "sourceTree")}
-    if set(bom_data) != set(no_hash) | {"packages", "nativeNotices"} or any(bom_data[k] != v for k, v in no_hash.items()):
+    if set(bom_data) != set(no_hash) | {"packages", "nativeNotices"} or any(type(bom_data[k]) is not type(v) or bom_data[k] != v for k, v in no_hash.items()):
         raise ValueError("Exact reviewed BOM metadata mismatch")
     pins = policy["staticMembers"]
     if not isinstance(pins, dict) or not HEADERS <= set(pins) or len({p.casefold() for p in pins}) != len(pins):
@@ -159,7 +159,6 @@ def package(out, dll, raw_policy, raw_bom, members, identity, graph_ids):
 
 
 def build(args):
-    from_audit = runpy.run_path(str(HERE / "audit-windows-counted-license-bom.py"))
     if sys.platform != "win32" or os.environ.get("PROCESSOR_ARCHITECTURE") != "AMD64":
         raise ValueError("Native Windows x64 is required")
     if sha(args.compiler.read_bytes()) != FIXTURE_CLI:
@@ -221,8 +220,10 @@ def build(args):
             raise ValueError("Exact D3D11 native regression must pass")
     if endpoints(source, "status", "--porcelain"):
         raise ValueError("Pinned build checkout modified")
-    evidence = from_audit["audit"](source)
-    (work / "cargo-review.json").write_bytes(json_bytes(evidence))
+    cargo_evidence = work / "cargo-review.json"
+    subprocess.run([sys.executable, str(HERE / "audit-windows-counted-license-bom.py"), str(source),
+                    str(cargo_evidence)], cwd=work, env=env, check=True)
+    evidence = read_json(cargo_evidence.read_bytes())
     if not args.reviewed:
         print(json.dumps({"status": "verification-only: reviewed notice policy absent",
                           "publishEligible": False, "pe": pe, "sourceRevision": SOURCE}, sort_keys=True))

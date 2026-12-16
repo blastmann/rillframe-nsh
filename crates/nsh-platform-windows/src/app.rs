@@ -367,6 +367,11 @@ impl AppView {
         Ok(view)
     }
 
+    #[cfg(all(test, feature = "desktop-d3d11"))]
+    pub(crate) fn d3d11_test_snapshot(&self) -> windows::core::Result<crate::render::Pixels> {
+        crate::render::snapshot(&self.surface, 1.0, None)
+    }
+
     /// The view's window.
     pub fn hwnd(&self) -> HWND {
         self.hwnd

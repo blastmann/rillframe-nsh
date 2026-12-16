@@ -1,4 +1,7 @@
 //! Desktop ABI adapter. Queued JSON isolates app workers from UI ownership.
+#[cfg(feature = "desktop-d3d11")]
+#[path = "desktop_d3d11.rs"]
+mod d3d11;
 use nsh_engine::{HostCall, HostReply, HostSender};
 use serde_json::Value;
 use std::{
@@ -215,6 +218,8 @@ unsafe extern "C" fn create(
                 }
             });
         }
+        #[cfg(feature = "desktop-d3d11")]
+        d3d11::register(id, &app);
         let state = Rc::new(View { app, queue });
         VIEWS.with_borrow_mut(|views| views.insert(id, state.clone()));
         if std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
@@ -365,6 +370,10 @@ unsafe extern "C" fn event(id: u64, name: Bytes, data: Bytes) -> i32 {
 
 extern "C" fn close(id: u64) -> i32 {
     guarded(|| {
+        #[cfg(feature = "desktop-d3d11")]
+        if d3d11::is_bound(id) {
+            return INVALID;
+        }
         let Some(view) = view(id) else {
             return CLOSED;
         };

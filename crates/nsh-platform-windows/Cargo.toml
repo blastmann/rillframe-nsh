@@ -14,6 +14,7 @@ workspace = true
 
 [features]
 desktop-embed = ["js", "dep:serde"]
+desktop-d3d11 = ["desktop-embed"]
 default = ["js", "shader", "editor", "emoji-picker", "highlight", "math", "plot", "rich-editor", "term", "zlib", "crypto", "websocket", "updater", "svg", "net", "webview", "media", "webp"]
 # JS apps (bundles, signed packages); without it, the library only runs a
 # Rust app and links no QuickJS.

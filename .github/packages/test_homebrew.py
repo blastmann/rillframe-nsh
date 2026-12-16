@@ -92,10 +92,9 @@ class PackageWorkflowTest(unittest.TestCase):
         path = Path(__file__).resolve().parents[1] / "workflows" / "packages.yml"
         check, homebrew = path.read_text(encoding="utf-8").split("\n  homebrew:\n", 1)
         self.assertIn(
-            "    if: >-\n"
-            "      github.event_name != 'release' ||\n"
-            "      (!github.event.release.prerelease &&\n"
-            "       !startsWith(github.event.release.tag_name, 'nsh-0.9.0-windows-desktop-v1-r'))\n",
+            "      (github.event_name != 'release' ||\n"
+            "       (!github.event.release.prerelease &&\n"
+            "        !startsWith(github.event.release.tag_name, 'nsh-0.9.0-windows-desktop-v1-r')))\n",
             check,
         )
         # Default success() dependency semantics prevent a skipped check from

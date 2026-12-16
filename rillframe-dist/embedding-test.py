@@ -22,8 +22,10 @@ class Embedding(unittest.TestCase):
                     for name in ("AndroidManifest.xml", "proguard.txt", "R.txt"):
                         aar.writestr(name, b"")
                     aar.writestr("classes.jar", classes.getvalue())
+                    aar.writestr("jni/", b"")
                     for abi, machine in zip(ABIS, (183, 40, 62)):
                         header = b"\x7fELF" + bytes([1 if machine == 40 else 2, 1]) + bytes(12)
+                        aar.writestr(f"jni/{abi}/", b"")
                         aar.writestr(f"jni/{abi}/libnsh.so", header + machine.to_bytes(2, "little"))
                 if strip_bridge:
                     with self.assertRaisesRegex(ValueError, "missing prebuilt host bridge"):

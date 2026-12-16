@@ -33,19 +33,21 @@ def write_zip(path, files):
             archive.write(file, name)
 
 
-def verify_embedding(aar):
+def verify_embedding(aar, abis=ABIS):
     required = {"AndroidManifest.xml", "classes.jar", "proguard.txt", "R.txt"}
-    libraries = {f"jni/{abi}/libnsh.so" for abi in ABIS}
+    libraries = {f"jni/{abi}/libnsh.so" for abi in abis}
+    directories = {"jni/", *(f"jni/{abi}/" for abi in abis)}
     with zipfile.ZipFile(aar) as package:
         names = package.namelist()
-        if len(set(names)) != len(names) or set(names) != required | libraries:
+        if (len(set(names)) != len(names) or required | libraries != set(names) - directories):
             raise ValueError("unexpected Android embedding AAR layout")
         if b"usesCleartextTraffic" in package.read("AndroidManifest.xml"):
             raise ValueError("release AAR must not include development cleartext policy")
         with zipfile.ZipFile(io.BytesIO(package.read("classes.jar"))) as jar:
             if not {"com/longbridge/nsh/NshView.class", "com/longbridge/nsh/NshHostReply.class"} <= set(jar.namelist()):
                 raise ValueError("missing prebuilt host bridge")
-        for abi, machine in zip(ABIS, (183, 40, 62)):
+        for abi in abis:
+            machine = dict(zip(ABIS, (183, 40, 62)))[abi]
             with package.open(f"jni/{abi}/libnsh.so") as handle:
                 header = handle.read(20)
             if header[:6] != b"\x7fELF" + bytes([1 if abi == "armeabi-v7a" else 2, 1]) or int.from_bytes(header[18:20], "little") != machine:

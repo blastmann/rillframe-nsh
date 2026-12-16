@@ -15,7 +15,7 @@ use windows::{
         },
         Direct3D11::{
             D3D11_BIND_RENDER_TARGET, D3D11_BIND_SHADER_RESOURCE, D3D11_TEXTURE2D_DESC,
-            D3D11_USAGE_DEFAULT,
+            D3D11_USAGE_DEFAULT, ID3D11Device,
         },
         Dxgi::{
             Common::{DXGI_FORMAT_B8G8R8A8_UNORM, DXGI_SAMPLE_DESC},
@@ -36,6 +36,9 @@ struct Binding {
     active: Cell<bool>,
     drawing: Cell<bool>,
     token: Cell<u64>,
+    device_lease_allowed: bool,
+    active_draw: Cell<Option<(u64, u64)>>,
+    device_lease: RefCell<Option<DeviceLease>>,
 }
 thread_local! {
     static BINDINGS: RefCell<BTreeMap<u64,Rc<Binding>>> = const { RefCell::new(BTreeMap::new()) };
@@ -43,6 +46,13 @@ thread_local! {
 
 pub(super) fn is_bound(id: u64) -> bool {
     BINDINGS.with_borrow(|bindings| bindings.get(&id).is_some_and(|b| b.active.get()))
+}
+
+struct DeviceLease {
+    ticket: u64,
+    generation: u64,
+    retiring: Option<u64>,
+    _device: ID3D11Device,
 }
 
 struct Component(u64);
@@ -71,6 +81,14 @@ impl crate::native::NativeComponent for Component {
             return;
         }
         let generation = crate::gfx::generation();
+        if state
+            .device_lease
+            .borrow()
+            .as_ref()
+            .is_some_and(|lease| lease.retiring.is_some() || lease.generation != generation)
+        {
+            return;
+        }
         let Some(token) = state.token.get().checked_add(1) else {
             return;
         };
@@ -104,6 +122,7 @@ impl crate::native::NativeComponent for Component {
             if device.as_raw() != gfx.d3d.as_raw() {
                 return;
             }
+            state.active_draw.set(Some((generation, token)));
             let result = (state.draw)(
                 state.cookie,
                 state.view_id,
@@ -116,6 +135,7 @@ impl crate::native::NativeComponent for Component {
                 device.as_raw(),
                 texture.as_raw(),
             );
+            state.active_draw.set(None);
             if crate::gfx::generation() != generation {
                 return;
             }
@@ -176,12 +196,13 @@ fn exact(id: u64, expected: u64) -> Option<Rc<Binding>> {
     binding(id).filter(|b| b.binding == expected && b.active.get())
 }
 
-unsafe extern "C" fn attach(
+unsafe fn attach_inner(
     id: u64,
     source: u64,
     cookie: usize,
     callback: Option<Draw>,
     out: *mut u64,
+    device_lease_allowed: bool,
 ) -> i32 {
     use std::sync::atomic::Ordering::Relaxed;
     guarded(|| {
@@ -219,6 +240,9 @@ unsafe extern "C" fn attach(
                     active: Cell::new(true),
                     drawing: Cell::new(false),
                     token: Cell::new(0),
+                    device_lease_allowed,
+                    active_draw: Cell::new(None),
+                    device_lease: RefCell::new(None),
                 }),
             )
         });
@@ -241,7 +265,11 @@ extern "C" fn advance_source(id: u64, token: u64, expected: u64, next: u64) -> i
         let Some(state) = exact(id, token) else {
             return CLOSED;
         };
-        if state.drawing.get() || expected != state.source.get() || next <= expected {
+        if state.drawing.get()
+            || state.device_lease.borrow().is_some()
+            || expected != state.source.get()
+            || next <= expected
+        {
             return INVALID;
         }
         state.source.set(next);
@@ -255,7 +283,12 @@ extern "C" fn request_frame(id: u64, token: u64, source: u64) -> i32 {
         let Some(state) = exact(id, token) else {
             return CLOSED;
         };
-        if state.drawing.get() || state.source.get() != source {
+        if state.drawing.get()
+            || state.source.get() != source
+            || state.device_lease.borrow().as_ref().is_some_and(|lease| {
+                lease.retiring.is_some() || lease.generation != crate::gfx::generation()
+            })
+        {
             return INVALID;
         }
         let Some(owner) = view(id) else {
@@ -276,7 +309,7 @@ extern "C" fn revoke(id: u64, token: u64) -> i32 {
         let Some(state) = binding(id).filter(|b| b.binding == token) else {
             return CLOSED;
         };
-        if state.drawing.get() {
+        if state.drawing.get() || state.device_lease.borrow().is_some() {
             return INVALID;
         }
         state.active.set(false);
@@ -312,6 +345,181 @@ pub(crate) extern "C" fn nsh_windows_d3d11_target_query_v1(version: u32) -> *con
         std::ptr::null()
     }
 }
+unsafe extern "C" fn attach(
+    id: u64,
+    source: u64,
+    cookie: usize,
+    callback: Option<Draw>,
+    out: *mut u64,
+) -> i32 {
+    // SAFETY: forwarding the caller's ABI obligations unchanged.
+    unsafe { attach_inner(id, source, cookie, callback, out, false) }
+}
+
+unsafe extern "C" fn attach_v2(
+    id: u64,
+    source: u64,
+    cookie: usize,
+    callback: Option<Draw>,
+    out: *mut u64,
+) -> i32 {
+    // SAFETY: forwarding the caller's ABI obligations unchanged.
+    unsafe { attach_inner(id, source, cookie, callback, out, true) }
+}
+
+static NEXT_LEASE: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
+
+fn lease_nonce() -> Option<u64> {
+    use std::sync::atomic::Ordering::Relaxed;
+    NEXT_LEASE
+        .try_update(Relaxed, Relaxed, |n| n.checked_add(1))
+        .ok()
+}
+
+unsafe extern "C" fn acquire_device(
+    id: u64,
+    bound: u64,
+    generation: u64,
+    sequence: u64,
+    out_lease: *mut u64,
+    out_device: *mut *mut c_void,
+) -> i32 {
+    guarded(|| {
+        if out_lease.is_null()
+            || !out_lease.is_aligned()
+            || out_device.is_null()
+            || !out_device.is_aligned()
+            || out_lease.addr() == out_device.addr()
+        {
+            return INVALID;
+        }
+        // SAFETY: the ABI requires distinct writable aligned scalar outputs.
+        unsafe {
+            *out_lease = 0;
+            *out_device = std::ptr::null_mut();
+        }
+        let Some(state) = exact(id, bound) else {
+            return CLOSED;
+        };
+        if !state.device_lease_allowed
+            || !state.drawing.get()
+            || state.active_draw.get() != Some((generation, sequence))
+            || crate::gfx::generation() != generation
+            || state.device_lease.borrow().is_some()
+        {
+            return INVALID;
+        }
+        let Ok(gfx) = crate::gfx::get() else {
+            return INTERNAL;
+        };
+        let Some(ticket) = lease_nonce() else {
+            return INTERNAL;
+        };
+        let device = gfx.d3d.clone();
+        let pointer = device.as_raw();
+        *state.device_lease.borrow_mut() = Some(DeviceLease {
+            ticket,
+            generation,
+            _device: device,
+            retiring: None,
+        });
+        // SAFETY: validated outputs; the engine retains its own COM reference.
+        unsafe {
+            *out_lease = ticket;
+            *out_device = pointer;
+        }
+        OK
+    })
+}
+
+unsafe extern "C" fn begin_device_retire(id: u64, bound: u64, lease: u64, out: *mut u64) -> i32 {
+    guarded(|| {
+        if out.is_null() || !out.is_aligned() {
+            return INVALID;
+        }
+        // SAFETY: validated writable aligned scalar output.
+        unsafe {
+            *out = 0;
+        }
+        let Some(state) = binding(id).filter(|state| state.binding == bound) else {
+            return CLOSED;
+        };
+        if state.drawing.get() {
+            return INVALID;
+        }
+        let mut slot = state.device_lease.borrow_mut();
+        let Some(device) = slot.as_mut().filter(|device| device.ticket == lease) else {
+            return INVALID;
+        };
+        if device.retiring.is_some() {
+            return INVALID;
+        }
+        let Some(ack) = lease_nonce() else {
+            return INTERNAL;
+        };
+        device.retiring = Some(ack);
+        // SAFETY: validated above.
+        unsafe {
+            *out = ack;
+        }
+        OK
+    })
+}
+
+extern "C" fn finish_device_retire(id: u64, bound: u64, lease: u64, acknowledgement: u64) -> i32 {
+    guarded(|| {
+        let Some(state) = binding(id).filter(|state| state.binding == bound) else {
+            return CLOSED;
+        };
+        if state.drawing.get() || acknowledgement == 0 {
+            return INVALID;
+        }
+        let mut slot = state.device_lease.borrow_mut();
+        if !slot.as_ref().is_some_and(|device| {
+            device.ticket == lease && device.retiring == Some(acknowledgement)
+        }) {
+            return INVALID;
+        }
+        // This proves the ordered ticket, not that trusted foreign code has
+        // joined its workers. Completion is the caller's explicit assertion.
+        let device = slot.take();
+        drop(slot);
+        drop(device);
+        OK
+    })
+}
+
+#[repr(C)]
+pub(crate) struct TableV2 {
+    common: Table,
+    acquire_device: unsafe extern "C" fn(u64, u64, u64, u64, *mut u64, *mut *mut c_void) -> i32,
+    begin_device_retire: unsafe extern "C" fn(u64, u64, u64, *mut u64) -> i32,
+    finish_device_retire: extern "C" fn(u64, u64, u64, u64) -> i32,
+}
+
+static TABLE_V2: TableV2 = TableV2 {
+    common: Table {
+        version: 2,
+        size: std::mem::size_of::<TableV2>() as u32,
+        attach: attach_v2,
+        advance_source,
+        request_frame,
+        revoke,
+    },
+    acquire_device,
+    begin_device_retire,
+    finish_device_retire,
+};
+
+#[unsafe(no_mangle)]
+pub(crate) extern "C" fn nsh_windows_d3d11_target_query_v2(version: u32) -> *const TableV2 {
+    if version == 2 {
+        &TABLE_V2
+    } else {
+        std::ptr::null()
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -331,6 +539,9 @@ mod tests {
         token: u64,
         expected: u64,
         valid: bool,
+        want_device: bool,
+        lease: u64,
+        retained: Option<ID3D11Device>,
     }
     thread_local! { static SEEN: RefCell<Seen> = RefCell::new(Seen::default()); }
 
@@ -377,6 +588,38 @@ mod tests {
             seen.callback += 1;
             seen.valid
         });
+        let want = SEEN.with_borrow(|seen| seen.want_device && seen.lease == 0);
+        if want {
+            let mut lease = 0;
+            let mut owned = std::ptr::null_mut();
+            // SAFETY: synchronous exact callback and valid scalar storage.
+            if unsafe { acquire_device(id, binding, generation, token + 1, &mut lease, &mut owned) }
+                != INVALID
+                || unsafe { acquire_device(id, binding, generation, token, &mut lease, &mut owned) }
+                    != OK
+                || owned != device.as_raw()
+                || lease == 0
+            {
+                return 1;
+            }
+            let mut out = 0;
+            let mut wrong = std::ptr::null_mut();
+            // SAFETY: valid scalar output; reject another lease while one is active.
+            if unsafe { acquire_device(id, binding, generation, token, &mut out, &mut wrong) }
+                != INVALID
+            {
+                return 1;
+            }
+            // SAFETY: v2 grants an explicit device lifetime. Test an app-owned
+            // AddRef without retaining the callback texture or its context.
+            let Some(held) = (unsafe { ID3D11Device::from_raw_borrowed(&owned) }) else {
+                return 1;
+            };
+            SEEN.with_borrow_mut(|seen| {
+                seen.lease = lease;
+                seen.retained = Some(held.clone());
+            });
+        }
         if !valid {
             return 1;
         }
@@ -481,5 +724,55 @@ mod tests {
         assert_eq!(SEEN.with_borrow(|seen| seen.callback), previous);
         assert_eq!(close(id), OK);
         assert_eq!(request_frame(id, bound, 2), CLOSED);
+        SEEN.with_borrow_mut(|seen| {
+            *seen = Seen {
+                expected: 1,
+                want_device: true,
+                ..Seen::default()
+            }
+        });
+        let mut id = 0;
+        assert_eq!(
+            unsafe { create(bytes(&bundle), bytes(&data), bytes("[]"), 0, &mut id) },
+            OK
+        );
+        let mut bound = 0;
+        assert_eq!(unsafe { attach_v2(id, 1, 0, Some(paint), &mut bound) }, OK);
+        pump(id, || SEEN.with_borrow(|seen| seen.lease > 0 && seen.valid));
+        let lease = SEEN.with_borrow(|seen| seen.lease);
+        assert!(SEEN.with_borrow(|seen| seen.retained.is_some()));
+        assert_eq!(revoke(id, bound), INVALID);
+        assert_eq!(advance_source(id, bound, 1, 2), INVALID);
+        assert_eq!(close(id), INVALID);
+        assert_eq!(
+            std::thread::spawn(move || finish_device_retire(id, bound, lease, 1))
+                .join()
+                .unwrap(),
+            CLOSED
+        );
+        let mut receipt = 0;
+        assert_eq!(
+            unsafe { begin_device_retire(id, bound, lease, &mut receipt) },
+            OK
+        );
+        assert_eq!(request_frame(id, bound, 1), INVALID);
+        let mut wrong = 0;
+        assert_eq!(
+            unsafe { begin_device_retire(id, bound, lease, &mut wrong) },
+            INVALID
+        );
+        assert_eq!(finish_device_retire(id, bound, lease, receipt + 1), INVALID);
+        let previous = SEEN.with_borrow(|seen| seen.callback);
+        let _ = view(id).unwrap().app.d3d11_test_snapshot();
+        assert_eq!(SEEN.with_borrow(|seen| seen.callback), previous);
+        // The trusted fixture releases its derived COM reference before ACK.
+        SEEN.with_borrow_mut(|seen| {
+            seen.retained.take();
+        });
+        assert_eq!(finish_device_retire(id, bound, lease, receipt), OK);
+        assert_eq!(finish_device_retire(id, bound, lease, receipt), INVALID);
+        assert_eq!(advance_source(id, bound, 1, 2), OK);
+        assert_eq!(revoke(id, bound), OK);
+        assert_eq!(close(id), OK);
     }
 }

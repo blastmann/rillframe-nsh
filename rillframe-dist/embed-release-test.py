@@ -11,12 +11,13 @@ from unittest.mock import patch
 import zipfile
 
 import embed_release as e
+from embed_engine import BASE_REV, BASE_TREE, ENGINE_REV, ENGINE_TREE, PROJECTION
 import promote as p
 
 TAG = "nsh-0.9.0-r4"
 RECIPE = "a" * 40
-SOURCE = "b" * 40
-TREE = "c" * 40
+SOURCE = BASE_REV
+TREE = BASE_TREE
 RUN = "27"
 ATTEMPT = "1"
 PROOF = {"sourceRevision": SOURCE, "sourceTree": TREE, "githubActions": {
@@ -48,11 +49,11 @@ class EmbedRelease(unittest.TestCase):
         self.license.write_bytes(b"fixture Apache notice")
         self.provenance = self.stage / "provenance.json"
 
-    def make_package(self, *, minimum=28, abis=e.ABIS, alignment=16384, extra_class=False, **override):
+    def make_package(self, *, minimum=28, abis=e.ABIS, alignment=16384, extra_class=False, app_reference=False, native_app_reference=False, **override):
         jar = io.BytesIO()
         with zipfile.ZipFile(jar, "w") as java:
             for name in e.BRIDGE:
-                java.writestr(name, b"\xca\xfe\xba\xbe-test-class")
+                java.writestr(name, b"\xca\xfe\xba\xbe-test-class" + (b"downloadJobStart" if app_reference else b""))
             if extra_class:
                 java.writestr("customer/Private.class", b"private")
         with zipfile.ZipFile(self.aar, "w") as archive:
@@ -66,9 +67,11 @@ class EmbedRelease(unittest.TestCase):
             archive.writestr("jni/", b"")
             for abi in abis:
                 archive.writestr(f"jni/{abi}/", b"")
-                archive.writestr(f"jni/{abi}/libnsh.so", make_elf(abi, alignment))
+                archive.writestr(f"jni/{abi}/libnsh.so", make_elf(abi, alignment) +
+                                         (b"Java_com_longbridge_nsh_Native_sessionStoreInit" if native_app_reference else b""))
         self.provenance.write_text(json.dumps({
-            "format": 1, "androidAbis": list(e.ABIS), "sha256": e.sha(self.aar), **PROOF, **override,
+            "format": 2, **PROJECTION, "androidAbis": list(e.ABIS), "sha256": e.sha(self.aar),
+            "githubActions": PROOF["githubActions"], **override,
         }), encoding="utf-8")
 
     def verify(self, filename="result.zip"):
@@ -93,7 +96,12 @@ class EmbedRelease(unittest.TestCase):
                 "run_attempt": 1, "status": "completed", "conclusion": "success", "id": int(RUN),
                 "event": "workflow_dispatch", "path": ".github/workflows/rillframe-packages.yml",
                 "head_repository": {"full_name": e.REPOSITORY}, "repository": {"full_name": e.REPOSITORY}}
-        api = lambda route: {"tree": {"sha": TREE}} if route.startswith("git/commits/") else info
+        def api(route):
+            if route == f"git/commits/{BASE_REV}":
+                return {"tree": {"sha": TREE}}
+            if route == f"git/commits/{ENGINE_REV}":
+                return {"sha": ENGINE_REV, "tree": {"sha": ENGINE_TREE}, "parents": [{"sha": BASE_REV}]}
+            return info
         import contextlib
         buf = io.StringIO()
         with patch.object(sys, "argv", argv), patch.object(p, "gh_json", side_effect=api), \
@@ -106,20 +114,34 @@ class EmbedRelease(unittest.TestCase):
         self.assertIn(e.ASSET, data["assets"])
         gh.assert_not_called()
 
+        def detached_engine(route):
+            reply = api(route)
+            if route == f"git/commits/{ENGINE_REV}":
+                return {**reply, "parents": [{"sha": "d"*40}]}
+            return reply
+        with patch.object(sys, "argv", argv), patch.object(p, "gh_json", side_effect=detached_engine), \
+             patch.object(p, "verify_zip", return_value="f"*64), patch.object(e, "verify_directory") as wrap, \
+             self.assertRaisesRegex(ValueError, "source lineage"):
+            p.main()
+        wrap.assert_not_called()
+
     def test_wrong_api_or_abi_or_alignment_or_app_class_is_rejected(self):
         for kwargs, message in (
             ({"minimum": 26}, "API 28"), ({"abis": ("x86_64",)}, "layout or ABIs"),
-            ({"alignment": 4096}, "16 KiB"), ({"extra_class": True}, "non-host payload"),
+            ({"alignment": 4096}, "16 KiB"), ({"extra_class": True}, "non-engine payload"),
+            ({"app_reference": True}, "App-owned class or JNI reference"),
+            ({"native_app_reference": True}, "App-owned JNI marker"),
         ):
             with self.subTest(kwargs=kwargs), self.assertRaisesRegex(ValueError, message):
                 self.make_package(**kwargs)
                 self.verify()
 
     def test_wrong_attempt_recipe_source_digest_or_license_is_rejected(self):
-        for update in ({"sourceRevision": "d"*40}, {"sha256": "a"*64},
+        for update in ({"baseRevision": "d"*40}, {"engineRevision": "d"*40}, {"engineTree": "d"*40},
+                       {"format": 1}, {"sha256": "a"*64},
                        {"githubActions": {**PROOF["githubActions"], "runAttempt": "2"}},
                        {"githubActions": {**PROOF["githubActions"], "recipeRevision": "e"*40}}):
-            with self.subTest(update=update), self.assertRaisesRegex(ValueError, "checksum, source pins or hosted"):
+            with self.subTest(update=update), self.assertRaisesRegex(ValueError, "checksum, clean projection pins or hosted"):
                 self.make_package(**update)
                 self.verify()
         self.make_package()

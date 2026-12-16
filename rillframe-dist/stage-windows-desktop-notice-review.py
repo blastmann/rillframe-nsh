@@ -71,6 +71,56 @@ def extract_registry(row, registry, stage, package, index):
                 raise ValueError("Missing candidate notice text")
 
 
+DECLARATIONS = {
+    "hexf-parse-0.2.1": {
+        "author-declaration/Cargo.toml.orig": (344, "4a56dbdbc12054fd33b7a2634a45cbbe6fe12f5e6f4081002cbfa527f7220c70", None),
+        "canonical/CC0-1.0.txt": (7048, "a2010f343487d3f7618affe54f789f5487602331c0a8d03f49e9a7c547cf0499", "CC0-1.0.txt"),
+    },
+    "mac-0.1.1": {
+        "author-declaration/README.md": (484, "8edb7a912d295acf1e1cfeafdd19a6813a63b301c7bbfda3c67f65509bd8d8cc", None),
+        "canonical/Apache-2.0.txt": (11358, "cfc7749b96f63bd31c3c42b5c471bf756814053e847c10f3eb003417bc523d30", "Apache-2.0.txt"),
+    },
+    "crc32c-0.6.9": {
+        "derivative/combine.rs": (3292, "33c2ffe45b8f409f26566bc8fc35a713f5a71279e1ae3b77564b5423fd8d245b", None),
+        "upstream-1.2.9/zlib.h": (96097, "f449530dc4cf182ab7acdaa4138e3cf8be6a9f1a7eaa7b7baf562c0e4f69af66", "2fa463bacfff79181df1a5270fb67cc679a53e71-zlib.h"),
+        "upstream-1.2.11/zlib.h": (96239, "4ddc82b4af931ab55f44d977bde81bfbc4151b5dcdccc03142831a301b5ec3c8", "cacf7f1d4e3d44d871b605da3b647f07d718623f-zlib.h"),
+    },
+}
+
+
+def stage_declarations(stage, registry, directory, keys):
+    output = {}
+    for key, selections in DECLARATIONS.items():
+        if key not in keys:
+            raise ValueError(f"Missing reviewed declaration crate {key}")
+        if not keys[key]["sourceArchiveVerified"]:
+            raise ValueError(f"Unverified declaration crate source {key}")
+        files = list(registry.glob(f"*/{key}.crate"))
+        if len(files) != 1 or files[0].is_symlink() or not files[0].is_file():
+            raise ValueError(f"Ambiguous declaration source {key}")
+        staged = []
+        with files[0].open("rb") as stream:
+            if hashlib.file_digest(stream, "sha256").hexdigest() != keys[key]["sourceArchiveSha256"]:
+                raise ValueError("Wrong declaration source archive")
+            stream.seek(0)
+            with tarfile.open(fileobj=stream, mode="r:gz") as src:
+                for name, (size, digest, external) in selections.items():
+                    if external:
+                        original = directory / external
+                        if original.is_symlink() or getattr(original.lstat(), "st_file_attributes", 0) & 1024 or not original.is_file() or original.stat().st_size != size:
+                            raise ValueError(f"Wrong review-only source {external}")
+                        body = original.read_bytes()
+                    else:
+                        inside = "src/combine.rs" if key.startswith("crc32c-") else PurePosixPath(name).name
+                        found = [x for x in src if x.name == f"{key}/{inside}"]
+                        if len(found) != 1 or not found[0].isfile() or found[0].size != size:
+                            raise ValueError(f"Wrong embedded declaration {key}/{inside}")
+                        body = src.extractfile(found[0]).read(LIMIT + 1)
+                    stage_record(stage, key, name, body, {"sha256": digest, "size": size},
+                                 "requires-specific-policy-review", staged)
+        output[key] = staged
+    return output
+
 def main():
     cli = argparse.ArgumentParser(description=__doc__)
     cli.add_argument("bom", type=Path)
@@ -78,6 +128,7 @@ def main():
     cli.add_argument("references", type=Path, help="directory with crate checksum copies and references/")
     cli.add_argument("workspace_license", type=Path)
     cli.add_argument("out", type=Path)
+    cli.add_argument("--declarations", type=Path, help="optional exact downloaded context references")
     args = cli.parse_args()
     bom = CHECK["read_json"](args.bom)
     keys = {f'{r["name"]}-{r["version"]}': r for r in bom["packages"]}
@@ -105,9 +156,10 @@ def main():
             # Keep Git repository root LICENSE distinct from packaged nested notices.
             stage_record(args.out, key, "upstream/" + name, source.read_bytes(), expected, "exact-upstream", records)
         staged[key] = records
+    special = stage_declarations(args.out, args.registry, args.declarations, keys) if args.declarations else {}
     result = {"purpose": "windows-desktop-review-only-do-not-distribute", "publishEligible": False,
               "sourceRevision": bom["sourceRevision"], "sourceTree": bom["sourceTree"],
-              "cargoLockSha256": bom["cargoLockSha256"], "packages": staged,
+              "cargoLockSha256": bom["cargoLockSha256"], "packages": staged, "specialReviewEvidence": special,
               "missingNoticeEvidence": sorted(k for k, paths in staged.items() if not paths)}
     with (args.out / "notice-review-index.json").open("x", encoding="utf-8", newline="\n") as stream:
         json.dump(result, stream, indent=2, sort_keys=True)

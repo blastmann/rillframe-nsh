@@ -215,3 +215,11 @@ candidate texts (including additive upstream references and build-only texts).
 Only mac/hexf have no exact package-native terms in that index; see separately
 verified declaration/canonical source bindings above. The corpus is raw review
 material, not a claim every alternative license should be distributed.
+
+The optional `--declarations REFERENCE_DIRECTORY` stages seven exact review
+evidence texts (publisher originals and separately authoritative terms for
+hexf/mac; derivative original plus two historical Zlib headers for CRC).
+They are intentionally classified `requires-specific-policy-review`, not
+treated as silently resolved package-native notices. Verified index SHA-256
+2ed8ccd79206de5e9f15d14e81b8f3621ce094aa212c25172ef89eb4a801173a covers
+all 443 graph entries and these supplemental review records, not legal approval.

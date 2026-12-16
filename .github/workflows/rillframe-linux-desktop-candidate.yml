@@ -1,0 +1,48 @@
+name: Linux GTK desktop ABI candidate
+on:
+  workflow_dispatch:
+    inputs:
+      upload_candidate:
+        description: Quarantine the nonpublishable Actions artifact after verification
+        type: boolean
+        default: false
+        required: true
+permissions:
+  contents: read
+jobs:
+  gtk:
+    if: ${{ github.event_name == 'workflow_dispatch' && github.repository == 'blastmann/rillframe-nsh' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    env:
+      CARGO_BUILD_JOBS: '2'
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions-rust-lang/setup-rust-toolchain@a188e68d0fd2bd36ad51dccb2b07ba6e75105f30
+        with:
+          toolchain: 1.99.1
+          target: x86_64-unknown-linux-gnu
+          cache: false
+          override: false
+          build-warnings: ''
+      - name: Install hosted GTK build and hidden display dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libgtk-4-dev libpango1.0-dev clang libclang-dev xvfb xauth
+      - name: Fetch exact published r4 compiler package
+        run: |
+          curl --location --fail --retry 3             https://github.com/blastmann/rillframe-nsh/releases/download/nsh-0.9.0-r4/rillframe-nsh-0.9.0-linux-x64-android.zip             --output "$RUNNER_TEMP/nsh-r4-linux.zip"
+          echo "7ac03b5f60452af3740139bf5c8b3c20f9b7d9204aa8bfaec51fe11b66db4bd1  $RUNNER_TEMP/nsh-r4-linux.zip" | sha256sum --check
+      - name: Build and verify generic GTK candidate
+        run: |
+          python3 -B rillframe-dist/build-linux-desktop-candidate.py             --source-repo "$GITHUB_WORKSPACE"             --nsh-cli-archive "$RUNNER_TEMP/nsh-r4-linux.zip"             --out "$RUNNER_TEMP/nsh-gtk-candidate"
+      - if: ${{ inputs.upload_candidate }}
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+        with:
+          name: nsh-linux-x64-0.9.0-gtk-abi-v1-candidate-r2
+          path: ${{ runner.temp }}/nsh-gtk-candidate/nsh-linux-x64-0.9.0-gtk-abi-v1-candidate-r2.zip
+          if-no-files-found: error
+          compression-level: 0

@@ -1,0 +1,9 @@
+{
+  "name": "GTK Embed Transport Fixture",
+  "id": "dev.nsh.gtkembedbyteprobe",
+  "version": "1.0.0",
+  "build": 1,
+  "capabilities": {
+    "host": ["probe.echo", "probe.progress", "probe.seen"]
+  }
+}

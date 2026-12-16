@@ -1,0 +1,76 @@
+name: NSH Windows desktop ABI candidate
+on:
+  workflow_dispatch:
+    inputs:
+      windows_d3d11:
+        type: boolean
+        default: false
+        description: 'Exercise and include the optional Windows counted D3D11 ABI'
+      upload_candidate:
+        type: boolean
+        default: false
+        description: 'Upload the non-publishable artifact; default is a dry run'
+permissions:
+  contents: read
+jobs:
+  windows-desktop:
+    runs-on: windows-latest
+    timeout-minutes: 45
+    env:
+      CANDIDATE_D3D11: ${{ inputs.windows_d3d11 }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions-rust-lang/setup-rust-toolchain@a188e68d0fd2bd36ad51dccb2b07ba6e75105f30
+        with:
+          toolchain: 1.99.1-x86_64-pc-windows-msvc
+          cache: false
+          override: false
+          build-warnings: ''
+      - name: Verify pinned fixture compiler and build synthetic bundles
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $dir = Join-Path $env:RUNNER_TEMP 'nsh-fixture-cli'
+          New-Item -Type Directory $dir | Out-Null
+          $archive = Join-Path $dir 'cli.zip'
+          $release = 'https://github.com/blastmann/rillframe-nsh/releases/download/nsh-0.9.0-r4'
+          Invoke-WebRequest "$release/rillframe-nsh-0.9.0-windows-x64.zip" -OutFile $archive
+          if ((Get-FileHash $archive -Algorithm SHA256).Hash.ToLowerInvariant() -ne 'd31c61e49af706d7469c029f2ec8fdfcdd69b78b618ae19ae8939e22de9481d9') { throw 'Wrong fixture compiler archive' }
+          Expand-Archive $archive (Join-Path $dir 'unpacked')
+          $cli = Join-Path $dir 'unpacked/bin/nsh.exe'
+          if ((Get-FileHash $cli -Algorithm SHA256).Hash.ToLowerInvariant() -ne '1ff9c19b83dc765628fc8b461cede035677002d6379de7f25f6e82408e931e58') { throw 'Wrong fixture compiler binary' }
+          & $cli build rillframe-dist/fixtures/desktop-embed --release
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          Move-Item -LiteralPath '.nsh/out' -Destination (Join-Path $dir 'generic')
+          if ($env:CANDIDATE_D3D11 -eq 'true') {
+            $source = '4373ac78b82c41bd564884b4e43adb7fa4c51ec2'
+            git archive --format=zip -o (Join-Path $dir 'd3d-source.zip') $source -- rillframe-dist/fixtures/windows-d3d11
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+            Expand-Archive (Join-Path $dir 'd3d-source.zip') (Join-Path $dir 'd3d-source')
+            & $cli build (Join-Path $dir 'd3d-source/rillframe-dist/fixtures/windows-d3d11') --release
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+            Move-Item -LiteralPath '.nsh/out' -Destination (Join-Path $dir 'd3d')
+          }
+      - name: Build and independently verify the candidate package
+        shell: pwsh
+        run: |
+          $dir = Join-Path $env:RUNNER_TEMP 'nsh-fixture-cli'
+          $fixture = Join-Path $dir 'generic/bundle.nshc'
+          $opts = @()
+          if ($env:CANDIDATE_D3D11 -eq 'true') { $opts += '--d3d11-fixture', (Join-Path $dir 'd3d/bundle.nshc') }
+          python -B rillframe-dist/build-windows-desktop-candidate.py --out windows-desktop-output --fixture $fixture @opts
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          python -B rillframe-dist/verify-desktop-candidate-receipt.py windows-desktop-output --fixture $fixture @opts
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+        if: inputs.upload_candidate
+        with:
+          name: nsh-windows-x64-desktop-v1-candidate
+          path: |
+            windows-desktop-output/*.zip
+            windows-desktop-output/*.zip.sha256
+          if-no-files-found: error
+          compression-level: 0

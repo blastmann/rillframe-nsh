@@ -1,0 +1,27 @@
+name: Rillframe standalone NSH packages
+on:
+  # Register manual dispatch on the default branch. The actual independent
+  # build recipe lives only on the rillframe-nsh-0.9-services branch.
+  workflow_dispatch:
+    inputs:
+      android_embed:
+        description: Also build the standalone Android embedding AAR
+        type: boolean
+        default: false
+permissions: {}
+jobs:
+  choose-services-ref:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 2
+    steps:
+      - name: Explain which ref has the standalone builder
+        shell: bash
+        run: |
+          {
+            printf '%s\n' 'This ref only registers the manual workflow; no build or release takes place.'
+            printf '%s\n' 'In Actions, choose the branch rillframe-nsh-0.9-services instead of main.'
+            printf '%s\n' 'To include the AAR, check "Also build the standalone Android embedding AAR".'
+            printf '%s\n' 'CLI: gh workflow run rillframe-packages.yml --repo blastmann/rillframe-nsh --ref rillframe-nsh-0.9-services -f android_embed=true'
+          } | tee -a "$GITHUB_STEP_SUMMARY"
+          echo '::error::Select the rillframe-nsh-0.9-services ref to run the standalone producer.'
+          exit 1

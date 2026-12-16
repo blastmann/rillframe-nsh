@@ -81,3 +81,53 @@ code the final linker retained; do not infer omission from one caller. Current
 reference lock intentionally belongs to the reviewed baseline. Change its
 source identity/record set and build anew for a future output, rather than
 relabel the earlier dry-run or treat an old graph's evidence as the new graph.
+
+## Exact declaration and third-party reference evidence for policy review
+
+These are evidence additions, not a claim that a sufficient distribution policy
+has been approved. Preserve the original attributable files with the canonical
+terms; never substitute a guessed copyright owner.
+
+* **hexf-parse 0.2.1:** the lock-verified publisher archive
+  dfa686283ad6dd069f105e5ab091b04c62850d3e4cf5d67debad1933f55023df
+  explicitly declares CC0-1.0 in both Cargo.toml
+  dd7274968556f3f3309df5615d94437ec4e4823777cc440f91177b2170cbe2a7
+  and original manifest 4a56dbdbc12054fd33b7a2634a45cbbe6fe12f5e6f4081002cbfa527f7220c70.
+  Its published VCS identity is 4225763d744183d720f575ae96d04161b4d08ea0.
+  The Creative Commons official CC0 1.0 legal text at
+  https://creativecommons.org/publicdomain/zero/1.0/legalcode.txt
+  has SHA-256 a2010f343487d3f7618affe54f789f5487602331c0a8d03f49e9a7c547cf0499.
+  Proposed preservation: include the original declaration plus the canonical
+  text with its separate origin. No stand-alone upstream NOTICE appeared in
+  the locked archive or exact Git tree.
+* **mac 0.1.1:** locked archive
+  c41e0c4fef86961ac6d6f8a82609f55f31b05e4fce149ac5710e439df7619ba4
+  predates Cargo VCS metadata, but all 12 upstream regular Git blobs from
+  release tag 0.1.1 (66afc663b68a65633ea165c742b5a9c6734581c2) match the .crate
+  including every Rust file, Cargo.toml and README.md. The README attributes
+  primary authorship to Jonathan Reem and explicitly declares dual
+  MIT/Apache-2.0. Its SHA-256 is
+  8edb7a912d295acf1e1cfeafdd19a6813a63b301c7bbfda3c67f65509bd8d8cc.
+  The Apache Software Foundation's canonical text at
+  https://www.apache.org/licenses/LICENSE-2.0.txt has SHA-256
+  cfc7749b96f63bd31c3c42b5c471bf756814053e847c10f3eb003417bc523d30.
+  Proposed review: select one stated licensing option (Apache-2.0) and preserve
+  original declaration/author alongside official text; the exact archive and
+  commit carry no separate NOTICE/COPYING or dated copyright line to invent.
+* **crc32c's Zlib derivative:** crc32c upstream added include-file references in
+  93e252258b0353ca9b01df76ce3dc9529760b958 (2022-01-13). The locked Rust source
+  explicitly labels its changed polynomial and identifies Mark Adler's crc32.c,
+  but links an unpinned Zlib master URL. The exact original code cited by
+  header is corroborated by byte-identical crc32.c in Zlib 1.2.9 commit
+  2fa463bacfff79181df1a5270fb67cc679a53e71 and 1.2.11 commit
+  cacf7f1d4e3d44d871b605da3b647f07d718623f (identical SHA-256
+  a04af273e83ecc351bf3794974ab2098d8d960df4044b7b44734c41443ee26d0;
+  exact Mark Adler copyright years and GF(2) combine implementation match).
+  Their zlib.h files contain the official original redistribution notice;
+  exact SHA-256 respectively f449530dc4cf182ab7acdaa4138e3cf8be6a9f1a7eaa7b7baf562c0e4f69af66
+  and 4ddc82b4af931ab55f44d977bde81bfbc4151b5dcdccc03142831a301b5ec3c8.
+  Proposed review: preserve exact derivative notice, label altered translation,
+  and include the author-attributable original notice text/exact historical
+  references. Header version and copyright end year vary; do not assert the
+  Rust author specified which tag was copied. No proof of exact linked
+  omission, independent of the normal-edge graph.

@@ -283,7 +283,7 @@ or attestation. A fixed naming scheme does not waive this verification.
 Independent non-Cargo MSVC probes confirmed ignored /pathmap without
 deterministic mode, correct precedence, and identical native fixture
 DLLs built in two distinct directories with spaces (SHA-256
-fa819cabaf9cbbc53f0dce09d293aab4148d7f3384950596f37a4fd). Both narrow
+fa819cabaf9cbbc53f0dce09d293aab12c29a4894148d7f3384950596f37a4fd). Both narrow
 and wide diagnostics returned the same normalized source filename.
 Rust MIR compiler probes separately confirmed remap order. Seven
 synthetic disclosure tests passed. The full NSH fix still needs fresh

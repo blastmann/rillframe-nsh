@@ -206,3 +206,12 @@ ZIP/receipt exactness, policy, graph, trust failure paths);
 `python -B rillframe-dist/build-windows-desktop-release.py --offline --out NEW_DIRECTORY --compiler EXACT_R4_CLI`
 with Rust 1.99.1 and an already restored isolated registry. That builds the
 new DLL, invokes both checks, and stays dry-run-only.
+
+Local exact post-CRC Cargo review entry:
+`python -B rillframe-dist/stage-windows-desktop-notice-review.py CARGO_REVIEW.json CARGO_REGISTRY_CACHE REFERENCE_CACHE EXACT_WORKSPACE_LICENSE FRESH_OUTPUT`.
+It creates a separate review index, never an official BOM or approved policy.
+Post-pin verification covered 443 package records and staged 837 hash-verified
+candidate texts (including additive upstream references and build-only texts).
+Only mac/hexf have no exact package-native terms in that index; see separately
+verified declaration/canonical source bindings above. The corpus is raw review
+material, not a claim every alternative license should be distributed.

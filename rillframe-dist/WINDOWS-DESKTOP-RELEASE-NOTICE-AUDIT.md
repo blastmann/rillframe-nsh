@@ -168,3 +168,41 @@ records identify these integration archives (not proof every member links):
   earlier do not expose unrelated media_runtime artifacts and don't prove
   dynamic-library usage. Final stable workflow must repeat dependency
   inspection on exact bytes submitted to attestation.
+
+## Stable recipe registration draft (dry-run-only)
+
+Local builder uses exact new post-CRC-public-only source commit a8ebc8452,
+tree 49ce52c5, Cargo lock 1c2566cf… and all nine recorded Windows features.
+Proposed source ref `refs/heads/codex/windows-desktop-release-source-r1` is
+not pushed. A future approved workflow checks origin's exact fetched ref
+and requires GitHub-hosted, public repo/main, named workflow path, pinned
+recipe HEAD and **attempt 1**. It compiles only synthetic fixtures with the
+exact r4 compiler as a tool (not an output input); no earlier candidate
+ZIP is consumed. Desktop transport and D3D11 tests run on the newly built DLL.
+
+The driver records an independent PE import/export audit and an exact final
+MSVC link map in the scratch directory. Direct imports are compared to the
+reviewed DLL baseline; no delay imports, forwarded exports or additional export
+names are accepted. The link map can contain sensitive build paths and is not
+a distributable member. Dynamic loading and per-package obligations remain
+separate review topics.
+
+The checked-in review-policy file is deliberately absent. The workflow
+has no upload action, no attestation or Release write permissions, and no
+produce-on-input switch. It invokes only the builders/tests and logs a
+limited digest/import report. A future change to stage an official receipt
+must separately prove exact policy+BOM+notices and must be authorized for
+the workflow/exact source ref/upload/attestation. The package schema already
+matches the independent promoter; its synthetic tests never produce a
+promotable input. Whenever enabled in a future authorized update, attest
+both the exact ZIP and its receipt as two SHA-256 subjects from the official
+workflow and expose the exact four named output files, not its scratch tree.
+Do not create fake reviewed policy, use this run as an official input, or
+write artifact data merely to confirm the producer.
+
+Local executable proof commands:
+`python -B rillframe-dist/test-build-windows-desktop-release.py` (schema,
+ZIP/receipt exactness, policy, graph, trust failure paths);
+`python -B rillframe-dist/build-windows-desktop-release.py --offline --out NEW_DIRECTORY --compiler EXACT_R4_CLI`
+with Rust 1.99.1 and an already restored isolated registry. That builds the
+new DLL, invokes both checks, and stays dry-run-only.

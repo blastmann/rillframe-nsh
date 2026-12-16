@@ -153,7 +153,7 @@ def materialize(a,tmp,lock):
                      type(record["size"]) is int and record["size"]==info.file_size and
                      SHA_RE.fullmatch(record["sha256"]),"bad file record")
                 path=tmp/n
-                path.parent.mkdir(exist_ok=True)
+                path.parent.mkdir(mode=0o700,parents=True,exist_ok=True)
                 with z.open(info) as src,path.open("xb") as dst: shutil.copyfileobj(src,dst)
                 need(digest(path)==record["sha256"],"file digest differs: "+n)
             need(digest(tmp/HEADER)==pin["headerSha256"] and
@@ -165,7 +165,7 @@ def materialize(a,tmp,lock):
         dest.mkdir(mode=0o700)
         for n in FILES:
             path=dest/n
-            path.parent.mkdir(mode=0o700,exist_ok=True)
+            path.parent.mkdir(mode=0o700,parents=True,exist_ok=True)
             with (tmp/n).open("rb") as src,path.open("xb") as f: shutil.copyfileobj(src,f)
             path.chmod(0o500 if n==BINARY else 0o400)
         (dest/"provenance.json").write_bytes(raw)

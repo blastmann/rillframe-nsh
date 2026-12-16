@@ -231,7 +231,7 @@ The a8ebc8452 post-CRC DLL compiled from a fresh isolated directory in
 1880dff6699395e177bce49cb357850561102bee185611413328f29274bdf892 (46,075,904
 bytes), and independently passed the packaged JS round-trip, event,
 bounds, owner and retire assertions. The PE verifier observed three
-exact named exports and 41 normal imports, zero delay imports and
+exact named exports and 42 normalized unique normal imports, zero delay imports and
 no forwarded exports. The local link-map SHA-256 was
 c08126f818ae7bb59f60f0f9deae208c67179bcb9efbaf640b0d9aca4008c814.
 Actual map lines corroborate retained QuickJS, zstd, ring x64 functions
@@ -252,3 +252,100 @@ accepted exactly that schema only. This proves parser interoperability,
 not hosted authentication or publish authorization. Receipt sourceRef is
 the main invocation ref, while the separate checked engine ref is pinned
 and represented by exact sourceRevision, sourceTree and cargoLockSha256.
+
+## Local path-disclosure blocker and normalization follow-up
+
+The first locally built proof at SHA-256 1880dff6… is not a distributable
+DLL. The path scanner rejected 1020 ASCII private-tree marker occurrences
+from mixed Rust remaps and five UTF-16 native-source paths, with no raw
+local paths emitted. The five native diagnostics correspond to QuickJS's
+quickjs.c, libregexp.c, libunicode.c, dtoa.c and included cutils.h.
+This does not invalidate the synthetic ABI behavior tested earlier.
+
+The producer now computes both separator variants and drive-letter case
+variants. Rust's last matching prefix wins, so order broad-to-specific.
+Microsoft C compiler takes the first matching prefix, so order
+specific-to-broad. Native CL needs /experimental:deterministic before
+/pathmap; without it, the actual compiler warns and ignores /pathmap,
+and wide assert diagnostics leak generated OUT_DIR paths. QuickJS
+overwrites CFLAGS internally, so use CL itself for native mapping. Use
+linker /Brepro and a generic basename for the alternate PDB reference.
+Diagnostics retain the relative file and line, rather than stripping
+them or rewriting the already-built DLL.
+
+For hosted verification, require the actual GitHub workspace, contained
+runner scratch build roots, and a dedicated runner scratch Cargo home.
+The generic ASCII/UTF16LE scanner checks both alignments, Windows
+user/hosted workspace patterns and exact current runtime path signals.
+It logs only marker classes/counts. Any match stops before packaging
+or attestation. A fixed naming scheme does not waive this verification.
+
+Independent non-Cargo MSVC probes confirmed ignored /pathmap without
+deterministic mode, correct precedence, and identical native fixture
+DLLs built in two distinct directories with spaces (SHA-256
+fa819cabaf9cbbc53f0dce09d293aab12c29a4894148d7f3384950596f37a4fd). Both narrow
+and wide diagnostics returned the same normalized source filename.
+Rust MIR compiler probes separately confirmed remap order. Seven
+synthetic disclosure tests passed. The full NSH fix still needs fresh
+hosted verification; these focused probes are not a promise that its
+full build will be byte-identical across different runner images or SDKs.
+
+Compiler references: https://learn.microsoft.com/en-us/cpp/build/reference/cl-environment-variables
+and https://blog.llvm.org/2019/11/deterministic-builds-with-clang-and-lld.html
+(operational behavior above verified with the actual Microsoft toolchain).
+
+The focused MSVC probe was also applied to all four exact generated QuickJS
+C files from the earlier isolated compiler output. The private path
+occurrence counts fell from 142/11/7/8 to zero; that many equivalent
+normalized native diagnostic filenames were kept. This probe did not
+invoke Cargo or alter any existing object or DLL.
+
+Full normalized post-pin x64 proof subsequently completed with exit 0.
+Exact source remains a8ebc845274f0780a5138e8e693568ec8ee54648. The fresh
+DLL (46,018,560 bytes) had SHA-256
+ae47039955712b75606fa7b9bb8d838a4f2f53c22e59bcf0a2f5745990006edf and its
+local linker map (not shipped) had SHA-256
+c32bcfb9d5c880f467128973d6c74fe827b9e454ccfec2b9aed20371653b632b.
+The active stage and an independent repeat scanned that DLL without any
+of the known workspace disclosures; five normalized UTF-16 C diagnostic
+locations remained intact. Both the foreign generic bridge/lifecycle
+check and native counted D3D11 device-lease test (1/1) passed. The PE
+still had exactly three named exports, 42 normalized unique imports,
+no forwarded exports and no delay-load imports. The
+compiled DLL was not signed; Authenticode for the final app package is
+a separate release consumer gate. The exact Windows Cargo graph was
+418 normal-edge and 443 normal/build-edge packages as expected.
+
+This is local producer verification, not GitHub provenance or an
+official release package. Reviewed policy was still absent so no input
+ZIP or attestation receipt was created, and no bytes were uploaded.
+
+## Cold hosted metadata cache correction
+
+The pre-normalization Windows dry run
+https://github.com/blastmann/rillframe-nsh/actions/runs/49827885097
+(attempt 1) compiled the DLL and passed the native ABI and D3D11 lease
+check, then failed on the offline Cargo inventory: its target-filtered
+metadata resolution needed anstream 1.0.0, missing from the compile
+cache. GitHub returned zero artifacts. It did not establish an official
+release receipt; it will not be rerun to mask the problem.
+
+Online verification now warms only the exact same locked metadata query
+(target filter x86_64-pc-windows-msvc and the same feature set). The
+inventory and source/archive/notice checks then execute offline, exactly
+as before; an authentication or fetch failure stops the workflow rather
+than falling back. Offline builds do not run the warm-up and still
+require a cache provisioned for the same query. No application lock or
+feature pin changed.
+
+A local cold-cache reproduction cloned the isolated index and crate
+cache except anstream, then invoked the same target-filtered query:
+offline failed as reported; the exact locked online metadata warm-up
+downloaded only the missing anstream archive; the offline audit then
+succeeded at the same 418/443 package scope. The resulting JSON was
+byte-identical to the already-warm normalized proof
+(SHA-256 71dbaaefab205e1ff615c4cb4cb48c7d4b75ff8b76eebc35464524810d087b2e).
+The extra archive is metadata resolution evidence, not a new linked
+package. Synthetic tests prove no online preparation for an offline
+audit, identical prefetch/offline target and features, and no audit
+fallback after fetch/auth failure.

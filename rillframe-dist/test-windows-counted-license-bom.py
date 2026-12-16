@@ -4,6 +4,8 @@ import importlib.util
 import io
 from pathlib import Path
 import tarfile
+import subprocess
+from unittest.mock import patch
 import tempfile
 import unittest
 
@@ -80,6 +82,39 @@ class LicenseEvidenceTests(unittest.TestCase):
         (self.path.parent / digest).write_bytes(b"changed")
         self.assertIn("hashed differently", status([rule])["status"])
         self.assertFalse((self.path.parent / "LICENSE").exists())
+
+
+    def test_cold_metadata_prefetch_warms_same_target_and_offline_scope(self):
+        marker = self.path.parent / "warm"
+        def offline_after(root, rules, cache):
+            if not marker.is_file():
+                raise subprocess.CalledProcessError(101, ["cargo", "metadata", "--offline"])
+            return {"offline-review": True}
+        def fake_fetch(args, **kwargs):
+            self.assertEqual(args[0], "cargo")
+            self.assertIn("--locked", args)
+            self.assertIn("--filter-platform", args)
+            self.assertIn(bom.TARGET, args)
+            self.assertNotIn("--offline", args)
+            self.assertTrue(kwargs["check"])
+            self.assertEqual(kwargs["cwd"], self.path.parent)
+            self.assertEqual(kwargs["stdout"], subprocess.DEVNULL)
+            self.assertEqual([x for x in bom.cargo_metadata_arguments(True) if x != "--offline"], args[1:])
+            marker.write_bytes(b"locked")
+        with patch.object(bom, "audit", offline_after):
+            with self.assertRaises(subprocess.CalledProcessError):
+                bom.prepared_audit(self.path.parent, prepare=False, run=fake_fetch)
+            self.assertFalse(marker.exists())
+            self.assertEqual(bom.prepared_audit(self.path.parent, prepare=True, run=fake_fetch),
+                             {"offline-review": True})
+
+    def test_prefetch_auth_failure_does_not_run_inventory(self):
+        def download_failed(*args, **kwargs):
+            raise subprocess.CalledProcessError(101, args[0])
+        with patch.object(bom, "audit") as mock:
+            with self.assertRaises(subprocess.CalledProcessError):
+                bom.prepared_audit(self.path.parent, prepare=True, run=download_failed)
+            mock.assert_not_called()
 
 
 if __name__ == "__main__":

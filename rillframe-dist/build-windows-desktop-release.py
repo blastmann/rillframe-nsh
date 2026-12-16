@@ -35,6 +35,7 @@ HEADERS = {
 NOTICE = re.compile(r"licenses/[A-Za-z0-9][A-Za-z0-9._+-]{0,109}/[A-Za-z0-9][A-Za-z0-9._+-]{0,129}\Z")
 HASH = re.compile(r"[0-9a-f]{64}\Z")
 inspect_pe = runpy.run_path(str(HERE / "windows-desktop-pe.py"))["inspect_file"]
+PATHS = runpy.run_path(str(HERE / "windows-desktop-source-paths.py"))
 
 
 def sha(body):
@@ -178,6 +179,7 @@ def build(args):
     if endpoints(REPO, "rev-parse", ref) != SOURCE or endpoints(REPO, "rev-parse", SOURCE + "^{tree}") != TREE:
         raise ValueError("Engine public source ref or tree differs")
     work = args.out.resolve()
+    hosted_roots = PATHS["checked_hosted_paths"](os.environ, REPO, work) if hosted else ()
     work.mkdir(exist_ok=False, parents=True)
     source = work / "source"
     subprocess.run(["git", "-c", "core.autocrlf=false", "worktree", "add", "--detach", str(source), SOURCE], cwd=REPO, check=True)
@@ -198,11 +200,16 @@ def build(args):
     cli = subprocess.check_output(["rustc", "--version"], cwd=source, env=env, text=True).strip()
     if not cli.startswith(f"rustc {RUST} "):
         raise ValueError("Wrong Rust compiler")
-    mappings = [(work, "/build/nsh-win-desktop"), (Path(env.get("CARGO_HOME", Path.home() / ".cargo")), "/build/cargo"),
-                (Path.home(), "/build/home")]
-    remap = [f"--remap-path-prefix={p}={v}" for p, v in sorted(mappings, key=lambda pair: -len(str(pair[0])))]
-    env["CARGO_ENCODED_RUSTFLAGS"] = "\x1f".join(remap + ["-C", "link-arg=/PDBALTPATH:%_PDB%"])
-    env["CL"] = " ".join(f'/pathmap:"{p}={v}"' for p, v in mappings)
+    cargo_home = Path(env.get("CARGO_HOME", Path.home() / ".cargo")).resolve()
+    mappings = [(work, "/build/nsh-win-desktop"), (cargo_home, "/build/cargo"), (Path.home(), "/build/host")]
+    if hosted_roots:
+        mappings.extend([(hosted_roots[0], "/build/runner"), (hosted_roots[1], "/build/recipe")])
+    rust_maps, msvc_maps = PATHS["mapping_arguments"](mappings)
+    env["CARGO_ENCODED_RUSTFLAGS"] = "\x1f".join(
+        rust_maps + ["-C", "link-arg=/PDBALTPATH:nsh_platform_windows.pdb", "-C", "link-arg=/Brepro"])
+    # The pinned QuickJS crate replaces CFLAGS internally, but native CL
+    # arguments still apply. /pathmap alone is ignored by Microsoft CL.
+    env["CL"] = " ".join(msvc_maps)
     switches = ["--locked", "--release", "--target", TARGET, "-p", "nsh-platform-windows",
                 "--lib", "--no-default-features", "--features", ",".join(FEATURES)]
     if args.offline:
@@ -212,6 +219,7 @@ def build(args):
                     f"link-arg=/MAP:{link_map}"], cwd=source, env=env, check=True)
     dll_path = target / TARGET / "release" / "nsh_platform_windows.dll"
     pe = inspect_pe(dll_path)
+    PATHS["require_no_private_paths"](dll_path.read_bytes(), env)
     if not link_map.is_file() or not 0 < link_map.stat().st_size <= 64 * 1024 * 1024:
         raise ValueError("Missing or invalid linker map")
     # The map and local compiler diagnostics are never shipped as package members.
@@ -232,7 +240,8 @@ def build(args):
         raise ValueError("Pinned build checkout modified")
     cargo_evidence = work / "cargo-review.json"
     subprocess.run([sys.executable, str(HERE / "audit-windows-counted-license-bom.py"), str(source),
-                    str(cargo_evidence)], cwd=work, env=env, check=True)
+                    str(cargo_evidence), *([] if args.offline else ["--prepare-locked"])],
+                   cwd=work, env=env, check=True)
     evidence = read_json(cargo_evidence.read_bytes())
     if not args.reviewed:
         print(json.dumps({"status": "verification-only: reviewed notice policy absent",

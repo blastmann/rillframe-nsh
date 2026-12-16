@@ -1,0 +1,62 @@
+# Windows desktop distribution notice evidence (unreleased)
+
+Baseline: public manual Windows dry-run 49813691376 (attempt 1); exact public recipe
+7d0e296c8eb62c17d8f2e418e1478abf9b80f09a and engine source
+4373ac78b82c41bd564884b4e43adb7fa4c51ec2. The run succeeded and uploaded no files;
+it cannot be promoted. The working-tree procedures here only collect evidence.
+
+* Audit the unchanged engine tree with the existing pinned Windows Rust toolchain:
+  `python rillframe-dist/audit-windows-counted-license-bom.py ENGINE_CHECKOUT BOM.json`.
+* Review the recipe's exact source/features and provision a scratch cache containing
+  matching Cargo archive bytes as CACHE/NAME-VERSION.crate and official reference text
+  bytes as CACHE/references/NAME-VERSION/PATH. Obtain reference texts from the exact
+  GitHub repository, Git revision and path in windows-desktop-notice-refs.json,
+  not the default branch or a neighboring package's license. The verifier requires
+  the metadata embedded in each lock-verified archive, exact Git blob SHA-1 identity
+  and independently recorded SHA-256/size. Windows reparse files are refused.
+* `python rillframe-dist/check-windows-desktop-notices.py BOM.json CACHE REPORT.json --require-closed`
+  writes an auditable inventory and exits nonzero until full release evidence has been
+  implemented and reviewed; it does not publish or package anything. Both the original
+  scanner and reference verifier have targeted tests.
+
+Exact Cargo graph: 443 packages (418 in the normal-edge traversal, 25 additional
+build-edge; this classifies Cargo edges, not link membership). Ten workspace licenses
+and 414 exact registry archives had corresponding notice candidates. This patch
+supplies 16 additional exact upstream references; three packages remain without
+reviewed complete notice payloads:
+
+| Dependency | Exact authority reviewed | Why still open |
+|---|---|---|
+| crc32c 0.6.8 | zowens/crc32c 254a861f7cc71bfe455e86f0e1d86e3c83c33390 | README/manifest dual-license declaration only, plus Mark Adler-derived source references zlib.h; establish provenance and obligations before selecting replacement or exact source/license evidence. |
+| hexf-parse 0.2.1 | lifthrasiir/hexf 4225763d744183d720f575ae96d04161b4d08ea0 | Exact manifest CC0 declaration only. Assess exact authoritative CC0 legal text and applicability under reviewed distribution policy; no inferred notice. |
+| mac 0.1.1 | reem/rust-mac tag 0.1.1 at 66afc663b68a65633ea165c742b5a9c6734581c2 | README author and dual-license declaration, no terms shipped in tree/crate. Determine defensible exact evidence or upgrade html5ever/tendril stack in a separate tested change. |
+
+QuickJS's Windows C compile lists libregexp.c, libunicode.c, quickjs.c and dtoa.c,
+plus its reviewed patch set; the verified quickjs/LICENSE notice is distinct
+from the Longbridge rquickjs root MIT text now confirmed for the core and macro.
+The Windows branch doesn't compile WASI SDK/libc. Treat QuickJS standard-library
+license notices and generated metadata separately from Cargo package membership.
+WGL's glutin_wgl_sys build generates both static and extension bindings from
+Khronos wgl.xml (verified locked source SHA-256
+41e0a2182217b099b1628757956cb103cea9660e830f4d2f9fa07bf3a3679feb). Include
+Khronos copyright/Apache notice and relevant generator attribution; build-only
+Cargo status cannot exempt generated output.
+
+The local exact release DLL audit (not hosted output) used MSVC dumpbin to
+inventory direct PE imports. Only Windows system/API-set names plus VCRUNTIME140.dll
+appeared, including Direct3D/D2D, Media Foundation, XAudio 2.8 and OpenGL. This
+does not cover LoadLibrary or every linked native/static input. No MSVC
+redistributable or app MPV/FFmpeg files may be copied into this public DLL archive.
+Later packaging must declare its Windows runtime prerequisite rather than silently
+require the developer environment.
+
+The KaTeX font pack source keeps its exact SIL OFL and copyright text together;
+review target features/link output before treating the license as distributable
+closure. The LLRT type-text input tree pins awslabs/llrt
+d9fd873e793c6551c5d92b2e31480f3279e3cd8d and its Apache source text; it is
+included in the declarations generator, so verify actual output/embedded use
+rather than assuming source assets do or do not link. Ring and zstd static
+native source inventories, any emitted generated/native/data inputs, declared
+obligations, exact final PE imports, release build receipt/attestations and
+release artifact notices still need accountable closure. No legal conclusion
+or official-release eligibility is asserted.

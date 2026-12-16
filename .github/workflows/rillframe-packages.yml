@@ -6,6 +6,11 @@ on:
       - rillframe-dist/**
       - .github/workflows/rillframe-packages.yml
   workflow_dispatch:
+    inputs:
+      android_embed:
+        description: Also build the standalone Android embedding AAR
+        type: boolean
+        default: false
 permissions:
   contents: read
 jobs:
@@ -76,10 +81,23 @@ jobs:
           echo "a118197b0de55ffab2bc8d5cd03a5e39033cfb53383d6931bc761dec0784891a  $RUNNER_TEMP/kotlin.zip" | sha256sum --check
           unzip -q "$RUNNER_TEMP/kotlin.zip" -d "$RUNNER_TEMP/kotlin"
           echo "KOTLIN_HOME=$RUNNER_TEMP/kotlin/kotlinc" >> "$GITHUB_ENV"
-      - run: python3 rillframe-dist/build.py --out rillframe-output --android
+      - name: Build standalone Android artifacts
+        env:
+          EXPORT_EMBED: ${{ inputs.android_embed }}
+        run: |
+          args=(--out rillframe-output --android)
+          if [[ "$EXPORT_EMBED" == "true" ]]; then args+=(--android-embed); fi
+          python3 rillframe-dist/build.py "${args[@]}"
       - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
         with:
           name: rillframe-nsh-0.9.0-linux-x64-android
           path: rillframe-output/rillframe-nsh-0.9.0-linux-x64-android.zip
+          if-no-files-found: error
+          compression-level: 0
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+        if: inputs.android_embed
+        with:
+          name: rillframe-nsh-0.9.0-android-embed
+          path: rillframe-output/android-embed/
           if-no-files-found: error
           compression-level: 0

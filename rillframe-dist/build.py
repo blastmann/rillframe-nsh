@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Build standalone Rillframe NSH packages without the application checkout."""
 import argparse
+import io
 import hashlib
 import json
 import os
@@ -32,11 +33,33 @@ def write_zip(path, files):
             archive.write(file, name)
 
 
+def verify_embedding(aar):
+    required = {"AndroidManifest.xml", "classes.jar", "proguard.txt", "R.txt"}
+    libraries = {f"jni/{abi}/libnsh.so" for abi in ABIS}
+    with zipfile.ZipFile(aar) as package:
+        names = package.namelist()
+        if len(set(names)) != len(names) or set(names) != required | libraries:
+            raise ValueError("unexpected Android embedding AAR layout")
+        if b"usesCleartextTraffic" in package.read("AndroidManifest.xml"):
+            raise ValueError("release AAR must not include development cleartext policy")
+        with zipfile.ZipFile(io.BytesIO(package.read("classes.jar"))) as jar:
+            if not {"com/longbridge/nsh/NshView.class", "com/longbridge/nsh/NshHostReply.class"} <= set(jar.namelist()):
+                raise ValueError("missing prebuilt host bridge")
+        for abi, machine in zip(ABIS, (183, 40, 62)):
+            with package.open(f"jni/{abi}/libnsh.so") as handle:
+                header = handle.read(20)
+            if header[:6] != b"\x7fELF" + bytes([1 if abi == "armeabi-v7a" else 2, 1]) or int.from_bytes(header[18:20], "little") != machine:
+                raise ValueError(f"wrong ELF architecture for {abi}")
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--out", required=True, type=Path)
     parser.add_argument("--android", action="store_true", help="also build the three-ABI Android host on Linux")
+    parser.add_argument("--android-embed", action="store_true", help="export a separate release embedding AAR")
     args = parser.parse_args()
+    if args.android_embed and not args.android:
+        parser.error("--android-embed requires --android")
     out = args.out.resolve()
     windows = sys.platform == "win32"
     if not windows and not sys.platform.startswith("linux") or windows and args.android:
@@ -134,6 +157,22 @@ def main():
     write_zip(archive, files)
     print(f"{digest(archive)}  {archive.name}")
 
+    if args.android_embed:
+        run("cargo", "run", "--locked", "-p", "xtask", "--", "android-embed", "--no-dev", *abi, cwd=source, env=env)
+        aar = source / "dist/nsh/embed/android/nsh.aar"
+        verify_embedding(aar)
+        entry = out / "android-embed"
+        entry.mkdir()
+        target = entry / "nsh.aar"
+        with aar.open("rb") as src, target.open("xb") as dst:
+            import shutil
+            shutil.copyfileobj(src, dst)
+        (entry / "provenance.json").write_text(json.dumps({
+            "format": 1, "sourceRevision": REV, "sourceTree": TREE,
+            "androidAbis": ABIS, "sha256": digest(target),
+            "githubActions": json.loads(manifest.read_text(encoding="utf-8"))["githubActions"],
+        }, indent=2) + "\n", encoding="utf-8")
+        (entry / "LICENSE-APACHE").write_bytes((source / "LICENSE-APACHE").read_bytes())
 
 if __name__ == "__main__":
     main()

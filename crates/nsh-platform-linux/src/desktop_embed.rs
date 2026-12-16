@@ -232,7 +232,6 @@ unsafe extern "C" fn create(
         };
         // The caller pumps GTK on the creator thread; do not register app-global
         // notifications, login items or a default app profile from this library.
-        crate::set_ui_sets(vec![nsh_base::registry()]);
         let options = crate::AppOptions {
             app_id: bundle.app_id.clone().unwrap_or_else(|| "dev.nsh.embedded".to_owned()),
             notifications: false,
@@ -260,7 +259,7 @@ unsafe extern "C" fn create(
         let state = Rc::new(View { app, window, queue });
         VIEWS.with_borrow_mut(|views| views.insert(id, state.clone()));
         if std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-            state.app.load(nsh_engine::App::Js(bundle));
+            state.app.load_with_ui_sets(nsh_engine::App::Js(bundle), vec![nsh_base::registry()]);
             if visible != 0 { state.window.present(); }
         }))
         .is_err()

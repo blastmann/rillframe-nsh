@@ -368,6 +368,17 @@ impl AppView {
 
     /// Runs `app`, replacing what ran.
     pub fn load(&self, app: App) {
+        self.load_with_registry(app, None);
+    }
+
+    /// Embedded views use only their own generic built-in registry. They do
+    /// not replace the linked host's process-wide registry or affect a sibling.
+    #[cfg(feature = "desktop-embed-abi")]
+    pub(crate) fn load_with_ui_sets(&self, app: App, sets: Vec<nsh_core::element::Registry>) {
+        self.load_with_registry(app, Some(sets));
+    }
+
+    fn load_with_registry(&self, app: App, sets: Option<Vec<nsh_core::element::Registry>>) {
         let access = match &app {
             App::Js(bundle) => bundle.policy.access(),
             // Native code reaches what the platform allows.
@@ -393,7 +404,7 @@ impl AppView {
             // NSH draws no header: a page's `header` sits at its top.
             header_heights: nsh_core::NO_NATIVE_HEADER,
             limits: options.limits,
-            ui_sets: ui_sets(),
+            ui_sets: sets.unwrap_or_else(ui_sets),
             runtime: None,
             support_dir: nsh_engine::support_dir(),
             data_dir: options.data_dir.clone(),

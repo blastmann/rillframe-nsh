@@ -1,0 +1,123 @@
+# Inactive template. GitHub does not register files from rillframe-dist.
+# Use requires an independently reviewed replacement of the existing dry-run
+# workflow, approved reviewed policy/notice closure, and exact one-shot scope.
+name: NSH Windows desktop approved artifact build
+on:
+  workflow_dispatch:
+    inputs:
+      review_policy_sha256:
+        required: true
+        type: string
+        description: Exact registered reviewed policy digest
+      engine_dll_sha256:
+        required: true
+        type: string
+        description: Exact previously reviewed standalone DLL digest; rebuild drift blocks egress
+      egress_approval_sha256:
+        required: true
+        type: string
+        description: Digest of explicitly reviewed one-shot egress commitment
+permissions: {}
+concurrency:
+  group: nsh-windows-desktop-approved-artifact
+  cancel-in-progress: false
+env:
+  NSH_APPROVED_POLICY_SHA256: ${{ inputs.review_policy_sha256 }}
+  NSH_APPROVED_DLL_SHA256: ${{ inputs.engine_dll_sha256 }}
+  NSH_APPROVED_EGRESS_SHA256: ${{ inputs.egress_approval_sha256 }}
+jobs:
+  read-only-scope:
+    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && github.repository == 'blastmann/rillframe-nsh'
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+      actions: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - name: Read reviewed policy and existing independent approval requirements
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python -B rillframe-dist/check-windows-desktop-upload-scope.py preflight
+  windows-desktop-release-build:
+    needs: read-only-scope
+    if: needs.read-only-scope.result == 'success'
+    environment: windows-desktop-artifact-approval
+    permissions:
+      contents: read
+      actions: read
+      attestations: write
+      id-token: write
+    runs-on: windows-2025
+    timeout-minutes: 50
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Recheck exact scope after independent environment review
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          python -B rillframe-dist/check-windows-desktop-upload-scope.py preflight
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - uses: actions-rust-lang/setup-rust-toolchain@a188e68d0fd2bd36ad51dccb2b07ba6e75105f30
+        with:
+          toolchain: 1.99.1-x86_64-pc-windows-msvc
+          cache: false
+          override: false
+          build-warnings: ''
+      - name: Verify fixture compiler archive
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $dir = Join-Path $env:RUNNER_TEMP 'nsh-stable-fixture-cli'
+          New-Item -Type Directory $dir | Out-Null
+          $archive = Join-Path $dir 'cli.zip'
+          $release = 'https://github.com/blastmann/rillframe-nsh/releases/download/nsh-0.9.0-r4'
+          Invoke-WebRequest "$release/rillframe-nsh-0.9.0-windows-x64.zip" -OutFile $archive
+          if ((Get-FileHash $archive -Algorithm SHA256).Hash.ToLowerInvariant() -ne 'd31c61e49af706d7469c029f2ec8fdfcdd69b78b618ae19ae8939e22de9481d9') { throw 'Wrong fixture compiler archive' }
+          Expand-Archive $archive (Join-Path $dir 'unpacked')
+      - name: Build exact reviewed release input without intermediate upload
+        shell: pwsh
+        run: |
+          $fixture = Join-Path $env:RUNNER_TEMP 'nsh-stable-fixture-cli/unpacked/bin/nsh.exe'
+          $out = Join-Path $env:RUNNER_TEMP 'nsh-windows-stable-work'
+          $env:CARGO_HOME = Join-Path $env:RUNNER_TEMP 'nsh-desktop-cargo'
+          python -B rillframe-dist/build-windows-desktop-release.py --out $out --compiler $fixture --reviewed rillframe-dist/windows-desktop-reviewed-material
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Verify exact approval pin and invoke byte-level release input checks
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $dir = Join-Path $env:RUNNER_TEMP 'nsh-windows-stable-work/release-input'
+          python -B rillframe-dist/check-windows-desktop-upload-scope.py verify --directory $dir --emit-subjects (Join-Path $env:RUNNER_TEMP 'nsh-approved-subjects.sha256')
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Attest exact engine ZIP and its authenticated receipt
+        uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6
+        with:
+          subject-checksums: ${{ runner.temp }}/nsh-approved-subjects.sha256
+          push-to-registry: false
+          create-storage-record: false
+      - name: Recheck immutable byte commitments after attestation
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $dir = Join-Path $env:RUNNER_TEMP 'nsh-windows-stable-work/release-input'
+          python -B rillframe-dist/check-windows-desktop-upload-scope.py verify --directory $dir --compare-subjects (Join-Path $env:RUNNER_TEMP 'nsh-approved-subjects.sha256')
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Upload stable Windows desktop release input
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+        with:
+          name: nsh-windows-x64-desktop-v1-d3d11-release-input
+          path: |
+            ${{ runner.temp }}/nsh-windows-stable-work/release-input/nsh-windows-x64-desktop-v1-d3d11.zip
+            ${{ runner.temp }}/nsh-windows-stable-work/release-input/nsh-windows-x64-desktop-v1-d3d11.zip.sha256
+            ${{ runner.temp }}/nsh-windows-stable-work/release-input/release-bom.json
+            ${{ runner.temp }}/nsh-windows-stable-work/release-input/release-receipt.json
+          if-no-files-found: error
+          compression-level: 0

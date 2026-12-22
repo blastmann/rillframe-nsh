@@ -8,18 +8,6 @@ final class Native {
 
     private Native() {}
 
-    /** Supplies the app's private context to the Rust credential-store bridge. */
-    static native void sessionStoreInit(android.content.Context context);
-
-    /** Supplies the app's private context to the Rust download-service bridge. */
-    static native void downloadServiceInit(android.content.Context context);
-    /** Cancels active workers when Android ends the foreground download service. */
-    static native void downloadServiceTimeout();
-    /** Starts draining the durable queue from Android's user-initiated data job. */
-    static native void downloadJobStart(int jobId, long generation);
-    /** Stops Rust workers when JobScheduler asks the data job to pause. */
-    static native void downloadJobStop(long generation);
-
     // Event kinds, in `nsh_core::EventKind` order.
     static final int PRESS = 0;
     static final int LONG_PRESS = 1;

@@ -5880,8 +5880,8 @@ expect PresItem
 expect MenuGrabberMark
 expect Positioned: none
 frame id:menu-grabber-pill 0 0 36 5
-style label:Menu grabber backgroundColor #123456ff
-style label:Menu grabber opacity 0.75
+style label:"Menu grabber" backgroundColor #123456ff
+style label:"Menu grabber" opacity 0.75
 tap text:PresItem
 absent PresItem
 tap id:toggle-mode

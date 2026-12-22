@@ -6,10 +6,10 @@ import struct
 import xml.etree.ElementTree as ET
 import zipfile
 
-BASE_REV = "00f0c4f26f1b6df853d8039f6dff98053bfc8c40"
-BASE_TREE = "013e422c13906fe2d2f89cf75e46d6129ff42ed1"
-ENGINE_REV = "29acd7feb7b72b107b8ef38583b5f7ffabeed1f8"
-ENGINE_TREE = "7fd6b2c8f3bb671ceb0e55e8738d5ce425f8f8fd"
+BASE_REV = "e68cba5076be44f990833758b4af97f2909652f6"
+BASE_TREE = "2d8e80ed2b96f148c1b91f9b4554a238104c9e8e"
+ENGINE_REV = "80d910f115c8be06d56c1b9889ca68a1c8f6be1c"
+ENGINE_TREE = "77129040ed58d60b09593a52683faa10c6598216"
 ABIS = ("arm64-v8a", "armeabi-v7a", "x86_64")
 ELF = {"arm64-v8a": (2, 183), "armeabi-v7a": (1, 40), "x86_64": (2, 62)}
 ANDROID = "{http://schemas.android.com/apk/res/android}"

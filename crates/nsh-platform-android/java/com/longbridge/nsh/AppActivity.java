@@ -27,7 +27,6 @@ public final class AppActivity extends Activity {
     @Override
     protected void onCreate(Bundle state) {
         super.onCreate(state);
-        DownloadServiceController.attachActivity(this);
         Intent intent = getIntent();
         DevActivity.edgeToEdge(this);
         // Made again for a configuration change it does not take as it runs (an overlay changing its resources, such as
@@ -52,7 +51,6 @@ public final class AppActivity extends Activity {
         // Its views' context, which moves to the activity made again for a configuration change.
         view = new NshView(new android.content.MutableContextWrapper(this));
         // An app on its own, not a module embedded in another app: no limits.
-        RillframeHost.install(view);
         view.useStandaloneLimits();
         view.ownSystemBars();
         setContentView(view);
@@ -100,17 +98,6 @@ public final class AppActivity extends Activity {
         if (data == null || !"file".equalsIgnoreCase(data.getScheme())) view.handleUrlSchemeIntent(intent);
     }
 
-    @Override
-    public void onPictureInPictureModeChanged(boolean enabled, android.content.res.Configuration config) {
-        super.onPictureInPictureModeChanged(enabled, config);
-        if (view != null) view.send("pictureInPictureModeChanged", java.util.Collections.singletonMap("enabled", enabled));
-    }
-
-    @Override
-    public boolean dispatchKeyEvent(android.view.KeyEvent event) {
-        return RillframeHost.dispatchPlaybackKey(this, event) || super.dispatchKeyEvent(event);
-    }
-
     /** Android 12 and older: the app gets the back button first. */
     @Override
     @SuppressWarnings("deprecation")
@@ -126,7 +113,6 @@ public final class AppActivity extends Activity {
 
     @Override
     protected void onDestroy() {
-        DownloadServiceController.detachActivity(this);
         if (isChangingConfigurations() && view.canMove()) {
             view.leaveActivity();
         } else {

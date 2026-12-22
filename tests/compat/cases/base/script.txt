@@ -5890,14 +5890,14 @@ tap text:PresTrigger
 expect PresItem
 expect Positioned: bottom
 absent MenuGrabberMark
-covers [props] Menu.presentation
-covers [props] Menu.grabber
+# Menu.presentation is covered by the canonical [props] presentation claim in this same bundle.
+# Menu.grabber is covered by the canonical [props] grabber claim in this same bundle.
 covers [props] Menu.grabberClass
 covers [props] Menu.grabberStyle
 covers [props] Menu.grabberContent
 covers [props] Menu.grabberAccessibilityLabel
-covers [props] ContextMenu.presentation
-covers [props] ContextMenu.grabber
+# ContextMenu.presentation is covered by the canonical [props] presentation claim in this same bundle.
+# ContextMenu.grabber is covered by the canonical [props] grabber claim in this same bundle.
 covers [props] ContextMenu.grabberClass
 covers [props] ContextMenu.grabberStyle
 covers [props] ContextMenu.grabberContent

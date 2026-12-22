@@ -18,3 +18,9 @@ Format-2 provenance records both source revisions and trees and the same
 hosted Actions run, attempt and recipe as the platform ZIPs. The existing
 artifact name and AAR filename stay stable. The separate read-only-first
 release workflow on main validates the same pins before it can publish.
+
+The producer Compat workflow also checks the actual fork source pinned in
+`embed_engine.py` against the independent 0.9.0 compatibility suite snapshot.
+A change to the release pins triggers the complete compatibility run. Update
+the external suite revision only with reviewed upstream baseline changes; do
+not substitute moving upstream main or bypass failed assertions.

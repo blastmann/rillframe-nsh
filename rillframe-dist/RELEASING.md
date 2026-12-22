@@ -30,12 +30,14 @@ The third asset is `rillframe-nsh-0.9.0-android-embed.zip` under the immutable
 versioned tag. It contains the original `nsh.aar`, the producer's
 `provenance.json`, and `LICENSE-APACHE`, byte-for-byte, in a normalized ZIP.
 It does not contain an application, media binaries, keys or a client checkout.
-Its format-2 provenance distinguishes the exact legacy base
-(`00f0c4f26` / `013e422c1`) from the reviewed clean engine source
-(`29acd7feb` / `7fd6b2c8f`). The clean engine must be available as a public
-Git commit whose sole parent is the exact legacy base. The normal platform ZIPs
-continue to come from that unchanged base. All three assets still come from the
-same successful hosted build run, recipe and attempt. Old mixed AARs cannot be
+Its format-2 provenance distinguishes the exact reviewed fork source from
+its reviewed clean engine projection. Both revisions and trees are pinned in
+`embed_engine.py` on the producer and promoter; review the pins together.
+Keep the exact source and projection commits reachable through retained public
+source refs; the clean engine's sole parent must be the exact fork revision.
+The normal platform ZIPs come from that same reviewed fork source. All three
+assets still come from the same successful hosted build run, recipe and attempt.
+Old mixed AARs cannot be
 promoted: the Java classes and native libraries are checked for app-owned
 media, PiP, credential-store, service classes and JNI hooks.
 The promoter verifies the downloaded Actions archive hash, exact hosted run

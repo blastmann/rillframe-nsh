@@ -2937,6 +2937,20 @@ impl RevealOptions {
 /// An imperative call on a native view (`ref.focus()` and the like).
 #[derive(Debug, Clone, PartialEq)]
 pub enum Command {
+    /// Android sheet handoff, emitted before releasing its mounted paint sources.
+    #[cfg(any(target_os = "android", test))]
+    HandoffSheetExit {
+        /// The panel view; it must be a mounted descendant of the modal.
+        panel: NodeId,
+        /// The separately painted, solid-color scrim.
+        scrim: NodeId,
+        /// Paint displacement in device-independent points.
+        lift: Points,
+        /// Paint-only animation duration in milliseconds.
+        duration_ms: u32,
+        /// Cubic Bézier control coordinates, all inside the unit square.
+        curve: [f32; 4],
+    },
     /// Focus an input (show the keyboard).
     Focus,
     /// Unfocus an input; on the root view, unfocus whatever is focused.

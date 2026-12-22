@@ -873,6 +873,14 @@ pub(crate) fn encode(batch: MountBatch, web_generation: u64) -> Encoded {
                     // `InputBox.commitComposition`: the composing text stays,
                     // committed, and a value held for its end applies.
                     Command::CommitComposition => e.int(70),
+                    Command::HandoffSheetExit { panel, scrim, lift, duration_ms, curve } => {
+                        e.int(71);
+                        e.int(panel as i32);
+                        e.int(scrim as i32);
+                        e.float(lift.0);
+                        e.int(duration_ms as i32);
+                        for v in curve { e.float(v); }
+                    }
                     // `SystemUi.openPath`: the file at the path, a `content:`
                     // URI the app's FilesProvider serves, to the system's
                     // viewer (`ACTION_VIEW`); open dialogs use `Picker.java`

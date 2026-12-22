@@ -228,6 +228,16 @@ final class Decor extends Drawable {
         return false;
     }
 
+    /** An exit snapshot can reproduce only the scrim's unadorned rectangular fill. */
+    boolean isPlainScrim() {
+        if (gradients.length != 0 || masks.length != 0 || backdrop != null
+                || boxShadows.length != 0 || outlineWidth != 0 || clipPath != null || hasBorder()) return false;
+        for (float radius : radii) {
+            if (radius != 0) return false;
+        }
+        return true;
+    }
+
     /** Whether this decoration draws anything of its own. */
     boolean hasAnyDecoration() {
         return Color.alpha(fill) > 0

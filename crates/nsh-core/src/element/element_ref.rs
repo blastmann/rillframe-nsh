@@ -403,6 +403,41 @@ impl ElementRef {
         self.reach(|node, executor| executor.act(Action::Command(node, command)));
     }
 
+    /// The unstyled Sheet's Android paint handoff. The visual refs must still be live.
+    #[doc(hidden)]
+    #[cfg(target_os = "android")]
+    pub fn handoff_sheet_exit(
+        &self,
+        panel: ElementRef,
+        scrim: ElementRef,
+        lift: Points,
+        duration_ms: u32,
+        curve: [f32; 4],
+    ) -> bool {
+        if !(0.0..=256.0).contains(&lift.0)
+            || !(1..=500).contains(&duration_ms)
+            || !curve.iter().all(|v| (0.0..=1.0).contains(v))
+        {
+            return false;
+        }
+        let (Some(panel), Some(scrim)) = (panel.node(), scrim.node()) else {
+            return false;
+        };
+        self.reach(|node, executor| {
+            executor.handoff_sheet_exit(
+                node,
+                Command::HandoffSheetExit {
+                    panel,
+                    scrim,
+                    lift,
+                    duration_ms,
+                    curve,
+                },
+            )
+        })
+        .is_some()
+    }
+
     /// Focuses an input (showing the keyboard), or gives a view that takes
     /// presses the keyboard focus where Tab stops at it (macOS, the web),
     /// as Tab does: `focus:` styles, `on_focus`. A view `focusable(false)`,

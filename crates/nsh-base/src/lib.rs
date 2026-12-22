@@ -234,7 +234,7 @@ pub use crate::{
         Select, SelectElement, SelectEntry, SelectEvent, SelectGroup, SelectItem, SelectProps,
         SelectValue, select,
     },
-    sheet::{Sheet, SheetDetent, SheetElement, SheetEvent, SheetProps, sheet},
+    sheet::{Sheet, SheetDetent, SheetElement, SheetEvent, SheetExitMotion, SheetProps, sheet},
     slider::{
         Slider, SliderElement, SliderEvent, SliderProps, SliderScale, SliderThumbContext,
         SliderValue, slider,

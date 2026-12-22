@@ -171,6 +171,7 @@ final class ModalHost {
         }
         // No background of NSH's own: the app's popup (and backdrop) has its look.
         container.setBackgroundColor(0);
+        container.setVisibility(View.VISIBLE);
         dialog.setCancelable(false);
         backKeyDown = false;
         dialog.setOnKeyListener((d, keyCode, event) -> backKey(event));
@@ -369,7 +370,7 @@ final class ModalHost {
      */
     void backPressed() {
         backKeyDown = false;
-        if (closing) return;
+        if (!shown()) return;
         mounter.requestClose(id, "cancel");
         if (closeOnEscape) {
             dismiss();
@@ -378,6 +379,40 @@ final class ModalHost {
     }
 
     void dismiss() {
+        dismiss(false);
+    }
+
+    /**
+     * Exchange live content for inert paint in the same surface. Its physical
+     * dialog is now leased to the paint and must not be affected by Delete or
+     * a later modal with a recycled id.
+     */
+    Runnable releaseForExitPaint() {
+        finishChange();
+        Dialog old = dialog;
+        Window window = old.getWindow();
+        keys.focusLost();
+        if (mounter.handle() != 0) Native.keyReset(mounter.handle());
+        mounter.hideKeyboardIn(container);
+        mounter.host.keyboardFromModal(0);
+        window.addFlags(WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE
+                | WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE);
+        window.clearFlags(WindowManager.LayoutParams.FLAG_DIM_BEHIND);
+        old.setOnKeyListener(null);
+        window.getDecorView().setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS);
+        container.setVisibility(View.INVISIBLE);
+        dialog = null;
+        closing = false;
+        mounter.event(id, Native.DISMISS);
+        return old::dismiss;
+    }
+
+    /** Close immediately when the sheet has no usable paint snapshot. */
+    void dismissImmediately() {
+        dismiss(true);
+    }
+
+    private void dismiss(boolean immediate) {
         if (dialog == null || closing) return;
         // A presentation through the shader still running ends first: the
         // dialog shows and `onShow` goes out before it goes.
@@ -397,6 +432,10 @@ final class ModalHost {
             closing = false;
             mounter.event(id, Native.DISMISS);
         };
+        if (immediate) {
+            done.run();
+            return;
+        }
         Window window = d.getWindow();
         NavTransition t = throughShader() && window != null
                 ? NavTransition.start(mounter, (ViewGroup) window.getDecorView(), id, id,

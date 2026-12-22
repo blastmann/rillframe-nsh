@@ -441,6 +441,7 @@ final class Mounter {
 
     /** Keeps pixel-based native state in the new coordinate system. */
     void setDensity(float next) {
+        if (next != density) stopSheetExitPaint();
         float scale = next / density;
         density = next;
         for (int i = 0; i < views.size(); i++) {
@@ -2452,6 +2453,7 @@ final class Mounter {
             ModalHost modal = modals.get(id);
             if (modal == null) continue;
             if (hosts.get(id, -1) >= 0) {
+                if (modal.window() == null) stopSheetExitPaint();
                 modal.show();
                 shownModals.remove(modal);
                 shownModals.add(modal);
@@ -2556,6 +2558,57 @@ final class Mounter {
         return null;
     }
 
+    /** The inert sheet exit belongs to this host, not a modal being removed from its map. */
+    private SheetExitPaint sheetExitPaint;
+
+    void stopSheetExitPaint() {
+        SheetExitPaint paint = sheetExitPaint;
+        sheetExitPaint = null;
+        if (paint != null) paint.stop();
+    }
+
+    /**
+     * Android-only handoff at accepted close, while the current modal and both
+     * explicitly supplied paint sources are still attached. Returns false for
+     * an unowned/non-top modal so the caller uses the ordinary dismissal.
+     */
+    private boolean dismissSheetWithPaint(int modalId, int panelId, int scrimId,
+                                  float distanceDp, long durationMs, float[] curve) {
+        ModalHost modal = modals.get(modalId);
+        int top = shownModals.size() - 1;
+        if (modal == null || top < 0 || shownModals.get(top) != modal || modal.window() == null) return false;
+        stopSheetExitPaint();
+        View panel = views.get(panelId), scrim = views.get(scrimId);
+        View destination = modal.window();
+        // The snapshot remains in the dialog's surface to avoid a frame in
+        // which the dialog is gone but an underlying surface has no snapshot.
+        if (host.canPaintSheetExit() && destination instanceof ViewGroup
+                && panel != null && scrim != null && panel != scrim
+                && panel.getRootView() == destination && scrim.getRootView() == destination) {
+            Decor backdrop = Decor.of(scrim);
+            if (backdrop != null && scrim.getBackground() == backdrop && backdrop.isPlainScrim()) {
+                int fill = backdrop.fill;
+                int alpha = Math.round((fill >>> 24) * scrim.getAlpha());
+                int color = (alpha << 24) | (fill & 0x00ffffff);
+                sheetExitPaint = SheetExitPaint.capture((ViewGroup) destination, panel, scrim, color,
+                        distanceDp * density, durationMs, curve);
+            }
+        }
+        // Unsupported paint (e.g. reduced motion) still closes at once.
+        if (sheetExitPaint == null) {
+            modal.dismissImmediately();
+        } else {
+            SheetExitPaint paint = sheetExitPaint;
+            Runnable release = modal.releaseForExitPaint();
+            paint.start(() -> {
+                if (sheetExitPaint == paint) sheetExitPaint = null;
+                release.run();
+            });
+        }
+        modalClosed(modal);
+        return true;
+    }
+
     /** The window of the topmost dialog shown, or null. */
     View topModalWindow() {
         for (int i = shownModals.size() - 1; i >= 0; i--) {
@@ -2595,6 +2648,7 @@ final class Mounter {
      * alerts come back in {@link #enterWindows}; menus close, as when the user leaves them.
      */
     void leaveWindows() {
+        stopSheetExitPaint();
         moving = true;
         movedKeyboard = fieldWithKeyboard();
         movedFocus = host.findFocus();
@@ -2613,6 +2667,7 @@ final class Mounter {
      * ({@code ModalHost.Container#report}) through the handle {@link NshView#destroy} has released.
      */
     void closeModals() {
+        stopSheetExitPaint();
         for (int i = 0; i < modals.size(); i++) modals.valueAt(i).leaveWindow();
     }
 
@@ -3456,6 +3511,14 @@ final class Mounter {
             case 17: {
                 String text = (String) objects[b.getInt()];
                 (v != null ? v : host).announceForAccessibility(text);
+                break;
+            }
+            case 71: {
+                int panelId = b.getInt(), scrimId = b.getInt();
+                float lift = b.getFloat();
+                int duration = b.getInt();
+                float[] curve = { b.getFloat(), b.getFloat(), b.getFloat(), b.getFloat() };
+                dismissSheetWithPaint(id, panelId, scrimId, lift, duration, curve);
                 break;
             }
             case 70:

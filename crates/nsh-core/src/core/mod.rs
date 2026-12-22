@@ -3921,7 +3921,52 @@ impl<M: TextEngine> Core<M> {
                 Ok(())
             }
             Op::Command { id, command } => {
-                self.key(id)?;
+                let key = self.key(id)?;
+                #[cfg(any(target_os = "android", test))]
+                if let Command::HandoffSheetExit {
+                    panel,
+                    scrim,
+                    lift,
+                    duration_ms,
+                    curve,
+                } = &command
+                {
+                    let valid_source = |id| {
+                        self.key(id).is_ok_and(|source| {
+                            let mut parent = self.nodes[source as usize].parent;
+                            if !self.nodes[source as usize].created {
+                                return false;
+                            }
+                            while parent != NO_KEY {
+                                if parent == key {
+                                    return true;
+                                }
+                                let node = &self.nodes[parent as usize];
+                                if node.kind == Kind::Modal {
+                                    return false;
+                                }
+                                parent = node.parent;
+                            }
+                            false
+                        })
+                    };
+                    if self.nodes[key as usize].kind == Kind::Modal
+                        && self.nodes[key as usize].created
+                        && panel != scrim
+                        && valid_source(*panel)
+                        && valid_source(*scrim)
+                        && (0.0..=256.0).contains(&lift.0)
+                        && (1..=500).contains(duration_ms)
+                        && curve.iter().all(|v| (0.0..=1.0).contains(v))
+                    {
+                        // Unlike ordinary commands this reads the outgoing native pixels:
+                        // enqueue it before following Remove/Delete, not in flush_commands.
+                        self.mount.push(MountItem::Command { id, command });
+                    }
+                    return Ok(());
+                }
+                #[cfg(not(any(target_os = "android", test)))]
+                let _ = key;
                 self.commands.push((id, command));
                 Ok(())
             }

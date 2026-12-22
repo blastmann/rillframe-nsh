@@ -33,6 +33,17 @@ fn has_movable_detents(heights: &[Points]) -> bool {
         .is_some_and(|(first, rest)| rest.iter().any(|height| height != first))
 }
 
+/// Paint-only exit for an Android bottom sheet without detents.
+#[derive(Debug, Clone, Default, PartialEq, JsObject)]
+pub struct SheetExitMotion {
+    /// Vertical distance in logical points, from 0 through 256.
+    pub lift: Points,
+    /// Time in milliseconds, from 1 through 500.
+    pub duration_ms: u32,
+    /// Four cubic Bézier control coordinates (x1, y1, x2, y2), each in 0 through 1.
+    pub curve: Vec<f32>,
+}
+
 /// The props of [`Sheet`].
 #[derive(Debug, Clone, PartialEq, Props)]
 pub struct SheetProps {
@@ -58,6 +69,12 @@ pub struct SheetProps {
     /// On iOS, a scroll inside it hands the same drag over at its top.
     #[prop(default)]
     pub close_on_swipe: Prop<bool>,
+    /// Android bottom sheets without detents can release input before the
+    /// remaining paint fades and moves out. Omit or pass invalid values to use
+    /// the regular exit. Reduced motion also disables the paint-only exit.
+    /// The native paint requires a plain rectangular solid-color backdrop and
+    /// software-drawable panel. Unsupported native paint uses immediate dismissal.
+    pub compact_exit_motion: Prop<Option<SheetExitMotion>>,
     /// Opening it gives the keyboard focus to the first control in its
     /// panel (default true; desktops and the web). With `false` no control
     /// in it has the focus until Tab moves it in; Tab still goes round the
@@ -235,7 +252,36 @@ pub fn Sheet(props: SheetProps, cx: Scope<SheetEvent>) -> impl IntoElement {
     let change = move |next: bool, reason: OpenChangeReason| {
         open.request(next, || cx.emit(SheetEvent::OpenChange(next, reason)));
     };
-    let motion = SheetMotion::new(move || open.get(), move || props.side.get());
+    #[cfg(target_os = "android")]
+    let (modal_ref, panel_ref, scrim_ref) = (element_ref(), element_ref(), element_ref());
+    let motion = SheetMotion::with_exit_handoff(
+        move || open.get(),
+        move || props.side.get(),
+        move || {
+            #[cfg(target_os = "android")]
+            {
+                props.side.get_untracked() == Placement::Bottom
+                    && props.detents.with(Vec::is_empty)
+                    && props
+                        .compact_exit_motion
+                        .get_untracked()
+                        .is_some_and(|spec| {
+                            let Ok(curve) = spec.curve.as_slice().try_into() else {
+                                return false;
+                            };
+                            modal_ref.handoff_sheet_exit(
+                                panel_ref,
+                                scrim_ref,
+                                spec.lift,
+                                spec.duration_ms,
+                                curve,
+                            )
+                        })
+            }
+            #[cfg(not(target_os = "android"))]
+            false
+        },
+    );
     let height = animated_value(1.0);
     let panel_height = stored(Points(1.0));
     let swipe_enabled = animated_value(0.0);
@@ -301,6 +347,8 @@ pub fn Sheet(props: SheetProps, cx: Scope<SheetEvent>) -> impl IntoElement {
                         change(false, OpenChangeReason::BackdropPress);
                     }
                 });
+            #[cfg(target_os = "android")]
+            let backdrop = backdrop.element_ref(&scrim_ref);
             let mut panel = overlay()
                 // What reaches the bottom of the screen ends above the
                 // keyboard. A bottom sheet the keyboard lifts stays below the
@@ -421,6 +469,10 @@ pub fn Sheet(props: SheetProps, cx: Scope<SheetEvent>) -> impl IntoElement {
             }
             // These bindings change in place when the permission changes;
             // children and scroll positions keep their state.
+            #[cfg(target_os = "android")]
+            {
+                panel = panel.element_ref(&panel_ref);
+            }
             panel = panel.bind_translate_y(&translate);
             vec![backdrop.into_element(), panel.into_element()]
         };
@@ -441,23 +493,23 @@ pub fn Sheet(props: SheetProps, cx: Scope<SheetEvent>) -> impl IntoElement {
         // as the root view's overlays did: the backdrop covers the whole
         // screen and a top or side panel starts at its top edge, padded by
         // the safe area the app reads.
-        vec![
-            crate::dialog()
-                .optional_label(props.accessibility_label)
-                .status_bar_translucent(true)
-                .animation(nsh_core::ModalAnimation::None)
-                .close_on_escape(false)
-                .close_on_swipe(false)
-                .auto_focus(props.auto_focus)
-                .on_cancel(move || {
-                    cx.emit(SheetEvent::Cancel);
-                    if props.close_on_escape.get_untracked() {
-                        change(false, OpenChangeReason::Cancel);
-                    }
-                })
-                .child(layers)
-                .into_element(),
-        ]
+        let modal = crate::dialog()
+            .optional_label(props.accessibility_label)
+            .status_bar_translucent(true)
+            .animation(nsh_core::ModalAnimation::None)
+            .close_on_escape(false)
+            .close_on_swipe(false)
+            .auto_focus(props.auto_focus)
+            .on_cancel(move || {
+                cx.emit(SheetEvent::Cancel);
+                if props.close_on_escape.get_untracked() {
+                    change(false, OpenChangeReason::Cancel);
+                }
+            })
+            .child(layers);
+        #[cfg(target_os = "android")]
+        let modal = modal.element_ref(&modal_ref);
+        vec![modal.into_element()]
     })
 }
 

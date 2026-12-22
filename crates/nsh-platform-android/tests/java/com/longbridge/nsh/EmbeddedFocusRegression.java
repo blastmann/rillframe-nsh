@@ -72,7 +72,8 @@ public final class EmbeddedFocusRegression extends Instrumentation {
             sendKeyDownUpSync(KeyEvent.KEYCODE_A);
             await(() -> host.input.getText().toString().equals("a"));
             onMain(() -> require(host.surface.keyDowns == 1, "surface intercepted the native input's key"));
-            result.putString("stream", "EmbeddedFocusRegression: PASS (touch-mode scroll, first hardware key, native-input ownership)\n");
+            detachWithSheetExitPaint(host);
+            result.putString("stream", "EmbeddedFocusRegression: PASS (touch-mode scroll, first hardware key, native-input ownership, sheet exit detach)\n");
         } catch (Throwable error) {
             result.putString("stream", "EmbeddedFocusRegression: FAIL " + android.util.Log.getStackTraceString(error));
             status = Activity.RESULT_CANCELED;
@@ -83,6 +84,45 @@ public final class EmbeddedFocusRegression extends Instrumentation {
             }
         }
         finish(status, result);
+    }
+
+    /** A dialog's decor remains attached until the actual embedded owner detaches. */
+    private void detachWithSheetExitPaint(HostActivity host) throws Exception {
+        AtomicReference<TextView> panel = new AtomicReference<>();
+        onMain(() -> {
+            require(host.surface.canPaintSheetExit(), "attached host rejected paint");
+            host.dialog = new Dialog(host);
+            TextView label = new TextView(host);
+            label.setText("Outgoing sheet");
+            panel.set(label);
+            host.dialog.setContentView(label);
+            host.dialog.show();
+        });
+        await(() -> panel.get().getHeight() > 0 && panel.get().isShown());
+        java.lang.reflect.Field slot = Mounter.class.getDeclaredField("sheetExitPaint");
+        slot.setAccessible(true);
+        onMain(() -> {
+            Dialog dialog = host.dialog;
+            android.view.ViewGroup decor = (android.view.ViewGroup) dialog.getWindow().getDecorView();
+            SheetExitPaint paint = SheetExitPaint.capture(decor, panel.get(), panel.get(),
+                    0, 13, 500, new float[] {0.2f, 0.8f, 0.3f, 1});
+            require(paint != null, "test requires native exit capture and enabled animations");
+            try {
+                slot.set(host.surface.mounter(), paint);
+            } catch (IllegalAccessException error) {
+                throw new AssertionError(error);
+            }
+            paint.start(dialog::dismiss);
+            require(dialog.isShowing(), "test dialog did not retain the paint surface");
+            ((android.view.ViewGroup) host.surface.getParent()).removeView(host.surface);
+            require(!host.surface.canPaintSheetExit(), "detached host still permits paint");
+            require(!dialog.isShowing(), "detached host left the leased window showing");
+            try {
+                require(slot.get(host.surface.mounter()) == null, "detached host retained the paint");
+            } catch (IllegalAccessException error) {
+                throw new AssertionError(error);
+            }
+        });
     }
 
     private void cycleDialog(HostActivity host) throws Exception {

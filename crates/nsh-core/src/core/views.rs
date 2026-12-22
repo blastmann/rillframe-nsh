@@ -560,11 +560,15 @@ impl<M: TextEngine> Core<M> {
     /// Applies what the views' bindings queued and routes the events their
     /// components emitted, until nothing is left. Whether anything was.
     pub(super) fn drain_views(&mut self) -> bool {
-        // `render_dirty` can release static children of recycled cells
-        // between drain rounds, without reconciling a region at all.
-        self.forget_released_hosts();
         let mut any = false;
         loop {
+            #[cfg(any(target_os = "android", test))]
+            {
+                any |= self.apply_sheet_exit_handoffs();
+            }
+            // Clean each affected host once all regions in the previous
+            // round reconciled. render_dirty can also release static rows.
+            self.forget_released_hosts();
             any |= self.flush_js_children();
             // The insets components read, as their screens have them now.
             for host in self.components.runtime.inset_hosts() {
@@ -574,20 +578,34 @@ impl<M: TextEngine> Core<M> {
             let emits = self.components.runtime.take_emits();
             let patches = std::mem::take(&mut *self.components.patches.borrow_mut());
             if emits.is_empty() && patches.is_empty() {
+                #[cfg(any(target_os = "android", test))]
+                {
+                    any |= self.apply_sheet_exit_handoffs();
+                }
                 return any;
             }
             any = true;
             for (host, event) in emits {
                 self.route_emit(host, event);
             }
+            // Controlled close queues teardown in the same turn. Snapshot the
+            // outgoing views before reconciling, including closes from events.
+            #[cfg(any(target_os = "android", test))]
+            self.apply_sheet_exit_handoffs();
             for patch in patches {
                 self.apply_patch(patch);
             }
-            // No event or next round of bindings can observe the released
-            // records. Clean each affected host once, after all regions in
-            // this batch have reconciled and put their instances back.
-            self.forget_released_hosts();
         }
+    }
+
+    #[cfg(any(target_os = "android", test))]
+    fn apply_sheet_exit_handoffs(&mut self) -> bool {
+        let commands = self.components.executor.take_sheet_exit_handoffs();
+        let any = !commands.is_empty();
+        for (id, command) in commands {
+            let _ = self.apply_op(Op::Command { id, command });
+        }
+        any
     }
 
     fn apply_patch(&mut self, patch: Patch) {

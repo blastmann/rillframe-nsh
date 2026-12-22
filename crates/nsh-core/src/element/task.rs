@@ -508,6 +508,9 @@ struct Inner {
     tasks: FxHashMap<u64, Entry>,
     next_task: u64,
     actions: VecDeque<Action>,
+    // These commands read native views before a reactive patch removes them.
+    #[cfg(any(target_os = "android", test))]
+    sheet_exit_handoffs: Vec<(NodeId, Command)>,
     failures: Vec<(NodeId, String)>,
 }
 
@@ -870,8 +873,23 @@ impl Executor {
         std::mem::take(&mut self.inner.borrow_mut().actions)
     }
 
+    #[cfg(any(target_os = "android", test))]
+    pub(crate) fn take_sheet_exit_handoffs(&self) -> Vec<(NodeId, Command)> {
+        std::mem::take(&mut self.inner.borrow_mut().sheet_exit_handoffs)
+    }
+
+    #[cfg(any(target_os = "android", test))]
+    pub(crate) fn handoff_sheet_exit(&self, id: NodeId, command: Command) {
+        self.inner.borrow_mut().sheet_exit_handoffs.push((id, command));
+        self.notify();
+    }
+
     pub(crate) fn act(&self, action: Action) {
         self.inner.borrow_mut().actions.push_back(action);
+        self.notify();
+    }
+
+    fn notify(&self) {
         let notify = self.ready.notify.lock().expect("notify lock").clone();
         if let Some(notify) = notify {
             notify();

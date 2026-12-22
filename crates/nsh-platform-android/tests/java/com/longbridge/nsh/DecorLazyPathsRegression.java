@@ -35,6 +35,7 @@ public final class DecorLazyPathsRegression extends Instrumentation {
         failed += run("fresh Decor allocates no Path, Paint, or Matrix", DecorLazyPathsRegression::freshDecor);
         failed += run("plain rect fill and uniform border allocate no Path", DecorLazyPathsRegression::plainRectDraws);
         failed += run("rounded fill allocates only path and clips corners", DecorLazyPathsRegression::roundedFill);
+        failed += run("exit paint accepts only a plain scrim", DecorLazyPathsRegression::plainExitScrim);
         failed += run("single-color non-uniform border keeps side null", DecorLazyPathsRegression::singleColorSideBorder);
         failed += run("inset shadow reuses shadowPath and shadowHole", DecorLazyPathsRegression::insetShadowReuse);
         failed += run("clipShape allocates on demand and reuses instance", DecorLazyPathsRegression::clipShapeReuse);
@@ -104,6 +105,35 @@ public final class DecorLazyPathsRegression extends Instrumentation {
         if (bitmap.getPixel(40, 30) != RED) return "interior was not filled red";
         if (bitmap.getPixel(1, 30) != BLUE) return "border was not stroked blue";
         return null;
+    }
+
+    private static String plainExitScrim() {
+        Decor d = new Decor();
+        d.fill = 0x66000000;
+        if (!d.isPlainScrim()) return "solid rectangular scrim declined";
+        d.gradients = new Decor.Gradient[] {new Decor.Gradient()};
+        if (d.isPlainScrim()) return "gradient scrim accepted";
+        d.gradients = new Decor.Gradient[0];
+        d.masks = new Decor.Gradient[] {new Decor.Gradient()};
+        if (d.isPlainScrim()) return "masked scrim accepted";
+        d.masks = new Decor.Gradient[0];
+        d.radii[0] = 4;
+        if (d.isPlainScrim()) return "rounded scrim accepted";
+        d.radii[0] = 0;
+        d.borderWidths[0] = 1;
+        d.borderColors[0] = RED;
+        if (d.isPlainScrim()) return "bordered scrim accepted";
+        d.borderWidths[0] = 0;
+        d.outlineWidth = 1;
+        if (d.isPlainScrim()) return "outlined scrim accepted";
+        d.outlineWidth = 0;
+        d.boxShadows = new float[5];
+        if (d.isPlainScrim()) return "shadowed scrim accepted";
+        d.boxShadows = new float[0];
+        d.clipPath = new float[8];
+        if (d.isPlainScrim()) return "clipped scrim accepted";
+        d.clipPath = null;
+        return d.isPlainScrim() ? null : "restored solid scrim declined";
     }
 
     private static String roundedFill() throws Exception {

@@ -597,6 +597,14 @@ impl SheetMotion {
         open: impl Fn() -> bool + 'static,
         side: impl Fn() -> Placement + 'static,
     ) -> Self {
+        Self::with_exit_handoff(open, side, || false)
+    }
+
+    pub(crate) fn with_exit_handoff(
+        open: impl Fn() -> bool + 'static,
+        side: impl Fn() -> Placement + 'static,
+        handoff: impl Fn() -> bool + 'static,
+    ) -> Self {
         let fade = animated_value(0.0);
         let remaining = fade.interpolate(&[0.0, 1.0], &[1.0, 0.0]);
         let away_x = animated_value(0.0);
@@ -625,7 +633,7 @@ impl SheetMotion {
         effect(move || {
             let open = open();
             let side = side();
-            untracked(|| motion.follow(open, side));
+            untracked(|| motion.follow(open, side, &handoff));
         });
         motion
     }
@@ -649,7 +657,7 @@ impl SheetMotion {
         self.hold_drag.replace(hold);
     }
 
-    fn follow(self, open: bool, side: Placement) {
+    fn follow(self, open: bool, side: Placement, handoff: &impl Fn() -> bool) {
         self.side.replace(side);
         if open {
             if self.closing.replace(false) {
@@ -676,7 +684,7 @@ impl SheetMotion {
         } else if self.shown.get_untracked() && !self.closing.with(|c| *c) {
             let generation = self.next_motion();
             self.entering.replace(false);
-            if reduce_motion() {
+            if reduce_motion() || handoff() {
                 self.settled.set(false);
                 self.shown.set(false);
                 self.leaving.set(false);

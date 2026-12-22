@@ -1065,6 +1065,7 @@ public class NshView extends FrameLayout {
     private void activityState(Activity activity, int state) {
         if (activity != activity(getContext())) return;
         activityLifecycle = state;
+        if (state == 2) mounter.stopSheetExitPaint();
         if (state != 2 && jsFrameHeld) {
             jsFrameHeld = false;
             Choreographer.getInstance().postFrameCallback(jsFrame);
@@ -1335,6 +1336,8 @@ public class NshView extends FrameLayout {
 
     @Override
     protected void onDetachedFromWindow() {
+        // Its leased dialog decor can remain attached after this embedded host leaves.
+        mounter.stopSheetExitPaint();
         getViewTreeObserver().removeOnTouchModeChangeListener(keyboardFocus);
         // While the window's observer is still the view's.
         cancelUnfocusedReport();
@@ -1399,6 +1402,11 @@ public class NshView extends FrameLayout {
         if (handle != 0) mounter.outputs(Native.tick(handle, nanos));
     }
 
+    /** A stopped or invisible host cannot present an outgoing sheet snapshot. */
+    boolean canPaintSheetExit() {
+        return activityLifecycle != 2 && windowShown && isAttachedToWindow() && isShown();
+    }
+
     /** Keeps frames coming while animated values animate. */
     void requestFrames() {
         if (!windowShown) {
@@ -1415,7 +1423,11 @@ public class NshView extends FrameLayout {
     protected void onWindowVisibilityChanged(int visibility) {
         super.onWindowVisibilityChanged(visibility);
         windowShown = visibility == VISIBLE;
-        if (!windowShown) return;
+        if (!windowShown) {
+            // A View can receive this callback during construction, before the mounter exists.
+            if (mounter != null) mounter.stopSheetExitPaint();
+            return;
+        }
         if (framesParked) {
             framesParked = false;
             requestFrames();

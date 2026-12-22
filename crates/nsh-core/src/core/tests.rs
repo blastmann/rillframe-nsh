@@ -2077,6 +2077,103 @@ fn placeholder_text_outside_text_is_ignored() {
 }
 
 #[test]
+fn android_sheet_exit_handoff_precedes_child_teardown() {
+    let mut c = core();
+    apply(
+        &mut c,
+        vec![
+            Op::Create {
+                id: 2,
+                tag: Tag::Modal,
+            },
+            Op::Create {
+                id: 3,
+                tag: Tag::View,
+            },
+            Op::Create {
+                id: 4,
+                tag: Tag::View,
+            },
+            Op::Create {
+                id: 5,
+                tag: Tag::View,
+            },
+            Op::Insert {
+                parent: ROOT_ID,
+                child: 2,
+                before: None,
+            },
+            Op::Insert {
+                parent: 2,
+                child: 3,
+                before: None,
+            },
+            Op::Insert {
+                parent: 2,
+                child: 4,
+                before: None,
+            },
+            Op::Insert {
+                parent: ROOT_ID,
+                child: 5,
+                before: None,
+            },
+        ],
+    );
+    c.commit().unwrap();
+    let handoff = |panel| Command::HandoffSheetExit {
+        panel,
+        scrim: 4,
+        lift: Points(22.0),
+        duration_ms: 165,
+        curve: [0.2, 0.76, 0.25, 1.0],
+    };
+    // Commands read native state in the view pass, not at normal action flush.
+    // An existing node from the wrong root must not be captured.
+    c.components.executor.handoff_sheet_exit(2, handoff(5));
+    let mut invalid = handoff(3);
+    if let Command::HandoffSheetExit { curve, .. } = &mut invalid {
+        curve[0] = f32::NAN;
+    }
+    c.components.executor.handoff_sheet_exit(2, invalid);
+    c.components.executor.handoff_sheet_exit(2, handoff(3));
+    c.drain_views();
+    c.apply(Op::Remove {
+        parent: 2,
+        child: 3,
+    })
+    .unwrap();
+    c.apply(Op::Release { id: 3 }).unwrap();
+    c.components.executor.handoff_sheet_exit(2, handoff(3));
+    let batch = c.commit().unwrap();
+    let commands: Vec<_> = batch
+        .items
+        .iter()
+        .enumerate()
+        .filter_map(|(i, item)| match item {
+            MountItem::Command {
+                id: 2,
+                command: Command::HandoffSheetExit { panel, .. },
+            } => Some((i, *panel)),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(commands.len(), 1);
+    assert_eq!(commands[0].1, 3);
+    let first_teardown = batch
+        .items
+        .iter()
+        .position(|item| {
+            matches!(
+                item,
+                MountItem::Remove { id: 3 } | MountItem::Delete { id: 3 }
+            )
+        })
+        .unwrap();
+    assert!(commands[0].0 < first_teardown);
+}
+
+#[test]
 fn remove_reinsert_and_release() {
     let mut c = core();
     apply(

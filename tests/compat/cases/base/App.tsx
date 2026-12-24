@@ -104,6 +104,7 @@ import BaseSetTheme from "./base-set-theme";
 import BaseTransitionShader from "./base-transition-shader";
 import BaseFieldDescribedBy from "./base-field-described-by";
 import BaseMenuPresentation from "./base-menu-presentation";
+import BasePopoverBackdropAx from "./base-popover-backdrop-ax";
 
 const cases: Record<string, () => JSX.Element> = {
   "base-status-bar": BaseStatusBar,
@@ -206,6 +207,7 @@ const cases: Record<string, () => JSX.Element> = {
   "base-transition-shader": BaseTransitionShader,
   "base-field-described-by": BaseFieldDescribedBy,
   "base-menu-presentation": BaseMenuPresentation,
+  "base-popover-backdrop-ax": BasePopoverBackdropAx,
 };
 const shown = signal("");
 

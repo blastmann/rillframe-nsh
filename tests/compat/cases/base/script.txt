@@ -857,6 +857,9 @@ tap id:case-base-popups
 # with `defaultOpen`, a sheet and a menu with `defaultOpen`.
 expect PopoverBody
 expect OwnBody
+# The old popovers keep their default accessibility behavior.
+prop below:parent:text:PopoverBody accessibilityElementsHidden false
+prop below:parent:text:OwnBody accessibilityElementsHidden false
 expect ShownTip
 expect StuckSheet
 expect OpenAtStart
@@ -887,6 +890,17 @@ covers [props] Popover.popupStyle
 covers [props] Popover.trigger
 covers [events] Popover.onOpenChange
 covers [events] Popover.onCancel
+# The opt-in popup provides its own accessible Close control. Leave the
+# preceding uncontrolled defaultOpen case intact and close it first.
+tap text:OwnTrigger
+absent OwnBody
+tap id:ax-popover-trigger
+expect Close popover
+prop below:parent:id:ax-popover-close accessibilityElementsHidden true
+prop id:ax-popover-close accessibilityLabel Close popover
+tap id:ax-popover-close
+absent Close popover
+covers [props] Popover.backdropAccessibilityHidden
 # The menu, a sheet on a phone: its items, a separator, submenus.
 tap text:MenuTrigger
 expect NewItem

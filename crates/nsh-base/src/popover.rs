@@ -42,6 +42,11 @@ pub struct PopoverProps {
     /// desktops it goes on to what is under the pointer.
     #[prop(default = true)]
     pub close_on_press_outside: Prop<bool>,
+    /// Hides the transparent touch backdrop from assistive technologies
+    /// (default false). Use when the popup supplies an accessible way to
+    /// dismiss it. The backdrop still takes pointer presses as before.
+    #[prop(default)]
+    pub backdrop_accessibility_hidden: Prop<bool>,
     /// The classes of the popup: the box its content is in, placed by the
     /// core.
     pub popup_class: Prop<Option<SharedString>>,
@@ -205,6 +210,7 @@ pub fn Popover(props: PopoverProps, cx: Scope<PopoverEvent>) -> impl IntoElement
                     overlay()
                         .inset_0()
                         .focusable(false)
+                        .accessibility_elements_hidden(move || props.backdrop_accessibility_hidden.get())
                         .pointer_events(move || {
                             if open.get() && props.close_on_press_outside.get() {
                                 PointerEvents::Auto

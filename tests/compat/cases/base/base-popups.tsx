@@ -16,6 +16,7 @@ import { ContextMenu, Menu, MenuItem, MenuSeparator, Popover, Sheet, type SheetD
 function App() {
   const log = signal("Log: none");
   const pop = signal(true);
+  const accessibleBackdrop = signal(false);
   const sheet = signal(false);
   const swipeSheet = signal(false);
   const detentSheet = signal(false);
@@ -55,6 +56,20 @@ function App() {
       <Popover defaultOpen trigger={<View style={{ height: 30 }}><Text>OwnTrigger</Text></View>}>
         <Text>OwnBody</Text>
       </Popover>
+      <View style={{ position: "absolute", top: 12, left: 20, width: 120 }}>
+        <Popover
+          open={accessibleBackdrop()}
+          onOpenChange={({ open }) => accessibleBackdrop.set(open)}
+          backdropAccessibilityHidden
+          popupStyle={{ width: 120 }}
+          trigger={<View testID="ax-popover-trigger" style={{ height: 30 }}><Text>AXTrigger</Text></View>}
+        >
+          <View testID="ax-popover-close" role="button" accessibilityLabel="Close popover"
+            onPress={() => accessibleBackdrop.set(false)} style={{ minHeight: 44 }}>
+            <Text>Close popover</Text>
+          </View>
+        </Popover>
+      </View>
       <Menu
         open={menu()}
         onOpenChange={({ open, reason }) => {

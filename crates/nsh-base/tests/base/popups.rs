@@ -313,6 +313,100 @@ fn on_a_phone_a_popover_is_above_its_backdrop() {
         !seen.inert.get(&backdrop).copied().unwrap_or(false),
         "the backdrop under it takes the presses outside"
     );
+    assert!(
+        app.app.screen().accessibility(Some(&format!("view:{backdrop}"))).unwrap().is_some(),
+        "omitting the new option preserves the former accessibility behavior"
+    );
+}
+
+#[test]
+fn popover_declares_optional_backdrop_accessibility_hidden() {
+    let declarations = nsh_core::element::declarations(&nsh_base::registry(), &[]);
+    let props = declarations
+        .split_once("export interface PopoverProps")
+        .unwrap()
+        .1
+        .split_once("\n}")
+        .unwrap()
+        .0;
+    assert!(props.contains("backdropAccessibilityHidden?: boolean;"), "{props}");
+}
+
+/// An anchored panel with an accessible close action and a pointer-only
+/// backdrop. The app owns open state and observes exact dismissal reasons.
+#[component]
+fn HiddenBackdropPopoverScreen() -> impl IntoElement {
+    let open = signal(false);
+    let changes = signal(Vec::<String>::new());
+    let background_presses = signal(0);
+    view()
+        .pt(px(100.0))
+        .pl(px(40.0))
+        .child(
+            popover()
+                .open(move || Some(open.get()))
+                .backdrop_accessibility_hidden(true)
+                .on_open_change(move |e: &PopoverEvent| {
+                    if let PopoverEvent::OpenChange(next, reason) = e {
+                        changes.update(|c| c.push(format!("{next}:{reason:?}")));
+                        open.set(*next);
+                    }
+                })
+                .trigger(view().test_id("trigger").w(px(100.0)).h(px(30.0)).child(text("Details")))
+                .child(view().test_id("body").w(px(120.0)).h(px(40.0)).child(
+                    view().test_id("close").role(AccessibilityRole::Button)
+                        .label("Close")
+                        .h(px(40.0)).on_press(move || open.set(false)).child(text("Close"))
+                )),
+        )
+        .child(view().test_id("background").absolute().left(px(160.0)).top(px(400.0))
+            .w(px(80.0)).h(px(80.0)).on_press(move || background_presses.update(|count| *count += 1)))
+        .child(text(move || format!("background:{}", background_presses.get())))
+        .child(text(move || format!("changes:{}", changes.get().join(" "))))
+}
+
+#[test]
+fn a_phone_popover_can_hide_only_the_backdrop_from_accessibility() {
+    for os in [Os::Android, Os::Ios] {
+        let mut app = start_on(
+            nsh_testing::windowed_root::<HiddenBackdropPopoverScreen>(),
+            false,
+            os,
+            Idiom::Phone,
+        );
+        app.app.press("id:trigger").unwrap();
+        app.app.wait_for("Close").unwrap();
+        let backdrop = {
+            let seen = app.seen.lock().unwrap();
+            let popup = seen.popup("body");
+            let stack = &seen.stacks[&seen.parents[&popup]];
+            assert_eq!(stack.last(), Some(&popup));
+            let backdrop = stack[stack.len() - 2];
+            assert!(!seen.inert.get(&backdrop).copied().unwrap_or(false));
+            backdrop
+        };
+        let selector = format!("view:{backdrop}");
+        assert!(app.app.screen().accessibility(Some(&selector)).unwrap().is_none());
+        assert!(app.app.screen().accessibility(Some("id:close")).unwrap().is_some());
+        assert!(app.app.screen().accessibility(Some("id:trigger")).unwrap().is_some());
+        // Headless's raw node selector chooses the actual touch backdrop.
+        // Its center is over the underlying button, not the anchored panel.
+        // This press must close once; the button underneath must not fire.
+        app.app.press(&selector).unwrap();
+        app.app.wait_for("text:changes:true:TriggerPress false:PressOutside").unwrap();
+        assert!(!app.app.shows("Close"));
+        assert!(app.app.shows("background:0"));
+        app.app.press("id:background").unwrap();
+        assert!(app.app.shows("background:1"), "background receives input after close");
+        app.app.press("id:trigger").unwrap();
+        app.app.wait_for("Close").unwrap();
+        app.app.press("id:close").unwrap();
+        assert!(!app.app.shows("Close"));
+        app.app.press("id:trigger").unwrap();
+        app.app.wait_for("Close").unwrap();
+        app.app.back().unwrap();
+        assert!(!app.app.shows("Close"));
+    }
 }
 
 /// A desktop menu with a submenu, both fading for 200 ms on their way out.

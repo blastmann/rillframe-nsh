@@ -157,6 +157,7 @@ with inline styles. When the user asks for less motion, it appears and goes at o
 | `margin` | `.margin(..)` | `number` | `0` | The distance it keeps from the edges of the safe area. |
 | `closeOnEscape` | `.close_on_escape(..)` | `boolean` | `true` | Escape and the Android back button close it. |
 | `closeOnPressOutside` | `.close_on_press_outside(..)` | `boolean` | `true` | A press outside closes it. |
+| `backdropAccessibilityHidden` | `.backdrop_accessibility_hidden(..)` | `boolean` | `false` | Hides the transparent touch backdrop from assistive technologies without changing pointer dismissal. Set only if the popup supplies an accessible close action. |
 | `popupClass`, `popupStyle` | `.popup_class(..)`, `.popup_style(..)` | `string`, `StyleProp<ViewStyle>` | none | The look of the popup, the box the content is in. |
 | `popupStartingClass`, `popupStartingStyle` | `.popup_starting_class(..)`, `.popup_starting_style(..)` | `string`, `StyleProp<ViewStyle>` | none | The popup's look in its first frame, over its own: its transitions run from it. |
 | `popupEndingClass`, `popupEndingStyle` | `.popup_ending_class(..)`, `.popup_ending_style(..)` | `string`, `StyleProp<ViewStyle>` | none | The popup's look once closed, over its own: it stays while its transitions run. |

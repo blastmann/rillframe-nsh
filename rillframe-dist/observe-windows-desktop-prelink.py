@@ -147,7 +147,44 @@ def inspect_arguments(args, scratch, target):
 
 
 def hash_executable(path):
-    return W["file_hash"](path.parent, path, 64 * 1024**2, time.monotonic() + 30)
+    # This is deliberately separate from the archive helper. Windows named
+    # stat synthesizes execute bits for .exe/.com/.bat/.cmd; fd stat need not.
+    with held_executable(path) as result:
+        return result
+
+
+def executable_handle_mismatches(named, opened):
+    fields = []
+    if not stat.S_ISREG(named.st_mode) or not stat.S_ISREG(opened.st_mode):
+        fields.append("regular_type")
+    if named.st_dev != opened.st_dev:
+        fields.append("volume")
+    if named.st_ino <= 0 or named.st_ino != opened.st_ino:
+        fields.append("file_id")
+    if named.st_size != opened.st_size:
+        fields.append("size")
+    if named.st_mtime_ns != opened.st_mtime_ns:
+        fields.append("mtime")
+    if named.st_nlink <= 0 or named.st_nlink != opened.st_nlink:
+        fields.append("link_count")
+    mask = ~0o111 if os.name == "nt" else ~0
+    if (named.st_mode & mask) != (opened.st_mode & mask):
+        fields.append("nonexecute_mode")
+    if getattr(opened, "st_file_attributes", 0) & 1024:
+        fields.append("reparse")
+    return fields
+
+
+def named_executable_identity(info):
+    return (W["path_identity"](info), info.st_size, info.st_mtime_ns, info.st_ctime_ns,
+            getattr(info, "st_birthtime_ns", None), info.st_nlink)
+
+
+def verify_executable_handle(named, opened):
+    mismatch = executable_handle_mismatches(named, opened)
+    # Fixed, non-sensitive field labels only; never include a path, timestamp,
+    # inode or contents in a public failure message.
+    need(not mismatch, "Held executable identity differs: " + ",".join(mismatch))
 
 
 @contextmanager
@@ -157,7 +194,11 @@ def held_executable(path):
     from ctypes import wintypes
     actual = W["held_path"](path.parent, path)
     before = actual.lstat()
-    kernel = ctypes.WinDLL("kernel32", use_last_error=True)
+    need(stat.S_ISREG(before.st_mode) and 0 < before.st_size <= 64 * 1024**2,
+         "Executable image size/type")
+    named_identity = named_executable_identity(before)
+    deadline = time.monotonic() + 30
+    kernel = ctypes.WinDLL("kernel32", use_last_error=True, winmode=0x800)
     create = kernel.CreateFileW
     create.argtypes = (wintypes.LPCWSTR, wintypes.DWORD, wintypes.DWORD, wintypes.LPVOID,
                        wintypes.DWORD, wintypes.DWORD, wintypes.HANDLE)
@@ -171,17 +212,25 @@ def held_executable(path):
         kernel.CloseHandle(handle)
         raise
     with os.fdopen(fd, "rb") as stream:
-        identity = W["path_identity"]
-        # Python fstat may omit the Windows file-attribute field; compare
-        # physical volume/file identity and regular file size/mode instead.
         info = os.fstat(stream.fileno())
-        need(info.st_ino > 0 and (info.st_dev, info.st_ino, info.st_size) ==
-             (before.st_dev, before.st_ino, before.st_size), "Held linker differs")
-        need(identity(actual.lstat()) == identity(before), "Linker path changed")
+        verify_executable_handle(before, info)
+        held_identity = named_executable_identity(info)
+
+        def recheck():
+            named = W["held_path"](path.parent, actual)
+            need(named_executable_identity(named.lstat()) == named_identity,
+                 "Executable named identity changed")
+            current = os.fstat(stream.fileno())
+            need(named_executable_identity(current) == held_identity,
+                 "Executable held identity changed")
+            verify_executable_handle(before, current)
+
+        recheck()
         digest = hashlib.sha256()
         remaining = 64 * 1024**2
         count = 0
         while True:
+            need(time.monotonic() < deadline, "Executable image hash deadline")
             chunk = stream.read(min(1024**2, remaining + 1))
             if not chunk:
                 break
@@ -190,8 +239,9 @@ def held_executable(path):
             need(remaining >= 0, "Linker image bound")
             digest.update(chunk)
         need(count == before.st_size and count > 0, "Linker image size")
+        recheck()
         yield {"bytes": count, "sha256": digest.hexdigest()}
-        need(identity(actual.lstat()) == identity(before), "Held linker name changed")
+        recheck()
 
 
 def known_program_files():

@@ -5,6 +5,8 @@ import tempfile
 import unittest
 from unittest.mock import patch
 import hashlib
+import os
+from types import SimpleNamespace
 
 M = runpy.run_path(str(Path(__file__).with_name("observe-windows-desktop-prelink.py")))
 inspect = M["inspect_arguments"]
@@ -67,6 +69,46 @@ class Review(unittest.TestCase):
         left, _ = inspect(["/NOLOGO", str(self.archive)], self.scratch, self.target)
         right, _ = inspect([str(self.archive), "/NOLOGO"], self.scratch, self.target)
         self.assertNotEqual(left["argumentSha256"], right["argumentSha256"])
+
+    def test_executable_named_and_handle_hash(self):
+        exe = self.target / "fixture.exe"
+        exe.write_bytes(b"ordinary fixture image bytes; never executed")
+        expected = {"bytes": exe.stat().st_size, "sha256": hashlib.sha256(exe.read_bytes()).hexdigest()}
+        self.assertEqual(M["hash_executable"](exe), expected)
+        with M["held_executable"](exe) as held:
+            self.assertEqual(held, expected)
+            self.assertEqual(M["hash_executable"](exe), expected)
+            with self.assertRaises(PermissionError):
+                exe.rename(self.target / "moved.exe")
+            with self.assertRaises(PermissionError):
+                exe.write_bytes(b"altered")
+
+    def test_executable_identity_refuses_nonsynthetic_mismatch(self):
+        exe = self.target / "fixture.exe"
+        exe.write_bytes(b"fixture bytes")
+        named = exe.lstat()
+        with exe.open("rb") as stream:
+            opened = os.fstat(stream.fileno())
+        check = M["executable_handle_mismatches"]
+        self.assertEqual(check(named, opened), [])
+        fields = ("st_mode", "st_dev", "st_ino", "st_size", "st_mtime_ns", "st_nlink",
+                  "st_file_attributes")
+        values = {field: getattr(opened, field) for field in fields}
+        for key, value, reason in (
+            ("st_mode", opened.st_mode ^ 0o200, "nonexecute_mode"),
+            ("st_mode", 0o040755, "regular_type"),
+            ("st_dev", opened.st_dev + 1, "volume"),
+            ("st_ino", opened.st_ino + 1, "file_id"),
+            ("st_size", opened.st_size + 1, "size"),
+            ("st_mtime_ns", opened.st_mtime_ns + 1, "mtime"),
+            ("st_nlink", opened.st_nlink + 1, "link_count"),
+            ("st_file_attributes", 1024, "reparse"),
+        ):
+            with self.subTest(field=key):
+                bad = SimpleNamespace(**{**values, key: value})
+                self.assertIn(reason, check(named, bad))
+                with self.assertRaisesRegex(ValueError, reason):
+                    M["verify_executable_handle"](named, bad)
 
     def test_held_file_digest_and_deny_replacement(self):
         held = M["held_executable"]

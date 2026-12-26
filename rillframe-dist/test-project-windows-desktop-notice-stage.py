@@ -127,6 +127,60 @@ class StageTests(unittest.TestCase):
             self.assertFalse(specials)
             self.assertEqual(len([f for f in stage.rglob("*") if f.is_file()]),1)
 
+    def test_preflight_rejects_total_before_private_stage_creation(self):
+        fn=S["preflight_stage"]
+        workspace={"a":{"notices":{"LICENSE":{"size":8}}}}
+        registry={"b":{"notices":{"LICENSE":{"size":8}}}}
+        refs={"b":{"upstream":{"LICENSE":{"size":8}}}}
+        stage=dict(S["STAGE"],DECLARATIONS={"b":{"review":(8,"unused",None)}})
+        with patch.dict(fn.__globals__,{"STAGE":stage,"MAX_STAGE":32}):
+            self.assertEqual(fn(workspace,registry,refs,expected_count=4),32)
+        with patch.dict(fn.__globals__,{"STAGE":stage,"MAX_STAGE":31}):
+            with self.assertRaises(ValueError):fn(workspace,registry,refs,expected_count=4)
+        with patch.dict(fn.__globals__,{"STAGE":stage,"MAX_STAGE":32}):
+            registry["b"]["notices"]["LICENSE"]["size"]=True
+            with self.assertRaises(ValueError):fn(workspace,registry,refs,expected_count=4)
+
+    def test_network_remaining_bound_before_request(self):
+        class Reply:
+            status=200
+            def __enter__(self):return self
+            def __exit__(self,*args):pass
+            def geturl(self):return "https://example.invalid/a"
+            def read(self,limit):
+                self.limit=limit
+                return b"x"*limit
+        class Opener:
+            calls=0
+            def open(self,*args,**kwargs):
+                self.calls+=1
+                self.reply=Reply()
+                return self.reply
+        fetch=S["SequentialFetch"]()
+        fetch.opener=Opener()
+        with patch.dict(fetch.get.__globals__,{"MAX_NETWORK":8}):
+            fetch.total=6
+            with self.assertRaises(ValueError):fetch.get("https://example.invalid/a",8)
+            self.assertEqual(fetch.opener.reply.limit,3)
+            self.assertEqual(fetch.total,6)
+            fetch.total=8
+            with self.assertRaises(ValueError):fetch.get("https://example.invalid/a",8)
+            self.assertEqual(fetch.opener.calls,1)
+
+    def test_compressed_remaining_bound_before_fetch(self):
+        class Fetch:
+            def get(self,url,maximum):
+                self.maximum=maximum
+                return b"x"*(maximum+1)
+        fetch=Fetch()
+        row=dict(name="crate",version="1",sourceArchiveVerified=True,sourceArchiveSha256="0"*64,notices={})
+        fn=S["stage_registry"]
+        with tempfile.TemporaryDirectory() as directory,patch.dict(fn.__globals__,{"MAX_ALL_ARCHIVES":10}):
+            stage=Path(directory)
+            with self.assertRaises(ValueError):fn(fetch,{"crate-1":row},{},stage,{"crate-1":[]},{})
+            self.assertEqual(fetch.maximum,10)
+            self.assertFalse(list(stage.iterdir()))
+
     def test_no_redirect(self):
         self.assertIsNone(S["SUP"]["NoRedirect"]().redirect_request(None,None,None,None,None))
 

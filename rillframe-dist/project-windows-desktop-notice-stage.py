@@ -37,13 +37,16 @@ class SequentialFetch:
         self.opener = urllib.request.build_opener(SUP["NoRedirect"]())
 
     def get(self, url, maximum):
-        need(maximum > 0 and maximum <= MAX_ARCHIVE, "Request outside bound")
+        need(0 < maximum <= MAX_ARCHIVE, "Request outside bound")
+        remaining=min(maximum,MAX_NETWORK-self.total)
+        need(remaining>0, "Public source network budget exhausted before request")
         with self.opener.open(url, timeout=30) as response:
             need(response.status == 200 and response.geturl() == url, "Unexpected public source response")
-            raw = response.read(maximum+1)
-        need(0 < len(raw) <= maximum, "Public source response outside bound")
+            # A single extra byte detects an oversized response; never accept it
+            # into the aggregate byte budget or allow it into staging.
+            raw = response.read(remaining+1)
+        need(0 < len(raw) <= remaining, "Public source response outside remaining bound")
         self.total += len(raw)
-        need(self.total <= MAX_NETWORK, "Public source network budget exceeded")
         return raw
 
 
@@ -128,9 +131,11 @@ def stage_registry(fetch, registry, refs, stage, normal, specials):
     for key,row in sorted(registry.items()):
         need(SUP["TOKEN"].fullmatch(key) and SUP["TOKEN"].fullmatch(row["name"])
              and row["sourceArchiveVerified"] is True, "Invalid registry row")
-        gz=fetch.get(f'https://static.crates.io/crates/{row["name"]}/{key}.crate',MAX_ARCHIVE)
+        remaining=min(MAX_ARCHIVE,MAX_ALL_ARCHIVES-compressed_total)
+        need(remaining>0, "Registry archive byte budget exhausted before request")
+        gz=fetch.get(f'https://static.crates.io/crates/{row["name"]}/{key}.crate',remaining)
+        need(0<len(gz)<=remaining, "Registry archive outside remaining byte budget")
         compressed_total+=len(gz)
-        need(compressed_total<=MAX_ALL_ARCHIVES, "Registry archive byte budget exceeded")
         plain=bounded_plain(gz,row["sourceArchiveSha256"],MAX_ALL_PLAIN-plain_total)
         plain_total+=len(plain)
         source_sizes[key]=dict(compressedBytes=len(gz),plainBytes=len(plain),sha256=row["sourceArchiveSha256"])
@@ -175,6 +180,27 @@ def stage_registry(fetch, registry, refs, stage, normal, specials):
     return source_sizes,compressed_total,plain_total
 
 
+def preflight_stage(workspace,registry,refs,expected_count=844):
+    # The exact expected bytes and count are known from the verified inventory,
+    # catalog and specific-review declarations. Reject before any private stage
+    # files are written, not just after rehashing actual output.
+    count=total=0
+    sizes=[]
+    for row in list(workspace.values())+list(registry.values()):
+        sizes.extend(record["size"] for record in row["notices"].values())
+    for ref in refs.values():
+        sizes.extend(record["size"] for record in ref["upstream"].values())
+    for declaration in STAGE["DECLARATIONS"].values():
+        sizes.extend(size for size,_,_ in declaration.values())
+    for size in sizes:
+        need(type(size) is int and 0<size<=MAX_NOTICE,"Invalid expected notice size")
+        count+=1
+        total+=size
+        need(count<=expected_count and total<=MAX_STAGE,"Expected notice stage outside bound")
+    need(count==expected_count,"Wrong expected notice stage population")
+    return total
+
+
 def validate_private_stage(stage, normal, specials, expected_count=844):
     all_records=[row for table in (normal,specials) for records in table.values() for row in records]
     expected={row["reviewPath"]:row for row in all_records}
@@ -216,6 +242,7 @@ def validate_private_stage(stage, normal, specials, expected_count=844):
 
 def proof(inventory, identity, output):
     report,workspace,registry,refs=all_rows(inventory)
+    expected_stage_bytes=preflight_stage(workspace,registry,refs)
     fetch=SequentialFetch()
     SUP["check_lock"](fetch,registry)
     normal={key:[] for key in workspace|registry}
@@ -230,6 +257,7 @@ def proof(inventory, identity, output):
         no_candidate=sorted(k for k,v in normal.items() if not v)
         need(set(no_candidate)==SUP["DECLARATION_ONLY"],"Wrong declaration-only rows")
         stage_bytes,stage_digest,package_receipts=validate_private_stage(stage,normal,specials)
+        need(stage_bytes==expected_stage_bytes,"Actual private stage differs from preflight size")
         # Stage is destroyed by the owning TemporaryDirectory before metadata
         # is written. No raw notice, archive or binaries enter output.
     result=dict(schemaVersion=1,purpose="windows-desktop-private-notice-stage-review-metadata-only",

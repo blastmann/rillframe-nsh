@@ -29,6 +29,58 @@ FLAGS = {"releaseAuthorized": False, "publishEligible": False, "rawPayloadInclud
          "linkedBomVerified": False, "noticePolicyApproved": False, "distributionRightsReviewed": False,
          "fixtureExecutionPerformed": False, "sourceCorrespondenceVerified": False}
 HERE = Path(__file__).resolve().parent
+PHASES = ("eligibility", "host_environment", "runner_temp", "tool_select", "tool_pin",
+          "system_directories", "fixture_source", "compile_entry", "compile_direct", "compile_search",
+          "compile_default", "archive_direct", "archive_search", "archive_default", "input_hash",
+          "fixture_link", "response_read", "response_parse", "response_exact", "output_verify",
+          "scratch_cleanup", "receipt")
+JOB_PHASES = ("not_started", "create_job", "configure_job", "prepare_handles", "create_root",
+              "assign_root", "resume_root", "wait_root", "wait_drain", "complete")
+ERRORS = frozenset(("request_scope", "request_identity", "hosted_windows_only", "runner_temp",
+    "fixture_windows_x64", "fixture_system_directory", "fixture_environment_path",
+    "fixture_vs_reparse", "fixture_vs_path_type", "fixture_vs_roots", "fixture_vs_root",
+    "fixture_vs_missing_or_ambiguous", "pinned_linker", "fixture_tool_changed", "fixture_process_scope",
+    "fixture_job_create", "fixture_job_limits", "fixture_job_assign", "fixture_job_resume",
+    "fixture_job_accounting", "fixture_command_failed", "fixture_command_timeout",
+    "fixture_file_links", "fixture_file_changed", "fixture_output_scope", "fixture_inputs_not_exact",
+    "fixture_inputs_changed", "fixture_source_changed", "fixture_pe", "receipt_bound",
+    "rsp_bound", "rsp_encoding", "rsp_line_endings", "rsp_row_bound", "fixture_roles",
+    "fixture_alias", "rsp_grammar", "rsp_path_syntax", "rsp_duplicate_role"))
+
+
+class Diagnostic:
+    """Fixed non-reproducing observations for the failed invocation only."""
+    def __init__(self):
+        self.phase = "eligibility"
+        self.job_phase = "not_started"
+        self.root_exit_code = None
+        self.active_processes = None
+        self.command_started = None
+        self.response_bytes = None
+        self.response_rows = None
+
+    def enter(self, phase):
+        need(phase in PHASES, "diagnostic_phase")
+        self.phase = phase
+        self.job_phase = "not_started"
+        self.root_exit_code = None
+        self.active_processes = None
+        self.command_started = None
+
+    def job(self, phase):
+        need(phase in JOB_PHASES, "diagnostic_job_phase")
+        self.job_phase = phase
+
+    def failure(self, exc):
+        code = exc.args[0] if type(exc) is ValueError and len(exc.args) == 1 and type(exc.args[0]) is str and exc.args[0] in ERRORS else None
+        if code is None:
+            code = "os_error" if isinstance(exc, OSError) else "value_error" if isinstance(exc, ValueError) else "other_error"
+        return {"schemaVersion": 1, "purpose": "linkrepro-inert-fixture-failure-observation",
+                "phase": self.phase, "jobPhase": self.job_phase, "reason": code,
+                "commandElapsedMs": min(600000, max(0, int((time.monotonic()-self.command_started)*1000))) if self.command_started is not None else None,
+                "rootExitCode": self.root_exit_code, "activeProcessCount": self.active_processes,
+                "responseBytes": self.response_bytes, "responseRows": self.response_rows,
+                "rawNativeDiagnosticsIncluded": False, "releaseAuthorized": False}
 
 
 def need(ok, code):
@@ -186,7 +238,7 @@ def pinned_link_row(version, initial, actual):
     return expected
 
 
-def run_owned(argv, cwd, env, timeout=60):
+def run_owned(argv, cwd, env, diagnostic, timeout=60):
     """Silent bounded fixture process; suspended root in kill-on-close Job."""
     import ctypes
     from ctypes import wintypes as w
@@ -229,13 +281,17 @@ def run_owned(argv, cwd, env, timeout=60):
     job = process = thread = None
     inherited = []
     assigned = complete = False
-    deadline = time.monotonic() + timeout
+    diagnostic.command_started = time.monotonic()
+    deadline = diagnostic.command_started + timeout
     try:
+        diagnostic.job("create_job")
         job = create(None, None)
         need(bool(job), "fixture_job_create")
+        diagnostic.job("configure_job")
         limits = Extended()
         limits.BasicLimitInformation.LimitFlags = 0x2000
         need(bool(configure(job, 9, ctypes.byref(limits), ctypes.sizeof(limits))), "fixture_job_limits")
+        diagnostic.job("prepare_handles")
         with open(os.devnull, "rb") as ni, open(os.devnull, "wb") as no:
             current = _winapi.GetCurrentProcess()
             for f in (ni, no):
@@ -244,24 +300,36 @@ def run_owned(argv, cwd, env, timeout=60):
             si = subprocess.STARTUPINFO(dwFlags=_winapi.STARTF_USESTDHANDLES,
                 hStdInput=inherited[0], hStdOutput=inherited[1], hStdError=inherited[1],
                 lpAttributeList={"handle_list": inherited})
+            diagnostic.job("create_root")
             process, thread, _, _ = _winapi.CreateProcess(argv[0], subprocess.list2cmdline(argv),
                 None, None, True, 0x4 | 0x08000000, env, str(cwd), si)
+            diagnostic.job("assign_root")
             need(bool(assign(job, process)), "fixture_job_assign")
             assigned = True
+            diagnostic.job("resume_root")
             need(resume(thread) == 1, "fixture_job_resume")
         _winapi.CloseHandle(thread); thread = None
         for h in inherited:
             _winapi.CloseHandle(h)
         inherited.clear()
+        diagnostic.job("wait_root")
         while time.monotonic() < deadline:
             if _winapi.WaitForSingleObject(process, 0) == _winapi.WAIT_OBJECT_0:
-                need(_winapi.GetExitCodeProcess(process) == 0, "fixture_command_failed")
+                diagnostic.root_exit_code = _winapi.GetExitCodeProcess(process)
+                need(diagnostic.root_exit_code == 0, "fixture_command_failed")
+                diagnostic.job("wait_drain")
                 info = Accounting()
                 need(bool(query(job, 1, ctypes.byref(info), ctypes.sizeof(info), None)), "fixture_job_accounting")
+                diagnostic.active_processes = int(info.ActiveProcesses)
                 if info.ActiveProcesses == 0:
+                    diagnostic.job("complete")
                     complete = True
                     return
             time.sleep(.01)
+        # Last bounded accounting observation before terminating our owned job.
+        info = Accounting()
+        if query(job, 1, ctypes.byref(info), ctypes.sizeof(info), None):
+            diagnostic.active_processes = int(info.ActiveProcesses)
         raise ValueError("fixture_command_timeout")
     finally:
         if process is not None and not complete:
@@ -301,12 +369,15 @@ def pe_fixture(raw):
          raw[off+24:off+26] == b"\x0b\x02", "fixture_pe")
 
 
-def probe(env):
+def probe(env, diagnostic):
+    diagnostic.enter("eligibility")
     identity = request(env)
+    diagnostic.enter("host_environment")
     need(os.name == "nt" and env.get("RUNNER_OS") == "Windows" and env.get("RUNNER_ENVIRONMENT") == "github-hosted",
          "hosted_windows_only")
     P = runpy.run_path(str(HERE / "observe-windows-desktop-prelink.py"))
     W = P["W"]
+    diagnostic.enter("runner_temp")
     root = W["canonical_owned_name"](Path(env["RUNNER_TEMP"]))
     need(stat.S_ISDIR(root.lstat().st_mode), "runner_temp")
     output = root / "nsh-linkrepro-rsp-proof"
@@ -315,7 +386,9 @@ def probe(env):
         scratch = W["held_path"](root, Path(name))
         clibs = scratch / "searched"
         clibs.mkdir()
+        diagnostic.enter("tool_select")
         linker, version = candidate_linker(W, P["known_program_files"]())
+        diagnostic.enter("tool_pin")
         initial_linker = P["hash_executable"](linker)
         pinned_link_row(version, initial_linker, initial_linker)
         tools = {"link": linker, "cl": W["held_path"](linker.parent, linker.parent / "cl.exe"),
@@ -324,6 +397,7 @@ def probe(env):
         for role, path in tools.items():
             tool_rows[role] = P["hash_executable"](path)
         pinned_link_row(version, initial_linker, tool_rows["link"])
+        diagnostic.enter("system_directories")
         windows, system = system_directories(W)
         clean = child_env(scratch, linker.parent, windows, system)
 
@@ -332,18 +406,22 @@ def probe(env):
                 need(held == tool_rows[role], "fixture_tool_changed")
                 if role == "link":
                     pinned_link_row(version, initial_linker, held)
-                run_owned([str(tools[role]), *args], scratch, clean)
+                run_owned([str(tools[role]), *args], scratch, clean, diagnostic)
                 need(P["hash_executable"](tools[role]) == held, "fixture_tool_changed")
 
         for role, raw in SOURCES.items():
+            diagnostic.enter("fixture_source")
             source = scratch / (role + ".c")
             with source.open("xb") as f:
                 f.write(raw)
+            diagnostic.enter("compile_" + role)
             invoke("cl", ["/nologo", "/c", "/TC", "/GS-", "/Zl", "/Od", "/Fo" + str(scratch / (role + ".obj")), str(source)])
         fixed = {"entry_object": scratch / "entry.obj", "direct_archive": scratch / "direct.lib",
                  "search_archive": clibs / "search.lib", "default_archive": clibs / "default.lib"}
         for role in ("direct", "search", "default"):
+            diagnostic.enter("archive_" + role)
             invoke("lib", ["/nologo", "/MACHINE:X64", "/OUT:" + str(fixed[role + "_archive"]), str(scratch / (role + ".obj"))])
+        diagnostic.enter("input_hash")
         before = {k: read_exact(W, scratch, p, 1024**2)[1] for k, p in fixed.items()}
         rsp = scratch / "actual.rsp"
         dll = scratch / "fixture.dll"
@@ -352,12 +430,19 @@ def probe(env):
                 "/OUT:" + str(dll), "/IMPLIB:" + str(scratch / "fixture-import.lib"),
                 "/LIBPATH:" + str(clibs), str(fixed["entry_object"]), str(fixed["direct_archive"]),
                 "search.lib", "/DEFAULTLIB:default.lib", "/LINKREPROFULLPATHRSP:" + str(rsp)]
+        diagnostic.enter("fixture_link")
         invoke("link", args)
+        diagnostic.enter("response_read")
         raw, rsp_row = read_exact(W, scratch, rsp, CAP)
+        diagnostic.response_bytes = len(raw)
+        diagnostic.enter("response_parse")
         observation = parse_response(raw, fixed)
+        diagnostic.response_rows = observation["rowCount"]
         # Fixed observations only, no file path, argument, stdout, symbol or DLL output.
         print("linkrepro_fixture_observation", canonical(observation).decode("ascii").strip(), flush=True)
+        diagnostic.enter("response_exact")
         need(observation["allExactFixtureInputsObserved"], "fixture_inputs_not_exact")
+        diagnostic.enter("output_verify")
         need(before == {k: read_exact(W, scratch, p, 1024**2)[1] for k,p in fixed.items()}, "fixture_inputs_changed")
         for role, data in SOURCES.items():
             need(read_exact(W, scratch, scratch/(role+".c"), 4096)[0] == data, "fixture_source_changed")
@@ -370,6 +455,8 @@ def probe(env):
                "fixedInputIdentities": before, "responseFile": rsp_row, "responseObservation": observation,
                "fixtureDll": pe_row, "fixtureLinkExitCode": 0, "rawResponseIncluded": False,
                "rawArgumentsIncluded": False, "rawNativeDiagnosticsIncluded": False}
+        diagnostic.enter("scratch_cleanup")
+    diagnostic.enter("receipt")
     # Owned scratch gone before any output artifact exists.
     raw = canonical(row)
     need(0 < len(raw) <= CAP, "receipt_bound")
@@ -378,8 +465,12 @@ def probe(env):
 
 
 if __name__ == "__main__":
+    diagnostic = Diagnostic()
     try:
-        probe(os.environ)
-    except Exception:
-        print("linkrepro_microproof_refused", file=sys.stderr)
+        probe(os.environ, diagnostic)
+    except Exception as exc:
+        # Never print exception strings, tracebacks, raw command output/argv,
+        # response text or path/tool/environment values.
+        print("linkrepro_microproof_refused " + canonical(diagnostic.failure(exc)).decode("ascii").strip(),
+              file=sys.stderr, flush=True)
         sys.exit(1)

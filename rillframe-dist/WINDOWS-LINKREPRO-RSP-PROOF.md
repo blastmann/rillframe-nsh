@@ -45,3 +45,22 @@ the production opt-in witness should extend the allowed owned/verified toolchain
 file roots and collect hashed input identities with the same diagnostic flag.
 If the observed format differs, retain the old unresolved rows and review
 the precise mismatch; never broaden arbitrary path reads or force a release.
+
+## Failure-only fixed diagnostics
+
+Actual run 51947369636/job 160611266029 passed the eight synthetic tests but
+refused the inert fixture after about 60.67 seconds. Its generic refusal does
+not establish which command or whether owned process drain actually failed.
+This correction does not change the command, environment, selected tool,
+deadline, resource bounds, process ownership, fixture, or output acceptance.
+No timeout increase or automatic retry is introduced.
+
+The exception boundary emits one fixed phase, owned Job phase, allowed reason,
+bounded elapsed milliseconds, observed numeric root exit/active-process count
+and response length/row count when available. Unknown exceptions are mapped to
+a fixed class category, not their text. A root exit of zero with a drain timeout
+is distinguished from a timeout before root-exit observation; any unavailable
+values remain null. No source line, raw argv, paths, credentials, native output,
+response content or traceback is emitted or uploaded. An actual failure still
+fails the step and cannot upload a success receipt. The next separately approved
+run is diagnostic, not proof of a specific root cause.

@@ -84,6 +84,34 @@ class Tests(unittest.TestCase):
                     (p.VC_VERSION,dict(A,bytes=3592545)),("14.53.1",A)):
             with self.assertRaises(ValueError):p.pinned_link_row(v,A,b)
 
+    def test_failure_diagnostic_closed_fields(self):
+        from unittest.mock import patch
+        d=p.Diagnostic()
+        d.enter("compile_entry");d.job("wait_root")
+        d.command_started=10.0;d.active_processes=1
+        with patch.object(p.time,"monotonic",return_value=70.0):
+            row=d.failure(ValueError("fixture_command_timeout"))
+        self.assertEqual(row["phase"],"compile_entry")
+        self.assertEqual(row["jobPhase"],"wait_root")
+        self.assertEqual(row["reason"],"fixture_command_timeout")
+        self.assertEqual(row["commandElapsedMs"],60000)
+        self.assertIsNone(row["rootExitCode"])
+        self.assertEqual(row["activeProcessCount"],1)
+        self.assertFalse(row["releaseAuthorized"])
+        d.job("wait_drain");d.root_exit_code=0;d.active_processes=2
+        row=d.failure(ValueError("fixture_command_timeout"))
+        self.assertEqual(row["jobPhase"],"wait_drain")
+        self.assertEqual(row["rootExitCode"],0)
+        self.assertEqual(row["activeProcessCount"],2)
+        for exc in (ValueError(r"C:\private\token"),OSError(r"secret argv"),RuntimeError("secret payload")):
+            raw=p.canonical(d.failure(exc))
+            self.assertNotIn(b"private",raw);self.assertNotIn(b"secret",raw)
+        d.enter("response_parse");d.response_bytes=123
+        row=d.failure(ValueError("rsp_grammar"))
+        self.assertEqual(row["responseBytes"],123)
+        self.assertIsNone(row["commandElapsedMs"])
+        self.assertEqual(row["jobPhase"],"not_started")
+
     def test_false_flags(self):
         self.assertTrue(all(v is False for v in p.FLAGS.values()))
 

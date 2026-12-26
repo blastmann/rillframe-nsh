@@ -1,0 +1,47 @@
+# Isolated MSVC linker input report microproof
+
+This disconnected manual proof does not run the production DLL build, change its
+arguments, or resolve any of the historical 18 unresolved argument rows.
+The existing exact MSVC 14.52.37025 linker from run 51942150102
+(SHA-256 5aaf9365fabd86eb2a7f3fccd85c835e1453c462a93d44270058ba583414c276)
+must still match the exact size 3,592,544 bytes and digest before tool selection,
+after selection and while held for invocation. The existing OS-known-folder
+lookup supplies distinct Program Files roots; a finite, fixed VS family/edition
+layout must contain exactly one ordinary matching tool path. No vswhere or
+ambient executable discovery occurs. System32 and Windows are obtained from
+OS APIs and checked against physical non-reparse identities; the child uses
+only these directories and the selected tool directory, not caller values.
+The actual sibling compiler and librarian identities are observed, not declared
+reproducible or identical to historical tools.
+
+Microsoft documents the [LINKREPROFULLPATHRSP option](https://learn.microsoft.com/en-us/cpp/build/reference/link-repro-full-path-rsp)
+from VS 2022 17.11; it writes absolute input names rather than copying files.
+The current proof must first establish the actual format and whether the
+selected version reports specified direct and search-resolved archives.
+The fixture contains four tiny C translation units and three archives, all
+created in owned runner scratch. Three distinct function references ensure
+each archive is required. The linker gets the exact direct archive path,
+a bare archive found via /LIBPATH, and /DEFAULTLIB:default.lib found in that
+same fixed search directory. No executable is run. Compiler options suppress
+default runtime directives and security-cookie dependencies, and the DLL has
+no entry point. The fixture is not an MSVC/SDK redistribution or actual app.
+
+Only the documented one-quoted-absolute-path-per-line grammar is supported,
+with ASCII or BOM-identified UTF-8/UTF-16LE. Unknown names are counted but
+never opened or shown. Duplicate/missing roles and unexpected paths refuse
+acceptance. Existing path and held executable identity guards are reused.
+The fixed four input paths are hashed before and after. Each tool invocation
+has a 60-second owned Windows Job process-tree deadline and no native output
+is printed. The response and fixture DLL are bounded and private; scratch
+is disposed before the single sanitized JSON is created. The workflow may
+upload only that specific JSON after success. Main-ref manual requests must
+match the exact workflow reference, GITHUB_ACTIONS and attempt 1.
+
+No proof of default-equivalent behavior, library search resolution in the
+production link, LTO membership, actual CRT/SDK input identity, notices,
+source correspondence, redistribution rights, or release is claimed.
+After a positive actual fixture, independent review can determine whether
+the production opt-in witness should extend the allowed owned/verified toolchain
+file roots and collect hashed input identities with the same diagnostic flag.
+If the observed format differs, retain the old unresolved rows and review
+the precise mismatch; never broaden arbitrary path reads or force a release.

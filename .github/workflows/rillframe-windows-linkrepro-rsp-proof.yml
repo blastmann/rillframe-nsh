@@ -1,0 +1,37 @@
+# Disconnected proof-only manual lane. Never runs the candidate build.
+name: Windows MSVC linker-input report microproof
+on:
+  workflow_dispatch:
+    inputs:
+      probe_linkrepro_rsp:
+        description: Run the isolated inert linker-input report fixture (metadata only)
+        type: boolean
+        default: false
+permissions:
+  contents: read
+jobs:
+  fixture:
+    if: inputs.probe_linkrepro_rsp && github.repository == 'blastmann/rillframe-nsh' && github.ref == 'refs/heads/main' && github.event_name == 'workflow_dispatch' && github.run_attempt == 1
+    runs-on: windows-2025
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - name: Test only fixed metadata parser
+        run: python -B rillframe-dist/test-probe-windows-linkrepro-rsp.py
+      - name: Observe exact pinned linker on inert fixture
+        shell: pwsh
+        env:
+          PROBE_LINKREPRO_RSP: ${{ inputs.probe_linkrepro_rsp }}
+        run: |
+          if ((git rev-parse HEAD) -cne $env:GITHUB_SHA -or (git status --porcelain)) { throw 'microproof source identity mismatch' }
+          python -B rillframe-dist/probe-windows-linkrepro-rsp.py
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: nsh-linkrepro-rsp-review-only
+          path: ${{ runner.temp }}/nsh-linkrepro-rsp-proof/linkrepro-rsp-review-only.json
+          if-no-files-found: error
+          retention-days: 7
+          overwrite: false

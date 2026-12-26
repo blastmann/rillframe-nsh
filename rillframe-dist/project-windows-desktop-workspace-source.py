@@ -156,7 +156,7 @@ def _observe(pin,commit_body,listing,get_blob):
     files=parse_listing(listing,pin)
     need(tree_oid(files)==pin.tree,"reconstructed source tree differs")
     maximum=tar_size(files);need(maximum<=CAP,"source companion cap")
-    h=hashlib.sha256();count=0;inventory=[];required={}
+    h=hashlib.sha256();count=0;inventory=[];required={};seen_blobs={}
     def write(data):
         nonlocal count
         need(type(data) is bytes and count+len(data)<=maximum,"source companion write bound")
@@ -166,8 +166,13 @@ def _observe(pin,commit_body,listing,get_blob):
         # The interface returns no raw object or archive bytes to a caller.
         raw=get_blob(oid,size)
         need(type(raw) is bytes and len(raw)==size and git_oid("blob",raw)==oid,"source blob identity")
-        need(not raw.startswith(b"version https://git-lfs.github.com/spec/v1"),"unresolved LFS pointer")
+        # Preserve conservative prefix rejection (even suffix/whitespace),
+        # including the historical LFS URI and optional BOM/leading space.
+        first_line=raw.lstrip(b" \t\r\n").removeprefix(b"\xef\xbb\xbf").lstrip(b" \t\r\n")
+        need(not first_line.startswith((b"version https://git-lfs.github.com/spec/v1",b"version https://hawser.github.com/spec/v1")),"unresolved LFS pointer")
         digest=sha(raw)
+        need(oid not in seen_blobs or seen_blobs[oid]==digest,"repeated Git blob bytes differ")
+        seen_blobs[oid]=digest
         if path=="Cargo.lock":need(digest==pin.lock_sha256,"source lock identity")
         row={"path":path,"gitMode":mode,"gitBlob":oid,"bytes":size,"sha256":digest}
         inventory.append(row)

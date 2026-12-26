@@ -61,8 +61,35 @@ class WorkspaceCompanion(unittest.TestCase):
         for path in (b"src/../escape",b"src/.git/object",b"src/CON",b"src/file.rs.",b"src\\file.rs",b"src/FILE.rs",b"/outside",b"src",b"Cargo.lock"):
             bad=listing.replace(b"src/run.sh",path)
             with self.assertRaises(ValueError):M["_observe"](pin,commit,bad,lambda oid,n:by_oid[oid])
-        pin,commit,listing,_,by_oid=fixture(b"version https://git-lfs.github.com/spec/v1\noid sha256:abcdef\nsize 123")
-        with self.assertRaisesRegex(ValueError,"LFS"):M["_observe"](pin,commit,listing,lambda oid,n:by_oid[oid])
+        for uri in (b"https://git-lfs.github.com/spec/v1",b"https://hawser.github.com/spec/v1"):
+            for prefix in (b"",b"\xef\xbb\xbf",b"  ",b"\xef\xbb\xbf\t",b"\n\t"):
+                for suffix in (b"\r\n",b" extra\n",b" \t\n"):
+                    pin,commit,listing,_,by_oid=fixture(prefix+b"version "+uri+suffix+b"oid sha256:abcdef\r\nsize 123")
+                    with self.assertRaisesRegex(ValueError,"LFS"):M["_observe"](pin,commit,listing,lambda oid,n:by_oid[oid])
+
+    def test_same_oid_requires_same_sha256_even_if_sha1_check_mocked(self):
+        pin,commit,listing,data,by_oid=fixture()
+        # Force one repeated object in a synthetic tree; mock only SHA1 blob
+        # collision at observation to exercise the independent SHA256 guard.
+        rows=M["parse_listing"](listing,pin)
+        p0,m0,o0,n0=rows[0];p1,m1,_,_=rows[1]
+        rows[1]=(p1,m1,o0,n0)
+        tree=M["tree_oid"](rows);commit=b"tree "+tree.encode()+b"\n\nfixture\n"
+        pin=replace(pin,commit=OID("commit",commit),tree=tree,payload=sum(x[3] for x in rows),unique_blobs=3)
+        listing=b"".join(f"{mode} blob {oid} {size:7d}\t{path}".encode()+b"\0" for path,mode,oid,size in rows)
+        original=M["_observe"].__globals__["git_oid"];calls=0
+        def get(oid,n):
+            nonlocal calls
+            if oid==o0:
+                calls+=1
+                return data[p0] if calls==1 else b"x"*n
+            return by_oid[oid]
+        from unittest.mock import patch
+        def collision(kind,raw):
+            if kind=="blob" and raw==b"x"*n0:return o0
+            return original(kind,raw)
+        with patch.dict(M["_observe"].__globals__,{"git_oid":collision}):
+            with self.assertRaisesRegex(ValueError,"repeated Git blob"):M["_observe"](pin,commit,listing,get)
 
     def test_tree_uses_git_directory_sort_and_bound_caps(self):
         # Git compares directory names with '/' suffix, so a.c comes before a/.

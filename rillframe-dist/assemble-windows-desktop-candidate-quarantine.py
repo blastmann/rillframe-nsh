@@ -173,7 +173,7 @@ def verify_material_set(root,declared):
     need(seen==set(declared) and directories==parents,"quarantine material absent")
     return total
 
-def assemble(work,plan_raw):
+def assemble(work,plan_raw,*,native_gate):
     """Future internal call only; no public output or activation is present."""
     builder=runpy.run_path(str(HERE/"build-windows-desktop-release.py"));identity=builder["hosted_identity"]()
     work=regular_root(work);runner=regular_root(Path(os.environ["RUNNER_TEMP"]))
@@ -183,6 +183,8 @@ def assemble(work,plan_raw):
     projection=runpy.run_path(str(HERE/"project-windows-desktop-notice-inventory.py"))["projection"]
     inventory_raw=canonical(projection(audit));link_raw=read(work,"link-review-only.json",MAX_META);dll=read(work,DLL,MAX_DLL)
     plan,roles,registry=validate_inputs(plan_raw,inventory_raw,link_raw,dll,identity)
+    lane=runpy.run_path(str(HERE/"windows-desktop-candidate-quarantine-lane.py"));lane["verify_native_gate"](native_gate,identity,dll)
+    native_raw=canonical(native_gate)
     prelink=runpy.run_path(str(HERE/"observe-windows-desktop-prelink.py"));prelink["validate_unresolved_projection"](parse(link_raw)["explicitPrelinkWitness"])
     # Native build helper checked exact PE and passed ABI/regressions before its
     # link receipt. This assembler does not independently execute them.
@@ -205,7 +207,7 @@ def assemble(work,plan_raw):
     for name in HEADERS:
         raw=read(source,"rillframe-dist/"+name,MAX_META);need(raw==git("show","HEAD:rillframe-dist/"+name),"ABI header differs")
         fixed["include/"+name]=(raw,MAX_META)
-    for name,raw in (("plan.json",plan_raw),("source-inventory.json",inventory_raw),("cargo-audit.json",audit),("link-review.json",link_raw),("pe-review.json",review_raw)):
+    for name,raw in (("plan.json",plan_raw),("source-inventory.json",inventory_raw),("cargo-audit.json",audit),("link-review.json",link_raw),("pe-review.json",review_raw),("native-regression.json",native_raw)):
         fixed["evidence/"+name]=(raw,MAX_META)
     budget=WriteBudget();known_preflight(budget,registry,notice_bytes,fixed)
     with tempfile.TemporaryDirectory(prefix="nsh-candidate-owned-",dir=work) as tmp:
@@ -231,10 +233,12 @@ def assemble(work,plan_raw):
                       graphPackageCount=443,registryArchiveCount=433,noticeFileCount=844,workspaceManifestCount=10,stageInventorySha256=stage_sha,
                       files=declared,materialBytes=total,workspaceSourceTreeVerified=True,fullWorkspaceSourceArchiveIncluded=False,
                       rawRegistryArchivesStaged=True,rawNoticeReviewFilesStaged=True,candidateDllStaged=True,actualNativeRegressionIndependentlyExecuted=False,
+                      nativeRegressionWitnessSha256=sha(native_raw),
                       actualLinkClosureVerified=False,staticSdkAndCrtRightsReviewed=False,referenceOnlyRowsStillUnresolved=True,rawPayloadUploadAuthorized=False,**{k:False for k in NEGATIVE})
         manifest_raw=canonical(manifest);declared2={**declared,"material-manifest.json":put(root,"material-manifest.json",manifest_raw,MAX_META,budget)}
         receipt=dict(schemaVersion=1,purpose="ephemeral-quarantine-receipt-no-upload",**identity,materialManifestSha256=sha(manifest_raw),candidateDllSha256=sha(dll),
-                     rawPayloadUploadAuthorized=False,distributionRightsReviewed=False,**{k:False for k in NEGATIVE})
+                     nativeRegressionWitnessSha256=sha(native_raw),graphPackageCount=443,registryArchiveCount=433,noticeFileCount=844,workspaceManifestCount=10,
+                     materialBytes=total,rawPayloadUploadAuthorized=False,distributionRightsReviewed=False,**{k:False for k in NEGATIVE})
         declared2["receipt.json"]=put(root,"receipt.json",canonical(receipt),MAX_META,budget);need(verify_material_set(root,declared2)==budget.used,"quarantine final quota mismatch")
         need(not dest.exists() and not dest.is_symlink(),"quarantine appeared");root.rename(dest)
     return receipt

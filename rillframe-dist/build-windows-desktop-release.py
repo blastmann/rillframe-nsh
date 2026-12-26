@@ -177,6 +177,13 @@ def build(args):
     hosted = hosted_identity() if os.environ.get("GITHUB_ACTIONS") == "true" else None
     link_witness = getattr(args, "link_witness", False)
     prelink_witness = getattr(args, "prelink_witness", False)
+    candidate_plan = getattr(args, "candidate_quarantine_plan", None)
+    candidate_lane = None
+    if candidate_plan is not None:
+        candidate_lane = runpy.run_path(str(HERE / "windows-desktop-candidate-quarantine-lane.py"))
+        candidate_lane["validate_mode"](True, hosted, link_witness, prelink_witness, args.reviewed,
+                                        args.skip_native_regression, args.offline)
+        candidate_plan = candidate_lane["read_plan"](candidate_plan, os.environ)
     if prelink_witness and not link_witness:
         raise ValueError("Prelink witness requires existing hosted link review")
     if link_witness and (hosted is None or args.reviewed or args.skip_native_regression):
@@ -258,14 +265,17 @@ def build(args):
                      "actualLinkerExecutableIdentityVerified": False}
     (work / "pe-review.json").write_bytes(json_bytes(pe))
     synthetic = work / "generic/.nsh/out/bundle.nshc"
-    subprocess.run([sys.executable, str(HERE / "test-desktop-embed.py"), str(dll_path), str(synthetic),
+    abi_result = subprocess.run([sys.executable, str(HERE / "test-desktop-embed.py"), str(dll_path), str(synthetic),
                     "--expect-d3d11"], cwd=work, check=True)
     if not args.skip_native_regression:
         d3d_fixture = work / "d3d11/.nsh/out/bundle.nshc"
         testenv = dict(env, NSH_D3D11_FIXTURE_BUNDLE=str(d3d_fixture), NSH_D3D11_FIXTURE_DATA=str(test_data))
-        proof = subprocess.check_output(["cargo", "test", *switches, "d3d_owner_lease", "--", "--ignored"],
-                                        cwd=source, env=testenv, text=True)
-        print(proof, end="")
+        test_command = ["cargo", "test", *switches, "d3d_owner_lease", "--", "--ignored"]
+        if candidate_lane is None:
+            proof = subprocess.check_output(test_command, cwd=source, env=testenv, text=True)
+            print(proof, end="")
+        else:
+            proof = candidate_lane["capture_native_proof"](test_command,source,testenv)
         if "test result: ok. 1 passed; 0 failed;" not in proof:
             raise ValueError("Exact D3D11 native regression must pass")
     if endpoints(source, "status", "--porcelain"):
@@ -287,6 +297,18 @@ def build(args):
             raise ValueError("Projected link witness outside bound")
         with (work / "link-review-only.json").open("xb") as stream:
             stream.write(body)
+    if candidate_lane is not None:
+        # This branch is reached only after the exact native ABI and ignored
+        # D3D owner-lease tests, audit, same-run explicit link witness and
+        # unchanged actual PE/map checks. It never enters --reviewed packaging.
+        native_gate = candidate_lane["observed_native_gate"](hosted, dll_path.read_bytes(), abi_result.returncode, proof)
+        quarantine = runpy.run_path(str(HERE / "assemble-windows-desktop-candidate-quarantine.py"))
+        receipt = quarantine["assemble"](work, candidate_plan, native_gate=native_gate)
+        public = candidate_lane["sanitized_receipt"](receipt, hosted, native_gate)
+        with (work / candidate_lane["RECEIPT_NAME"]).open("xb") as stream:
+            stream.write(public)
+        print("Hosted candidate material quarantine verified; metadata only; release not authorized.")
+        return
     if not args.reviewed:
         print(json.dumps({"status": "verification-only: reviewed notice policy absent",
                           "publishEligible": False, "pe": pe, "sourceRevision": SOURCE}, sort_keys=True))
@@ -326,6 +348,7 @@ def main():
     cli.add_argument("--link-witness", action="store_true", help="hosted review-only map/Cargo metadata")
     cli.add_argument("--prelink-witness", action="store_true", help="explicit hosted MSVC proxy review only")
     cli.add_argument("--skip-native-regression", action="store_true", help="local linker triage only")
+    cli.add_argument("--candidate-quarantine-plan", type=Path, help="exact reviewed plan for hosted metadata-only quarantine")
     args = cli.parse_args()
     if args.skip_native_regression and os.environ.get("GITHUB_ACTIONS") == "true":
         cli.error("Native regression required on GitHub")

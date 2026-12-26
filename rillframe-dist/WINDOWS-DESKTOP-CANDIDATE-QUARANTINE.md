@@ -1,8 +1,9 @@
-# Ephemeral hosted candidate-material quarantine (disconnected)
+# Ephemeral hosted candidate-material quarantine (explicit review only)
 
-The internal assembler is not wired to a workflow or command line. A later
-reviewed hosted caller invokes it only after the exact full native regression
-and link witness. It requires the evaluated historical material plan SHA,
+The manual main-only Windows verification workflow exposes a default-off
+`review_candidate_quarantine` input. It requires both link witness inputs, a
+fresh attempt 1, and the exact full ABI and D3D owner-lease regression. No
+reviewed-release packaging, skip-native or offline mode can enter this lane. It requires the evaluated historical material plan SHA,
 recomputes the exact current audit/inventory and same-run link/PE/DLL identity,
 including exact independent PE import/export/delay-import tables, existing
 PE review JSON and actual map digest, and reacquires all 433 lock-pinned registry archives plus all 844 original,
@@ -23,9 +24,27 @@ Partial assembly is confined to an owned
 temporary directory. The notice-material index retains actual original path,
 origin, review path and digest mapping for subsequent independent review.
 The 2 reference-only packages and native/CRT/SDK/source/relink rights remain
-open. No output artifact is uploaded; no raw source, DLL, SDK or notice payload
-is approved for distribution. The hosted runner's disposal destroys the
+open. Only a bounded exact metadata receipt is uploaded at the literal
+`candidate-quarantine-review-only.json` path after successful assembly; the
+material manifest and raw payload directory are never uploaded. No raw source,
+DLL, SDK or notice payload is approved for distribution. The hosted runner's disposal destroys the
 ephemeral quarantine. The existing `--reviewed` gate and default metadata stage
 remain unchanged. The assembler does not independently execute the native
-regression or create a production candidate. Future caller/publisher changes
-require separate source/notice/right review and exact approved artifact scope.
+regression or create a production candidate. A future publisher requires separate source/notice/right review and exact
+approved artifact scope.
+
+The preflight regenerates the exact reviewed plan (548536 bytes, pinned SHA256)
+from three prior official single-JSON sanitized artifacts, validating exact
+first-attempt run/head/workflow/branch, repository, ZIP and inner identity.
+The token is scoped only to this preflight step. These prior artifacts expire
+on 2027-01-02; the lane deliberately refuses missing, expired or drifted
+material rather than assuming a durable plan. Renewing the plan requires a new
+independently reviewed exact metadata acquisition, not changing an input URL
+or hash in place. Hosted raw assembly and release rights remain NOT_RUN.
+
+Native test stdout is read only through bounded available pipe data while the
+root and descendants are owned by a kill-on-close Windows Job Object. The root
+is assigned while suspended, before any code is allowed to run. A successful
+root exit is not accepted until the owned job is empty and the pipe reaches
+EOF; persistent descendants or overflow/timeouts terminate only the owned job.
+No blocking reader task or raw native test stdout enters the uploaded receipt.

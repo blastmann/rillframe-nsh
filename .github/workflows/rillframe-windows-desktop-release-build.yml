@@ -12,8 +12,14 @@ on:
         type: boolean
         required: true
         default: false
+      review_candidate_quarantine:
+        description: Stage verified candidate materials in ephemeral hosted scratch, upload sanitized receipt only (requires both link witnesses)
+        type: boolean
+        required: true
+        default: false
 permissions:
   contents: read
+  actions: read
 jobs:
   windows-desktop-release-build:
     if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main'
@@ -24,6 +30,28 @@ jobs:
         with:
           fetch-depth: 0
           persist-credentials: false
+      - name: Validate candidate quarantine mode
+        if: inputs.review_candidate_quarantine
+        shell: pwsh
+        env:
+          REVIEW_LINK_WITNESS: ${{ inputs.review_link_witness }}
+          REVIEW_PRELINK_WITNESS: ${{ inputs.review_prelink_witness }}
+        run: |
+          if ($env:GITHUB_RUN_ATTEMPT -ne '1' -or $env:REVIEW_LINK_WITNESS -ne 'true' -or $env:REVIEW_PRELINK_WITNESS -ne 'true') { throw 'Quarantine requires fresh run and both link witnesses' }
+          python -B rillframe-dist/test-windows-desktop-candidate-quarantine-lane.py
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          python -B rillframe-dist/test-assemble-windows-desktop-candidate-quarantine.py
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          python -B rillframe-dist/test-project-windows-desktop-notice-stage.py
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Regenerate exact plan from three fixed prior sanitized receipts (no raw payload)
+        if: inputs.review_candidate_quarantine
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          python -B rillframe-dist/windows-desktop-candidate-quarantine-lane.py
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       - uses: actions-rust-lang/setup-rust-toolchain@a188e68d0fd2bd36ad51dccb2b07ba6e75105f30
         with:
           toolchain: 1.99.1-x86_64-pc-windows-msvc
@@ -58,6 +86,7 @@ jobs:
         env:
           REVIEW_LINK_WITNESS: ${{ inputs.review_link_witness }}
           REVIEW_PRELINK_WITNESS: ${{ inputs.review_prelink_witness }}
+          REVIEW_CANDIDATE_QUARANTINE: ${{ inputs.review_candidate_quarantine }}
         run: |
           $ErrorActionPreference = 'Stop'
           $fixture = Join-Path $env:RUNNER_TEMP 'nsh-stable-fixture-cli/unpacked/bin/nsh.exe'
@@ -68,6 +97,9 @@ jobs:
             if ($env:REVIEW_LINK_WITNESS -ne 'true') { throw 'Prelink requires link review' }
             $witness += '--prelink-witness'
           }
+          if ($env:REVIEW_CANDIDATE_QUARANTINE -eq 'true') {
+            $witness += @('--candidate-quarantine-plan', (Join-Path $env:RUNNER_TEMP 'nsh-windows-candidate-plan.json'))
+          }
           python -B rillframe-dist/build-windows-desktop-release.py --out (Join-Path $env:RUNNER_TEMP 'nsh-windows-stable-work') --compiler $fixture @witness
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       - name: Upload only sanitized linked review metadata
@@ -76,5 +108,13 @@ jobs:
         with:
           name: nsh-windows-desktop-link-review-only
           path: ${{ runner.temp }}/nsh-windows-stable-work/link-review-only.json
+          if-no-files-found: error
+          retention-days: 7
+      - name: Upload only exact sanitized candidate quarantine receipt
+        if: inputs.review_candidate_quarantine && success()
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+        with:
+          name: nsh-windows-desktop-candidate-quarantine-review-only
+          path: ${{ runner.temp }}/nsh-windows-stable-work/candidate-quarantine-review-only.json
           if-no-files-found: error
           retention-days: 7

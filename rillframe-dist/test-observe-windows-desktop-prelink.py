@@ -78,6 +78,31 @@ class Review(unittest.TestCase):
                 self.archive.write_bytes(b"changed")
         self.archive.rename(self.target / "moved.lib")
 
+    def test_program_files_lookup_independent_of_environment_key_case(self):
+        x86 = self.root / "Program Files (x86)"
+        x64 = self.root / "Program Files"
+        where = x86 / "Microsoft Visual Studio/Installer/vswhere.exe"
+        where.parent.mkdir(parents=True)
+        where.write_bytes(b"fixture vswhere")
+        install = x64 / "Microsoft Visual Studio/2022/Enterprise"
+        version = install / "VC/Auxiliary/Build/Microsoft.VCToolsVersion.default.txt"
+        version.parent.mkdir(parents=True)
+        version.write_text("14.44.35207\n", encoding="utf8")
+        linker = install / "VC/Tools/MSVC/14.44.35207/bin/Hostx64/x64/link.exe"
+        linker.parent.mkdir(parents=True)
+        linker.write_bytes(b"fixture link")
+        find = M["tool_path"]
+        for env in ({}, {"PROGRAMFILES(X86)": str(x86), "PROGRAMFILES": str(x64)},
+                    {"pRoGrAmFiLeS(x86)": "wrong", "pRoGrAmFiLeS": "wrong"}):
+            with self.subTest(env_keys=sorted(env)):
+                with patch.dict(find.__globals__, {"known_program_files": lambda: (x86, x64)}):
+                    with patch("subprocess.check_output", return_value=str(install).encode()) as run:
+                        actual, selected = find(env)
+                    self.assertEqual(actual, linker)
+                    self.assertEqual(selected, "14.44.35207")
+                    self.assertEqual(run.call_args.args[0][0], str(where))
+                    self.assertEqual(run.call_args.kwargs["timeout"], 15)
+
     def test_response_bound_and_unknown_encoding(self):
         response = self.scratch / "link.rsp"
         response.write_bytes(b"x" * 128)

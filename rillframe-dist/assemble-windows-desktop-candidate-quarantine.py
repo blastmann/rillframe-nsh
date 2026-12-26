@@ -375,7 +375,10 @@ def assemble_held(work,plan_raw,native_gate,identity,audit,inventory_raw,link_ra
     notice_bytes=notice_stage["preflight_stage"](workspace_rows,registry_rows,refs);need(notice_bytes==4468294,"stage preflight size")
     # Pre-read all exact fixed-size workspace/reference/PE material before any
     # quarantine writes and check the known archive + notice + fixed totals.
-    fixed={"workspace/Cargo.lock":(lock,MAX_META),"candidate/nsh_platform_windows.dll":(dll,MAX_DLL)}
+    workspace_reader=runpy.run_path(str(HERE/"observe-windows-desktop-quarantine-workspace.py"))
+    workspace_inventory,workspace_content=workspace_reader["pinned_observe"](source)
+    fixed={"workspace/Cargo.lock":(lock,MAX_META),"candidate/nsh_platform_windows.dll":(dll,MAX_DLL),
+           "evidence/workspace-tracked-content.json":(workspace_inventory,MAX_META)}
     for k,r in workspace_rows.items():
         name=f'crates/{r["name"]}/Cargo.toml';raw=read(source,name,MAX_META)
         need(raw==git("show","HEAD:"+name) and sha(raw)==r["manifestSha256"],"workspace manifest differs")
@@ -404,18 +407,22 @@ def assemble_held(work,plan_raw,native_gate,identity,audit,inventory_raw,link_ra
         for name,(raw,limit) in fixed.items():declared[name]=put(root,name,raw,limit,budget)
         notice_index=canonical(dict(schemaVersion=1,normal=normal,specificReview=specials,stagedInventorySha256=stage_sha,noticePolicyApproved=False))
         declared["evidence/notice-material-index.json"]=put(root,"evidence/notice-material-index.json",notice_index,MAX_META,budget)
+        need(workspace_reader["pinned_observe"](source)==(workspace_inventory,workspace_content) and
+             git("rev-parse","HEAD").strip().decode()==SOURCE and git("rev-parse","HEAD^{tree}").strip().decode()==TREE and
+             not git("status","--porcelain"),"workspace tracked content changed during staging")
         recheck_dll()
         total=verify_material_set(root,declared);need(total==budget.used and read(work,"link-review-only.json",MAX_META)==link_raw and read(work,"cargo-review.json",MAX_META)==audit and read(work,"pe-review.json",MAX_META)==review_raw and sha(read(work,"desktop-link.map",64*1024**2))==map_digest,"actual build evidence or quota changed")
         manifest=dict(schemaVersion=1,purpose="ephemeral-windows-candidate-material-quarantine-not-release",**identity,target=TARGET,features=FEATURES,
                       graphPackageCount=443,registryArchiveCount=433,noticeFileCount=844,workspaceManifestCount=10,stageInventorySha256=stage_sha,
                       files=declared,materialBytes=total,workspaceSourceTreeVerified=True,fullWorkspaceSourceArchiveIncluded=False,
+                      workspaceTrackedContent=workspace_content,
                       rawRegistryArchivesStaged=True,rawNoticeReviewFilesStaged=True,candidateDllStaged=True,actualNativeRegressionIndependentlyExecuted=False,
                       nativeRegressionWitnessSha256=sha(native_raw),
                       actualLinkClosureVerified=False,staticSdkAndCrtRightsReviewed=False,referenceOnlyRowsStillUnresolved=True,rawPayloadUploadAuthorized=False,**{k:False for k in NEGATIVE})
         manifest_raw=canonical(manifest);declared2={**declared,"material-manifest.json":put(root,"material-manifest.json",manifest_raw,MAX_META,budget)}
         receipt=dict(schemaVersion=1,purpose="ephemeral-quarantine-receipt-no-upload",**identity,materialManifestSha256=sha(manifest_raw),candidateDllSha256=sha(dll),
                      nativeRegressionWitnessSha256=sha(native_raw),graphPackageCount=443,registryArchiveCount=433,noticeFileCount=844,workspaceManifestCount=10,
-                     materialBytes=total,rawPayloadUploadAuthorized=False,distributionRightsReviewed=False,**{k:False for k in NEGATIVE})
+                     materialBytes=total,workspaceTrackedContent=workspace_content,rawPayloadUploadAuthorized=False,distributionRightsReviewed=False,**{k:False for k in NEGATIVE})
         declared2["receipt.json"]=put(root,"receipt.json",canonical(receipt),MAX_META,budget);need(verify_material_set(root,declared2)==budget.used,"quarantine final quota mismatch")
         recheck_dll()  # exclusive ordinary snapshot already verified by generic read()
         need(not dest.exists() and not dest.is_symlink(),"quarantine appeared");root.rename(dest)

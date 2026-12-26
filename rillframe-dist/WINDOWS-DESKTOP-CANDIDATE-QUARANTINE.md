@@ -70,3 +70,27 @@ are rechecked before and after snapshot assembly. Only typed status/link count
 is logged, not paths or native IDs, and the existing sanitized receipt/upload
 boundary and all licensing/release denials remain unchanged. Actual hosted
 quarantine remains NOT_RUN for this corrected source revision.
+
+## Same-run workspace tracked-content inventory
+
+The existing whole Windows quarantine lane now verifies all 3,906 expected
+tracked regular files (81,574,825 payload bytes) in its owned post-build
+worktree, against a fixed public Git listing that reconstructs the pinned
+source tree. The listing is metadata, not source evidence. Each observed
+file must match its exact Git blob and repeated-blob SHA-256, without text
+normalization. A second complete observation after material staging must
+match the first, and the worktree HEAD/tree and clean status must still
+agree. No untracked files are read. The ordinary-file/path checks are for
+the isolated hosted build scratch and do not attest a hostile host or prove
+which bytes a compiler consumed. Executable modes are original Git metadata.
+
+The private bounded inventory is retained and charged as another material in
+the existing quarantine manifest; only its digest, length, count and precise
+read mode enter the same-run sanitized receipt. No inventory paths or file
+bytes, raw source, DLL, map or SDK are uploaded. A complete uncompressed
+workspace archive would be 84,602,880 bytes; combined with the prior actual
+109,443,536-byte quarantine, it would exceed the unchanged 184 MiB aggregate
+cap before extra metadata. This lane does not retain that archive or assert
+compiler source correspondence, complete source, linked archive closure,
+relink rights or release approval. A separately reviewed compressed material
+archive and applicable source/notice/native-rights policy remain required.

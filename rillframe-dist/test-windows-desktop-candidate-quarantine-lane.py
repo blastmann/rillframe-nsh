@@ -101,10 +101,17 @@ class CandidateLane(unittest.TestCase):
         identity,dll,proof,gate=native();self.assertEqual(M["verify_native_gate"](gate,identity,dll),gate)
         for altered,code in ((proof.replace("... ok","... FAILED"),0),(proof+proof,0),(proof.replace("1 passed","2 passed"),0),(proof,1),(proof,True),(proof+"test other ... ok\n",0)):
             with self.assertRaises(ValueError):M["observed_native_gate"](identity,dll,code,altered)
-        receipt=dict(schemaVersion=1,purpose="ephemeral-quarantine-receipt-no-upload",**identity,candidateDllSha256=M["sha"](dll),nativeRegressionWitnessSha256=M["sha"](M["canonical"](gate)),graphPackageCount=443,registryArchiveCount=433,noticeFileCount=844,workspaceManifestCount=10,rawPayloadUploadAuthorized=False,distributionRightsReviewed=False,materialManifestSha256=H,materialBytes=1234,**{k:False for k in M["NEGATIVE"]})
+        workspace=dict(schemaVersion=1,readMode="post-build-worktree-raw-bytes",trackedFileCount=3906,
+            trackedPayloadBytes=81574825,inventoryBytes=1024,inventorySha256=H,sourceArchiveIncluded=False,
+            sourceCorrespondenceVerified=False,completeSourceVerified=False)
+        receipt=dict(workspaceTrackedContent=workspace,schemaVersion=1,purpose="ephemeral-quarantine-receipt-no-upload",**identity,candidateDllSha256=M["sha"](dll),nativeRegressionWitnessSha256=M["sha"](M["canonical"](gate)),graphPackageCount=443,registryArchiveCount=433,noticeFileCount=844,workspaceManifestCount=10,rawPayloadUploadAuthorized=False,distributionRightsReviewed=False,materialManifestSha256=H,materialBytes=1234,**{k:False for k in M["NEGATIVE"]})
         actual=M["parse"](M["sanitized_receipt"](receipt,identity,gate));self.assertFalse(actual["rawPayloadIncluded"]);self.assertFalse(actual["promotionAuthorized"]);self.assertEqual(actual["nativeRegressionWitness"],gate)
         for alter in ({"rawPayload":"data"},{"promotionAuthorized":True},{"rawPayloadUploadAuthorized":True},{"candidateDllSha256":"2"*64},{"registryArchiveCount":432}):
             with self.assertRaises(ValueError):M["sanitized_receipt"](dict(receipt,**alter),identity,gate)
+        for alteration in ({"sourceArchiveIncluded":True},{"sourceCorrespondenceVerified":True},{"trackedFileCount":3905},{"inventoryBytes":True},{"inventorySha256":"bad"},{"rawPaths":["data"]}):
+            with self.assertRaises(ValueError):M["sanitized_receipt"](dict(receipt,workspaceTrackedContent=dict(workspace,**alteration)),identity,gate)
+        absent=dict(receipt);absent.pop("workspaceTrackedContent")
+        with self.assertRaises(ValueError):M["sanitized_receipt"](absent,identity,gate)
         forged=dict(gate,rawOutput="data");receipt2=dict(receipt,nativeRegressionWitnessSha256=M["sha"](M["canonical"](forged)))
         with self.assertRaises(ValueError):M["sanitized_receipt"](receipt2,identity,forged)
     def test_workflow_literal_artifact_paths_and_separate_mode(self):

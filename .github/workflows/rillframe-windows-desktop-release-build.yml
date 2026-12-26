@@ -42,6 +42,8 @@ jobs:
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           python -B rillframe-dist/test-assemble-windows-desktop-candidate-quarantine.py
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          python -B rillframe-dist/test-observe-windows-desktop-quarantine-workspace.py
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           python -B rillframe-dist/test-project-windows-desktop-notice-stage.py
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       - name: Regenerate exact plan from three fixed prior sanitized receipts (no raw payload)

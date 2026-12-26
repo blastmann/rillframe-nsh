@@ -203,7 +203,14 @@ def sanitized_receipt(receipt,identity,gate):
     exact(gate,native_fields)
     need(set(gate)==set(native_fields)|{"candidateDllSha256","candidateDllBytes","d3d11StdoutSha256"} and digest(gate["candidateDllSha256"]) and digest(gate["d3d11StdoutSha256"]) and type(gate["candidateDllBytes"]) is int and 0<gate["candidateDllBytes"]<=64*1024**2,"native upload projection schema")
     fields=dict(schemaVersion=1,purpose="ephemeral-quarantine-receipt-no-upload",**identity,candidateDllSha256=gate["candidateDllSha256"],nativeRegressionWitnessSha256=sha(canonical(gate)),graphPackageCount=443,registryArchiveCount=433,noticeFileCount=844,workspaceManifestCount=10,rawPayloadUploadAuthorized=False,distributionRightsReviewed=False,**{k:False for k in NEGATIVE})
-    exact(receipt,fields);need(set(receipt)==set(fields)|{"materialManifestSha256","materialBytes"} and digest(receipt["materialManifestSha256"]) and type(receipt["materialBytes"]) is int and 0<receipt["materialBytes"]<=184*1024**2,"quarantine receipt exact shape")
+    workspace=receipt.get("workspaceTrackedContent")
+    workspace_fields=dict(schemaVersion=1,readMode="post-build-worktree-raw-bytes",trackedFileCount=3906,
+        trackedPayloadBytes=81574825,sourceArchiveIncluded=False,sourceCorrespondenceVerified=False,completeSourceVerified=False)
+    exact(workspace,workspace_fields)
+    need(set(workspace)==set(workspace_fields)|{"inventoryBytes","inventorySha256"} and
+         type(workspace["inventoryBytes"]) is int and 0<workspace["inventoryBytes"]<=4*1024**2 and
+         digest(workspace["inventorySha256"]),"workspace tracked-content projection schema")
+    exact(receipt,fields);need(set(receipt)==set(fields)|{"materialManifestSha256","materialBytes","workspaceTrackedContent"} and digest(receipt["materialManifestSha256"]) and type(receipt["materialBytes"]) is int and 0<receipt["materialBytes"]<=184*1024**2,"quarantine receipt exact shape")
     # Only this projection is exposed to upload-artifact, never a raw path,
     # material inventory, archive, original source/notice or native log.
     public={**receipt,"purpose":"hosted-candidate-quarantine-review-metadata-only","nativeRegressionWitness":gate,"rawPayloadIncluded":False,"reviewedPlanSha256":PLAN_SHA,"sdkOrCrtPayloadIncluded":False,"fullWorkspaceSourceArchiveIncluded":False}

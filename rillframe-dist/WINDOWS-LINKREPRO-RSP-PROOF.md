@@ -64,3 +64,41 @@ values remain null. No source line, raw argv, paths, credentials, native output,
 response content or traceback is emitted or uploaded. An actual failure still
 fails the step and cannot upload a success receipt. The next separately approved
 run is diagnostic, not proof of a specific root cause.
+
+## Narrow verified compiler-helper drain
+
+Actual diagnostic retry run 51949840157/job 160619062364 observed compile_entry,
+root exit 0, one active Job process, wait_drain timeout 60000 ms. Its image was
+not observed; attribution to VCTIP remains a hypothesis. Microsoft does not
+document an invocation-local compiler option guaranteeing no VCTIP child
+creation; this change does not alter telemetry policy or compiler arguments.
+
+Only the exact ordinary vctip.exe sibling of the selected MSVC 14.52.37025
+toolset can be considered. Its ordinary ancestor directory handles and signed
+image handle stay open from prelaunch through all four compile Job drains;
+held physical identities and exact image digest are rechecked before and after
+helper cleanup and at context exit. Its held image bytes and Windows Authenticode trust
+are observed locally (generic verify v2, cache-only, no live revocation
+guarantee); the actual signer certificate must have Microsoft Corporation CN
+and organization. Missing/untrusted/changed image cannot qualify. No registry
+change, tool patch or arbitrary path discovery occurs. This is an explicit
+hosted fixture exception, not a general compiler or redistribution policy.
+
+Only the four inert compile commands may use the exception, after root exit
+zero and five seconds of ordinary drain within the existing 60-second deadline.
+The owned Job PID list must contain exactly one live process other than the
+root. A held process handle must match creation time, exact sibling image name
+and physical identity, same Job membership and sole PID before cleanup.
+The pre-absent expected compiler output must be an ordinary bounded AMD64
+COFF object, with section and symbol table shape and fixed SHA-256 before/after
+cleanup. Only the same held owned Job is terminated, then helper exit and zero
+active Job processes are required before success. The Job's total-process count
+must remain exactly unchanged from observation through cleanup and final drain;
+a late member is refused even if it has already exited. A sibling mismatch, unknown
+child, multiple child, absent output or failed verification cannot qualify.
+Librarian and linker retain ordinary drain only. No timeout extension or retry.
+The private native image path/PID/certificate or raw output is never emitted.
+Successful metadata reports per-compile normal drain or verified helper
+cleanup, actual held helper digest and output digest, not full toolchain or
+production link evidence. The selected linker and response acceptance gates,
+no raw upload, and all release/rights flags remain unchanged.

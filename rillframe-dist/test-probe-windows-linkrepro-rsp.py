@@ -112,6 +112,81 @@ class Tests(unittest.TestCase):
         self.assertIsNone(row["commandElapsedMs"])
         self.assertEqual(row["jobPhase"],"not_started")
 
+    def test_vctip_exception_only_for_exact_compile_root_and_sole_child(self):
+        e=p.VCTIP["eligible"]
+        self.assertTrue(e("compile_entry",0,1,5))
+        for args in (("fixture_link",0,1,60),("archive_direct",0,1,60),("compile_entry",1,1,60),
+                     ("compile_entry",0,2,60),("compile_entry",0,0,60),("compile_entry",0,1,4.9),
+                     ("compile_entry",False,1,60),("compile_entry",0,True,60)):
+            self.assertFalse(e(*args))
+
+    def test_exact_coff_object_validation(self):
+        import struct
+        header=struct.pack("<HHIIIHH",0x8664,1,0,61,1,0,0)
+        section=bytearray(40);struct.pack_into("<II",section,16,1,60)
+        raw=header+section+b"x"+bytes(18)+struct.pack("<I",4)
+        self.assertTrue(p.VCTIP["coff_object"](raw))
+        for bad in (raw[:59],b"ZZ"+raw[2:],raw[:8]+(999).to_bytes(4,"little")+raw[12:],
+                    raw[:20+20]+(999).to_bytes(4,"little")+raw[20+24:],raw[:61]):
+            with self.assertRaises(ValueError):p.VCTIP["coff_object"](bad)
+
+    def test_helper_sibling_and_signature_gate(self):
+        from contextlib import contextmanager
+        import tempfile
+        from unittest.mock import patch
+        f=p.VCTIP["prepare"]
+        with tempfile.TemporaryDirectory() as d:
+            root=Path(d);expected=root/"vctip.exe"
+            W={"held_path":lambda r,x:x,"path_identity":lambda s:(s.st_dev,s.st_ino)}
+            row={"bytes":4,"sha256":"a"*64};events=[]
+            @contextmanager
+            def held(path):
+                self.assertEqual(path,expected);events.append("image_enter")
+                try:yield row
+                finally:events.append("image_exit")
+            @contextmanager
+            def ancestors(W,path):
+                self.assertEqual(path,root);events.append("dirs_enter")
+                try:yield lambda:events.append("dirs_verify")
+                finally:events.append("dirs_exit")
+            P={"held_executable":held,"hash_executable":lambda path:row}
+            with f(P,W,root) as pair:self.assertEqual(pair,(None,"absent"))
+            (root/"other.exe").write_bytes(b"test")
+            with f(P,W,root) as pair:self.assertEqual(pair,(None,"absent"))
+            expected.write_bytes(b"test")
+            with patch.dict(f.__wrapped__.__globals__,{"hold_ancestors":ancestors,"microsoft_signature":lambda _:False}):
+                with f(P,W,root) as pair:self.assertEqual(pair,(None,"signature_refused"))
+            events.clear()
+            with patch.dict(f.__wrapped__.__globals__,{"hold_ancestors":ancestors,"microsoft_signature":lambda _:True}):
+                with f(P,W,root) as (selected,status):
+                    self.assertEqual(status,"verified")
+                    self.assertEqual(selected[:2],(expected,row))
+                    self.assertEqual(events[:2],["dirs_enter","image_enter"])
+                    selected[2]();events.append("job_drained")
+                    self.assertNotIn("image_exit",events);self.assertNotIn("dirs_exit",events)
+                self.assertLess(events.index("job_drained"),events.index("image_exit"))
+                self.assertLess(events.index("image_exit"),events.index("dirs_exit"))
+                with f(dict(P,hash_executable=lambda _:dict(row,sha256="b"*64)),W,root) as pair:
+                    self.assertEqual(pair,(None,"identity_refused"))
+                # A changed held image after a successful preflight never
+                # becomes an unverified success at context exit.
+                current=[row]
+                with self.assertRaises(ValueError):
+                    with f(dict(P,hash_executable=lambda _:current[0]),W,root) as (selected,status):
+                        self.assertEqual(status,"verified")
+                        current[0]=dict(row,sha256="b"*64)
+
+    def test_late_job_member_refused_even_if_active_count_zero(self):
+        stable=p.VCTIP["stable_job_count"]
+        self.assertTrue(stable(3,3))
+        # Start cleanup with exactly one active helper and 3 total observed;
+        # a late member can exit before final active-zero but raises total.
+        observed_before={"total":3,"active":1}
+        observed_after={"total":4,"active":0}
+        self.assertFalse(stable(observed_before["total"],observed_after["total"]))
+        for before,after in ((1,0),(3,2),(True,True),(0,0),(3,2**32)):
+            self.assertFalse(stable(before,after))
+
     def test_false_flags(self):
         self.assertTrue(all(v is False for v in p.FLAGS.values()))
 

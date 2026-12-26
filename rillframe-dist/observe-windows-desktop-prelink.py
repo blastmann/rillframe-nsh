@@ -13,6 +13,8 @@ import re
 import runpy
 import subprocess
 import sys
+import stat
+import uuid
 import time
 
 HERE = Path(__file__).resolve().parent
@@ -192,17 +194,59 @@ def held_executable(path):
         need(identity(actual.lstat()) == identity(before), "Held linker name changed")
 
 
-def tool_path(env):
-    # Hosted Windows fixed Visual Studio Installer location; do not resolve
-    # an arbitrary PATH linker. Pick its default x64 VC tools installation.
-    program = Path(env["ProgramFiles(x86)"])
+def known_program_files():
+    """OS-owned x86/x64 Program Files roots; no caller environment or PATH."""
+    from ctypes import wintypes
+
+    class GUID(ctypes.Structure):
+        _fields_ = [("data1", wintypes.DWORD), ("data2", wintypes.WORD),
+                    ("data3", wintypes.WORD), ("data4", ctypes.c_ubyte * 8)]
+
+    # Explicit System32 DLL search, and machine known-folder identifiers.
+    shell = ctypes.WinDLL("shell32.dll", winmode=0x800)
+    ole = ctypes.WinDLL("ole32.dll", winmode=0x800)
+    get = shell.SHGetKnownFolderPath
+    get.argtypes = (ctypes.POINTER(GUID), wintypes.DWORD, wintypes.HANDLE,
+                    ctypes.POINTER(ctypes.c_void_p))
+    get.restype = ctypes.c_long  # HRESULT
+    release = ole.CoTaskMemFree
+    release.argtypes = (ctypes.c_void_p,)
+    release.restype = None
+
+    def folder(identifier):
+        guid = GUID.from_buffer_copy(uuid.UUID(identifier).bytes_le)
+        value = ctypes.c_void_p()
+        try:
+            status = get(ctypes.byref(guid), 0, None, ctypes.byref(value))
+            need(status == 0 and bool(value.value), "Program Files known-folder lookup failed")
+            name = ctypes.wstring_at(value)
+            need(0 < len(name) <= 32767, "Program Files known-folder path bound")
+            root = W["canonical_owned_name"](Path(name))
+            need(stat.S_ISDIR(root.lstat().st_mode), "Program Files known-folder is not a directory")
+            return root
+        finally:
+            if value.value:
+                release(value)
+
+    x86 = folder("7C5A40EF-A0FB-4BFC-874A-C0F2E0B9FA8E")
+    x64 = folder("6D809377-6AF0-444B-8957-A3773F02200E")
+    need(W["path_identity"](x86.lstat()) != W["path_identity"](x64.lstat()),
+         "Program Files architecture roots are not distinct")
+    return x86, x64
+
+
+def tool_path(_env):
+    # os.environ on Windows uppercases keys when copied to a plain dict.
+    # Resolve these two machine folders through the OS, regardless of missing,
+    # upper-case or mixed-case caller environment entries.
+    program, program64 = known_program_files()
     where = W["held_path"](program, program / "Microsoft Visual Studio/Installer/vswhere.exe")
     query = [str(where), "-latest", "-products", "*", "-requires",
              "Microsoft.VisualStudio.Component.VC.Tools.x86.x64", "-property", "installationPath"]
     raw = subprocess.check_output(query, timeout=15)
     need(0 < len(raw) <= 4096, "Visual Studio installation output bound")
     root = Path(raw.decode("utf-8").strip())
-    allowed = [program, Path(env["ProgramFiles"])]
+    allowed = [program, program64]
     approved = [base for base in allowed if root.is_absolute() and root.is_relative_to(base)]
     need(bool(approved), "Visual Studio installation outside Program Files")
     root = W["held_path"](approved[0], root)

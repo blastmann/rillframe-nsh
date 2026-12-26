@@ -65,6 +65,28 @@ class Reader(unittest.TestCase):
             with self.assertRaises(ValueError):p.check_local_config(bad)
 
 
+    def test_refusal_output_only_fixed_phase_reason(self):
+        valid=(b"[core]\n repositoryformatversion = 0\n filemode = true\n bare = false\n logallrefupdates = true\n"
+               b"[remote \"origin\"]\n url = https://github.com/blastmann/rillframe-nsh\n fetch = +refs/heads/*:refs/remotes/origin/*\n")
+        for raw,reason in ((valid+b"[includeIf \"gitdir:/private/credential\"]\n","section"),
+                           (valid.replace(b"bare = false",b"bare = secret-value"),"key_value"),
+                           (valid.replace(b"bare = false\n",b""),"required_fields"),
+                           (valid+b"\xff","syntax")):
+            with self.assertRaises(p.FixedRefusal) as caught:
+                with p.phase("local_config"):p.check_local_config(raw)
+            self.assertEqual(p.refusal_line(caught.exception),f"workspace_source_review_refused phase=local_config reason={reason}")
+        with self.assertRaises(p.FixedRefusal) as caught:
+            with p.phase("source_checkout"):
+                with p.phase("raw_git_frame"):
+                    p.need(False,"Git object deadline")
+        self.assertEqual(p.refusal_line(caught.exception),"workspace_source_review_refused phase=raw_git_frame reason=deadline")
+        with self.assertRaises(p.FixedRefusal) as caught:
+            with p.phase("git_storage"):raise OSError("private/path SECRET")
+        self.assertEqual(p.refusal_line(caught.exception),"workspace_source_review_refused phase=git_storage reason=io_refused")
+        self.assertEqual(p.refusal_line(ValueError("SECRET")),"workspace_source_review_refused phase=identity reason=internal")
+        invalid=p.FixedRefusal("local_config","section");invalid.phase="secret";invalid.reason="secret"
+        self.assertEqual(p.refusal_line(invalid),"workspace_source_review_refused phase=identity reason=internal")
+
     def test_workflow_metadata_only(self):
         text=(path.parent.parent/".github/workflows/rillframe-windows-workspace-source-review.yml").read_text()
         self.assertIn("default: false",text);self.assertIn("permissions:\n  contents: read",text)

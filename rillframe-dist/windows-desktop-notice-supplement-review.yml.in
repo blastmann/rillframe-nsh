@@ -1,0 +1,34 @@
+# Proof-only template; copy only to an explicitly reviewed activation branch.
+name: Windows desktop supplemental notice source review (metadata only)
+on:
+  push:
+    branches: [proof/windows-desktop-notice-supplement-20261226]
+permissions: {}
+jobs:
+  review:
+    if: github.repository == 'blastmann/rillframe-nsh' && github.event_name == 'push' && github.ref == 'refs/heads/proof/windows-desktop-notice-supplement-20261226' && github.run_attempt == '1'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      actions: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - name: Run offline supplemental proof fixtures
+        run: python3 -B rillframe-dist/test-project-windows-desktop-notice-supplement.py -v
+      - name: Verify exact prior inventory and public supplemental sources
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          mkdir "$RUNNER_TEMP/nsh-notice-supplement"
+          python3 -B rillframe-dist/project-windows-desktop-notice-supplement.py \
+            --prior-hosted --output "$RUNNER_TEMP/nsh-notice-supplement/review-metadata.json"
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+        with:
+          name: nsh-windows-desktop-supplemental-notice-review-only
+          path: ${{ runner.temp }}/nsh-notice-supplement/review-metadata.json
+          if-no-files-found: error
+          retention-days: 7

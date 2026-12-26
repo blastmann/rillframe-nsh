@@ -1,0 +1,53 @@
+# Explicit metadata-only workspace Git source companion; never builds or uploads raw material.
+name: Windows desktop full workspace source review
+on:
+  workflow_dispatch:
+    inputs:
+      review_workspace_source:
+        description: Observe the exact pinned workspace Git objects and deterministic source digest (metadata only)
+        type: boolean
+        default: false
+permissions:
+  contents: read
+jobs:
+  source:
+    if: inputs.review_workspace_source && github.repository == 'blastmann/rillframe-nsh' && github.ref == 'refs/heads/main' && github.event_name == 'workflow_dispatch' && github.run_attempt == 1
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ github.sha }}
+          path: proof
+          fetch-depth: 1
+          persist-credentials: false
+          lfs: false
+          submodules: false
+          show-progress: false
+      - name: Test fixed source projection and bounded reader parser only
+        working-directory: proof
+        run: |
+          python3 -B rillframe-dist/test-project-windows-desktop-workspace-source.py
+          python3 -B rillframe-dist/test-observe-windows-desktop-workspace-source.py
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          repository: blastmann/rillframe-nsh
+          ref: a8ebc845274f0780a5138e8e693568ec8ee54648
+          path: workspace-source
+          fetch-depth: 1
+          persist-credentials: false
+          lfs: false
+          submodules: false
+          show-progress: false
+      - name: Observe only exact raw Git objects
+        working-directory: proof
+        env:
+          REVIEW_WORKSPACE_SOURCE: ${{ inputs.review_workspace_source }}
+        run: python3 -B rillframe-dist/observe-windows-desktop-workspace-source.py
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: nsh-workspace-source-review-only
+          path: ${{ runner.temp }}/nsh-workspace-source-review-only.json
+          if-no-files-found: error
+          retention-days: 7
+          overwrite: false

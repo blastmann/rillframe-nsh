@@ -29,6 +29,7 @@ FLAGS = {"releaseAuthorized": False, "publishEligible": False, "rawPayloadInclud
          "linkedBomVerified": False, "noticePolicyApproved": False, "distributionRightsReviewed": False,
          "fixtureExecutionPerformed": False, "sourceCorrespondenceVerified": False}
 HERE = Path(__file__).resolve().parent
+VCTIP = runpy.run_path(str(HERE / "probe-windows-linkrepro-vctip.py"))
 PHASES = ("eligibility", "host_environment", "runner_temp", "tool_select", "tool_pin",
           "system_directories", "fixture_source", "compile_entry", "compile_direct", "compile_search",
           "compile_default", "archive_direct", "archive_search", "archive_default", "input_hash",
@@ -44,6 +45,9 @@ ERRORS = frozenset(("request_scope", "request_identity", "hosted_windows_only", 
     "fixture_job_accounting", "fixture_command_failed", "fixture_command_timeout",
     "fixture_file_links", "fixture_file_changed", "fixture_output_scope", "fixture_inputs_not_exact",
     "fixture_inputs_changed", "fixture_source_changed", "fixture_pe", "receipt_bound",
+    "fixture_coff_size", "fixture_coff_header", "fixture_coff_symbols", "fixture_coff_section",
+    "fixture_helper_path", "fixture_helper_changed", "fixture_helper_times", "fixture_helper_cleanup", "fixture_helper_after",
+    "fixture_helper_directory", "fixture_helper_late_member",
     "rsp_bound", "rsp_encoding", "rsp_line_endings", "rsp_row_bound", "fixture_roles",
     "fixture_alias", "rsp_grammar", "rsp_path_syntax", "rsp_duplicate_role"))
 
@@ -58,6 +62,8 @@ class Diagnostic:
         self.command_started = None
         self.response_bytes = None
         self.response_rows = None
+        self.helper_preflight = None
+        self.helper_observation = None
 
     def enter(self, phase):
         need(phase in PHASES, "diagnostic_phase")
@@ -66,6 +72,7 @@ class Diagnostic:
         self.root_exit_code = None
         self.active_processes = None
         self.command_started = None
+        self.helper_observation = None
 
     def job(self, phase):
         need(phase in JOB_PHASES, "diagnostic_job_phase")
@@ -80,6 +87,7 @@ class Diagnostic:
                 "commandElapsedMs": min(600000, max(0, int((time.monotonic()-self.command_started)*1000))) if self.command_started is not None else None,
                 "rootExitCode": self.root_exit_code, "activeProcessCount": self.active_processes,
                 "responseBytes": self.response_bytes, "responseRows": self.response_rows,
+                "helperPreflight": self.helper_preflight, "helperObservation": self.helper_observation,
                 "rawNativeDiagnosticsIncluded": False, "releaseAuthorized": False}
 
 
@@ -238,7 +246,7 @@ def pinned_link_row(version, initial, actual):
     return expected
 
 
-def run_owned(argv, cwd, env, diagnostic, timeout=60):
+def run_owned(argv, cwd, env, diagnostic, timeout=60, helper_guard=None):
     """Silent bounded fixture process; suspended root in kill-on-close Job."""
     import ctypes
     from ctypes import wintypes as w
@@ -281,6 +289,8 @@ def run_owned(argv, cwd, env, diagnostic, timeout=60):
     job = process = thread = None
     inherited = []
     assigned = complete = False
+    drain_started = None
+    helper_attempted = False
     diagnostic.command_started = time.monotonic()
     deadline = diagnostic.command_started + timeout
     try:
@@ -324,7 +334,28 @@ def run_owned(argv, cwd, env, diagnostic, timeout=60):
                 if info.ActiveProcesses == 0:
                     diagnostic.job("complete")
                     complete = True
-                    return
+                    return {"mode": "normal_drain"}
+                if drain_started is None:
+                    drain_started = time.monotonic()
+                if (helper_guard is not None and not helper_attempted and
+                    VCTIP["eligible"](diagnostic.phase, diagnostic.root_exit_code, diagnostic.active_processes,
+                                      time.monotonic()-drain_started)):
+                    helper_attempted = True
+                    before_total = int(info.TotalProcesses)
+                    row = helper_guard(job, process, deadline, terminate, query, before_total)
+                    if row is not None:
+                        # A verified cleanup is still not success until the
+                        # same owned Job has zero live processes.
+                        while time.monotonic() < deadline:
+                            need(bool(query(job, 1, ctypes.byref(info), ctypes.sizeof(info), None)), "fixture_job_accounting")
+                            diagnostic.active_processes = int(info.ActiveProcesses)
+                            need(VCTIP["stable_job_count"](before_total, int(info.TotalProcesses)), "fixture_helper_late_member")
+                            if info.ActiveProcesses == 0:
+                                diagnostic.job("complete")
+                                complete = True
+                                return row
+                            time.sleep(.01)
+                        raise ValueError("fixture_helper_cleanup")
             time.sleep(.01)
         # Last bounded accounting observation before terminating our owned job.
         info = Accounting()
@@ -400,22 +431,42 @@ def probe(env, diagnostic):
         diagnostic.enter("system_directories")
         windows, system = system_directories(W)
         clean = child_env(scratch, linker.parent, windows, system)
+        # Exact sibling only; no telemetry flags, global settings or tool replacement.
+        compile_observations = {}
 
-        def invoke(role, args):
+        def invoke(role, args, guard=None):
             with P["held_executable"](tools[role]) as held:
                 need(held == tool_rows[role], "fixture_tool_changed")
                 if role == "link":
                     pinned_link_row(version, initial_linker, held)
-                run_owned([str(tools[role]), *args], scratch, clean, diagnostic)
+                observation = run_owned([str(tools[role]), *args], scratch, clean, diagnostic, helper_guard=guard)
                 need(P["hash_executable"](tools[role]) == held, "fixture_tool_changed")
+                return observation
 
-        for role, raw in SOURCES.items():
-            diagnostic.enter("fixture_source")
-            source = scratch / (role + ".c")
-            with source.open("xb") as f:
-                f.write(raw)
-            diagnostic.enter("compile_" + role)
-            invoke("cl", ["/nologo", "/c", "/TC", "/GS-", "/Zl", "/Od", "/Fo" + str(scratch / (role + ".obj")), str(source)])
+        with VCTIP["prepare"](P, W, linker.parent) as (helper, diagnostic.helper_preflight):
+            for role, raw in SOURCES.items():
+                diagnostic.enter("fixture_source")
+                source = scratch / (role + ".c")
+                with source.open("xb") as f:
+                    f.write(raw)
+                diagnostic.enter("compile_" + role)
+                obj = scratch / (role + ".obj")
+                need(not os.path.lexists(obj), "fixture_output_scope")
+                def verify_object():
+                    raw, row = read_exact(W, scratch, obj, 1024**2)
+                    VCTIP["coff_object"](raw)
+                    return row
+                def guard(job, process, deadline, terminate, query, before_total):
+                    row, diagnostic.helper_observation = VCTIP["drain_verified"](P, W, helper, job, process, deadline, verify_object, terminate, query, before_total)
+                    return row
+                observation = invoke("cl", ["/nologo", "/c", "/TC", "/GS-", "/Zl", "/Od", "/Fo" + str(obj), str(source)],
+                                     guard=guard if helper is not None else None)
+                validated = verify_object()
+                if observation["mode"] == "verified_vctip_owned_cleanup":
+                    need(observation["coffInput"] == validated, "fixture_helper_after")
+                else:
+                    observation["coffInput"] = validated
+                compile_observations[role] = observation
         fixed = {"entry_object": scratch / "entry.obj", "direct_archive": scratch / "direct.lib",
                  "search_archive": clibs / "search.lib", "default_archive": clibs / "default.lib"}
         for role in ("direct", "search", "default"):
@@ -452,7 +503,9 @@ def probe(env, diagnostic):
                "purpose": "msvc-linkrepro-full-path-rsp-inert-fixture",
                "selectedVCToolsVersion": version, "tools": tool_rows,
                "sourceDigests": {k: {"bytes": len(v), "sha256": sha(v)} for k,v in SOURCES.items()},
-               "fixedInputIdentities": before, "responseFile": rsp_row, "responseObservation": observation,
+               "fixedInputIdentities": before, "compileObservations": compile_observations,
+               "helperPreflight": diagnostic.helper_preflight,
+               "responseFile": rsp_row, "responseObservation": observation,
                "fixtureDll": pe_row, "fixtureLinkExitCode": 0, "rawResponseIncluded": False,
                "rawArgumentsIncluded": False, "rawNativeDiagnosticsIncluded": False}
         diagnostic.enter("scratch_cleanup")

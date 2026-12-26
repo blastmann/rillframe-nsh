@@ -85,6 +85,13 @@ jobs:
         if: steps.run.outputs.check == 'true'
         with:
           repository: longbridge/nsh-compat
+          # This fork's main checkout is based on upstream NSH 0.4.0.
+          # Upstream tested its exact base tree da4f3b1b04e8171da8c5831f0af4a0074ef8b65b
+          # with this checker: 30 passed, no failures/ignored/filtered tests.
+          # https://github.com/longbridge/nsh/actions/runs/41802648156
+          # Later checker commits require features absent from this checkout.
+          # Keep testing the current checkout; a pin update requires review.
+          ref: fbecf9a4c4544daeb6041244f95ab65becc3f7fa
           path: nsh-compat
 
       # QuickJS is C (bindgen needs libclang).

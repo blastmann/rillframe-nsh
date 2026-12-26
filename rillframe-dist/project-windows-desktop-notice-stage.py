@@ -124,7 +124,7 @@ def workspace_stage(fetch, workspace, stage, normal):
                               "exact-workspace",normal[key])
 
 
-def stage_registry(fetch, registry, refs, stage, normal, specials):
+def stage_registry(fetch, registry, refs, stage, normal, specials, *, archive_sink=None):
     source_sizes={}
     compressed_total=plain_total=0
     declaration_specs=STAGE["DECLARATIONS"]
@@ -139,6 +139,9 @@ def stage_registry(fetch, registry, refs, stage, normal, specials):
         plain=bounded_plain(gz,row["sourceArchiveSha256"],MAX_ALL_PLAIN-plain_total)
         plain_total+=len(plain)
         source_sizes[key]=dict(compressedBytes=len(gz),plainBytes=len(plain),sha256=row["sourceArchiveSha256"])
+        if archive_sink is not None:
+            # Optional in-process quarantine only; default metadata stage retains nothing.
+            archive_sink(key,gz,source_sizes[key])
         ref=refs.get(key)
         declaration=declaration_specs.get(key,{})
         embedded={name: "src/combine.rs" if key==SUP["CRC"] else name.rsplit("/",1)[-1]

@@ -127,6 +127,24 @@ class StageTests(unittest.TestCase):
             self.assertFalse(specials)
             self.assertEqual(len([f for f in stage.rglob("*") if f.is_file()]),1)
 
+    def test_quarantine_sink_receives_only_verified_exact_registry_bytes(self):
+        raw=gzip.compress(make_tar([("crate-1/LICENSE",b"abc",tarfile.REGTYPE)]))
+        class Fetch:
+            def get(self,url,limit):return raw
+        row=dict(name="crate",version="1",sourceArchiveVerified=True,sourceArchiveSha256=S["sha"](raw),
+                 notices={"LICENSE":{"sha256":S["sha"](b"abc"),"size":3}})
+        seen=[]
+        with tempfile.TemporaryDirectory() as directory:
+            stage=Path(directory)
+            result,_,_=S["stage_registry"](Fetch(),{"crate-1":row},{},stage,{"crate-1":[]},{},archive_sink=lambda *x:seen.append(x))
+            self.assertEqual(seen,[("crate-1",raw,result["crate-1"])])
+        seen.clear()
+        with tempfile.TemporaryDirectory() as directory:
+            bad=dict(row,sourceArchiveSha256="1"*64)
+            with self.assertRaises(ValueError):
+                S["stage_registry"](Fetch(),{"crate-1":bad},{},Path(directory),{"crate-1":[]},{},archive_sink=lambda *x:seen.append(x))
+        self.assertEqual(seen,[])
+
     def test_preflight_rejects_total_before_private_stage_creation(self):
         fn=S["preflight_stage"]
         workspace={"a":{"notices":{"LICENSE":{"size":8}}}}

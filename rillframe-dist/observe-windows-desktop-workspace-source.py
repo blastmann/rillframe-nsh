@@ -30,8 +30,59 @@ HEX=re.compile(r"[0-9a-f]{40}\Z")
 HEADER=re.compile(rb"([0-9a-f]{40}) (blob|commit) (0|[1-9][0-9]{0,8})\n\Z")
 
 
+PHASES=frozenset(("identity","proof_checkout","scratch","git_tool","source_checkout","detached_head","shallow_boundary",
+                  "local_config","git_storage","source_recheck","tree_listing","raw_git_frame","source_manifest","receipt"))
+REASONS=frozenset(("refused","io_refused","deadline","output_cap","frame","section","key_value","required_fields","syntax","internal"))
+# Map only our own exact fixed literals. Never report arbitrary exception text.
+FIXED_REASONS={"Git object deadline":"deadline","Git transport byte cap":"output_cap",
+               "Git command output cap":"output_cap","Git read frame cap":"output_cap","Git header cap":"output_cap",
+               "Git batch object size":"frame","Git batch header identity":"frame","Git object delimiter":"frame",
+               "unexpected Git trailing bytes":"frame","truncated Git object":"frame","truncated Git header":"frame",
+               "Git local config syntax":"syntax","Git local config section refused":"section",
+               "Git local config key/value refused":"key_value","fresh checkout config fields absent":"required_fields"}
+
+
+class FixedRefusal(ValueError):
+    def __init__(self,phase,reason):
+        # A malformed or unexpected internal diagnostic cannot escape raw text.
+        self.phase=phase if phase in PHASES else "identity"
+        self.reason=reason if reason in REASONS else "internal"
+        super().__init__("workspace_source_review_refused")
+
+
+class GuardRefusal(ValueError):
+    def __init__(self,message):
+        self.reason=FIXED_REASONS.get(message,"refused")
+        super().__init__(message)
+
+
 def need(ok,msg):
-    if not ok:raise ValueError(msg)
+    if not ok:raise GuardRefusal(msg)
+
+
+@contextlib.contextmanager
+def phase(phase_name):
+    try:yield
+    except FixedRefusal:raise
+    except GuardRefusal as exc:raise FixedRefusal(phase_name,exc.reason) from None
+    except UnicodeError:raise FixedRefusal(phase_name,"syntax") from None
+    except subprocess.TimeoutExpired:raise FixedRefusal(phase_name,"deadline") from None
+    except OSError:raise FixedRefusal(phase_name,"io_refused") from None
+    except ValueError:raise FixedRefusal(phase_name,"refused") from None
+    except Exception:raise FixedRefusal(phase_name,"internal") from None
+
+
+@contextlib.contextmanager
+def guarded(phase_name,manager):
+    with phase(phase_name):
+        with manager as value:yield value
+
+
+def refusal_line(exc):
+    # Revalidate even the fixed subclass's fields at the logging boundary.
+    if type(exc) is FixedRefusal and exc.phase in PHASES and exc.reason in REASONS:
+        return f"workspace_source_review_refused phase={exc.phase} reason={exc.reason}"
+    return "workspace_source_review_refused phase=identity reason=internal"
 
 
 def identity(env):
@@ -189,16 +240,21 @@ def check_local_config(raw):
 def held_source(path):
     with hold_directories(path) as (source,verify_source):
         with hold_directories(path/".git") as (git,verify_git):
-            head=read_at(git,"HEAD",41)
-            need(head==M["SOURCE"].encode()+b"\n","exact detached source HEAD")
-            shallow=read_at(git,"shallow",41)
-            need(shallow==head,"exact first-depth source boundary")
-            config=read_at(git,"config",64*1024);check_local_config(config)
-            before=git_inventory(git)
+            with phase("detached_head"):
+                head=read_at(git,"HEAD",41)
+                need(head==M["SOURCE"].encode()+b"\n","exact detached source HEAD")
+            with phase("shallow_boundary"):
+                shallow=read_at(git,"shallow",41)
+                need(shallow==head,"exact first-depth source boundary")
+            with phase("local_config"):
+                config=read_at(git,"config",64*1024);check_local_config(config)
+            with phase("git_storage"):
+                before=git_inventory(git)
             def verify():
-                verify_source();verify_git()
-                need(read_at(git,"HEAD",41)==head and read_at(git,"shallow",41)==shallow and
-                     read_at(git,"config",64*1024)==config and git_inventory(git)==before,"source Git storage changed")
+                with phase("source_recheck"):
+                    verify_source();verify_git()
+                    need(read_at(git,"HEAD",41)==head and read_at(git,"shallow",41)==shallow and
+                         read_at(git,"config",64*1024)==config and git_inventory(git)==before,"source Git storage changed")
             verify();yield source,git,before[1],verify;verify()
 
 
@@ -308,32 +364,36 @@ def process(fd,source,gitdir,args,env,deadline,remaining):
 
 
 def batch_object(p,oid,kind,maximum,exact=None):
-    need(type(oid) is str and HEX.fullmatch(oid),"Git object request identity")
-    p.send(oid.encode()+b"\n")
-    n=header(p.line(),oid,kind,maximum,exact)
-    raw=p.exact(n);need(p.exact(1)==b"\n","Git object delimiter")
-    return raw
+    with phase("raw_git_frame"):
+        need(type(oid) is str and HEX.fullmatch(oid),"Git object request identity")
+        p.send(oid.encode()+b"\n")
+        n=header(p.line(),oid,kind,maximum,exact)
+        raw=p.exact(n);need(p.exact(1)==b"\n","Git object delimiter")
+        return raw
 
 
 def observe(env):
-    ident=identity(env);need(sys.platform=="linux","hosted Linux only")
-    workspace=Path(env["GITHUB_WORKSPACE"]);temp=Path(env["RUNNER_TEMP"])
-    need(workspace!=temp and workspace not in temp.parents and temp not in workspace.parents,"source scratch overlap")
-    need(Path.cwd()==workspace/"proof","proof checkout required")
-    with hold_directories(workspace/"proof"/".git") as (proof,verify_proof):
+    with phase("identity"):
+        ident=identity(env);need(sys.platform=="linux","hosted Linux only")
+        workspace=Path(env["GITHUB_WORKSPACE"]);temp=Path(env["RUNNER_TEMP"])
+        need(workspace!=temp and workspace not in temp.parents and temp not in workspace.parents,"source scratch overlap")
+        need(Path.cwd()==workspace/"proof","proof checkout required")
+    with guarded("proof_checkout",hold_directories(workspace/"proof"/".git")) as (proof,verify_proof):
         need(read_at(proof,"HEAD",41)==ident["recipeHeadSha"].encode()+b"\n","exact proof checkout HEAD")
-        with hold_directories(temp):
+        with guarded("scratch",hold_directories(temp)):
             with tempfile.TemporaryDirectory(prefix="nsh-source-companion-",dir=temp) as name:
                 child=clean_env(Path(name));deadline=time.monotonic()+DEADLINE_SECONDS;remaining=[TRANSPORT_CAP]
-                with hold_git() as (fd,tool,verify_tool),held_source(workspace/"workspace-source") as (source,gitdir,store_bytes,verify_source):
-                    with process(fd,source,gitdir,["ls-tree","-r","-l","-z","--full-tree",M["TREE"]],child,deadline,remaining) as p:
+                with guarded("git_tool",hold_git()) as (fd,tool,verify_tool),guarded("source_checkout",held_source(workspace/"workspace-source")) as (source,gitdir,store_bytes,verify_source):
+                    with guarded("tree_listing",process(fd,source,gitdir,["ls-tree","-r","-l","-z","--full-tree",M["TREE"]],child,deadline,remaining)) as p:
                         listing=p.all(M["MAX_LISTING"])
-                    with process(fd,source,gitdir,["cat-file","--batch"],child,deadline,remaining) as p:
+                    with guarded("raw_git_frame",process(fd,source,gitdir,["cat-file","--batch"],child,deadline,remaining)) as p:
                         body=batch_object(p,M["SOURCE"],"commit",M["MAX_COMMIT"])
-                        receipt=M["observe"](body,listing,lambda oid,n:batch_object(p,oid,"blob",M["MAX_BLOB"],n))
+                        with phase("source_manifest"):
+                            receipt=M["observe"](body,listing,lambda oid,n:batch_object(p,oid,"blob",M["MAX_BLOB"],n))
                         p.finish()
-                    verify_tool();verify_source()
-                verify_proof()
+                    with phase("git_tool"):verify_tool()
+                    verify_source()
+                with phase("proof_checkout"):verify_proof()
         # Return metadata only; raw bytes never retained outside process RAM.
     return {**ident,"schema":"windows-desktop-workspace-source-hosted-v1","gitTool":tool,
             "gitStoreBytes":store_bytes,"gitTransportBytes":TRANSPORT_CAP-remaining[0],
@@ -344,15 +404,17 @@ def observe(env):
 
 
 def main():
-    receipt=observe(os.environ);raw=M["canonical"](receipt);need(0<len(raw)<=RECEIPT_CAP,"source receipt cap")
-    out=Path(os.environ["RUNNER_TEMP"])/"nsh-workspace-source-review-only.json"
-    with hold_directories(out.parent):
-        with out.open("xb") as f:f.write(raw)
+    receipt=observe(os.environ)
+    with phase("receipt"):
+        raw=M["canonical"](receipt);need(0<len(raw)<=RECEIPT_CAP,"source receipt cap")
+        out=Path(os.environ["RUNNER_TEMP"])/"nsh-workspace-source-review-only.json"
+        with hold_directories(out.parent):
+            with out.open("xb") as f:f.write(raw)
     print("workspace-source-review-only: exact metadata observation; no archive or release")
 
 
 if __name__=="__main__":
     try:main()
-    except Exception:
-        print("workspace_source_review_refused",file=sys.stderr)
+    except Exception as exc:
+        print(refusal_line(exc),file=sys.stderr)
         raise SystemExit(1)

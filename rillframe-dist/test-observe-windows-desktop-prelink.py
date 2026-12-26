@@ -65,6 +65,33 @@ class Review(unittest.TestCase):
         self.assertEqual(rows, [])
         self.assertEqual(value["unresolvedArchiveArguments"], 1)
 
+    def test_unresolved_roles_and_no_external_basename(self):
+        args = ["/DEFAULTLIB:kernel32.lib", "/WHOLEARCHIVE:private\\nested.lib",
+                "/NODEFAULTLIB:oldlib", str(self.root / "outside.lib"), "foo.rlib",
+                "/LIBPATH:C:\\private.lib", "/WHOLEARCHIVE", "/NOLOGO"]
+        value, observed = inspect(args, self.scratch, self.target)
+        self.assertEqual(observed, [])
+        rows = value["unresolvedArchiveArgumentRows"]
+        self.assertEqual(value["unresolvedArchiveArguments"], len(rows))
+        self.assertEqual([x["ordinal"] for x in rows], list(range(7)))
+        self.assertEqual([x["role"] for x in rows], ["defaultlib", "wholearchive", "nodefaultlib", "unresolved_operand", "unresolved_operand", "libpath", "wholearchive"])
+        self.assertEqual([x["basename"] for x in rows], ["kernel32.lib", None, "oldlib", None, "foo.rlib", None, None])
+        self.assertTrue(all(x["resolutionVerified"] is False for x in rows))
+        self.assertNotIn("private", str(rows))
+
+    def test_unresolved_projection_tamper_refused(self):
+        value, _ = inspect(["/DEFAULTLIB:kernel32.lib"], self.scratch, self.target)
+        validate = M["validate_unresolved_projection"]
+        validate(value)
+        for update in ({"basename": "private\\path.lib"}, {"resolutionVerified": True}, {"ordinal": True}, {"role": "resolved"}):
+            bad = dict(value, unresolvedArchiveArgumentRows=[dict(value["unresolvedArchiveArgumentRows"][0], **update)])
+            with self.assertRaises(ValueError):
+                validate(bad)
+
+    def test_unresolved_projection_cap(self):
+        with self.assertRaisesRegex(ValueError, "projection bound"):
+            inspect(["foo.lib"] * 1025, self.scratch, self.target)
+
     def test_argument_commitment_order(self):
         left, _ = inspect(["/NOLOGO", str(self.archive)], self.scratch, self.target)
         right, _ = inspect([str(self.archive), "/NOLOGO"], self.scratch, self.target)

@@ -8,7 +8,7 @@ from contextlib import contextmanager
 import ctypes
 import json
 import os
-from pathlib import Path
+from pathlib import Path, PureWindowsPath
 import re
 import runpy
 import subprocess
@@ -80,6 +80,47 @@ def response_tokens(raw):
     return items
 
 
+def unresolved_archive_row(ordinal, arg, role):
+    """Public metadata only. No arbitrary external file/path is read or exposed."""
+    value = arg.split(":", 1)[1] if role in ("defaultlib", "nodefaultlib", "wholearchive", "libpath") and ":" in arg else arg
+    # Bare public-style archive names only. Outside/relative-directory operands
+    # retain their role and ordinal but suppress their path and basename.
+    path = PureWindowsPath(value)
+    plain = bool(value) and path.name == value and not any(c in value for c in "/\\:")
+    form = "bare" if plain else ("absolute" if path.is_absolute() else "relative_or_directive")
+    basename = value.lower() if plain and re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_.+-]{0,127}(?:\.lib|\.rlib)?", value) and role != "libpath" else None
+    return {"ordinal": ordinal, "role": role, "pathForm": form, "basename": basename,
+            "resolutionVerified": False}
+
+
+def note_unresolved(result, ordinal, arg, role):
+    rows = result["unresolvedArchiveArgumentRows"]
+    need(len(rows) < 1024, "Unresolved archive projection bound")
+    rows.append(unresolved_archive_row(ordinal, arg, role))
+    result["unresolvedArchiveArguments"] += 1
+
+
+def validate_unresolved_projection(result):
+    rows = result["unresolvedArchiveArgumentRows"]
+    need(type(rows) is list and len(rows) <= 1024 and
+         type(result["unresolvedArchiveArguments"]) is int and result["unresolvedArchiveArguments"] == len(rows),
+         "Unresolved count mismatch")
+    last = -1
+    for row in rows:
+        need(type(row) is dict and set(row) == {"ordinal", "role", "pathForm", "basename", "resolutionVerified"},
+             "Unresolved projection schema")
+        ordinal = row["ordinal"]
+        need(type(ordinal) is int and last < ordinal < ARG_CAP and row["role"] in
+             ("defaultlib", "nodefaultlib", "wholearchive", "libpath", "unresolved_operand") and
+             row["pathForm"] in ("bare", "absolute", "relative_or_directive") and
+             row["resolutionVerified"] is False, "Unresolved projection identity")
+        name = row["basename"]
+        need(name is None or (row["pathForm"] == "bare" and row["role"] != "libpath" and
+             type(name) is str and name == name.lower() and re.fullmatch(r"[a-z0-9][a-z0-9_.+-]{0,127}(?:\.lib|\.rlib)?", name)),
+             "Unresolved basename projection")
+        last = ordinal
+
+
 def inspect_arguments(args, scratch, target):
     need(type(args) is list and 0 < len(args) <= ARG_CAP and all(type(a) is str for a in args),
          "Final linker argument bounds")
@@ -87,7 +128,7 @@ def inspect_arguments(args, scratch, target):
     need(len(encoded) <= CAP, "Final linker argument byte bound")
     result = {"argumentCount": len(args), "argumentEncoding": "ordered-json-string-list-v1",
               "argumentSha256": sha(encoded), "responseFiles": [], "directArchiveInputs": [],
-              "unresolvedArchiveArguments": 0, "unparsedResponseFiles": 0,
+              "unresolvedArchiveArguments": 0, "unresolvedArchiveArgumentRows": [], "unparsedResponseFiles": 0,
               "archiveListComplete": False, "librarySearchResolved": False}
     observed = []
     expanded = []
@@ -114,6 +155,7 @@ def inspect_arguments(args, scratch, target):
                 need(len(expanded) <= ARG_CAP, "Expanded response argument bound")
         else:
             expanded.append(arg)
+            need(len(expanded) <= ARG_CAP, "Expanded argument bound")
     seen = set()
     for ordinal, arg in enumerate(expanded):
         if arg.startswith("@"):
@@ -121,15 +163,25 @@ def inspect_arguments(args, scratch, target):
             continue
         # A /DEFAULTLIB directive has library search semantics, not a direct
         # archive operand. Keep it unresolved even if its value is a path.
-        if arg.upper().startswith(("/DEFAULTLIB:", "-DEFAULTLIB:")):
-            result["unresolvedArchiveArguments"] += 1
+        upper = arg.upper()
+        directive = next((role for role in ("defaultlib", "nodefaultlib", "wholearchive")
+                          if upper in ("/" + role.upper(), "-" + role.upper()) or
+                          upper.startswith(("/" + role.upper() + ":", "-" + role.upper() + ":"))), None)
+        if directive is not None:
+            note_unresolved(result, ordinal, arg, directive)
+            continue
+        # /LIBPATH is search configuration, never a direct archive. Track it
+        # without revealing a raw path or pretending it resolves any library.
+        if upper.startswith(("/LIBPATH:", "-LIBPATH:")):
+            if Path(arg).suffix.lower() in (".lib", ".rlib"):
+                note_unresolved(result, ordinal, arg, "libpath")
             continue
         path = Path(arg)
         if path.suffix.lower() not in (".lib", ".rlib"):
             continue
         actual = path_under(target, arg)
         if actual is None:
-            result["unresolvedArchiveArguments"] += 1
+            note_unresolved(result, ordinal, arg, "unresolved_operand")
             continue
         ident = W["path_identity"](actual.lstat())
         if ident in seen:
@@ -143,6 +195,7 @@ def inspect_arguments(args, scratch, target):
         need(W["ARCHIVE"].fullmatch(actual.name), "Archive basename outside projection")
         result["directArchiveInputs"].append({"ordinal": ordinal, "basename": actual.name.lower(), **row})
         observed.append((target, actual, row))
+    validate_unresolved_projection(result)
     return result, observed
 
 
@@ -389,6 +442,7 @@ def finish(work, linker_bytes, proxy_hash, version):
          and result["linkerExecutable"] == linker_bytes and result["rawArgumentsIncluded"] is False
          and result["rawResponseIncluded"] is False and result["rawNativeDiagnosticsIncluded"] is False,
          "Prelink receipt differs")
+    validate_unresolved_projection(result)
     need(result["directArchiveInputs"], "No direct archive was observed in actual link")
     result.update({"proxyExecutable": proxy_hash, "selectedVCToolsVersion": version,
                    "explicitLinkerSelectionNotDefaultEquivalence": True,

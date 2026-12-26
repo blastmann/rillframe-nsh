@@ -7,6 +7,11 @@ on:
         type: boolean
         required: true
         default: false
+      review_prelink_witness:
+        description: Observe explicit MSVC final-link proxy metadata (requires link witness)
+        type: boolean
+        required: true
+        default: false
 permissions:
   contents: read
 jobs:
@@ -42,16 +47,27 @@ jobs:
         run: |
           python -B rillframe-dist/test-project-windows-desktop-link-witness.py
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Review explicit prelink parser fixtures
+        if: inputs.review_prelink_witness
+        shell: pwsh
+        run: |
+          python -B rillframe-dist/test-observe-windows-desktop-prelink.py
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       - name: Build native Windows DLL and inspect release evidence
         shell: pwsh
         env:
           REVIEW_LINK_WITNESS: ${{ inputs.review_link_witness }}
+          REVIEW_PRELINK_WITNESS: ${{ inputs.review_prelink_witness }}
         run: |
           $ErrorActionPreference = 'Stop'
           $fixture = Join-Path $env:RUNNER_TEMP 'nsh-stable-fixture-cli/unpacked/bin/nsh.exe'
           $env:CARGO_HOME = Join-Path $env:RUNNER_TEMP 'nsh-desktop-cargo'
           $witness = @()
           if ($env:REVIEW_LINK_WITNESS -eq 'true') { $witness = @('--link-witness') }
+          if ($env:REVIEW_PRELINK_WITNESS -eq 'true') {
+            if ($env:REVIEW_LINK_WITNESS -ne 'true') { throw 'Prelink requires link review' }
+            $witness += '--prelink-witness'
+          }
           python -B rillframe-dist/build-windows-desktop-release.py --out (Join-Path $env:RUNNER_TEMP 'nsh-windows-stable-work') --compiler $fixture @witness
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       - name: Upload only sanitized linked review metadata

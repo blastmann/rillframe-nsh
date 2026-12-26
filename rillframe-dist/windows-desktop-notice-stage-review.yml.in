@@ -1,0 +1,34 @@
+# Proof-only template; no production workflow or distribution artifact.
+name: Windows desktop private notice stage (metadata only)
+on:
+  push:
+    branches: [proof/windows-desktop-notice-stage-20261226]
+permissions: {}
+jobs:
+  stage:
+    if: github.repository == 'blastmann/rillframe-nsh' && github.event_name == 'push' && github.ref == 'refs/heads/proof/windows-desktop-notice-stage-20261226' && github.run_attempt == '1'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    permissions:
+      contents: read
+      actions: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - name: Run offline stage fixtures
+        run: python3 -B rillframe-dist/test-project-windows-desktop-notice-stage.py -v
+      - name: Recreate exact private stage and discard raw payload
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          mkdir "$RUNNER_TEMP/nsh-notice-stage-metadata"
+          python3 -B rillframe-dist/project-windows-desktop-notice-stage.py \
+            --prior-hosted --output "$RUNNER_TEMP/nsh-notice-stage-metadata/review-metadata.json"
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+        with:
+          name: nsh-windows-desktop-notice-stage-review-only
+          path: ${{ runner.temp }}/nsh-notice-stage-metadata/review-metadata.json
+          if-no-files-found: error
+          retention-days: 7

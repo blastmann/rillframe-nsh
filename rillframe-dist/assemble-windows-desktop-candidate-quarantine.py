@@ -11,6 +11,7 @@ import runpy
 import stat
 import subprocess
 import tempfile
+from contextlib import contextmanager
 
 HERE=Path(__file__).resolve().parent
 SOURCE="a8ebc845274f0780a5138e8e693568ec8ee54648"
@@ -62,6 +63,168 @@ def read(root,relative,cap):
         raw=f.read(cap+1)
         need(len(raw)==i.st_size and identity(os.fstat(f.fileno()))==identity(i) and identity(path.lstat())==identity(i),"material changed")
     return raw
+
+# Narrow exception for the exact Cargo cdylib output only. Cargo commonly
+# hardlinks the top-level target filename to its exact deps counterpart.
+# No generic read() rule is relaxed, and any two-name assumption is tested.
+DLL_DEPS=f"cargo/{TARGET}/release/deps/nsh_platform_windows.dll"
+
+@contextmanager
+def held_tested_dll(work,expected):
+    """Hold exact NTFS directory/file identities until candidate snapshot completes."""
+    need(os.name=="nt","tested DLL Windows identity required")
+    need(type(expected) is dict and set(expected)=={"bytes","sha256"} and
+         type(expected["bytes"]) is int and 0<expected["bytes"]<=MAX_DLL and hash_ok(expected["sha256"]),"tested DLL expected identity")
+    import ctypes
+    from ctypes import wintypes
+    import msvcrt
+
+    class FileId(ctypes.Structure):
+        _fields_=[("volume",ctypes.c_ulonglong),("identifier",ctypes.c_ubyte*16)]
+    class Basic(ctypes.Structure):
+        _fields_=[("creation",ctypes.c_longlong),("access",ctypes.c_longlong),
+                  ("write",ctypes.c_longlong),("change",ctypes.c_longlong),("attributes",wintypes.DWORD)]
+    class Standard(ctypes.Structure):
+        _fields_=[("allocation",ctypes.c_longlong),("size",ctypes.c_longlong),("links",wintypes.DWORD),
+                  ("delete_pending",ctypes.c_ubyte),("directory",ctypes.c_ubyte)]
+
+    kernel=ctypes.WinDLL("kernel32",use_last_error=True,winmode=0x800)
+    create=kernel.CreateFileW
+    create.argtypes=(wintypes.LPCWSTR,wintypes.DWORD,wintypes.DWORD,wintypes.LPVOID,wintypes.DWORD,wintypes.DWORD,wintypes.HANDLE)
+    create.restype=wintypes.HANDLE
+    query=kernel.GetFileInformationByHandleEx
+    query.argtypes=(wintypes.HANDLE,ctypes.c_int,wintypes.LPVOID,wintypes.DWORD);query.restype=wintypes.BOOL
+    close=kernel.CloseHandle;close.argtypes=(wintypes.HANDLE,);close.restype=wintypes.BOOL
+    file_type=kernel.GetFileType;file_type.argtypes=(wintypes.HANDLE,);file_type.restype=wintypes.DWORD
+    invalid=ctypes.c_void_p(-1).value
+    REPARSE=0x400;DIRECTORY=0x10
+
+    def info(handle,kind,cls):
+        out=cls()
+        need(query(handle,kind,ctypes.byref(out),ctypes.sizeof(out)),"tested DLL physical identity unavailable")
+        return out
+
+    def identity(handle,*,directory):
+        need(file_type(handle)==1,"tested DLL disk object required")
+        f=info(handle,18,FileId);b=info(handle,0,Basic);s=info(handle,1,Standard)
+        ident=(f.volume,bytes(f.identifier))
+        need(f.volume!=0 and any(f.identifier),"tested DLL physical identity unavailable")
+        need(not b.attributes&REPARSE and bool(b.attributes&DIRECTORY)==directory and
+             bool(s.directory)==directory and not s.delete_pending,"tested DLL reparse/type refused")
+        # Directories can legitimately gain children under the held work root
+        # while assembling, so only physical identity/type are stable there.
+        if directory:return ident
+        need(0<s.size<=MAX_DLL,"tested DLL size refused")
+        need(s.links in (1,2),"tested DLL link count refused")
+        return (ident,b.attributes,b.creation,b.write,b.change,s.size,s.links)
+
+    def open_name(path,*,directory):
+        # OPEN_REPARSE_POINT prevents following the leaf. Hold parents before
+        # opening children, denying directory deletion/rename throughout.
+        # Directory writes are allowed because owned assembly creates files;
+        # file handles allow ONLY shared reads, never write or delete.
+        h=create(str(path),0x80 if directory else 0x80000000,3 if directory else 1,None,3,
+                 0x00200000|(0x02000000 if directory else 0),None)
+        need(h not in (None,invalid),"tested DLL directory hold refused" if directory else "tested DLL file hold refused")
+        return h
+
+    work=regular_root(work);target=work/DLL;alias=work/DLL_DEPS
+    getdrive=kernel.GetDriveTypeW;getdrive.argtypes=(wintypes.LPCWSTR,);getdrive.restype=wintypes.UINT
+    need(getdrive(work.anchor)==3,"tested DLL local fixed volume required")
+    dirs={};files={}
+    @contextmanager
+    def probe(path,directory):
+        h=open_name(path,directory=directory)
+        try:yield identity(h,directory=directory)
+        finally:close(h)
+
+    def named_info(path):
+        try:return path.lstat()
+        except OSError:raise ValueError("tested DLL named object unavailable") from None
+
+    def hold_dirs(path):
+        for d in reversed((path,*path.parents)):
+            if d in dirs:continue
+            i=named_info(d)
+            need(stat.S_ISDIR(i.st_mode) and not getattr(i,"st_file_attributes",0)&REPARSE,"tested DLL redirected directory")
+            h=open_name(d,directory=True)
+            try:
+                v=identity(h,directory=True)
+                with probe(d,True) as named:need(v==named,"tested DLL directory identity changed")
+            except BaseException:
+                close(h);raise
+            dirs[d]=(h,v)
+
+    def hold_file(path):
+        # A non-link regular name is required even when its inode has the
+        # expected second hardlink name. Never accept a symlink/junction.
+        i=named_info(path)
+        need(stat.S_ISREG(i.st_mode) and not getattr(i,"st_file_attributes",0)&REPARSE,"tested DLL reparse/type refused")
+        h=open_name(path,directory=False)
+        try:
+            v=identity(h,directory=False)
+            need(i.st_size==v[-2] and i.st_nlink==v[-1],"tested DLL named size/link count changed")
+            with probe(path,False) as named:need(v==named,"tested DLL named identity changed")
+        except BaseException:
+            close(h);raise
+        files[path]=(h,v)
+        return h,v
+
+    try:
+        hold_dirs(target.parent)
+        h,v=hold_file(target)
+        volume=kernel.GetVolumeInformationByHandleW
+        volume.argtypes=(wintypes.HANDLE,wintypes.LPWSTR,wintypes.DWORD,ctypes.POINTER(wintypes.DWORD),ctypes.POINTER(wintypes.DWORD),ctypes.POINTER(wintypes.DWORD),wintypes.LPWSTR,wintypes.DWORD);volume.restype=wintypes.BOOL
+        fs=ctypes.create_unicode_buffer(32)
+        need(volume(h,None,0,None,None,None,fs,len(fs)) and fs.value=="NTFS","tested DLL local NTFS identity required")
+        need(v[-2]==expected["bytes"],"tested DLL expected size mismatch")
+        if v[-1]==2:
+            # Prove BOTH names of the two-link inode: exact same target
+            # release/deps DLL, not an unrelated match or a glob search.
+            need(alias.exists(),"tested DLL expected Cargo alias absent")
+            hold_dirs(alias.parent)
+            _,av=hold_file(alias)
+            need(v==av,"tested DLL Cargo alias identity differs")
+
+        def recheck():
+            for d,(handle,witness) in dirs.items():
+                need(identity(handle,directory=True)==witness,"tested DLL held directory changed")
+                with probe(d,True) as named:need(named==witness,"tested DLL named directory changed")
+            for path,(handle,witness) in files.items():
+                need(identity(handle,directory=False)==witness,"tested DLL held file changed")
+                with probe(path,False) as named:need(named==witness,"tested DLL named file changed")
+
+        # Duplicate this exact handle; no pathname reopen as a byte source.
+        duplicate=kernel.DuplicateHandle
+        duplicate.argtypes=(wintypes.HANDLE,wintypes.HANDLE,wintypes.HANDLE,ctypes.POINTER(wintypes.HANDLE),
+                            wintypes.DWORD,wintypes.BOOL,wintypes.DWORD);duplicate.restype=wintypes.BOOL
+        current=kernel.GetCurrentProcess;current.argtypes=();current.restype=wintypes.HANDLE
+        copied=wintypes.HANDLE()
+        need(duplicate(current(),h,current(),ctypes.byref(copied),0,False,2),"tested DLL duplicate hold refused")
+        try:fd=msvcrt.open_osfhandle(copied.value,os.O_RDONLY|os.O_BINARY)
+        except BaseException:
+            close(copied);raise
+        with os.fdopen(fd,"rb") as stream:
+            def bytes_now():
+                recheck()
+                try:
+                    stream.seek(0)
+                    b=stream.read(expected["bytes"]+1)
+                except OSError:raise ValueError("tested DLL held read refused") from None
+                need(material(b)==expected,"tested DLL expected bytes mismatch")
+                recheck()
+                return b
+            raw=bytes_now()
+            def verify():
+                need(bytes_now()==raw,"tested DLL bytes changed")
+            # Keep all held handles and source bytes through snapshot and
+            # final map/native/PE validation; the source is never writable.
+            yield raw,verify,v[-1]
+            verify()
+    finally:
+        for h,_ in reversed(tuple(files.values())):close(h)
+        for h,_ in reversed(tuple(dirs.values())):close(h)
+
 
 PE_FIELDS={"sha256","size","machine","exports","imports","delayImports"}
 
@@ -177,11 +340,24 @@ def assemble(work,plan_raw,*,native_gate):
     """Future internal call only; no public output or activation is present."""
     builder=runpy.run_path(str(HERE/"build-windows-desktop-release.py"));identity=builder["hosted_identity"]()
     work=regular_root(work);runner=regular_root(Path(os.environ["RUNNER_TEMP"]))
-    need(work!=runner and work.is_relative_to(runner),"owned hosted build scratch required")
+    need(work==runner/"nsh-windows-stable-work","owned hosted build scratch required")
     dest=work/"candidate-quarantine";need(not dest.exists() and not dest.is_symlink(),"quarantine exists")
     audit=read(work,"cargo-review.json",MAX_META);need(sha(audit)==GRAPH,"actual locked audit differs")
     projection=runpy.run_path(str(HERE/"project-windows-desktop-notice-inventory.py"))["projection"]
-    inventory_raw=canonical(projection(audit));link_raw=read(work,"link-review-only.json",MAX_META);dll=read(work,DLL,MAX_DLL)
+    inventory_raw=canonical(projection(audit));link_raw=read(work,"link-review-only.json",MAX_META)
+    # Native observation already bounded and hashed the exact tested output.
+    # Require its size/digest to agree with the same-run linked PE before any
+    # special file intake, then validate all original metadata again below.
+    expected={"bytes":native_gate.get("candidateDllBytes"),"sha256":native_gate.get("candidateDllSha256")}
+    pe=parse(link_raw).get("peReview")
+    exact(pe,{"size":expected["bytes"],"sha256":expected["sha256"]})
+    with held_tested_dll(work,expected) as (dll,recheck_dll,link_count):
+        # Only fixed non-sensitive reason/count, never paths or identities.
+        print("tested DLL intake: fixed physical identity verified; source link count="+str(link_count))
+        return assemble_held(work,plan_raw,native_gate,identity,audit,inventory_raw,link_raw,dll,recheck_dll,dest)
+
+
+def assemble_held(work,plan_raw,native_gate,identity,audit,inventory_raw,link_raw,dll,recheck_dll,dest):
     plan,roles,registry=validate_inputs(plan_raw,inventory_raw,link_raw,dll,identity)
     lane=runpy.run_path(str(HERE/"windows-desktop-candidate-quarantine-lane.py"));lane["verify_native_gate"](native_gate,identity,dll)
     native_raw=canonical(native_gate)
@@ -228,7 +404,8 @@ def assemble(work,plan_raw,*,native_gate):
         for name,(raw,limit) in fixed.items():declared[name]=put(root,name,raw,limit,budget)
         notice_index=canonical(dict(schemaVersion=1,normal=normal,specificReview=specials,stagedInventorySha256=stage_sha,noticePolicyApproved=False))
         declared["evidence/notice-material-index.json"]=put(root,"evidence/notice-material-index.json",notice_index,MAX_META,budget)
-        total=verify_material_set(root,declared);need(total==budget.used and material(read(work,DLL,MAX_DLL))==material(dll) and read(work,"link-review-only.json",MAX_META)==link_raw and read(work,"cargo-review.json",MAX_META)==audit and read(work,"pe-review.json",MAX_META)==review_raw and sha(read(work,"desktop-link.map",64*1024**2))==map_digest,"actual build evidence or quota changed")
+        recheck_dll()
+        total=verify_material_set(root,declared);need(total==budget.used and read(work,"link-review-only.json",MAX_META)==link_raw and read(work,"cargo-review.json",MAX_META)==audit and read(work,"pe-review.json",MAX_META)==review_raw and sha(read(work,"desktop-link.map",64*1024**2))==map_digest,"actual build evidence or quota changed")
         manifest=dict(schemaVersion=1,purpose="ephemeral-windows-candidate-material-quarantine-not-release",**identity,target=TARGET,features=FEATURES,
                       graphPackageCount=443,registryArchiveCount=433,noticeFileCount=844,workspaceManifestCount=10,stageInventorySha256=stage_sha,
                       files=declared,materialBytes=total,workspaceSourceTreeVerified=True,fullWorkspaceSourceArchiveIncluded=False,
@@ -240,5 +417,6 @@ def assemble(work,plan_raw,*,native_gate):
                      nativeRegressionWitnessSha256=sha(native_raw),graphPackageCount=443,registryArchiveCount=433,noticeFileCount=844,workspaceManifestCount=10,
                      materialBytes=total,rawPayloadUploadAuthorized=False,distributionRightsReviewed=False,**{k:False for k in NEGATIVE})
         declared2["receipt.json"]=put(root,"receipt.json",canonical(receipt),MAX_META,budget);need(verify_material_set(root,declared2)==budget.used,"quarantine final quota mismatch")
+        recheck_dll()  # exclusive ordinary snapshot already verified by generic read()
         need(not dest.exists() and not dest.is_symlink(),"quarantine appeared");root.rename(dest)
     return receipt

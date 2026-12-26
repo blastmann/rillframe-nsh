@@ -16,6 +16,8 @@ LINE_CAP=2*1024**2
 FILE_CAP=512*1024**2
 HASH_CAP=2*1024**3
 EVENT_CAP=20_000
+STATIC_DIRECTORY_CAP=4096
+STATIC_ALL_ENTRIES_CAP=100_000
 IDENT=re.compile(r"[A-Za-z0-9_.+-]{1,150}\Z")
 VERSION=re.compile(r"[0-9][A-Za-z0-9.+-]{0,99}\Z")
 REGISTRY="registry+https://github.com/rust-lang/crates.io-index"
@@ -64,22 +66,66 @@ def capture(command,cwd,env):
     return events,digest.hexdigest(),size
 
 
-def held_path(root,path):
-    root=Path(root).resolve(strict=True);path=Path(path)
+def path_identity(info):
+    return (info.st_dev,info.st_ino,info.st_mode,getattr(info,"st_file_attributes",0))
+
+
+def checked_chain(path):
+    """Check the literal name before any canonicalization can hide a link."""
+    path=Path(path)
     need(path.is_absolute() and ".." not in path.parts,"Artifact path outside bound")
-    try:relative=path.relative_to(root)
+    if os.name=="nt":
+        # Only ordinary local drive syntax, not UNC/device or alternate streams.
+        need(re.fullmatch(r"[A-Za-z]:",path.drive) and all(":" not in part for part in path.parts[1:]),
+             "Unsupported artifact path")
+    for current in reversed((path,*path.parents)):
+        info=current.lstat()
+        need(not stat.S_ISLNK(info.st_mode) and not getattr(info,"st_file_attributes",0)&1024,
+             "Linked artifact path")
+        if current!=path:
+            need(stat.S_ISDIR(info.st_mode),"Non-directory artifact ancestor")
+    return path,info
+
+
+def canonical_owned_name(path):
+    original,before=checked_chain(path)
+    resolved=original.resolve(strict=True)
+    if os.name=="nt":
+        need(original.drive.lower()==resolved.drive.lower(),"Cross-drive alias refused")
+    resolved,after=checked_chain(resolved)
+    # NTFS 8.3 short names are ordinary same-volume aliases. Resolve both
+    # names, but reject junctions/symlinks in either chain and reject a changed
+    # named file/directory identity. Do not compare one canonicalized spelling
+    # against an unresolved spelling (e.g. hosted RUNNER~1 temporary directory).
+    _,current=checked_chain(original)
+    need(before.st_ino>0 and path_identity(before)==path_identity(after)==path_identity(current),
+         "Artifact changed at canonicalization")
+    return resolved
+
+
+def held_path(root,path):
+    root=canonical_owned_name(root)
+    candidate=canonical_owned_name(path)
+    try:relative=candidate.relative_to(root)
     except ValueError:raise ValueError("Artifact outside owned root") from None
-    cur=root
-    for part in relative.parts:
-        cur=cur/part
-        info=cur.lstat()
-        need(not stat.S_ISLNK(info.st_mode) and not getattr(info,"st_file_attributes",0)&1024,"Linked artifact path")
-    need(path.resolve(strict=True)==cur,"Aliased artifact path")
-    return cur
+    # WindowsPath.relative_to is case-insensitive even on a Windows directory
+    # with case sensitivity enabled. An apparent sibling spelling is not
+    # containment unless the candidate's ancestor at precisely root depth
+    # has the same physical identity as the canonical owned root.
+    ancestor=candidate
+    for _ in relative.parts:
+        ancestor=ancestor.parent
+    _,root_info=checked_chain(root)
+    _,ancestor_info=checked_chain(ancestor)
+    need(stat.S_ISDIR(root_info.st_mode),"Artifact root is not a directory")
+    need(root_info.st_ino>0 and path_identity(root_info)==path_identity(ancestor_info),
+         "Artifact ancestor is not the owned root")
+    return candidate
 
-
-def file_hash(root,path,maximum,deadline):
+def file_hash(root,path,maximum,deadline,expected_identity=None):
     path=held_path(root,path);before=path.lstat()
+    if expected_identity is not None:
+        need(path_identity(before)==expected_identity,"Artifact candidate identity changed")
     need(stat.S_ISREG(before.st_mode) and 0<before.st_size<=maximum,"Artifact size/type")
     identity=lambda v:(v.st_dev,v.st_ino,v.st_mode,v.st_size,v.st_mtime_ns)
     with path.open("rb") as stream:
@@ -143,10 +189,47 @@ def package_key(event,source):
     return None
 
 
+def add_candidate(candidates,name,key,path,origin):
+    # WindowsPath equality case-folds even in a case-sensitive directory.
+    # Use physical identity plus package/provenance instead. True short-name
+    # aliases (and ordinary hardlinks) of the same candidate deduplicate;
+    # physically different files with matching case-folded basenames remain
+    # ambiguous, never silently selecting one of them.
+    info=path.lstat()
+    need(stat.S_ISREG(info.st_mode) and info.st_ino>0
+         and not getattr(info,"st_file_attributes",0)&1024,"Invalid archive candidate identity")
+    identity=path_identity(info)
+    candidates.setdefault(name,{}).setdefault((key,identity,origin),str(path))
+
+
+def direct_static_candidates(target,root,name,remaining):
+    """Enumerate only the exact owned direct directory, not recursive paths.
+
+    Lowercase lookup alone can miss a second physical case variant on a
+    case-sensitive Windows directory. If the directory is not safely or
+    completely enumerable within the fixed bounds, refuse this witness.
+    """
+    root=held_path(target,root)
+    _,before=checked_chain(root)
+    need(stat.S_ISDIR(before.st_mode),"Static archive search root not a directory")
+    count=0;matches=[]
+    with os.scandir(root) as entries:
+        for entry in entries:
+            count+=1
+            need(count<=min(STATIC_DIRECTORY_CAP,remaining),"Static archive directory scan bound")
+            if entry.name.lower()!=name:continue
+            need(ARCHIVE.fullmatch(entry.name),"Invalid static archive basename")
+            matches.append(held_path(target,root/entry.name))
+    _,after=checked_chain(root)
+    fingerprint=lambda info:(path_identity(info),info.st_mtime_ns,info.st_ctime_ns)
+    need(fingerprint(before)==fingerprint(after),"Static archive directory changed")
+    return matches,count
+
+
 def snapshot(events,map_raw,source,target):
     """Correlate map-observed archive basenames to this exact cargo run only."""
     parsed=map_rows(map_raw);observed=parsed.pop("archiveRows")
-    candidates={};compiled=set();unbound=0
+    candidates={};compiled=set();unbound=0;static_scanned=0
     for event in events:
         key=package_key(event,source)
         if key is None:
@@ -159,7 +242,7 @@ def snapshot(events,map_raw,source,target):
             for file in filenames:
                 path=Path(file);name=path.name.lower()
                 if name in observed and name.endswith(".rlib"):
-                    candidates.setdefault(name,set()).add((key,path,"cargo-compiler-artifact"))
+                    add_candidate(candidates,name,key,held_path(target,path),"cargo-compiler-artifact")
         elif kind=="build-script-executed":
             libs=event.get("linked_libs",[]);paths=event.get("linked_paths",[])
             need(type(libs) is list and type(paths) is list and len(libs)<=128 and len(paths)<=128,"Cargo build-script event bound")
@@ -172,18 +255,19 @@ def snapshot(events,map_raw,source,target):
                     path=Path(value.removeprefix("native="))
                     try:root=held_path(target,path)
                     except (ValueError,OSError):continue
-                    file=root/name
-                    if file.is_file():
-                        candidates.setdefault(name,set()).add((key,file,"cargo-static-link-directive"))
+                    files,count=direct_static_candidates(target,root,name,STATIC_ALL_ENTRIES_CAP-static_scanned)
+                    static_scanned+=count
+                    for file in files:
+                        add_candidate(candidates,name,key,file,"cargo-static-link-directive")
     deadline=time.monotonic()+120;total=0;matches=[];ambiguous=0;missing=0
     for name,count in sorted(observed.items()):
-        possible=candidates.get(name,set())
+        possible=candidates.get(name,{})
         if len(possible)!=1:
             if possible:ambiguous+=count
             else:missing+=count
             continue
-        key,path,origin=next(iter(possible))
-        info=file_hash(target,path,min(FILE_CAP,HASH_CAP-total),deadline);total+=info["bytes"]
+        (key,identity,origin),path=next(iter(possible.items()))
+        info=file_hash(target,path,min(FILE_CAP,HASH_CAP-total),deadline,expected_identity=identity);total+=info["bytes"]
         matches.append({"packageName":key[0],"packageVersion":key[1],"archiveBasename":name,
                         "mapAddressRows":count,"correlation":origin,**info})
     # Archive basename is not a complete membership proof; if LTO erases all

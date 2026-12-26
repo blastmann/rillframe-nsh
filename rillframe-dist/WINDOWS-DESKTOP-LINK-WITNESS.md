@@ -38,3 +38,39 @@ mode after the patch is reviewed; no invocation or upload has been executed
 in preparing this proposal. Offline synthetic tests exercise map parsing,
 actual event-correlated regular-file hashes, ambiguity, outside-target
 refusal and negative evidence claims.
+
+## Explicit pre-link proxy proof (optional, not promotion)
+
+Fat LTO may yield zero archive-attributed map rows, including a successful
+full map/native fixture review. Do not treat that as a missing dependency.
+The independent review must conservatively cover **all 443 locked normal
+and build packages**, including the notice stage, separate native/source
+obligations and the actual reviewed distribution policy.
+
+A second manual boolean (default false, requires existing link review)
+adds an explicit x64 MSVC proxy for the first application DLL link only.
+The pinned Rust compiler builds a small std-only forwarding shim, and the
+host resolves the installed Visual Studio x64 default tool by its fixed
+Installer vswhere and version file. The proxy forwards original argument
+order to that absolute linker, commits to the ordered decoded argv, hashes
+owned response bytes, and hashes recognizable direct .lib/.rlib operands
+under the fresh owned Cargo target before invoking it. A held linker image
+denies ordinary write/delete replacement during invocation; output records
+its exact observed SHA/size and selected VC tools version. Recheck ordinary
+input bytes after linking. Only one successful invocation is permitted;
+the existing native tests and graph/map/DLL binding remain mandatory.
+
+Response recognition is deliberately narrow (UTF-8/UTF-16LE BOM,
+one literal token per line). Unresolved basename libraries, /DEFAULTLIB,
+nested/unrecognized response syntax and external operands are not resolved;
+a proof with no actual direct archive observation fails rather than invents
+one. The selected linker path is explicit and the forwarding process is
+additional instrumentation; equivalence to rustc's default linker selection
+or historical builds is not asserted. Existing release LTO/codegen
+settings are unchanged. This is not a complete linker input set, a full
+toolchain/signature proof, exact per-crate contribution, linked BOM, legal
+policy, or release approval. No raw argv, response contents, native output,
+paths or DLL are in the projected evidence artifact. Failed instrumentation
+does not affect the default dry-run or protected release workflow. The
+wrapper/compiler environment, response behavior and actual native linked
+result remain to be proven by a separately authorized hosted run.

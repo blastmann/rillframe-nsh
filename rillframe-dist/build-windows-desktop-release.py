@@ -176,6 +176,9 @@ def build(args):
         raise ValueError("Fixture compiler differs from reviewed release")
     hosted = hosted_identity() if os.environ.get("GITHUB_ACTIONS") == "true" else None
     link_witness = getattr(args, "link_witness", False)
+    prelink_witness = getattr(args, "prelink_witness", False)
+    if prelink_witness and not link_witness:
+        raise ValueError("Prelink witness requires existing hosted link review")
     if link_witness and (hosted is None or args.reviewed or args.skip_native_regression):
         raise ValueError("Link witness requires full hosted review-only invocation")
     ref = ENGINE_REF.replace("refs/heads/", "refs/remotes/origin/", 1) if hosted else SOURCE
@@ -223,7 +226,15 @@ def build(args):
     if link_witness:
         WITNESS = runpy.run_path(str(HERE / "project-windows-desktop-link-witness.py"))
         command.insert(2, "--message-format=json-render-diagnostics")
-        events, event_sha, event_bytes = WITNESS["capture"](command, source, env)
+        if prelink_witness:
+            PRELINK = runpy.run_path(str(HERE / "observe-windows-desktop-prelink.py"))
+            proxy, observed_env, linker_bytes, proxy_hash, version = PRELINK["prepare"](work, source, target, env)
+            command += ["-C", f"linker={proxy}", "-C", "linker-flavor=msvc"]
+        else:
+            observed_env = env
+        events, event_sha, event_bytes = WITNESS["capture"](command, source, observed_env)
+        if prelink_witness:
+            prelink = PRELINK["finish"](work, linker_bytes, proxy_hash, version)
     else:
         subprocess.run(command, cwd=source, env=env, check=True)
     dll_path = target / TARGET / "release" / "nsh_platform_windows.dll"
@@ -269,6 +280,8 @@ def build(args):
             raise ValueError("Initial linked evidence changed during regression")
         witness = WITNESS["report"](hosted, details, event_sha, event_bytes, pe["linkMapSha256"],
                                     pe, cargo_evidence.read_bytes(), toolchain)
+        if prelink_witness:
+            witness["explicitPrelinkWitness"] = prelink
         body = json_bytes(witness)
         if len(body) > 2 * 1024 * 1024:
             raise ValueError("Projected link witness outside bound")
@@ -311,6 +324,7 @@ def main():
     cli.add_argument("--reviewed", type=Path, help=argparse.SUPPRESS)
     cli.add_argument("--offline", action="store_true")
     cli.add_argument("--link-witness", action="store_true", help="hosted review-only map/Cargo metadata")
+    cli.add_argument("--prelink-witness", action="store_true", help="explicit hosted MSVC proxy review only")
     cli.add_argument("--skip-native-regression", action="store_true", help="local linker triage only")
     args = cli.parse_args()
     if args.skip_native_regression and os.environ.get("GITHUB_ACTIONS") == "true":

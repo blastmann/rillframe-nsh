@@ -1,0 +1,312 @@
+"""Opt-in observation of one final Rust/MSVC link invocation on hosted Windows.
+
+Raw argv, response files, executable paths and native diagnostics are not output.
+Observed direct archive inputs are not an exhaustive MSVC library-resolution set.
+"""
+import hashlib
+from contextlib import contextmanager
+import ctypes
+import json
+import os
+from pathlib import Path
+import re
+import runpy
+import subprocess
+import sys
+import time
+
+HERE = Path(__file__).resolve().parent
+W = runpy.run_path(str(HERE / "project-windows-desktop-link-witness.py"))
+need = W["need"]
+CAP = 16 * 1024**2
+HASH_CAP = 4 * 1024**3
+ARG_CAP = 16000
+HEX = re.compile(r"[0-9a-f]{64}\Z")
+
+
+def body(value):
+    return json.dumps(value, ensure_ascii=True, sort_keys=True, separators=(",", ":")).encode("ascii")
+
+
+def sha(raw):
+    return hashlib.sha256(raw).hexdigest()
+
+
+def path_under(root, name):
+    # Do not even inspect names outside the lexical owned tree. The existing
+    # path checker subsequently verifies actual root identity and no reparse.
+    candidate = Path(name)
+    if not candidate.is_absolute() or ".." in candidate.parts:
+        return None
+    try:
+        candidate.relative_to(root)
+    except ValueError:
+        return None
+    return W["held_path"](root, candidate)
+
+
+def response_tokens(raw):
+    # The hash is authoritative; this tokenizer recognizes the common Rust
+    # Windows response encoding only. It is not MSVC's full response grammar.
+    try:
+        if raw.startswith(b"\xff\xfe"):
+            value = raw[2:].decode("utf-16-le")
+        elif raw.startswith(b"\xfe\xff"):
+            return None
+        else:
+            value = raw.decode("utf-8-sig")
+    except UnicodeError:
+        return None
+    if "\0" in value or len(value) > CAP:
+        return None
+    # Rust's response generator writes each escaped argument on its own line.
+    # Only recognize direct literal single tokens; do not infer nested quoting,
+    # backslash escape semantics, or split arbitrary multi-token lines.
+    items = []
+    for line in value.splitlines():
+        line = line.strip()
+        if not line:
+            continue
+        if line.startswith('"') and line.endswith('"') and '"' not in line[1:-1]:
+            items.append(line[1:-1])
+        elif not any(c.isspace() for c in line) and '"' not in line:
+            items.append(line)
+        else:
+            return None
+        if len(items) > ARG_CAP:
+            return None
+    return items
+
+
+def inspect_arguments(args, scratch, target):
+    need(type(args) is list and 0 < len(args) <= ARG_CAP and all(type(a) is str for a in args),
+         "Final linker argument bounds")
+    encoded = body(args)
+    need(len(encoded) <= CAP, "Final linker argument byte bound")
+    result = {"argumentCount": len(args), "argumentEncoding": "ordered-json-string-list-v1",
+              "argumentSha256": sha(encoded), "responseFiles": [], "directArchiveInputs": [],
+              "unresolvedArchiveArguments": 0, "unparsedResponseFiles": 0,
+              "archiveListComplete": False, "librarySearchResolved": False}
+    observed = []
+    expanded = []
+    total = 0
+    deadline = time.monotonic() + 180
+    for arg in args:
+        if arg.startswith("@"):
+            path = path_under(scratch, arg[1:])
+            need(path is not None, "Response is not inside owned scratch")
+            row = W["file_hash"](scratch, path, CAP, deadline)
+            total += row["bytes"]
+            need(total <= CAP and len(result["responseFiles"]) < 32, "Response aggregate bound")
+            with path.open("rb") as stream:
+                raw = stream.read(row["bytes"] + 1)
+            need(len(raw) == row["bytes"] and sha(raw) == row["sha256"], "Response changed")
+            tokens = response_tokens(raw)
+            row["tokenizationRecognized"] = tokens is not None
+            result["responseFiles"].append(row)
+            observed.append((scratch, path, row))
+            if tokens is None:
+                result["unparsedResponseFiles"] += 1
+            else:
+                expanded.extend(tokens)
+                need(len(expanded) <= ARG_CAP, "Expanded response argument bound")
+        else:
+            expanded.append(arg)
+    seen = set()
+    for ordinal, arg in enumerate(expanded):
+        if arg.startswith("@"):
+            result["unparsedResponseFiles"] += 1
+            continue
+        # A /DEFAULTLIB directive has library search semantics, not a direct
+        # archive operand. Keep it unresolved even if its value is a path.
+        if arg.upper().startswith(("/DEFAULTLIB:", "-DEFAULTLIB:")):
+            result["unresolvedArchiveArguments"] += 1
+            continue
+        path = Path(arg)
+        if path.suffix.lower() not in (".lib", ".rlib"):
+            continue
+        actual = path_under(target, arg)
+        if actual is None:
+            result["unresolvedArchiveArguments"] += 1
+            continue
+        ident = W["path_identity"](actual.lstat())
+        if ident in seen:
+            continue
+        seen.add(ident)
+        need(total + actual.stat().st_size <= HASH_CAP, "Archive observation aggregate bound")
+        row = W["file_hash"](target, actual, 512 * 1024**2, deadline, ident)
+        total += row["bytes"]
+        need(total <= HASH_CAP and len(seen) <= 1024, "Archive observation aggregate bound")
+        # Only a bounded public-style basename and exact ordinal, never paths.
+        need(W["ARCHIVE"].fullmatch(actual.name), "Archive basename outside projection")
+        result["directArchiveInputs"].append({"ordinal": ordinal, "basename": actual.name.lower(), **row})
+        observed.append((target, actual, row))
+    return result, observed
+
+
+def hash_executable(path):
+    return W["file_hash"](path.parent, path, 64 * 1024**2, time.monotonic() + 30)
+
+
+@contextmanager
+def held_executable(path):
+    """Pin the exact ordinary file against normal replacement/writes during launch."""
+    import msvcrt
+    from ctypes import wintypes
+    actual = W["held_path"](path.parent, path)
+    before = actual.lstat()
+    kernel = ctypes.WinDLL("kernel32", use_last_error=True)
+    create = kernel.CreateFileW
+    create.argtypes = (wintypes.LPCWSTR, wintypes.DWORD, wintypes.DWORD, wintypes.LPVOID,
+                       wintypes.DWORD, wintypes.DWORD, wintypes.HANDLE)
+    create.restype = wintypes.HANDLE
+    handle = create(str(actual), 0x80000000, 1, None, 3, 0x00200000, None)
+    need(handle != ctypes.c_void_p(-1).value, "Cannot hold linker image")
+    try:
+        fd = msvcrt.open_osfhandle(handle, os.O_RDONLY | os.O_BINARY)
+    except BaseException:
+        kernel.CloseHandle.argtypes = (wintypes.HANDLE,)
+        kernel.CloseHandle(handle)
+        raise
+    with os.fdopen(fd, "rb") as stream:
+        identity = W["path_identity"]
+        # Python fstat may omit the Windows file-attribute field; compare
+        # physical volume/file identity and regular file size/mode instead.
+        info = os.fstat(stream.fileno())
+        need(info.st_ino > 0 and (info.st_dev, info.st_ino, info.st_size) ==
+             (before.st_dev, before.st_ino, before.st_size), "Held linker differs")
+        need(identity(actual.lstat()) == identity(before), "Linker path changed")
+        digest = hashlib.sha256()
+        remaining = 64 * 1024**2
+        count = 0
+        while True:
+            chunk = stream.read(min(1024**2, remaining + 1))
+            if not chunk:
+                break
+            count += len(chunk)
+            remaining -= len(chunk)
+            need(remaining >= 0, "Linker image bound")
+            digest.update(chunk)
+        need(count == before.st_size and count > 0, "Linker image size")
+        yield {"bytes": count, "sha256": digest.hexdigest()}
+        need(identity(actual.lstat()) == identity(before), "Held linker name changed")
+
+
+def tool_path(env):
+    # Hosted Windows fixed Visual Studio Installer location; do not resolve
+    # an arbitrary PATH linker. Pick its default x64 VC tools installation.
+    program = Path(env["ProgramFiles(x86)"])
+    where = W["held_path"](program, program / "Microsoft Visual Studio/Installer/vswhere.exe")
+    query = [str(where), "-latest", "-products", "*", "-requires",
+             "Microsoft.VisualStudio.Component.VC.Tools.x86.x64", "-property", "installationPath"]
+    raw = subprocess.check_output(query, timeout=15)
+    need(0 < len(raw) <= 4096, "Visual Studio installation output bound")
+    root = Path(raw.decode("utf-8").strip())
+    allowed = [program, Path(env["ProgramFiles"])]
+    approved = [base for base in allowed if root.is_absolute() and root.is_relative_to(base)]
+    need(bool(approved), "Visual Studio installation outside Program Files")
+    root = W["held_path"](approved[0], root)
+    version_path = W["held_path"](root, root / "VC/Auxiliary/Build/Microsoft.VCToolsVersion.default.txt")
+    need(0 < version_path.stat().st_size <= 1024, "VC tools version file bound")
+    version = version_path.read_text(encoding="utf-8-sig").strip()
+    need(re.fullmatch(r"14\.[0-9]{1,3}\.[0-9]{1,8}", version), "VC tools version syntax")
+    linker = W["held_path"](root, root / "VC/Tools/MSVC" / version / "bin/Hostx64/x64/link.exe")
+    return linker, version
+
+
+def prepare(work, source, target, env):
+    scratch = work / "prelink-scratch"
+    scratch.mkdir()
+    runner = work / "prelink-proxy"
+    runner.mkdir()
+    # Name is link.exe for MSVC flavor inference; Rust's pinned toolchain
+    # builds this small std-only forwarding executable outside Cargo.
+    proxy = runner / "link.exe"
+    linker, version = tool_path(env)
+    linker_bytes = hash_executable(linker)
+    subprocess.run(["rustc", "--edition=2021", str(HERE / "windows-desktop-prelink-proxy.rs"),
+                    "--target", "x86_64-pc-windows-msvc", "-o", str(proxy)],
+                   cwd=source, env=env, check=True, timeout=120)
+    proxy_hash = hash_executable(proxy)
+    child_env = dict(env, TEMP=str(scratch), TMP=str(scratch),
+                     NSH_PRELINK_PYTHON=str(Path(sys.executable).resolve(strict=True)),
+                     NSH_PRELINK_HELPER=str(Path(__file__).resolve(strict=True)),
+                     NSH_PRELINK_TARGET=str(target), NSH_PRELINK_SCRATCH=str(scratch),
+                     NSH_PRELINK_LINKER=str(linker), NSH_PRELINK_LINKER_SHA=linker_bytes["sha256"],
+                     NSH_PRELINK_RECEIPT=str(runner / "receipt.json"))
+    return proxy, child_env, linker_bytes, proxy_hash, version
+
+
+def invoke(args):
+    e = os.environ
+    linker = Path(e["NSH_PRELINK_LINKER"])
+    scratch = Path(e["NSH_PRELINK_SCRATCH"])
+    target = Path(e["NSH_PRELINK_TARGET"])
+    receipt = Path(e["NSH_PRELINK_RECEIPT"])
+    with held_executable(linker) as before:
+        invoke_held(args, e, linker, scratch, target, receipt, before)
+
+
+def invoke_held(args, e, linker, scratch, target, receipt, before):
+    need(before["sha256"] == e["NSH_PRELINK_LINKER_SHA"], "Linker identity differs from preflight")
+    result, observed = inspect_arguments(args, scratch, target)
+    # Exactly one invocation is allowed. Reservation is durable within this proof
+    # scratch; do not write a successful receipt before the actual link succeeds.
+    with receipt.with_suffix(".intent").open("xb") as stream:
+        stream.write(b"one final linker invocation\n")
+    digest = hashlib.sha256()
+    size = 0
+    with subprocess.Popen([str(linker), *args], stdout=subprocess.PIPE, stderr=subprocess.STDOUT) as proc:
+        try:
+            while True:
+                chunk = proc.stdout.read(1024 * 1024)
+                if not chunk:
+                    break
+                size += len(chunk)
+                need(size <= CAP, "Linker diagnostics bound")
+                digest.update(chunk)
+            need(proc.wait() == 0, "Observed linker failure")
+        finally:
+            if proc.poll() is None:
+                proc.kill()
+                proc.wait(timeout=10)
+    # Compare pre/post named bytes; this is an isolated hosted build witness,
+    # not a defence against a privileged concurrent toolchain modification.
+    need(hash_executable(linker) == before, "Linker changed during call")
+    deadline = time.monotonic() + 180
+    for root, path, row in observed:
+        need(W["file_hash"](root, path, row["bytes"], deadline) ==
+             {k: row[k] for k in ("bytes", "sha256")}, "Input changed during link")
+    result.update({"schemaVersion": 1, "linkerExecutable": before, "linkExitCode": 0,
+                   "linkerDiagnosticBytes": size, "linkerDiagnosticSha256": digest.hexdigest(),
+                   "rawArgumentsIncluded": False, "rawResponseIncluded": False,
+                   "rawNativeDiagnosticsIncluded": False})
+    raw = body(result)
+    need(len(raw) <= 2 * 1024**2, "Prelink receipt bound")
+    with receipt.open("xb") as stream:
+        stream.write(raw)
+
+
+def finish(work, linker_bytes, proxy_hash, version):
+    path = W["held_path"](work, work / "prelink-proxy/receipt.json")
+    need(0 < path.stat().st_size <= 2 * 1024**2, "Missing prelink receipt")
+    result = W["parse_line"](path.read_bytes())
+    need(result["schemaVersion"] == 1 and result["linkExitCode"] == 0
+         and result["linkerExecutable"] == linker_bytes and result["rawArgumentsIncluded"] is False
+         and result["rawResponseIncluded"] is False and result["rawNativeDiagnosticsIncluded"] is False,
+         "Prelink receipt differs")
+    need(result["directArchiveInputs"], "No direct archive was observed in actual link")
+    result.update({"proxyExecutable": proxy_hash, "selectedVCToolsVersion": version,
+                   "explicitLinkerSelectionNotDefaultEquivalence": True,
+                   "retentionPolicy": "review-all-443-locked-normal-and-build-packages",
+                   "completeLtoMembershipProven": False, "noticePolicyApproved": False})
+    return result
+
+
+if __name__ == "__main__":
+    try:
+        invoke(sys.argv[1:])
+    except Exception:
+        # No raw arguments/path/child diagnostics on a public proof failure.
+        print("prelink_witness_refused", file=sys.stderr)
+        sys.exit(1)

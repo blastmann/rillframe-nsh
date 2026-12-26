@@ -3,6 +3,7 @@ import copy
 import os
 from pathlib import Path
 import runpy
+import subprocess
 import tempfile
 import unittest
 M=runpy.run_path(str(Path(__file__).with_name("assemble-windows-desktop-candidate-quarantine.py")))
@@ -79,5 +80,106 @@ class Quarantine(unittest.TestCase):
             with self.assertRaises(ValueError):M["verify_material_set"](root,declared)
             other.unlink();(root/"a"/"file").unlink()
             with self.assertRaisesRegex(ValueError,"absent"):M["verify_material_set"](root,declared)
+
+@unittest.skipUnless(os.name=="nt","Windows native file-handle fixture")
+class TestedDll(unittest.TestCase):
+    def fixture(self,root,raw=b"tiny synthetic tested DLL bytes"):
+        target=root/M["DLL"];alias=root/M["DLL_DEPS"]
+        alias.parent.mkdir(parents=True)
+        target.write_bytes(raw)
+        return target,alias,M["material"](raw)
+
+    def test_actual_cargo_two_name_hardlink_and_exclusive_snapshot(self):
+        with tempfile.TemporaryDirectory() as d:
+            root=Path(d);target,alias,expected=self.fixture(root)
+            os.link(target,alias)
+            self.assertEqual(target.stat().st_nlink,2)
+            with self.assertRaisesRegex(ValueError,"ordinary bounded material required"):
+                M["read"](root,M["DLL"],M["MAX_DLL"])
+            with M["held_tested_dll"](root,expected) as (raw,verify,count):
+                self.assertEqual(count,2);self.assertEqual(M["material"](raw),expected)
+                verify()
+                # Normal Windows write/delete/replace through either name
+                # must fail while both exact native handles are held.
+                for name in (target,alias):
+                    with self.assertRaises(OSError):
+                        with name.open("r+b") as stream:stream.write(b"x")
+                    with self.assertRaises(OSError):name.unlink()
+                replacement=root/"replacement";replacement.write_bytes(b"unrelated")
+                with self.assertRaises(OSError):os.replace(replacement,alias)
+                with self.assertRaises(OSError):alias.parent.rename(root/"moved-deps")
+                snapshot=root/"snapshot";snapshot.mkdir()
+                row=M["put"](snapshot,"candidate/nsh_platform_windows.dll",raw,M["MAX_DLL"],M["WriteBudget"]())
+                self.assertEqual(row,expected)
+                self.assertEqual((snapshot/"candidate/nsh_platform_windows.dll").stat().st_nlink,1)
+                self.assertEqual(M["verify_material_set"](snapshot,{"candidate/nsh_platform_windows.dll":row}),expected["bytes"])
+                verify()
+            self.assertEqual(M["material"](target.read_bytes()),expected)
+            self.assertEqual(target.stat().st_nlink,2)
+
+    def test_single_name_and_expected_byte_mismatch(self):
+        with tempfile.TemporaryDirectory() as d:
+            root=Path(d);target,alias,expected=self.fixture(root)
+            with M["held_tested_dll"](root,expected) as (raw,verify,count):
+                self.assertEqual(count,1);verify()
+            for bad in ({**expected,"bytes":M["MAX_DLL"]+1},{**expected,"bytes":expected["bytes"]+1},
+                        {**expected,"sha256":"0"*64}):
+                with self.assertRaises(ValueError):
+                    with M["held_tested_dll"](root,bad):self.fail("unverified DLL accepted")
+            target.write_bytes(b"x"*expected["bytes"])
+            with self.assertRaisesRegex(ValueError,"expected bytes mismatch"):
+                with M["held_tested_dll"](root,expected):self.fail("changed DLL accepted")
+            target.unlink();target.write_bytes(b"y"*expected["bytes"])
+            with self.assertRaisesRegex(ValueError,"expected bytes mismatch"):
+                with M["held_tested_dll"](root,expected):self.fail("replacement DLL accepted")
+
+    def test_wrong_alias_external_alias_and_third_link_refused(self):
+        with tempfile.TemporaryDirectory() as d:
+            root=Path(d);target,alias,expected=self.fixture(root)
+            external=root/"unknown-name";os.link(target,external)
+            with self.assertRaisesRegex(ValueError,"alias absent"):
+                with M["held_tested_dll"](root,expected):self.fail("unknown alias accepted")
+            alias.write_bytes(target.read_bytes())
+            with self.assertRaisesRegex(ValueError,"alias identity differs"):
+                with M["held_tested_dll"](root,expected):self.fail("distinct same-content alias accepted")
+            alias.unlink();os.link(target,alias)
+            with self.assertRaisesRegex(ValueError,"link count refused"):
+                with M["held_tested_dll"](root,expected):self.fail("third link accepted")
+
+    def test_actual_junction_alias_parent_refused(self):
+        # Windows junction creation requires no symlink privilege. Only a
+        # disposable exact fixture path is used; never traverse the junction.
+        with tempfile.TemporaryDirectory() as d:
+            root=Path(d);target,alias,expected=self.fixture(root)
+            real=root/"real-deps"
+            alias.parent.rename(real)
+            os.link(target,real/alias.name)
+            made=subprocess.run(["cmd.exe","/d","/c","mklink","/J",str(alias.parent),str(real)],
+                                stdout=subprocess.PIPE,stderr=subprocess.PIPE,timeout=5,creationflags=subprocess.CREATE_NO_WINDOW)
+            self.assertEqual(made.returncode,0)
+            try:
+                self.assertTrue(alias.parent.lstat().st_file_attributes&1024)
+                with self.assertRaisesRegex(ValueError,"redirected directory"):
+                    with M["held_tested_dll"](root,expected):self.fail("redirected alias parent accepted")
+            finally:
+                # rmdir on the exact junction name, not its target tree.
+                os.rmdir(alias.parent)
+            self.assertTrue((real/alias.name).is_file())
+
+    def test_reparse_leaf_and_redirected_parent_refused(self):
+        with tempfile.TemporaryDirectory() as d:
+            root=Path(d);target,alias,expected=self.fixture(root)
+            real=root/"real";target.rename(real)
+            try:target.symlink_to(real)
+            except OSError:self.skipTest("symlink privilege unavailable")
+            with self.assertRaises(ValueError):
+                with M["held_tested_dll"](root,expected):self.fail("reparse DLL accepted")
+            target.unlink();real.rename(target)
+            alias.parent.rename(root/"real-deps")
+            (root/"real-deps"/alias.name).unlink(missing_ok=True)
+            os.link(target,root/"real-deps"/alias.name)
+            alias.parent.symlink_to(root/"real-deps",target_is_directory=True)
+            with self.assertRaises(ValueError):
+                with M["held_tested_dll"](root,expected):self.fail("redirected alias parent accepted")
 
 if __name__=="__main__":unittest.main()

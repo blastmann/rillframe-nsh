@@ -48,3 +48,25 @@ is assigned while suspended, before any code is allowed to run. A successful
 root exit is not accepted until the owned job is empty and the pipe reaches
 EOF; persistent descendants or overflow/timeouts terminate only the owned job.
 No blocking reader task or raw native test stdout enters the uploaded receipt.
+
+## Tested Cargo DLL file material
+
+The first hosted quarantine attempt reached the assembler after successful
+native regression and graph audit, then refused the ordinary single-link
+material check at the exact Cargo target DLL. That run did not report the
+actual file's link count or binary identity and produced no accepted upload.
+The new narrow intake accepts a plain singly linked file or exactly two
+hardlink names: the fixed target release DLL and the fixed release/deps DLL.
+Both must hold the same native physical identity and metadata on a local
+fixed NTFS volume; all ancestor directories and both filenames are held
+without delete sharing, and the DLL handles disallow write sharing. Any
+missing, different, relocated, reparse, extra-link or unbounded file refuses.
+
+The actual bounded held bytes must match the native regression size/digest
+and exact linked PE/map evidence. The separately created quarantine output
+is an exclusive ordinary single-link snapshot of those bytes, verified by
+the unchanged generic material checker. The source handles and exact digests
+are rechecked before and after snapshot assembly. Only typed status/link count
+is logged, not paths or native IDs, and the existing sanitized receipt/upload
+boundary and all licensing/release denials remain unchanged. Actual hosted
+quarantine remains NOT_RUN for this corrected source revision.

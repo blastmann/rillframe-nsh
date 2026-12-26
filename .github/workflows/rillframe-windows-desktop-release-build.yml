@@ -1,6 +1,12 @@
 name: NSH Windows desktop stable build verification
 on:
   workflow_dispatch:
+    inputs:
+      review_link_witness:
+        description: Upload actual linked metadata only (no DLL, legal policy, release input or attestation)
+        type: boolean
+        required: true
+        default: false
 permissions:
   contents: read
 jobs:
@@ -30,11 +36,29 @@ jobs:
           Invoke-WebRequest "$release/rillframe-nsh-0.9.0-windows-x64.zip" -OutFile $archive
           if ((Get-FileHash $archive -Algorithm SHA256).Hash.ToLowerInvariant() -ne 'd31c61e49af706d7469c029f2ec8fdfcdd69b78b618ae19ae8939e22de9481d9') { throw 'Wrong fixture compiler archive' }
           Expand-Archive $archive (Join-Path $dir 'unpacked')
-      - name: Build native Windows DLL and inspect release evidence (no upload)
+      - name: Review link witness parser fixtures
+        if: inputs.review_link_witness
         shell: pwsh
+        run: |
+          python -B rillframe-dist/test-project-windows-desktop-link-witness.py
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Build native Windows DLL and inspect release evidence
+        shell: pwsh
+        env:
+          REVIEW_LINK_WITNESS: ${{ inputs.review_link_witness }}
         run: |
           $ErrorActionPreference = 'Stop'
           $fixture = Join-Path $env:RUNNER_TEMP 'nsh-stable-fixture-cli/unpacked/bin/nsh.exe'
           $env:CARGO_HOME = Join-Path $env:RUNNER_TEMP 'nsh-desktop-cargo'
-          python -B rillframe-dist/build-windows-desktop-release.py --out (Join-Path $env:RUNNER_TEMP 'nsh-windows-stable-work') --compiler $fixture
+          $witness = @()
+          if ($env:REVIEW_LINK_WITNESS -eq 'true') { $witness = @('--link-witness') }
+          python -B rillframe-dist/build-windows-desktop-release.py --out (Join-Path $env:RUNNER_TEMP 'nsh-windows-stable-work') --compiler $fixture @witness
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Upload only sanitized linked review metadata
+        if: inputs.review_link_witness
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+        with:
+          name: nsh-windows-desktop-link-review-only
+          path: ${{ runner.temp }}/nsh-windows-stable-work/link-review-only.json
+          if-no-files-found: error
+          retention-days: 7

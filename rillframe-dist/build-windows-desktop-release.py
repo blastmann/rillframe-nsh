@@ -175,6 +175,9 @@ def build(args):
     if sha(args.compiler.read_bytes()) != FIXTURE_CLI:
         raise ValueError("Fixture compiler differs from reviewed release")
     hosted = hosted_identity() if os.environ.get("GITHUB_ACTIONS") == "true" else None
+    link_witness = getattr(args, "link_witness", False)
+    if link_witness and (hosted is None or args.reviewed or args.skip_native_regression):
+        raise ValueError("Link witness requires full hosted review-only invocation")
     ref = ENGINE_REF.replace("refs/heads/", "refs/remotes/origin/", 1) if hosted else SOURCE
     if endpoints(REPO, "rev-parse", ref) != SOURCE or endpoints(REPO, "rev-parse", SOURCE + "^{tree}") != TREE:
         raise ValueError("Engine public source ref or tree differs")
@@ -215,15 +218,33 @@ def build(args):
     if args.offline:
         switches.insert(0, "--offline")
     link_map = work / "desktop-link.map"
-    subprocess.run(["cargo", "rustc", *switches, "--crate-type", "cdylib", "--", "-C",
-                    f"link-arg=/MAP:{link_map}"], cwd=source, env=env, check=True)
+    command = ["cargo", "rustc", *switches, "--crate-type", "cdylib", "--", "-C",
+               f"link-arg=/MAP:{link_map}"]
+    if link_witness:
+        WITNESS = runpy.run_path(str(HERE / "project-windows-desktop-link-witness.py"))
+        command.insert(2, "--message-format=json-render-diagnostics")
+        events, event_sha, event_bytes = WITNESS["capture"](command, source, env)
+    else:
+        subprocess.run(command, cwd=source, env=env, check=True)
     dll_path = target / TARGET / "release" / "nsh_platform_windows.dll"
     pe = inspect_pe(dll_path)
     PATHS["require_no_private_paths"](dll_path.read_bytes(), env)
     if not link_map.is_file() or not 0 < link_map.stat().st_size <= 64 * 1024 * 1024:
         raise ValueError("Missing or invalid linker map")
     # The map and local compiler diagnostics are never shipped as package members.
-    pe["linkMapSha256"] = sha(link_map.read_bytes())
+    map_raw = link_map.read_bytes()
+    pe["linkMapSha256"] = sha(map_raw)
+    if link_witness:
+        # Observe the exact first build before any native test can alter Cargo outputs.
+        details = WITNESS["snapshot"](events, map_raw, source, target)
+        del events
+        rust_verbose = subprocess.check_output(["rustc", "-vV"], cwd=source, env=env)
+        cargo_version = subprocess.check_output(["cargo", "--version"], cwd=source, env=env)
+        if not 0 < len(rust_verbose) <= 4096 or not 0 < len(cargo_version) <= 4096:
+            raise ValueError("Unexpected toolchain observation size")
+        toolchain = {"rustcVerboseSha256": sha(rust_verbose), "cargoVersionSha256": sha(cargo_version),
+                     "pinnedRustToolchain": RUST, "releaseLto": "fat", "releaseCodegenUnits": 1,
+                     "actualLinkerExecutableIdentityVerified": False}
     (work / "pe-review.json").write_bytes(json_bytes(pe))
     synthetic = work / "generic/.nsh/out/bundle.nshc"
     subprocess.run([sys.executable, str(HERE / "test-desktop-embed.py"), str(dll_path), str(synthetic),
@@ -243,6 +264,16 @@ def build(args):
                     str(cargo_evidence), *([] if args.offline else ["--prepare-locked"])],
                    cwd=work, env=env, check=True)
     evidence = read_json(cargo_evidence.read_bytes())
+    if link_witness:
+        if sha(link_map.read_bytes()) != pe["linkMapSha256"] or sha(dll_path.read_bytes()) != pe["sha256"]:
+            raise ValueError("Initial linked evidence changed during regression")
+        witness = WITNESS["report"](hosted, details, event_sha, event_bytes, pe["linkMapSha256"],
+                                    pe, cargo_evidence.read_bytes(), toolchain)
+        body = json_bytes(witness)
+        if len(body) > 2 * 1024 * 1024:
+            raise ValueError("Projected link witness outside bound")
+        with (work / "link-review-only.json").open("xb") as stream:
+            stream.write(body)
     if not args.reviewed:
         print(json.dumps({"status": "verification-only: reviewed notice policy absent",
                           "publishEligible": False, "pe": pe, "sourceRevision": SOURCE}, sort_keys=True))
@@ -279,6 +310,7 @@ def main():
     cli.add_argument("--compiler", required=True, type=lambda p: Path(p).resolve())
     cli.add_argument("--reviewed", type=Path, help=argparse.SUPPRESS)
     cli.add_argument("--offline", action="store_true")
+    cli.add_argument("--link-witness", action="store_true", help="hosted review-only map/Cargo metadata")
     cli.add_argument("--skip-native-regression", action="store_true", help="local linker triage only")
     args = cli.parse_args()
     if args.skip_native_regression and os.environ.get("GITHUB_ACTIONS") == "true":

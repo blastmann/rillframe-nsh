@@ -88,6 +88,20 @@ class HomebrewFormulaTest(unittest.TestCase):
 
 
 class PackageWorkflowTest(unittest.TestCase):
+    def test_fork_main_push_uses_exact_latest_release_id_and_gates_integration(self):
+        body = (Path(__file__).resolve().parents[1] / "workflows" / "packages.yml").read_text(encoding="utf-8")
+        probe, check = body.split("\n  check:\n", 1)
+        self.assertIn("(github.event_name == 'push' && github.ref == 'refs/heads/main')", probe)
+        self.assertIn('selected=$(gh api "repos/$GITHUB_REPOSITORY/releases/latest")', probe)
+        self.assertIn('body=$(gh api "repos/$GITHUB_REPOSITORY/releases/$id")', probe)
+        self.assertIn('test "$(jq -er .id <<< "$body")" = "$id"', probe)
+        self.assertIn('test "$(jq -er .tag_name <<< "$body")" = "$tag"', probe)
+        self.assertIn("(github.event_name != 'push' || github.ref != 'refs/heads/main')", check)
+        self.assertIn("needs.fork_pr_inputs.result == 'success'", check)
+        self.assertIn("needs.fork_pr_inputs.outputs.mode == 'fixtures'", check)
+        self.assertIn("needs.fork_pr_inputs.outputs.tag || inputs.tag || github.event.release.tag_name", check)
+        self.assertIn("if: env.FORK_FIXTURES_ONLY != 'true'", check)
+
     def test_windows_engine_publication_skips_package_jobs(self):
         path = Path(__file__).resolve().parents[1] / "workflows" / "packages.yml"
         check, homebrew = path.read_text(encoding="utf-8").split("\n  homebrew:\n", 1)

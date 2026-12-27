@@ -1,6 +1,6 @@
 import unittest
 
-from fork_pr_inputs import REQUIRED, R4_ASSETS, R4_TAG, WINDOWS_ARCHIVE, classify
+from fork_pr_inputs import REQUIRED, R4_ASSETS, R4_TAG, WINDOWS_ARCHIVE, WINDOWS_REVIEWED_ASSETS, classify
 
 WINDOWS_TAG = "nsh-0.9.0-windows-desktop-v1-r2"
 GOOD_HASH = "sha256:" + "a" * 64
@@ -20,6 +20,26 @@ class ForkPackageInputTest(unittest.TestCase):
             R4_TAG, [asset(n, digest=d) for n, d in R4_ASSETS.items()])), ("fixtures", ""))
         self.assertEqual(classify(release(
             WINDOWS_TAG, [asset(WINDOWS_ARCHIVE, digest=GOOD_HASH)])), ("fixtures", ""))
+
+    def test_actual_reviewed_windows_family_requires_all_four_sha_assets(self):
+        # Exact historical r1 public Release asset metadata (release 499520826).
+        actual = [
+            asset(WINDOWS_ARCHIVE, size=20023281, digest="sha256:e2d9a334ea45fbe20ded9de64fb72d8605eed251fb6a502a6e009f431fb46d0e"),
+            asset(WINDOWS_ARCHIVE + ".sha256", size=103, digest="sha256:e351e1fa81bb5f0ca533b4a504cb65761eee603afb4217e3cb9ef4e3736af83b"),
+            asset("release-bom.json", size=71428, digest="sha256:b8e189fb566e6be6d79fa90d203669c30adb878c3cbfa8e7cd0ae3842b9c705f"),
+            asset("release-receipt.json", size=1146, digest="sha256:8198e29cbd164e34b5e070404852602f2c124a541bd0ada80c77147b30b3b949"),
+        ]
+        self.assertEqual(set(a["name"] for a in actual), WINDOWS_REVIEWED_ASSETS)
+        for tag in ("nsh-windows-desktop-v1-r1", "nsh-windows-desktop-v1-r2"):
+            self.assertEqual(classify(release(tag, actual)), ("fixtures", ""))
+            for malformed in (actual[:-1], actual + [asset("extra", digest=GOOD_HASH)],
+                              [actual[0] | {"digest": None}] + actual[1:],
+                              [actual[0] | {"state": "starter"}] + actual[1:],
+                              [actual[0] | {"size": 0}] + actual[1:]):
+                with self.assertRaisesRegex(ValueError, "four complete SHA-256"):
+                    classify(release(tag, malformed))
+        with self.assertRaisesRegex(ValueError, "unexpected latest release tag"):
+            classify(release("nsh-windows-desktop-v1-r0", actual))
 
     def test_partial_or_altered_r4_cannot_turn_into_fixture_mode(self):
         exact = [asset(n, digest=d) for n, d in R4_ASSETS.items()]

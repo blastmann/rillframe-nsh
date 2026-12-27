@@ -26,7 +26,7 @@ MAX_PE = 128 * 1024 * 1024
 SYMBOL = re.compile(rb"[A-Za-z0-9_.-]+\Z")
 
 
-def inspect(raw):
+def inspect(raw, *, expected_exports=EXPORTS):
     if not 256 <= len(raw) <= MAX_PE or raw[:2] != b"MZ":
         raise ValueError("Invalid PE size or DOS signature")
     def read(fmt, offset):
@@ -96,7 +96,7 @@ def inspect(raw):
         raise ValueError("Missing PE export directory")
     pos, _ = mapping(er, 40)
     _, _, _, _, _, _, nfunc, nnames, ptrs, names, ords = read("<IIHHIIIIIII", pos)
-    if nfunc != len(EXPORTS) or nnames != nfunc:
+    if nfunc != len(expected_exports) or nnames != nfunc:
         raise ValueError("Unexpected native export count")
     namesoff, _ = mapping(names, nnames * 4)
     ptrsoff, _ = mapping(ptrs, nfunc * 4)
@@ -113,7 +113,7 @@ def inspect(raw):
             raise ValueError("Forwarded export refused")
         mapping(p, 1)
         exported.add(symbol(read("<I", namesoff + 4 * i)[0]))
-    if tuple(sorted(exported)) != EXPORTS:
+    if tuple(sorted(exported)) != expected_exports:
         raise ValueError("Unexpected native export table")
     imported = libraries(1, 20, 3)
     delayed = libraries(13, 32, 1)

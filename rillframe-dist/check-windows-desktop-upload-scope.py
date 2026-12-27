@@ -106,7 +106,7 @@ def unused_scope(identity, get=gh_read):
         artifacts = get(f"actions/runs/{rid}/artifacts?per_page=1")
         require(artifacts.get("total_count") == 0, "This reviewed recipe already has an artifact")
 
-def verify_input(directory, identity, raw_policy, reviewed_scope):
+def verify_input(directory, identity, raw_policy, reviewed_scope, *, release_source=None, expected_exports=None):
     require({p.name for p in directory.iterdir()} == OUT_NAMES, "Unexpected stable upload files")
     names = OUT_NAMES
     ext = {name: M["trusted_file"](directory, name, MAX_PAYLOAD if name == M["ARCHIVE"] else 2 << 20)
@@ -143,9 +143,11 @@ def verify_input(directory, identity, raw_policy, reviewed_scope):
     dll = inside.pop(M["DLL"])
     require(M["sha"](dll) == reviewed_scope["engineDllSha256"], "Engine DLL has drifted from approved byte pin")
     M["PATHS"]["require_no_private_paths"](dll)
-    pe = runpy.run_path(str(HERE / "windows-desktop-pe.py"))["inspect"](dll)
+    inspect = runpy.run_path(str(HERE / "windows-desktop-pe.py"))["inspect"]
+    pe = inspect(dll) if expected_exports is None else inspect(dll, expected_exports=expected_exports)
     bom_object = M["read_json"](bom)
-    M["reviewed_legal"](policy, bom_object, bom, inside, set(bom_object["packages"]))
+    M["reviewed_legal"](policy, bom_object, bom, inside, set(bom_object["packages"]),
+                         release_source=release_source)
     return {"archiveSha256": M["sha"](archive), "receiptSha256": M["sha"](receipt), "dllSha256": pe["sha256"]}
 
 

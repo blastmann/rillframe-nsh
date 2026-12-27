@@ -62,8 +62,16 @@ the existing native tests and graph/map/DLL binding remain mandatory.
 
 Response recognition is deliberately narrow (UTF-8/UTF-16LE BOM,
 one literal token per line). Unresolved basename libraries, /DEFAULTLIB,
-nested/unrecognized response syntax and external operands are not resolved;
-a proof with no actual direct archive observation fails rather than invents
+nested/unrecognized response syntax and external operands are not resolved.
+All explicit /LIBPATH directives (including ordinary directory names without
+an archive suffix and recognized response-file tokens) are counted as
+unresolved search configuration in ordinal order. Their raw paths and
+basenames are neither read nor emitted; this does not resolve SDK/CRT or
+environment-based library searches. The quarantine independently requires
+the full sanitized row schema and rejects extra fields, malformed ordinals,
+duplicates and resolution claims. Earlier receipts remain historical evidence
+and must not be reinterpreted as covering these previously omitted paths.
+A proof with no actual direct archive observation fails rather than invents
 one. The selected linker path is explicit and the forwarding process is
 additional instrumentation; equivalence to rustc's default linker selection
 or historical builds is not asserted. Existing release LTO/codegen

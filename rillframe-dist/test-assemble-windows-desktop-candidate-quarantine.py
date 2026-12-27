@@ -17,7 +17,7 @@ def fixture():
         rows.append(dict(name=f"crate{i}",version="1.0.0",scope="normal" if i<418 else "build-only",source=dict(kind="workspace_git") if i<10 else dict(kind="locked_registry_archive",archiveSha256=H),policyReviewed=False,actualLinkedMembershipProven=False))
     plan=dict(**common,schemaVersion=1,purpose="windows-desktop-candidate-material-plan-metadata-only",target=M["TARGET"],features=M["FEATURES"],packages=rows,stage=dict(files=844,bytes=4468294,actualRawStageRetained=False,inventorySha256=H),**neg)
     inv=dict(**common,schemaVersion=1,purpose="windows-desktop-cargo-notice-review-only",normalAndBuildCount=443,normalCount=418,originalAuditSha256=M["GRAPH"],packages=rows)
-    link=dict(**ident,schemaVersion=1,purpose="windows-desktop-actual-link-review-metadata-only",cargoGraphSha256=M["GRAPH"],unboundCargoEvents=0,outsideGraphCompilerArtifactPackageCount=0,rawMapIncluded=False,rawCargoEventsIncluded=False,binaryIncluded=False,actualLinkClosureVerified=False,linkedBomVerified=False,noticePolicyApproved=False,publishEligible=False,releaseAuthorized=False,linkMapSha256=H,peReview=dict(machine="AMD64",size=len(dll),sha256=M["sha"](dll),exports=sorted(M["EXPORTS"]),imports=[f"test{i:02}.dll" for i in range(42)],delayImports=[],linkMapSha256=H),explicitPrelinkWitness=dict(linkExitCode=0,archiveListComplete=False,librarySearchResolved=False,completeLtoMembershipProven=False,noticePolicyApproved=False,unresolvedArchiveArguments=1,unresolvedArchiveArgumentRows=[dict(resolutionVerified=False)]),cargoGraphPackagesWithCompilerArtifactEvent=[[r["name"],r["version"]] for r in rows])
+    link=dict(**ident,schemaVersion=1,purpose="windows-desktop-actual-link-review-metadata-only",cargoGraphSha256=M["GRAPH"],unboundCargoEvents=0,outsideGraphCompilerArtifactPackageCount=0,rawMapIncluded=False,rawCargoEventsIncluded=False,binaryIncluded=False,actualLinkClosureVerified=False,linkedBomVerified=False,noticePolicyApproved=False,publishEligible=False,releaseAuthorized=False,linkMapSha256=H,peReview=dict(machine="AMD64",size=len(dll),sha256=M["sha"](dll),exports=sorted(M["EXPORTS"]),imports=[f"test{i:02}.dll" for i in range(42)],delayImports=[],linkMapSha256=H),explicitPrelinkWitness=dict(linkExitCode=0,archiveListComplete=False,librarySearchResolved=False,completeLtoMembershipProven=False,noticePolicyApproved=False,unresolvedArchiveArguments=1,unresolvedArchiveArgumentRows=[dict(ordinal=4,role="libpath",pathForm="absolute",basename=None,resolutionVerified=False)]),cargoGraphPackagesWithCompilerArtifactEvent=[[r["name"],r["version"]] for r in rows])
     return plan,inv,link,dll,ident
 
 def validate(values):
@@ -33,6 +33,19 @@ class Quarantine(unittest.TestCase):
                        lambda p,i,l,d,id:l["explicitPrelinkWitness"]["unresolvedArchiveArgumentRows"][0].update(resolutionVerified=True),lambda p,i,l,d,id:p["packages"].pop(),lambda p,i,l,d,id:l["cargoGraphPackagesWithCompilerArtifactEvent"].pop()):
             values=fixture();mutate(*values)
             with self.assertRaises(ValueError):validate(values)
+    def test_fresh_unresolved_projection_uses_full_sanitized_schema(self):
+        for update in (dict(ordinal=True), dict(ordinal=-1), dict(role="unknown"),
+                       dict(pathForm="unknown"), dict(basename="sdk.lib"),
+                       dict(absolutePath="C:\\private-sdk"), dict(resolutionVerified=True)):
+            with self.subTest(update=update):
+                values=fixture()
+                values[2]["explicitPrelinkWitness"]["unresolvedArchiveArgumentRows"][0].update(update)
+                with self.assertRaises(ValueError):validate(values)
+        values=fixture();pre=values[2]["explicitPrelinkWitness"]
+        pre["unresolvedArchiveArgumentRows"].append(dict(pre["unresolvedArchiveArgumentRows"][0]))
+        pre["unresolvedArchiveArguments"]=2
+        with self.assertRaises(ValueError):validate(values)
+
     def test_exact_actual_pe_maps_and_forged_tables_rejected(self):
         _,_,link,dll,_=fixture();review=copy.deepcopy(link["peReview"]);actual=dict(review);actual.pop("linkMapSha256")
         canonical=M["canonical"];bind=M["validate_pe_binding"]

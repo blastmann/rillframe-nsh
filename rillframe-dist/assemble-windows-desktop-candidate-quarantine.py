@@ -287,8 +287,11 @@ def validate_inputs(plan_raw,inventory_raw,link_raw,dll,identity,*,plan_sha=PLAN
     need(hash_ok(link.get("linkMapSha256")),"link map digest")
     validate_pe_shape(link.get("peReview"),dll,map_digest=link["linkMapSha256"])
     pre=link["explicitPrelinkWitness"];exact(pre,{"linkExitCode":0,"archiveListComplete":False,"librarySearchResolved":False,"completeLtoMembershipProven":False,"noticePolicyApproved":False})
-    need(type(pre.get("unresolvedArchiveArgumentRows")) is list and type(pre.get("unresolvedArchiveArguments")) is int and len(pre["unresolvedArchiveArgumentRows"])==pre["unresolvedArchiveArguments"],"fresh unresolved projection required")
-    for row in pre["unresolvedArchiveArgumentRows"]:exact(row,{"resolutionVerified":False})
+    need("unresolvedArchiveArgumentRows" in pre and "unresolvedArchiveArguments" in pre,
+         "fresh unresolved projection required")
+    # Require the same complete privacy-safe schema that the producer emits,
+    # not merely a count and a false resolution flag.
+    runpy.run_path(str(HERE/"observe-windows-desktop-prelink.py"))["validate_unresolved_projection"](pre)
     keys=lambda rows:{(r["name"],r["version"]) for r in rows}
     need(len(plan["packages"])==len(inv["packages"])==443 and len(keys(plan["packages"]))==443 and keys(plan["packages"])==keys(inv["packages"]) and
          type(link.get("cargoGraphPackagesWithCompilerArtifactEvent")) is list and len(link["cargoGraphPackagesWithCompilerArtifactEvent"])==443 and set(map(tuple,link["cargoGraphPackagesWithCompilerArtifactEvent"]))==keys(plan["packages"]),"actual locked graph differs")

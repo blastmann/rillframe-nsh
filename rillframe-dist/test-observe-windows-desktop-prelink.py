@@ -79,6 +79,25 @@ class Review(unittest.TestCase):
         self.assertTrue(all(x["resolutionVerified"] is False for x in rows))
         self.assertNotIn("private", str(rows))
 
+    def test_library_search_directories_are_unresolved_without_path_disclosure(self):
+        response = self.scratch / "search.rsp"
+        response.write_bytes(("/LIBPATH:C:\\SDK\\lib\\x64\n-LIBPATH:relative\\lib\n").encode("ascii"))
+        args = ["/LIBPATH:C:\\Private SDK\\Lib", "-libpath:lib", "/LIBPATH",
+                "@" + str(response), str(self.archive)]
+        value, observed = inspect(args, self.scratch, self.target)
+        rows = value["unresolvedArchiveArgumentRows"]
+        self.assertEqual(len(rows), 5)
+        self.assertEqual([r["ordinal"] for r in rows], list(range(5)))
+        self.assertTrue(all(r["role"] == "libpath" and r["basename"] is None
+                            and r["resolutionVerified"] is False for r in rows))
+        self.assertEqual([r["pathForm"] for r in rows],
+                         ["absolute", "bare", "relative_or_directive", "absolute",
+                          "relative_or_directive"])
+        self.assertEqual(len(observed), 2)
+        self.assertFalse(value["librarySearchResolved"])
+        self.assertNotIn("Private SDK", str(value))
+        self.assertNotIn("SDK", str(value))
+
     def test_unresolved_projection_tamper_refused(self):
         value, _ = inspect(["/DEFAULTLIB:kernel32.lib"], self.scratch, self.target)
         validate = M["validate_unresolved_projection"]

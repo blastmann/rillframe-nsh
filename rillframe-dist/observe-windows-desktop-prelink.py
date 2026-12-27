@@ -170,11 +170,11 @@ def inspect_arguments(args, scratch, target):
         if directive is not None:
             note_unresolved(result, ordinal, arg, directive)
             continue
-        # /LIBPATH is search configuration, never a direct archive. Track it
-        # without revealing a raw path or pretending it resolves any library.
-        if upper.startswith(("/LIBPATH:", "-LIBPATH:")):
-            if Path(arg).suffix.lower() in (".lib", ".rlib"):
-                note_unresolved(result, ordinal, arg, "libpath")
+        # /LIBPATH is search configuration, never a direct archive. Record
+        # every occurrence (directories normally have no archive suffix)
+        # without reading or disclosing the path or resolving any library.
+        if upper in ("/LIBPATH", "-LIBPATH") or upper.startswith(("/LIBPATH:", "-LIBPATH:")):
+            note_unresolved(result, ordinal, arg, "libpath")
             continue
         path = Path(arg)
         if path.suffix.lower() not in (".lib", ".rlib"):

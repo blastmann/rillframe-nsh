@@ -18,8 +18,8 @@ BOM = M["BOM"].read_bytes()
 class ReviewPackage(unittest.TestCase):
     def test_actual_committed_notice_plan_and_bom_exact_closure(self):
         p, b = json.loads(POLICY), json.loads(BOM)
-        self.assertEqual(M["sha"](POLICY), "5baad970efb4ee7e6ca55dbd0eb2ba9e7a50ac0ffe7eef27250fb04a87d11bb8")
-        self.assertEqual(M["sha"](BOM), "dc6fbbb0b66d2fb0f8b459dcd41df7bb9cae602344156de046f5c611c74793aa")
+        self.assertEqual(M["sha"](POLICY), "9e2770ae047adb6553647e863ac22a30e37fcfc2602c813e5a1e49d504da3ab0")
+        self.assertEqual(M["sha"](BOM), "b8e189fb566e6be6d79fa90d203669c30adb878c3cbfa8e7cd0ae3842b9c705f")
         self.assertEqual(p["bomSha256"], M["sha"](BOM))
         self.assertEqual(len(b["packages"]), p["auditedPackageCount"])
         self.assertEqual(len(b["packages"]), 443)
@@ -28,12 +28,15 @@ class ReviewPackage(unittest.TestCase):
             self.assertTrue(paths)
             declared.update(paths)
         self.assertEqual(declared, set(p["staticMembers"]) - B["HEADERS"])
-        self.assertEqual(len(p["staticMembers"]), 852)
+        self.assertEqual(len(p["staticMembers"]), 853)
+        self.assertEqual(len(M["LLRT_NOTICE"]), 72)
+        self.assertEqual(M["sha"](M["LLRT_NOTICE"]), M["LLRT_NOTICE_SHA"])
+        self.assertEqual(p["staticMembers"]["licenses/native-components/llrt-types-NOTICE.txt"], M["LLRT_NOTICE_SHA"])
         self.assertFalse(any(path.endswith("-COPYING") for path in b["packages"][M["ZSTD"]]))
         self.assertTrue(any(path.endswith("-LICENSE.BSD-3-Clause") for path in b["packages"][M["ZSTD"]]))
         self.assertTrue(any("CC0-1.0.txt" in path for path in b["packages"]["hexf-parse-0.2.1"]))
         self.assertTrue(any("Apache-2.0.txt" in path for path in b["packages"]["mac-0.1.1"]))
-        for leaf in ("katex-OFL.txt", "emoji-CLDR-LICENSE.txt", "llrt-types-Apache-2.0.txt",
+        for leaf in ("katex-OFL.txt", "emoji-CLDR-LICENSE.txt", "llrt-types-Apache-2.0.txt", "llrt-types-NOTICE.txt",
                      "WGL-Khronos-NOTICE.txt", "SOURCE-AND-RUNTIME.txt"):
             self.assertIn("licenses/native-components/" + leaf, b["nativeNotices"])
         for path in b["packages"]["crc32c-0.6.9"]:

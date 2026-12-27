@@ -372,19 +372,22 @@ the raw implementation/header; hexf-parse and mac include exact author
 declarations and canonical CC0 and Apache terms respectively. In addition,
 the native source notices explicitly cover KaTeX OFL 1.1 (font bundling only,
 unmodified), emoji/Unicode CLDR V3 (English currency data from CLDR 49),
-the vendored LLRT declarations, and the actual WGL XML Khronos attribution
+the vendored LLRT declarations (including the exact 72-byte upstream Apache
+NOTICE at awslabs/llrt d9fd873e, SHA256
+53c5c653b7164c02212717b494d8010704cf966286b5f6a6e6d185fe8d29ceaf),
+and the actual WGL XML Khronos attribution
 from the lock-matching khronos_api archive. Exact source/lock links and the
 Windows VC runtime prerequisite are included; no private application files,
 proprietary SDK/CRT binaries, raw maps, logs or source archives are shipped.
 
-The reviewed policy and BOM contain 852 static member pins (4,296,645 bytes),
+The reviewed policy and BOM contain 853 static member pins (4,296,717 bytes),
 with exact policy SHA256
-`5baad970efb4ee7e6ca55dbd0eb2ba9e7a50ac0ffe7eef27250fb04a87d11bb8`
+`9e2770ae047adb6553647e863ac22a30e37fcfc2602c813e5a1e49d504da3ab0`
 and BOM SHA256
-`dc6fbbb0b66d2fb0f8b459dcd41df7bb9cae602344156de046f5c611c74793aa`.
+`b8e189fb566e6be6d79fa90d203669c30adb878c3cbfa8e7cd0ae3842b9c705f`.
 The production collector has been executed against the exact pinned public
 notice sources and existing read-only local crate cache, furnishing the same
-852 hashes and both exact files without a native build.
+853 hashes and both exact files without a native build.
 
 The main-only first-attempt workflow's new default-off
 `package_reviewed_desktop` input cannot be combined with review-only,

@@ -28,6 +28,10 @@ NATIVE = {
     "crates/nsh-js/third_party/llrt-types/LICENSE":
         ("llrt-types-Apache-2.0.txt", "58d1e17ffe5109a7ae296caafcadfdbe6a7d176f0bc4ab01e12a689b0499d8bd"),
 }
+# Exact upstream Apache NOTICE at awslabs/llrt/d9fd873e793c6551c5d92b2e31480f3279e3cd8d.
+# The trailing space is part of the original 72-byte Git blob.
+LLRT_NOTICE = b"LLRT\nCopyright Amazon.com, Inc. or its affiliates. All Rights Reserved.\x20"
+LLRT_NOTICE_SHA = "53c5c653b7164c02212717b494d8010704cf966286b5f6a6e6d185fe8d29ceaf"
 EXTRA_NOTICE = (
     "NSH Windows desktop engine, source revision " + A["SOURCE"] + "\n"
     "Public source: https://github.com/blastmann/rillframe-nsh/tree/" + A["SOURCE"] + "\n"
@@ -130,6 +134,8 @@ def assemble_notices(stage, normal, specials, report, source_read, wgl):
         raw = source_read(path)
         need(sha(raw) == pin, "Embedded source notice changed")
         put(f"licenses/native-components/{leaf}", raw)
+    need(sha(LLRT_NOTICE) == LLRT_NOTICE_SHA, "Upstream LLRT Apache NOTICE changed")
+    put("licenses/native-components/llrt-types-NOTICE.txt", LLRT_NOTICE)
     put("licenses/native-components/WGL-Khronos-NOTICE.txt", wgl)
     put("licenses/native-components/SOURCE-AND-RUNTIME.txt", EXTRA_NOTICE)
     # Native-generated/WGL and selected embedded archives may be conservatively

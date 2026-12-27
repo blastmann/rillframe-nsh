@@ -38,6 +38,7 @@ jobs:
     if: >-
       github.repository == 'blastmann/rillframe-nsh' &&
       (github.event_name == 'pull_request' ||
+       (github.event_name == 'push' && github.ref == 'refs/heads/main') ||
        (github.event_name == 'release' && startsWith(github.event.release.tag_name, 'nsh-windows-desktop-v1-r')))
     runs-on: ubuntu-24.04
     timeout-minutes: 5
@@ -55,18 +56,20 @@ jobs:
         run: |
           set -euo pipefail
           if [[ "$GITHUB_EVENT_NAME" == release ]]; then
-            # Read the exact published Release ID, never the potentially
-            # unrelated latest release. A malformed four-asset release fails
-            # this job instead of dispatching the upstream package publisher.
-            id=$(jq -er '.release.id | select(type == "number" and . > 0 and . == floor)' "$GITHUB_EVENT_PATH")
-            tag=$(jq -er '.release.tag_name | select(type == "string")' "$GITHUB_EVENT_PATH")
-            body=$(gh api "repos/$GITHUB_REPOSITORY/releases/$id")
-            test "$(jq -er .tag_name <<< "$body")" = "$tag"
-            printf '%s' "$body" | python3 -B .github/packages/fork_pr_inputs.py >> "$GITHUB_OUTPUT"
+            # Select the exact published Release from this event.
+            selected=$(jq -ec .release "$GITHUB_EVENT_PATH")
           else
-            gh api "repos/$GITHUB_REPOSITORY/releases/latest" |
-              python3 -B .github/packages/fork_pr_inputs.py >> "$GITHUB_OUTPUT"
+            # PR and main push use latest, but pin its ID/tag before
+            # fetching asset metadata so a concurrent publication cannot
+            # silently replace the selected input.
+            selected=$(gh api "repos/$GITHUB_REPOSITORY/releases/latest")
           fi
+          id=$(jq -er '.id | select(type == "number" and . > 0 and . == floor)' <<< "$selected")
+          tag=$(jq -er '.tag_name | select(type == "string")' <<< "$selected")
+          body=$(gh api "repos/$GITHUB_REPOSITORY/releases/$id")
+          test "$(jq -er .id <<< "$body")" = "$id"
+          test "$(jq -er .tag_name <<< "$body")" = "$tag"
+          printf '%s' "$body" | python3 -B .github/packages/fork_pr_inputs.py >> "$GITHUB_OUTPUT"
 
   check:
     needs: fork_pr_inputs
@@ -74,12 +77,15 @@ jobs:
     runs-on: ${{ needs.fork_pr_inputs.outputs.mode == 'fixtures' && 'ubuntu-24.04' || 'macos-15' }}
     timeout-minutes: 15
     # Independent Windows engine releases carry no upstream package assets.
-    # Fork pull requests classify latest, and the reviewed desktop release
-    # event must pass its exact four-asset check before unrelated jobs skip.
+    # Fork pull requests/main pushes classify the exact latest release ID.
+    # Reviewed desktop publication checks the event's exact four-asset release.
+    # Malformed fork classification fails closed; upstream/manual paths retain
+    # integration behavior.
     if: >-
       !cancelled() &&
       (github.repository != 'blastmann/rillframe-nsh' ||
        (github.event_name != 'pull_request' &&
+        (github.event_name != 'push' || github.ref != 'refs/heads/main') &&
         (github.event_name != 'release' || !startsWith(github.event.release.tag_name, 'nsh-windows-desktop-v1-r'))) ||
        needs.fork_pr_inputs.result == 'success') &&
       (github.event_name != 'release' ||

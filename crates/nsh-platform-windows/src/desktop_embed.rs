@@ -45,6 +45,83 @@ impl Bytes {
     }
 }
 
+/// The optional host configuration is deliberately parsed once, before any
+/// HWND, engine, queue or view ID is created. V1 keeps its released defaults.
+#[derive(serde::Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct CreateOptions {
+    app_id: String,
+    title: String,
+    width: i32,
+    height: i32,
+    appearance: InitialAppearance,
+    icon_path: Option<String>,
+}
+
+#[derive(serde::Deserialize)]
+#[serde(rename_all = "lowercase")]
+enum InitialAppearance {
+    System,
+    Light,
+    Dark,
+}
+
+impl CreateOptions {
+    fn parse(text: &str) -> Option<Self> {
+        if text.len() > 16 * 1024 {
+            return None;
+        }
+        let options: Self = serde_json::from_str(text).ok()?;
+        if options.app_id.is_empty()
+            || options.app_id.len() > 128
+            || !options
+                .app_id
+                .bytes()
+                .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'-' | b'_'))
+            || options.title.trim().is_empty()
+            || options.title.len() > 1024
+            || options.title.contains('\0')
+            || !(1..=16384).contains(&options.width)
+            || !(1..=16384).contains(&options.height)
+        {
+            return None;
+        }
+        if let Some(icon) = &options.icon_path {
+            let path = PathBuf::from(icon);
+            if icon.len() > 4096
+                || icon.contains('\0')
+                || !path.is_absolute()
+                || !matches!(
+                    path.components().next(),
+                    Some(std::path::Component::Prefix(prefix))
+                        if matches!(prefix.kind(), std::path::Prefix::Disk(_) | std::path::Prefix::VerbatimDisk(_))
+                )
+                || !path
+                    .extension()
+                    .and_then(|s| s.to_str())
+                    .is_some_and(|s| s.eq_ignore_ascii_case("ico"))
+                || !path.is_file()
+            {
+                return None;
+            }
+        }
+        Some(options)
+    }
+
+    fn apply(self, options: &mut crate::AppOptions) {
+        use nsh_core::platform::Appearance;
+        options.app_id = self.app_id;
+        options.title = self.title;
+        options.size = (self.width, self.height);
+        options.appearance = match self.appearance {
+            InitialAppearance::System => Appearance::System,
+            InitialAppearance::Light => Appearance::Light,
+            InitialAppearance::Dark => Appearance::Dark,
+        };
+        options.icon = self.icon_path.map(PathBuf::from);
+    }
+}
+
 struct Request {
     id: u64,
     wire: Vec<u8>,
@@ -155,6 +232,30 @@ unsafe extern "C" fn create(
     visible: u32,
     out: *mut u64,
 ) -> i32 {
+    // SAFETY: the v1 caller promises the same writable output and input buffers.
+    unsafe { create_impl(bundle, data, allowed, visible, None, out) }
+}
+
+unsafe extern "C" fn create_v2(
+    bundle: Bytes,
+    data: Bytes,
+    allowed: Bytes,
+    visible: u32,
+    options: Bytes,
+    out: *mut u64,
+) -> i32 {
+    // SAFETY: v2 uses the same caller-owned bounded buffer and output contract.
+    unsafe { create_impl(bundle, data, allowed, visible, Some(options), out) }
+}
+
+unsafe fn create_impl(
+    bundle: Bytes,
+    data: Bytes,
+    allowed: Bytes,
+    visible: u32,
+    options: Option<Bytes>,
+    out: *mut u64,
+) -> i32 {
     guarded(|| {
         if out.is_null() || !out.is_aligned() || visible > 1 {
             return INVALID;
@@ -166,6 +267,18 @@ unsafe extern "C" fn create(
         };
         let (Some(bundle), Some(data), Some(allowed)) = inputs else {
             return INVALID;
+        };
+        let host_options = if let Some(options) = options {
+            // SAFETY: v2 caller guarantees the input range is readable.
+            let Some(text) = (unsafe { options.text() }) else {
+                return INVALID;
+            };
+            let Some(parsed) = CreateOptions::parse(&text) else {
+                return INVALID;
+            };
+            Some(parsed)
+        } else {
+            None
         };
         let Ok(names) = serde_json::from_str::<Vec<String>>(&allowed) else {
             return INVALID;
@@ -198,7 +311,7 @@ unsafe extern "C" fn create(
         else {
             return INTERNAL;
         };
-        let options = crate::AppOptions {
+        let mut options = crate::AppOptions {
             skip_taskbar: visible == 0,
             notifications: false,
             login_item: false,
@@ -206,6 +319,9 @@ unsafe extern "C" fn create(
             data_dir: Some(data),
             ..Default::default()
         };
+        if let Some(host_options) = host_options {
+            host_options.apply(&mut options);
+        }
         let Ok(app) = crate::AppView::new(None, options) else {
             return INTERNAL;
         };
@@ -418,5 +534,132 @@ pub(crate) extern "C" fn nsh_desktop_embed_query_v1(requested: u32) -> *const Ta
         &TABLE
     } else {
         std::ptr::null()
+    }
+}
+
+/// A separate table, never cast to or returned from the v1 query.
+#[repr(C)]
+pub(crate) struct TableV2 {
+    version: u32,
+    size: u32,
+    create: unsafe extern "C" fn(Bytes, Bytes, Bytes, u32, Bytes, *mut u64) -> i32,
+    poll: unsafe extern "C" fn(u64, *mut u8, u32, *mut u32) -> i32,
+    reply: unsafe extern "C" fn(u64, u64, u32, Bytes) -> i32,
+    event: unsafe extern "C" fn(u64, Bytes, Bytes) -> i32,
+    close: extern "C" fn(u64) -> i32,
+}
+
+static TABLE_V2: TableV2 = TableV2 {
+    version: 2,
+    size: std::mem::size_of::<TableV2>() as u32,
+    create: create_v2,
+    poll,
+    reply,
+    event,
+    close,
+};
+
+#[unsafe(no_mangle)]
+pub(crate) extern "C" fn nsh_desktop_embed_query_v2(requested: u32) -> *const TableV2 {
+    if requested == 2 {
+        &TABLE_V2
+    } else {
+        std::ptr::null()
+    }
+}
+
+#[cfg(test)]
+mod options_tests {
+    use super::*;
+
+    const VALID: &str = r#"{"appId":"com.example.player","title":"Rillframe","width":1440,"height":900,"appearance":"dark"}"#;
+
+    #[test]
+    fn options_apply_only_initial_public_configuration() {
+        let inputs = CreateOptions::parse(VALID).unwrap();
+        let mut options = crate::AppOptions {
+            skip_taskbar: true,
+            notifications: false,
+            login_item: false,
+            ..Default::default()
+        };
+        inputs.apply(&mut options);
+        assert_eq!(options.app_id, "com.example.player");
+        assert_eq!(options.title, "Rillframe");
+        assert_eq!(options.size, (1440, 900));
+        assert_eq!(options.appearance, nsh_core::platform::Appearance::Dark);
+        assert!(options.icon.is_none());
+        assert!(options.skip_taskbar);
+        assert!(!options.notifications && !options.login_item);
+    }
+
+    #[test]
+    fn invalid_options_rejected_without_creation() {
+        for text in [
+            "{}".to_owned(),
+            VALID.replace("dark", "unknown"),
+            VALID.replace("1440", "0"),
+            VALID.replace("1440", "16385"),
+            VALID.replace("com.example.player", "bad id"),
+            VALID.replace("Rillframe", " "),
+            VALID.replace("Rillframe", r"bad\u0000title"),
+            VALID.replace(r#""width":1440"#, r#""width":1440,"width":100"#),
+            VALID.replace(
+                r#""appearance":"dark""#,
+                r#""appearance":"dark","notifications":true"#,
+            ),
+            VALID.replace(
+                r#""appearance":"dark""#,
+                r#""appearance":"dark","iconPath":"relative.ico""#,
+            ),
+            format!("{}{}", " ".repeat(16 * 1024), VALID),
+        ] {
+            assert!(
+                CreateOptions::parse(&text).is_none(),
+                "accepted invalid options: {text}"
+            );
+        }
+    }
+
+    #[test]
+    fn v2_invalid_options_leave_no_retired_handle() {
+        fn bytes(text: &str) -> Bytes {
+            Bytes {
+                ptr: text.as_ptr(),
+                len: text.len() as u32,
+            }
+        }
+        let mut out = u64::MAX;
+        let before = VIEWS.with_borrow(|views| views.len());
+        // SAFETY: all string buffers and out are live for this call. Invalid
+        // options must be rejected before bundle resolution or window creation.
+        let rc = unsafe {
+            create_v2(
+                bytes("unused/bundle.nshc"),
+                bytes("unused"),
+                bytes("[]"),
+                0,
+                bytes(r#"{"appId":"invalid"}"#),
+                &mut out,
+            )
+        };
+        assert_eq!(rc, INVALID);
+        assert_eq!(out, 0);
+        assert_eq!(VIEWS.with_borrow(|views| views.len()), before);
+    }
+
+    #[test]
+    fn version_queries_keep_v1_and_v2_separate() {
+        assert!(std::ptr::eq(nsh_desktop_embed_query_v1(1), &TABLE));
+        assert!(nsh_desktop_embed_query_v1(2).is_null());
+        assert!(std::ptr::eq(nsh_desktop_embed_query_v2(2), &TABLE_V2));
+        assert!(nsh_desktop_embed_query_v2(1).is_null());
+        assert_eq!(TABLE.version, 1);
+        assert_eq!(TABLE_V2.version, 2);
+        #[cfg(target_pointer_width = "64")]
+        {
+            assert_eq!(std::mem::size_of::<Table>(), 48);
+            assert_eq!(std::mem::size_of::<TableV2>(), 48);
+        }
     }
 }

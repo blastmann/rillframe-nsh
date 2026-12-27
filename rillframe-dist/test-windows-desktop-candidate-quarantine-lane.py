@@ -104,8 +104,12 @@ class CandidateLane(unittest.TestCase):
         workspace=dict(schemaVersion=1,readMode="post-build-worktree-raw-bytes",trackedFileCount=3906,
             trackedPayloadBytes=81574825,inventoryBytes=1024,inventorySha256=H,sourceArchiveIncluded=False,
             sourceCorrespondenceVerified=False,completeSourceVerified=False)
-        receipt=dict(workspaceTrackedContent=workspace,schemaVersion=1,purpose="ephemeral-quarantine-receipt-no-upload",**identity,candidateDllSha256=M["sha"](dll),nativeRegressionWitnessSha256=M["sha"](M["canonical"](gate)),graphPackageCount=443,registryArchiveCount=433,noticeFileCount=844,workspaceManifestCount=10,rawPayloadUploadAuthorized=False,distributionRightsReviewed=False,materialManifestSha256=H,materialBytes=1234,**{k:False for k in M["NEGATIVE"]})
+        archive=dict(schemaVersion=1,format="deterministic-gzip-ustar-v1",sourceArchiveStaged=True,plainBytes=84602880,inventorySha256=H,rawArchiveUploaded=False,compressedBytes=100,compressedSha256=H,plainSha256=H)
+        receipt=dict(workspaceTrackedContent=workspace,workspaceSourceArchive=archive,schemaVersion=2,purpose="ephemeral-quarantine-receipt-no-upload",**identity,candidateDllSha256=M["sha"](dll),nativeRegressionWitnessSha256=M["sha"](M["canonical"](gate)),graphPackageCount=443,registryArchiveCount=433,noticeFileCount=844,workspaceManifestCount=10,rawPayloadUploadAuthorized=False,distributionRightsReviewed=False,materialManifestSha256=H,materialBytes=1234,**{k:False for k in M["NEGATIVE"]})
         actual=M["parse"](M["sanitized_receipt"](receipt,identity,gate));self.assertFalse(actual["rawPayloadIncluded"]);self.assertFalse(actual["promotionAuthorized"]);self.assertEqual(actual["nativeRegressionWitness"],gate)
+        self.assertTrue(actual["workspaceSourceArchive"]["sourceArchiveStaged"]);self.assertFalse(actual["fullWorkspaceSourceArchiveIncluded"])
+        for alteration in ({"sourceArchiveStaged":False},{"rawArchiveUploaded":True},{"compressedBytes":True},{"compressedBytes":1234},{"plainBytes":84602881},{"inventorySha256":"2"*64},{"rawPath":"source"}):
+            with self.assertRaises(ValueError):M["sanitized_receipt"](dict(receipt,workspaceSourceArchive=dict(archive,**alteration)),identity,gate)
         for alter in ({"rawPayload":"data"},{"promotionAuthorized":True},{"rawPayloadUploadAuthorized":True},{"candidateDllSha256":"2"*64},{"registryArchiveCount":432}):
             with self.assertRaises(ValueError):M["sanitized_receipt"](dict(receipt,**alter),identity,gate)
         for alteration in ({"sourceArchiveIncluded":True},{"sourceCorrespondenceVerified":True},{"trackedFileCount":3905},{"inventoryBytes":True},{"inventorySha256":"bad"},{"rawPaths":["data"]}):

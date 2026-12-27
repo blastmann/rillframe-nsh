@@ -270,11 +270,30 @@ struct View {
     queue: Arc<Mutex<Queue>>,
     owner_managed_close: bool,
     snapshot_allowed: bool,
-    snapshotting: Cell<bool>,
 }
 
 thread_local! {
     static VIEWS: RefCell<BTreeMap<u64, Rc<View>>> = const { RefCell::new(BTreeMap::new()) };
+    // Gfx is shared across all views on this owner thread. A callback from
+    // one view's readback cannot recursively snapshot a different view.
+    static SNAPSHOT_ACTIVE: Cell<bool> = const { Cell::new(false) };
+}
+struct SnapshotGuard;
+impl SnapshotGuard {
+    fn enter() -> Option<Self> {
+        SNAPSHOT_ACTIVE.with(|active| {
+            if active.replace(true) {
+                None
+            } else {
+                Some(Self)
+            }
+        })
+    }
+}
+impl Drop for SnapshotGuard {
+    fn drop(&mut self) {
+        SNAPSHOT_ACTIVE.with(|active| active.set(false));
+    }
 }
 static NEXT_REQUEST: AtomicU64 = AtomicU64::new(1);
 static NEXT: AtomicU64 = AtomicU64::new(1);
@@ -453,7 +472,6 @@ unsafe fn create_impl(
             queue,
             owner_managed_close,
             snapshot_allowed,
-            snapshotting: Cell::new(false),
         });
         VIEWS.with_borrow_mut(|views| views.insert(id, state.clone()));
         if std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
@@ -651,7 +669,16 @@ unsafe extern "C" fn snapshot_hidden_bgra(
         let Some(v) = view(id) else {
             return CLOSED;
         };
-        if !v.snapshot_allowed || v.snapshotting.get() {
+        if !v.snapshot_allowed
+            || SNAPSHOT_ACTIVE.with(Cell::get)
+            || crate::render::shared_draw_active()
+        {
+            return INVALID;
+        }
+        // A callback during ordinary visible paint must not use readback on
+        // another hidden view either: it would reuse the active Gfx context.
+        #[cfg(feature = "desktop-d3d11")]
+        if d3d11::any_drawing() {
             return INVALID;
         }
         let Ok(q) = v.queue.lock() else {
@@ -682,14 +709,9 @@ unsafe extern "C" fn snapshot_hidden_bgra(
         }
         // Probe never paints. On real readback, no nested snapshot or message
         // pumping; the D3D callback's borrowed target remains synchronous.
-        struct Reset<'a>(&'a Cell<bool>);
-        impl Drop for Reset<'_> {
-            fn drop(&mut self) {
-                self.0.set(false);
-            }
-        }
-        v.snapshotting.set(true);
-        let _reset = Reset(&v.snapshotting);
+        let Some(_reset) = SnapshotGuard::enter() else {
+            return INVALID;
+        };
         let Ok(pixels) = crate::render::snapshot(v.app.surface(), 1.0, None) else {
             return INTERNAL;
         };
@@ -819,7 +841,7 @@ extern "C" fn close(id: u64) -> i32 {
         let Ok(mut queue) = view.queue.lock() else {
             return INTERNAL;
         };
-        if view.snapshotting.get() {
+        if SNAPSHOT_ACTIVE.with(Cell::get) {
             return INVALID;
         }
         if queue.retire().is_err() {
@@ -933,6 +955,24 @@ pub(crate) extern "C" fn nsh_desktop_embed_query_v3(requested: u32) -> *const Ta
 #[cfg(test)]
 mod v3_tests {
     use super::*;
+    #[test]
+    fn snapshot_guard_is_owner_thread_wide_and_resets() {
+        let first = SnapshotGuard::enter().unwrap();
+        assert!(SnapshotGuard::enter().is_none());
+        assert!(SNAPSHOT_ACTIVE.with(Cell::get));
+        std::thread::spawn(|| {
+            let other_thread = SnapshotGuard::enter().unwrap();
+            assert!(SnapshotGuard::enter().is_none());
+            drop(other_thread);
+            assert!(!SNAPSHOT_ACTIVE.with(Cell::get));
+        })
+        .join()
+        .unwrap();
+        assert!(SNAPSHOT_ACTIVE.with(Cell::get));
+        drop(first);
+        assert!(!SNAPSHOT_ACTIVE.with(Cell::get));
+        assert!(SnapshotGuard::enter().is_some());
+    }
     #[test]
     fn v3_separate_query_and_snapshot_bounds() {
         assert!(nsh_desktop_embed_query_v1(3).is_null());

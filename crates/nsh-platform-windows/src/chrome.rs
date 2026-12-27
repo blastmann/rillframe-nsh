@@ -280,6 +280,11 @@ pub(crate) fn close_open_menu(surface: &Surface) -> Result<(), String> {
     Ok(())
 }
 
+#[cfg(all(test, feature = "desktop-embed"))]
+pub(crate) fn test_choose_quit(surface: &Rc<Surface>) {
+    choose(surface, surface.hwnd(), 0, Some(MenuRole::Quit), None);
+}
+
 fn top_level(hwnd: HWND) -> bool {
     crate::window_state::top_level(hwnd)
 }
@@ -2620,6 +2625,10 @@ fn choose(
     match role {
         // An embedding app's window is its own to close or keep.
         Some(MenuRole::Quit) if top_level(host) => {
+            #[cfg(feature = "desktop-embed")]
+            if crate::desktop_embed::host_request_close(surface, 2) {
+                return;
+            }
             // The app hears it and decides while it listens.
             if !crate::quit_request::ask(surface, false) {
                 quit(surface);

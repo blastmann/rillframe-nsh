@@ -190,10 +190,10 @@ mod tests {
     }
 
     fn test_view() -> TestView {
-        test_view_mode(false)
+        test_view_mode(false, false)
     }
 
-    fn test_view_mode(owner_managed_close: bool) -> TestView {
+    fn test_view_mode(owner_managed_close: bool, snapshot_allowed: bool) -> TestView {
         let app = crate::AppView::new(
             None,
             crate::AppOptions {
@@ -213,8 +213,7 @@ mod tests {
                     app,
                     queue: Arc::new(Mutex::new(Queue::default())),
                     owner_managed_close,
-                    snapshot_allowed: false,
-                    snapshotting: std::cell::Cell::new(false),
+                    snapshot_allowed,
                 }),
             )
         });
@@ -236,7 +235,7 @@ mod tests {
             Foundation::{LPARAM, WPARAM},
             UI::WindowsAndMessaging::{SendMessageW, WM_CLOSE},
         };
-        let first = test_view_mode(true);
+        let first = test_view_mode(true, false);
         let other = test_view();
         let first_view = view(first.0).unwrap();
         let hwnd = first_view.app.hwnd();
@@ -280,6 +279,21 @@ mod tests {
         assert_eq!(unsafe { take_close_request(first.0, &mut reason) }, EMPTY);
         assert_eq!(reason, 0);
         assert_eq!(unsafe { owner_hwnd(first.0, &mut raw) }, OK);
+        // Quit menu/Ctrl+Q must route directly to native owner even when the
+        // existing JS quit listener would otherwise consume the request.
+        crate::quit_request::set_listening(first_view.app.surface(), true);
+        crate::chrome::test_choose_quit(first_view.app.surface());
+        assert!(wake.ready());
+        assert_eq!(unsafe { take_close_request(first.0, &mut reason) }, OK);
+        assert_eq!(reason, 2);
+        assert!(!wake.ready());
+        assert_eq!(unsafe { owner_hwnd(first.0, &mut raw) }, OK);
+        // V1/V2 keep the original active listener behavior.
+        let other_view = view(other.0).unwrap();
+        crate::quit_request::set_listening(other_view.app.surface(), true);
+        crate::chrome::test_choose_quit(other_view.app.surface());
+        assert!(!isolated.ready());
+        assert_eq!(unsafe { owner_hwnd(other.0, &mut raw) }, OK);
         assert_eq!(unsafe { take_close_request(other.0, &mut reason) }, INVALID);
         let id = first.0;
         std::thread::spawn(move || {
@@ -310,6 +324,34 @@ mod tests {
         assert_eq!(close(first.0), OK);
         assert!(wake.ready() && !isolated.ready());
         assert_eq!(unsafe { owner_hwnd(first.0, &mut raw) }, CLOSED);
+    }
+
+    #[test]
+    fn evaluation_snapshot_refuses_any_ordinary_shared_draw() {
+        use super::super::snapshot_hidden_bgra;
+        let evaluation = test_view_mode(true, true);
+        crate::render::test_inside_shared_draw(|| {
+            assert!(crate::render::shared_draw_active());
+            let (mut needed, mut w, mut h, mut stride) = (1, 1, 1, 1);
+            assert_eq!(
+                unsafe {
+                    snapshot_hidden_bgra(
+                        evaluation.0,
+                        std::ptr::null_mut(),
+                        0,
+                        &mut needed,
+                        &mut w,
+                        &mut h,
+                        &mut stride,
+                    )
+                },
+                INVALID
+            );
+            assert_eq!((needed, w, h, stride), (0, 0, 0, 0));
+            crate::render::test_inside_shared_draw(|| assert!(crate::render::shared_draw_active()));
+            assert!(crate::render::shared_draw_active());
+        });
+        assert!(!crate::render::shared_draw_active());
     }
 
     #[test]

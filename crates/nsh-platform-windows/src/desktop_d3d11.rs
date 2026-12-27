@@ -44,6 +44,16 @@ thread_local! {
     static BINDINGS: RefCell<BTreeMap<u64,Rc<Binding>>> = const { RefCell::new(BTreeMap::new()) };
 }
 
+// Called by v3 evaluation before accessing the UI thread's shared Gfx.
+// A borrow failure must refuse readback, never permit nested drawing.
+pub(super) fn any_drawing() -> bool {
+    BINDINGS.with(|bindings| {
+        bindings
+            .try_borrow()
+            .map_or(true, |map| map.values().any(|b| b.drawing.get()))
+    })
+}
+
 pub(super) fn is_bound(id: u64) -> bool {
     BINDINGS.with_borrow(|bindings| bindings.get(&id).is_some_and(|b| b.active.get()))
 }
@@ -542,6 +552,8 @@ mod tests {
         want_device: bool,
         lease: u64,
         retained: Option<ID3D11Device>,
+        cross_view: u64,
+        cross_refused: bool,
     }
     thread_local! { static SEEN: RefCell<Seen> = RefCell::new(Seen::default()); }
 
@@ -575,6 +587,30 @@ mod tests {
             texture.GetDesc(&mut desc);
         }
         let reentrant = revoke(id, binding) == INVALID && super::super::close(id) == INVALID;
+        let cross_view = SEEN.with_borrow(|seen| seen.cross_view);
+        if cross_view != 0 {
+            let (mut needed, mut w, mut h, mut stride) = (1, 1, 1, 1);
+            // This is a real D3D callback inside the ordinary shared draw, not
+            // a nested snapshot call. The other view is a valid hidden mode 2.
+            let result = unsafe {
+                super::super::snapshot_hidden_bgra(
+                    cross_view,
+                    std::ptr::null_mut(),
+                    0,
+                    &mut needed,
+                    &mut w,
+                    &mut h,
+                    &mut stride,
+                )
+            };
+            let refused = crate::render::shared_draw_active()
+                && result == INVALID
+                && (needed, w, h, stride) == (0, 0, 0, 0);
+            SEEN.with_borrow_mut(|seen| seen.cross_refused = refused);
+            if !refused {
+                return INVALID;
+            }
+        }
         let valid = SEEN.with_borrow_mut(|seen| {
             seen.valid = actual.as_raw() == device.as_raw()
                 && width == desc.Width
@@ -675,6 +711,72 @@ mod tests {
             ptr: s.as_ptr(),
             len: s.len() as u32,
         };
+        // A separately opted-in hidden evaluation view must be unavailable
+        // from the first view's real D3D callback/ordinary shared render pass.
+        let evaluation_data = std::path::Path::new(&data).join("v3-cross-view-eval");
+        std::fs::create_dir(&evaluation_data).expect("new synthetic evaluation data");
+        let evaluation_data = evaluation_data.to_str().unwrap();
+        let options = r#"{"appId":"com.example.snapshot","title":"Synthetic","width":192,"height":128,"appearance":"dark"}"#;
+        let mut evaluation = 0;
+        assert_eq!(
+            unsafe {
+                super::super::create_v3(
+                    bytes(&bundle),
+                    bytes(evaluation_data),
+                    bytes("[]"),
+                    2,
+                    bytes(options),
+                    &mut evaluation,
+                )
+            },
+            OK
+        );
+        let (mut needed, mut w, mut h, mut stride) = (0, 0, 0, 0);
+        pump(evaluation, || {
+            let (mut n, mut w, mut h, mut row) = (0, 0, 0, 0);
+            (unsafe {
+                super::super::snapshot_hidden_bgra(
+                    evaluation,
+                    std::ptr::null_mut(),
+                    0,
+                    &mut n,
+                    &mut w,
+                    &mut h,
+                    &mut row,
+                )
+            }) == super::super::NEED_BUFFER
+        });
+        assert_eq!(
+            unsafe {
+                super::super::snapshot_hidden_bgra(
+                    evaluation,
+                    std::ptr::null_mut(),
+                    0,
+                    &mut needed,
+                    &mut w,
+                    &mut h,
+                    &mut stride,
+                )
+            },
+            super::super::NEED_BUFFER
+        );
+        assert_eq!(needed, stride * h);
+        let mut buffer = vec![0; needed as usize];
+        assert_eq!(
+            unsafe {
+                super::super::snapshot_hidden_bgra(
+                    evaluation,
+                    buffer.as_mut_ptr(),
+                    needed,
+                    &mut needed,
+                    &mut w,
+                    &mut h,
+                    &mut stride,
+                )
+            },
+            OK
+        );
+        SEEN.with_borrow_mut(|seen| seen.cross_view = evaluation);
         let mut id = 0;
         // SAFETY: all caller buffers and scalar outputs live through the calls.
         assert_eq!(
@@ -692,6 +794,7 @@ mod tests {
         pump(id, || {
             SEEN.with_borrow(|seen| seen.callback > 0 && seen.valid)
         });
+        assert!(SEEN.with_borrow(|seen| seen.cross_refused));
         let pixels = view(id)
             .unwrap()
             .app
@@ -724,6 +827,7 @@ mod tests {
         assert_eq!(SEEN.with_borrow(|seen| seen.callback), previous);
         assert_eq!(close(id), OK);
         assert_eq!(request_frame(id, bound, 2), CLOSED);
+        assert_eq!(close(evaluation), OK);
         SEEN.with_borrow_mut(|seen| {
             *seen = Seen {
                 expected: 1,

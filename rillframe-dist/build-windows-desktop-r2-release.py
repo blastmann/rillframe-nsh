@@ -1,5 +1,5 @@
-"""Normal r2 hosted candidate: exact reviewed additive desktop source.
-No public Release is created here; the original r1 recipe remains independent.
+"""Normal hosted r2/r3 candidates: exact reviewed additive desktop source.
+Default profile remains r2. No public Release is created; r1 stays independent.
 """
 import argparse
 import os
@@ -43,6 +43,41 @@ HOST_TESTS = {
     "desktop_embed::host::tests::live_host_window_and_view_scoped_wake",
     "desktop_embed::host::tests::query_layout_and_closed_lookup",
 }
+PROFILE = "r2"
+V3_TESTS = {
+    "desktop_embed::v3_tests::snapshot_guard_is_owner_thread_wide_and_resets",
+    "desktop_embed::v3_tests::v3_separate_query_and_snapshot_bounds",
+    "desktop_embed::v3_tests::close_control_coalesces_independent_of_full_queue",
+}
+
+
+def select_profile(profile):
+    """One explicit immutable reviewed profile per CLI invocation.
+
+    The existing r2 constants and all validation paths remain the default;
+    there is no user-supplied source, policy, exports, or manifest override.
+    """
+    global PROFILE, SOURCE, TREE, ENGINE_REF, TAG, NEW_HEADERS, HEADERS
+    global RELEASE_SOURCE, EXPORTS, POLICY, BOM, HOST_TESTS
+    if profile == PROFILE:
+        return
+    need(PROFILE == "r2" and profile == "r3", "Unsupported or mixed reviewed package profile")
+    PROFILE = "r3"
+    SOURCE = "1dea92f4cba2f37a13fe622f4e74a39ddf780dba"
+    TREE = "4a6a45ea8a298f732f7d00d8f1a4e728dfc838ac"
+    ENGINE_REF = "refs/remotes/origin/codex/windows-desktop-release-source-r3"
+    TAG = "nsh-windows-desktop-v1-r3"
+    NEW_HEADERS = {**NEW_HEADERS, "include/nsh_desktop_embed_v3.h":
+        "108d9a460466fd6ddc8ab3ed3963de7bf895de0d21f7596f01ee2eb48508cce9"}
+    HEADERS = B["HEADERS"] | set(NEW_HEADERS)
+    RELEASE_SOURCE = (SOURCE, TREE, HEADERS)
+    EXPORTS = tuple(sorted((*EXPORTS, "nsh_desktop_embed_query_v3")))
+    POLICY = HERE / "windows-desktop-r3-release-policy.json"
+    BOM = HERE / "windows-desktop-r3-release-bom.json"
+    HOST_TESTS = HOST_TESTS | {
+        "desktop_embed::host::tests::native_v3_close_is_owner_control_not_window_destruction",
+        "desktop_embed::host::tests::evaluation_snapshot_refuses_any_ordinary_shared_draw",
+    }
 
 
 def need(ok, message):
@@ -59,7 +94,7 @@ def hosted_identity():
         "GITHUB_WORKFLOW_REF": f'{B["REPOSITORY"]}/{WORKFLOW}@refs/heads/main',
         "GITHUB_RUN_ATTEMPT": "1",
     }
-    need(all(os.environ.get(k) == v for k, v in required.items()), "Wrong r2 hosted identity")
+    need(all(os.environ.get(k) == v for k, v in required.items()), "Wrong reviewed hosted identity")
     run = os.environ.get("GITHUB_RUN_ID", "")
     need(re.fullmatch(r"[1-9][0-9]{0,18}", run), "Invalid run")
     return dict(repository=B["REPOSITORY"], workflowPath=WORKFLOW, sourceRef=B["SOURCE_REF"],
@@ -74,7 +109,7 @@ def normalize_audit(raw):
     """
     need(0 < len(raw) <= 4 << 20, "Audit outside bound")
     report = exact_json(raw)
-    need(report["sourceRevision"] == SOURCE and report["sourceTree"] == TREE, "Wrong r2 audit identity")
+    need(report["sourceRevision"] == SOURCE and report["sourceTree"] == TREE, "Wrong reviewed audit identity")
     rows = [row for row in report["packages"] if row["name"] == "nsh-platform-windows"]
     need(len(rows) == 1 and rows[0]["source"] is None and rows[0]["manifestSha256"] == NEW_MANIFEST,
          "Unexpected r2 workspace dependency manifest")
@@ -85,7 +120,7 @@ def normalize_audit(raw):
 
 def old_inventory(actual_audit):
     normalized = normalize_audit(actual_audit)
-    need(sha(normalized) == N["A"]["GRAPH"], "Actual r2 graph/notice evidence drift")
+    need(sha(normalized) == N["A"]["GRAPH"], "Actual r2/r3 graph/notice evidence drift")
     return canonical(runpy.run_path(str(HERE / "project-windows-desktop-notice-inventory.py"))[
         "projection"](normalized))
 
@@ -110,7 +145,7 @@ def committed_r2():
     old_policy = B["committed_recipe_file"](N["POLICY"])
     bom, policy, notice = update_reviewed_manifest(old_bom, old_policy)
     need(bom == B["committed_recipe_file"](BOM) and policy == B["committed_recipe_file"](POLICY),
-         "Exact r2 committed policy/BOM differs")
+         "Exact reviewed committed policy/BOM differs")
     return bom, policy, notice
 
 
@@ -122,7 +157,7 @@ def collect_r2(work, source, cargo_home, audit):
     members, old_bom, old_policy = N["require_reviewed"](
         *N["collect"](work, source, cargo_home, inventory, workspace_git=source))
     bom, policy, new_notice = update_reviewed_manifest(old_bom, old_policy)
-    need((bom, policy, new_notice) == (expected_bom, expected_policy, notice), "r2 material policy drift")
+    need((bom, policy, new_notice) == (expected_bom, expected_policy, notice), "Reviewed material policy drift")
     for member, expected in NEW_HEADERS.items():
         raw = N["A"]["read"](source, "rillframe-dist/" + member.split("/")[1], 512 << 10)
         need(sha(raw) == expected, "New header differs")
@@ -138,11 +173,11 @@ def verify_directory(directory, identity, expected):
     need(set(expected) == {"archiveSha256", "receiptSha256", "dllSha256"}
          and all(type(v) is str and B["HASH"].fullmatch(v) for v in expected.values()), "Bad build commitments")
     bom, policy, _ = committed_r2()
-    need(B["trusted_file"](directory, B["BOM"], 2 << 20) == bom, "Downloaded r2 BOM differs")
+    need(B["trusted_file"](directory, B["BOM"], 2 << 20) == bom, "Downloaded reviewed BOM differs")
     observed = S["verify_input"](directory, identity, policy,
                                  {"reviewPolicySha256": sha(policy), "engineDllSha256": expected["dllSha256"]},
                                  release_source=RELEASE_SOURCE, expected_exports=EXPORTS)
-    need(observed == expected, "Downloaded r2 package differs from actual build")
+    need(observed == expected, "Downloaded reviewed package differs from actual build")
     return (f'{observed["archiveSha256"]}  {B["ARCHIVE"]}\n'
             f'{observed["receiptSha256"]}  {B["RECEIPT"]}\n').encode("ascii")
 
@@ -154,7 +189,7 @@ def exact_native_tests(proof, names):
     expected = {f"test {name} ... ok" for name in names}
     need(len(tests) == len(expected) and set(tests) == expected and len(results) == 1
          and re.fullmatch(rf"test result: ok\. {len(expected)} passed; 0 failed; 0 ignored; 0 measured; [0-9]+ filtered out; finished in [0-9]+(?:\.[0-9]+)?s", results[0]),
-         "Exact r2 native tests failed or ambiguous")
+         "Exact reviewed native tests failed or ambiguous")
 
 
 def build(out, compiler):
@@ -163,7 +198,7 @@ def build(out, compiler):
     committed_r2()
     need(sha(compiler.read_bytes()) == B["FIXTURE_CLI"], "Fixture compiler differs")
     need(B["endpoints"](B["REPO"], "rev-parse", ENGINE_REF) == SOURCE
-         and B["endpoints"](B["REPO"], "rev-parse", SOURCE + "^{tree}") == TREE, "Pinned r2 public source differs")
+         and B["endpoints"](B["REPO"], "rev-parse", SOURCE + "^{tree}") == TREE, "Pinned reviewed public source differs")
     work = out.resolve()
     roots = B["PATHS"]["checked_hosted_paths"](os.environ, B["REPO"], work)
     work.mkdir(exist_ok=False, parents=True)
@@ -171,7 +206,7 @@ def build(out, compiler):
     subprocess.run(["git", "-c", "core.autocrlf=false", "worktree", "add", "--detach", str(source), SOURCE],
                    cwd=B["REPO"], check=True)
     need(sha((source / "Cargo.lock").read_bytes()) == B["LOCK"]
-         and sha((source / "crates/nsh-platform-windows/Cargo.toml").read_bytes()) == NEW_MANIFEST, "R2 lock/manifest differs")
+         and sha((source / "crates/nsh-platform-windows/Cargo.toml").read_bytes()) == NEW_MANIFEST, "Reviewed lock/manifest differs")
     for name, folder in (("generic", HERE / "fixtures/desktop-embed"),
                          ("d3d11", source / "rillframe-dist/fixtures/windows-d3d11")):
         dest = work / name
@@ -204,9 +239,12 @@ def build(out, compiler):
     need(link_map.is_file() and 0 < link_map.stat().st_size <= 64 << 20, "Missing linker map")
     native = runpy.run_path(str(HERE / "windows-desktop-candidate-quarantine-lane.py"))
     synthetic = work / "generic/.nsh/out/bundle.nshc"
-    for script, marker, flags in (
+    foreign_tests = [
             ("test-desktop-embed.py", "Generic desktop ABI: packaged JS roundtrip, event, bounds and owner/close gates passed", ["--expect-d3d11"]),
-            ("test-desktop-host-r2.py", "R2 desktop ABI: real JS wake/request/post, v2 window options, owner identity and native/ABI close passed", [])):
+            ("test-desktop-host-r2.py", "R2 desktop ABI: real JS wake/request/post, v2 window options, owner identity and native/ABI close passed", [])]
+    if PROFILE == "r3":
+        foreign_tests.append(("test-desktop-host-r3.py", "R3 desktop ABI: visible owner close, independent wake, hidden evaluation readback and old queries passed", []))
+    for script, marker, flags in foreign_tests:
         proof = native["capture_native_proof"]([sys.executable, str(HERE / script), str(dll_path), str(synthetic), *flags],
                                               work, env, timeout=90)
         need(proof.strip() == marker, "Unexpected foreign native ABI proof")
@@ -215,10 +253,14 @@ def build(out, compiler):
                    NSH_D3D11_FIXTURE_DATA=str(test_data))
     # Same target/profile; first one compiles the pinned native Rust harness,
     # subsequent filters reuse it. No second engine DLL or release rebuild.
-    for pattern, names, flags in (
+    native_tests = [
             ("d3d_owner_lease", {native["D3D_TEST"]}, ["--ignored"]),
             ("desktop_embed::options_tests", OPTIONS_TESTS, []),
-            ("desktop_embed::host::tests", HOST_TESTS, [])):
+            ("desktop_embed::host::tests", HOST_TESTS, [])]
+    if PROFILE == "r3":
+        subprocess.run([sys.executable, "-B", str(source / "rillframe-dist/test-desktop-v3-source.py")], cwd=source, check=True)
+        native_tests.append(("desktop_embed::v3_tests", V3_TESTS, []))
+    for pattern, names, flags in native_tests:
         proof = native["capture_native_proof"](["cargo", "test", *switches, pattern, "--", *flags, "--test-threads=1"], source, testenv)
         exact_native_tests(proof, names)
         print(f"Actual native {pattern}: {len(names)}/{len(names)}")
@@ -228,7 +270,7 @@ def build(out, compiler):
     subprocess.run([sys.executable, str(HERE / "audit-windows-counted-license-bom.py"), str(source),
                     str(audit), "--prepare-locked"], cwd=work, env=env, check=True)
     members, bom, policy, graph = collect_r2(work, source, cargo_home, audit.read_bytes())
-    need(dll_path.read_bytes() == initial and not B["endpoints"](source, "status", "--porcelain"), "R2 tested bytes/source drift")
+    need(dll_path.read_bytes() == initial and not B["endpoints"](source, "status", "--porcelain"), "Reviewed tested bytes/source drift")
     release = work / "release-input"
     B["package"](release, initial, policy, bom, members, identity, graph, release_source=RELEASE_SOURCE)
     observed = S["verify_input"](release, identity, policy,
@@ -243,6 +285,7 @@ def build(out, compiler):
 
 def main():
     cli = argparse.ArgumentParser(description=__doc__)
+    cli.add_argument("--profile", choices=("r2", "r3"), default="r2")
     subs = cli.add_subparsers(dest="mode", required=True)
     build_cli = subs.add_parser("build")
     build_cli.add_argument("--out", type=Path, required=True)
@@ -253,6 +296,7 @@ def main():
     subject.add_argument("--emit-subjects", type=Path)
     subject.add_argument("--compare-subjects", type=Path)
     args = cli.parse_args()
+    select_profile(args.profile)
     if args.mode == "build":
         build(args.out, args.compiler)
         return
@@ -266,8 +310,8 @@ def main():
             stream.write(subjects)
     else:
         need(not args.compare_subjects.is_symlink() and args.compare_subjects.read_bytes() == subjects,
-             "Attested r2 subjects changed")
-    print("Exact r2 same-run package commitments verified; no Release publication.")
+             "Attested reviewed subjects changed")
+    print("Exact reviewed same-run package commitments verified; no Release publication.")
 
 
 if __name__ == "__main__":

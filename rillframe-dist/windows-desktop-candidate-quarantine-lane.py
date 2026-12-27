@@ -202,7 +202,7 @@ def sanitized_receipt(receipt,identity,gate):
     native_fields=dict(schemaVersion=1,purpose="same-run-native-regression-observation",runId=identity["runId"],runAttempt=1,recipeHeadSha=identity["recipeHeadSha"],genericAbiExitCode=0,d3d11Test=D3D_TEST,d3d11PassCount=1,d3d11FailureCount=0,rawNativeTestOutputIncluded=False,releaseAuthorized=False)
     exact(gate,native_fields)
     need(set(gate)==set(native_fields)|{"candidateDllSha256","candidateDllBytes","d3d11StdoutSha256"} and digest(gate["candidateDllSha256"]) and digest(gate["d3d11StdoutSha256"]) and type(gate["candidateDllBytes"]) is int and 0<gate["candidateDllBytes"]<=64*1024**2,"native upload projection schema")
-    fields=dict(schemaVersion=1,purpose="ephemeral-quarantine-receipt-no-upload",**identity,candidateDllSha256=gate["candidateDllSha256"],nativeRegressionWitnessSha256=sha(canonical(gate)),graphPackageCount=443,registryArchiveCount=433,noticeFileCount=844,workspaceManifestCount=10,rawPayloadUploadAuthorized=False,distributionRightsReviewed=False,**{k:False for k in NEGATIVE})
+    fields=dict(schemaVersion=2,purpose="ephemeral-quarantine-receipt-no-upload",**identity,candidateDllSha256=gate["candidateDllSha256"],nativeRegressionWitnessSha256=sha(canonical(gate)),graphPackageCount=443,registryArchiveCount=433,noticeFileCount=844,workspaceManifestCount=10,rawPayloadUploadAuthorized=False,distributionRightsReviewed=False,**{k:False for k in NEGATIVE})
     workspace=receipt.get("workspaceTrackedContent")
     workspace_fields=dict(schemaVersion=1,readMode="post-build-worktree-raw-bytes",trackedFileCount=3906,
         trackedPayloadBytes=81574825,sourceArchiveIncluded=False,sourceCorrespondenceVerified=False,completeSourceVerified=False)
@@ -210,7 +210,14 @@ def sanitized_receipt(receipt,identity,gate):
     need(set(workspace)==set(workspace_fields)|{"inventoryBytes","inventorySha256"} and
          type(workspace["inventoryBytes"]) is int and 0<workspace["inventoryBytes"]<=4*1024**2 and
          digest(workspace["inventorySha256"]),"workspace tracked-content projection schema")
-    exact(receipt,fields);need(set(receipt)==set(fields)|{"materialManifestSha256","materialBytes","workspaceTrackedContent"} and digest(receipt["materialManifestSha256"]) and type(receipt["materialBytes"]) is int and 0<receipt["materialBytes"]<=184*1024**2,"quarantine receipt exact shape")
+    archive=receipt.get("workspaceSourceArchive")
+    archive_fields=dict(schemaVersion=1,format="deterministic-gzip-ustar-v1",sourceArchiveStaged=True,
+        plainBytes=84602880,inventorySha256=workspace["inventorySha256"],rawArchiveUploaded=False)
+    exact(archive,archive_fields)
+    need(set(archive)==set(archive_fields)|{"compressedBytes","compressedSha256","plainSha256"} and
+         type(archive["compressedBytes"]) is int and 0<archive["compressedBytes"]<=64*1024**2 and
+         digest(archive["compressedSha256"]) and digest(archive["plainSha256"]),"workspace archive projection schema")
+    exact(receipt,fields);need(set(receipt)==set(fields)|{"materialManifestSha256","materialBytes","workspaceTrackedContent","workspaceSourceArchive"} and digest(receipt["materialManifestSha256"]) and type(receipt["materialBytes"]) is int and archive["compressedBytes"]<receipt["materialBytes"]<=184*1024**2,"quarantine receipt exact shape")
     # Only this projection is exposed to upload-artifact, never a raw path,
     # material inventory, archive, original source/notice or native log.
     public={**receipt,"purpose":"hosted-candidate-quarantine-review-metadata-only","nativeRegressionWitness":gate,"rawPayloadIncluded":False,"reviewedPlanSha256":PLAN_SHA,"sdkOrCrtPayloadIncluded":False,"fullWorkspaceSourceArchiveIncluded":False}

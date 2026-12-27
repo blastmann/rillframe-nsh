@@ -85,12 +85,40 @@ the isolated hosted build scratch and do not attest a hostile host or prove
 which bytes a compiler consumed. Executable modes are original Git metadata.
 
 The private bounded inventory is retained and charged as another material in
-the existing quarantine manifest; only its digest, length, count and precise
-read mode enter the same-run sanitized receipt. No inventory paths or file
-bytes, raw source, DLL, map or SDK are uploaded. A complete uncompressed
-workspace archive would be 84,602,880 bytes; combined with the prior actual
-109,443,536-byte quarantine, it would exceed the unchanged 184 MiB aggregate
-cap before extra metadata. This lane does not retain that archive or assert
-compiler source correspondence, complete source, linked archive closure,
-relink rights or release approval. A separately reviewed compressed material
-archive and applicable source/notice/native-rights policy remain required.
+the existing quarantine manifest. The same observation now also materializes
+the exact verified tracked bytes as a canonical USTAR stream (original Git
+mode, sorted paths, zero uid/gid/mtime and padding) compressed into one gzip
+member with empty filename and zero timestamp. It uses the unchanged
+184 MiB aggregate budget and a 64 MiB compressed bound plus the existing
+128 MiB uncompressed bound; the compressed byte count is charged with all
+other fixed material before staging. Bounded independent decompression must
+match the complete original USTAR digest/count exactly, with no trailing
+or concatenated members. The archived material is staged as
+`workspace/source.tar.gz` and included in the final rehashed material set.
+The second workspace inventory/read, native DLL, PE/map and Git checks remain
+mandatory. Compression identity is exact for the observed run, not a promise
+of identical gzip bytes across zlib implementations.
+
+A source-only local checkout of the original pinned public tree verified the
+same 3,906 tracked files and inventory SHA256
+`5635184cdb427b80ce6e6e3f708cf1a1122bddef42c46776bafd48c42752f808`
+as run 51953576583. Its USTAR stream was 84,602,880 bytes, SHA256
+`3214174453b9c935a66772c3cf3bbc5716df4e1054dd53b62cf269146b476fd8`;
+the compressed snapshot was 26,318,992 bytes, SHA256
+`0ec0556ada8ec12b2cc75d8880b3b1aab51fb1d1091d36132da3cb1a3f6755d6`.
+This is about 25.1 MiB, not the 80.7 MiB uncompressed companion; adding it
+to the prior actual 110,280,327-byte material set would total 136,599,319
+bytes before new metadata, well below the cap. This is capacity evidence,
+not the next hosted candidate's actual same-run bound or identity.
+
+Private manifest and receipt schema v2 records the compressed/uncompressed
+sizes and hashes bound to the inventory digest; `sourceArchiveStaged` means
+the private snapshot was staged, not uploaded. Public sanitized metadata
+still has `fullWorkspaceSourceArchiveIncluded=false`, `rawPayloadIncluded=false`
+and all existing negative distribution gates. No inventory paths, raw
+archive/source/DLL/map/SDK enter any upload. Hosted runner disposal still
+destroys the quarantine. The local proof does not establish the next hosted
+assembly, which bytes a compiler consumed, complete corresponding source
+including external/native/generated inputs, actual linked archive closure,
+durable retention or relink rights. A separate approved durable handoff and
+applicable source/notice/native-rights policy remain required.

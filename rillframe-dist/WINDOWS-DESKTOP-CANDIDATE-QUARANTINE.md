@@ -122,3 +122,36 @@ assembly, which bytes a compiler consumed, complete corresponding source
 including external/native/generated inputs, actual linked archive closure,
 durable retention or relink rights. A separate approved durable handoff and
 applicable source/notice/native-rights policy remain required.
+
+## Independent verification of the successful source-archive candidate
+
+Run the read-only operator review with a trusted, already authenticated
+official GitHub CLI:
+
+```
+python -B rillframe-dist/review-windows-desktop-quarantine-pair.py
+```
+
+This review is deliberately bound to run 52033257906, job 160884537878,
+attempt 1, recipe cf13aadbd9488b6e47c10ba35358c20e22e056ba. It checks the
+successful native and upload steps, the exact two official artifacts
+(17945669885 link and 17946261488 quarantine) and each original
+transport ZIP digest, member shape, inner JSON digest and same-run
+native/PE/workspace linkage. The reviewed material archive was staged,
+not uploaded; its 3,906 tracked file observation and the 443-package
+Cargo event cohort do not prove compiler input or linked membership.
+
+This does not download raw materials or load the DLL. The native stdout
+digest is not independent raw-log verification. The historical receipt's
+18 unresolved arguments predate complete explicit search-configuration
+projection and all 239,985 observed map rows lack archive origins.
+Neither the source correspondence, notice policy, distribution rights,
+toolchain, relink, durable raw handoff, production adoption nor publishing
+gate is marked complete. Both official metadata artifacts expire on
+2027-01-03; expired or drifted evidence is refused. A future independently
+reviewed run must establish new exact pins, not substitute its own data.
+Offline synthetic tests:
+
+```
+python -B rillframe-dist/test-review-windows-desktop-quarantine-pair.py
+```

@@ -34,6 +34,21 @@ attribution and adds the two exact headers. The resulting 855 static pins
 cover the same 443 package obligations; no new license selection or native
 Windows SDK binaries are shipped.
 
+The first actual r2 native run 52111582869 passed both foreign ABI fixtures
+and all 8 Rust regressions, but the subsequent own-repository raw GitHub
+notice fetch returned HTTP 503 (Backend.max_conn reached). No candidate
+archive was uploaded. The corrected recipe reads only the twelve allowlisted
+old exact workspace Git blobs from the already checked out full repository
+(Cargo.lock, LICENSE-APACHE and ten workspace manifests), with an object type
+and size bound, no replacement refs, no lazy fetch or HTTP fallback, and
+the same per-file digest and complete notice-stage checks. Only fixed
+external public source requests retry transient 429/502/503/504 up to three
+total attempts. Unpinned URLs, redirect/404 and any content/hash mismatch
+do not retry. An actual local replay materialized all 855 reviewed members
+(4,300,795 bytes) with zero own-repository HTTP requests; policy and BOM
+byte commitments below are unchanged. A fresh reviewed normal CI build
+is still required because the prior tested DLL was never uploaded.
+
 BOM SHA256
 15951c76af3b77af3bedcefec2b1fbcd88aa6d4485f71c131feb682590c4c1f4
 

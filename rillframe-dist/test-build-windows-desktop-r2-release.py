@@ -51,6 +51,21 @@ class Recipe(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "graph/notice"):
             M["old_inventory"](M["canonical"](new))
 
+    def test_r2_collector_requires_owned_local_git_source_for_workspace_material(self):
+        fn = M["collect_r2"]
+        source, work, cache = Path("source"), Path("scratch"), Path("cache")
+        class ReachedCollector(Exception):
+            pass
+        def collect(actual_work, actual_source, actual_cache, actual_inventory, *, workspace_git=None):
+            self.assertEqual((actual_work, actual_source, actual_cache, actual_inventory),
+                             (work, source, cache, b"exact old inventory"))
+            self.assertEqual(workspace_git, source)
+            raise ReachedCollector
+        with patch.dict(fn.__globals__, committed_r2=lambda: (b"bom", b"policy", b"notice"),
+                        old_inventory=lambda audit: b"exact old inventory"), patch.dict(N, collect=collect):
+            with self.assertRaises(ReachedCollector):
+                fn(work, source, cache, b"actual checked audit")
+
     def test_exact_native_proof_rejects_skip_duplicate_failure_or_noise(self):
         names = {"alpha", "beta"}
         good = "test alpha ... ok\ntest beta ... ok\ntest result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 100 filtered out; finished in 0.02s"

@@ -8,6 +8,9 @@ import stat
 from pathlib import Path
 import re
 import runpy
+import subprocess
+import time
+import urllib.error
 
 HERE = Path(__file__).resolve().parent
 S = runpy.run_path(str(HERE / "project-windows-desktop-notice-stage.py"))
@@ -181,8 +184,61 @@ def read_cache_archive(path, maximum):
     return raw
 
 
-def collect(work, source, cargo_home, inventory):
-    """Reuse exact post-build cache; public fallback only for a missing crate."""
+WORKSPACE_URL = f'https://raw.githubusercontent.com/{S["SUP"]["REPO"]}/'
+WORKSPACE_PATHS = {"Cargo.lock", "LICENSE-APACHE"} | {
+    f"crates/{name}/Cargo.toml" for name in S["WORKSPACE"]
+}
+EXTERNAL_GIT = re.compile(r"https://raw\.githubusercontent\.com/[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+/[0-9a-f]{40}/[A-Za-z0-9_.+/-]+")
+EXTERNAL_CRATE = re.compile(r"https://static\.crates\.io/crates/[A-Za-z0-9_.+-]+/[A-Za-z0-9_.+-]+\.crate")
+
+
+def pinned_workspace_bytes(repo, url, maximum):
+    """Read only the old exact reviewed workspace blobs already in Git.
+
+    This is a byte source change, not a change to the pinned manifest/lock/
+    license identities. The existing collector still checks every hash.
+    Never fall back to mutable working-copy files or lazy network fetching.
+    """
+    prefix = WORKSPACE_URL + S["SUP"]["SOURCE"] + "/"
+    need(url.startswith(prefix) and url[len(prefix):] in WORKSPACE_PATHS,
+         "Unexpected pinned workspace request")
+    path = url[len(prefix):]
+    spec = S["SUP"]["SOURCE"] + ":" + path
+    need(type(maximum) is int and 0 < maximum <= S["MAX_ARCHIVE"], "Invalid workspace blob bound")
+    A["regular_root"](repo)
+    env = dict(os.environ, GIT_NO_LAZY_FETCH="1", GIT_NO_REPLACE_OBJECTS="1", GIT_OPTIONAL_LOCKS="0")
+    def git(*args):
+        return subprocess.check_output(["git", "-C", str(repo), *args], env=env, timeout=10)
+    need(git("cat-file", "-t", spec).strip() == b"blob", "Wrong workspace object kind")
+    size = git("cat-file", "-s", spec).strip()
+    need(re.fullmatch(rb"[1-9][0-9]{0,8}", size) and int(size) <= maximum,
+         "Pinned workspace object outside bound")
+    raw = git("cat-file", "blob", spec)
+    need(len(raw) == int(size), "Pinned workspace object size differs")
+    return raw
+
+
+def pinned_external_get(get, url, maximum, *, pause=time.sleep):
+    """Retry only a fixed public source request on a transient HTTP status.
+    The existing sequential reader and exact downstream hashes still apply.
+    """
+    pinned = (not url.startswith(WORKSPACE_URL) and
+              (EXTERNAL_GIT.fullmatch(url) or EXTERNAL_CRATE.fullmatch(url)) and
+              not set(url.split('/')) & {'.', '..'})
+    for attempt in range(3):
+        try:
+            return get(url, maximum)
+        except urllib.error.HTTPError as error:
+            error.close()
+            if not pinned or error.code not in {429, 502, 503, 504} or attempt == 2:
+                raise
+            pause(1 << attempt)
+    raise AssertionError("Unreachable bounded public retry")
+
+
+def collect(work, source, cargo_home, inventory, *, workspace_git=None):
+    """Reuse exact post-build cache; r2 can read its pinned Git blobs locally."""
+
     stage = work / "reviewed-notice-stage"
     stage.mkdir(exist_ok=False)
     report, workspace, registry, refs = S["all_rows"](inventory)
@@ -190,6 +246,8 @@ def collect(work, source, cargo_home, inventory):
 
     class CargoCache(S["SequentialFetch"]):
         def get(self, url, maximum):
+            if workspace_git is not None and url.startswith(WORKSPACE_URL):
+                return pinned_workspace_bytes(workspace_git, url, maximum)
             match = re.fullmatch(r"https://static.crates.io/crates/[A-Za-z0-9_.+-]+/([A-Za-z0-9_.+-]+\.crate)", url)
             if match:
                 cache = cargo_home / "registry/cache"
@@ -211,6 +269,8 @@ def collect(work, source, cargo_home, inventory):
                     need(len(found) <= 1, "Ambiguous Cargo archive cache")
                     if found:
                         return read_cache_archive(found[0], maximum)
+            if workspace_git is not None:
+                return pinned_external_get(super().get, url, maximum)
             return super().get(url, maximum)
 
     fetch = CargoCache()

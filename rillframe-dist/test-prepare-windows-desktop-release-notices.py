@@ -5,6 +5,7 @@ import tempfile
 from pathlib import Path
 import runpy
 import unittest
+import urllib.error
 from unittest.mock import patch
 
 HERE = Path(__file__).resolve().parent
@@ -87,6 +88,72 @@ class ReviewPackage(unittest.TestCase):
             with self.assertRaises(ValueError):
                 M["read_cache_archive"](alias, 1)
             self.assertEqual(source.read_bytes(), b"fixture archive bytes")
+
+    def test_pinned_workspace_git_reads_exact_blob_only_before_size_bound(self):
+        fn = M["pinned_workspace_bytes"]
+        prefix = M["WORKSPACE_URL"] + M["S"]["SUP"]["SOURCE"] + "/"
+        path = "crates/nsh-platform-windows/Cargo.toml"
+        spec = M["S"]["SUP"]["SOURCE"] + ":" + path
+        with tempfile.TemporaryDirectory() as tmp:
+            with patch.object(fn.__globals__["subprocess"], "check_output",
+                              side_effect=[b"blob\n", b"3\n", b"abc"]) as git:
+                self.assertEqual(fn(Path(tmp), prefix + path, 10), b"abc")
+                self.assertEqual([call.args[0][-3:] for call in git.call_args_list],
+                                 [["cat-file", "-t", spec], ["cat-file", "-s", spec], ["cat-file", "blob", spec]])
+                self.assertTrue(all(call.kwargs["env"]["GIT_NO_LAZY_FETCH"] == "1"
+                                    and call.kwargs["env"]["GIT_NO_REPLACE_OBJECTS"] == "1"
+                                    and call.kwargs["timeout"] == 10 for call in git.call_args_list))
+            for url in (prefix + "../LICENSE-APACHE", prefix + "README.md",
+                        M["WORKSPACE_URL"] + "main/" + path, prefix + path + "?x"):
+                with patch.object(fn.__globals__["subprocess"], "check_output") as git:
+                    with self.assertRaises(ValueError):
+                        fn(Path(tmp), url, 10)
+                    git.assert_not_called()
+            with patch.object(fn.__globals__["subprocess"], "check_output",
+                              side_effect=[b"blob\n", b"11\n"]) as git:
+                with self.assertRaisesRegex(ValueError, "outside bound"):
+                    fn(Path(tmp), prefix + path, 10)
+                self.assertEqual(git.call_count, 2)
+            with patch.object(fn.__globals__["subprocess"], "check_output",
+                              side_effect=[b"blob\n", b"3\n", b"ab"]):
+                with self.assertRaisesRegex(ValueError, "size differs"):
+                    fn(Path(tmp), prefix + path, 10)
+
+    def test_pinned_external_retry_only_transient_bounded_no_redirect_or_hash_retry(self):
+        fn = M["pinned_external_get"]
+        url = "https://raw.githubusercontent.com/other/upstream/" + "a" * 40 + "/LICENSE"
+        crate = "https://static.crates.io/crates/exact/exact-1.0.crate"
+        class Fetch:
+            def __init__(self, statuses):
+                self.statuses = iter(statuses)
+                self.calls = []
+            def __call__(self, actual, maximum):
+                self.calls.append((actual, maximum))
+                code = next(self.statuses)
+                if isinstance(code, int):
+                    raise urllib.error.HTTPError(actual, code, "fixture", {}, None)
+                if isinstance(code, Exception):
+                    raise code
+                return code
+        for target in (url, crate):
+            read, pauses = Fetch([503, 502, b"exact"]), []
+            self.assertEqual(fn(read, target, 10, pause=pauses.append), b"exact")
+            self.assertEqual(read.calls, [(target, 10)] * 3)
+            self.assertEqual(pauses, [1, 2])
+        read, pauses = Fetch([503, 503, 503, b"not attempted"]), []
+        with self.assertRaises(urllib.error.HTTPError):
+            fn(read, url, 10, pause=pauses.append)
+        self.assertEqual(len(read.calls), 3)
+        self.assertEqual(pauses, [1, 2])
+        for target, error in ((url, 404), (url, 302), (url, ValueError("hash")),
+                              (url.replace("a"*40, "main"), 503),
+                              (url.replace("/LICENSE", "/../LICENSE"), 503),
+                              (M["WORKSPACE_URL"] + M["S"]["SUP"]["SOURCE"] + "/Cargo.lock", 503)):
+            read, pauses = Fetch([error, b"not attempted"]), []
+            with self.assertRaises((urllib.error.HTTPError, ValueError)):
+                fn(read, target, 10, pause=pauses.append)
+            self.assertEqual(len(read.calls), 1)
+            self.assertEqual(pauses, [])
 
     def test_attestation_subjects_bind_exact_current_build_commitments(self):
         fn = V["verified_subjects"]

@@ -43,4 +43,14 @@ class V3(unittest.TestCase):
         self.assertNotIn('then_some(Self)',e.split('struct SnapshotGuard',1)[1].split('impl Drop',1)[0])
         d=read(SRC/'render.rs').split('pub(crate) fn draw_into(',1)[1]
         self.assertLess(d.index('SharedDrawGuard::enter()'),d.index('crate::decor::begin_frame()'))
+    def test_popup_navigation_offscreen_and_native_callback_are_guarded(self):
+        e=read(SRC/'render.rs')
+        popup=e.split('pub(crate) fn draw_popup(',1)[1]
+        self.assertLess(popup.index('SharedDrawGuard::enter()'),popup.index('DrawSession::begin'))
+        offscreen=e.split('pub(crate) fn draw_offscreen(',1)[1]
+        self.assertLess(offscreen.index('SharedDrawGuard::enter()'),offscreen.index('dc.BeginDraw()'))
+        callback=e.split('Any native draw callback',1)[1]
+        self.assertLess(callback.index('SharedDrawGuard::enter()'),callback.index('native.item.draw'))
+        nav=read(SRC/'navigation.rs').split('fn record(surface:',1)[1]
+        self.assertLess(nav.index('crate::render::SharedDrawGuard::enter()'),nav.index('dc.BeginDraw()'))
 if __name__ == '__main__': unittest.main()

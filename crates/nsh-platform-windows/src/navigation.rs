@@ -235,6 +235,8 @@ fn is_back_key(vk: u16, m: Modifiers) -> bool {
 /// list: the image a screen or modal leaves as once the app tore its views
 /// down.
 fn record(surface: &Surface, view: &NshView) -> Option<Picture> {
+    #[cfg(feature = "desktop-embed")]
+    let _shared_draw = crate::render::SharedDrawGuard::enter();
     let gfx = crate::gfx::get().ok()?;
     let scale = surface.scale();
     let dark = crate::system::dark(surface);

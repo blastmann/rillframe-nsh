@@ -1518,7 +1518,13 @@ pub(super) fn draw_content_inner(
         }
         cx.realize();
         cx.set_transform(m);
-        native.item.draw(cx, (r.size.width.0, r.size.height.0));
+        {
+            // Any native draw callback, including one from a nested/private
+            // context, must refuse external readback on this UI thread.
+            #[cfg(feature = "desktop-embed")]
+            let _shared_draw = SharedDrawGuard::enter();
+            native.item.draw(cx, (r.size.width.0, r.size.height.0));
+        }
         if let Some((x, y, bw, bh)) = m.bounds(0.0, 0.0, r.size.width.0, r.size.height.0) {
             let s = cx.scale;
             let rect = RECT {
@@ -1685,6 +1691,8 @@ pub(crate) fn draw_offscreen(
     scale: f32,
     f: impl FnOnce(&mut DrawCx<'_>),
 ) -> bool {
+    #[cfg(feature = "desktop-embed")]
+    let _shared_draw = SharedDrawGuard::enter();
     let Ok(gfx) = gfx::get() else { return false };
     let params_hwnd = if owner.is_invalid() {
         surface.hwnd()
@@ -2633,6 +2641,8 @@ pub(crate) fn draw_popup(
     (scale, size): (f32, (u32, u32)),
     inset: (f32, f32),
 ) -> windows::core::Result<()> {
+    #[cfg(feature = "desktop-embed")]
+    let _shared_draw = SharedDrawGuard::enter();
     let _frame = crate::decor::begin_frame();
     let (session, _) =
         DrawSession::begin(gfx, target, scale, hwnd, Some(&color_f(Color::TRANSPARENT)));
@@ -2670,10 +2680,10 @@ pub(crate) fn shared_draw_active() -> bool {
     SHARED_DRAW_ACTIVE.with(std::cell::Cell::get)
 }
 #[cfg(feature = "desktop-embed")]
-struct SharedDrawGuard(bool);
+pub(crate) struct SharedDrawGuard(bool);
 #[cfg(feature = "desktop-embed")]
 impl SharedDrawGuard {
-    fn enter() -> Self {
+    pub(crate) fn enter() -> Self {
         Self(SHARED_DRAW_ACTIVE.with(|state| state.replace(true)))
     }
 }

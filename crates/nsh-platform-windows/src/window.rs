@@ -2087,6 +2087,12 @@ fn window_api(
                 ),
                 // SAFETY: the surface's own window, on its thread.
                 None => {
+                    #[cfg(feature = "desktop-embed")]
+                    if hwnd == surface.hwnd()
+                        && crate::desktop_embed::host_request_close(surface, 2)
+                    {
+                        return Some(Some(LRESULT(0)));
+                    }
                     let _ = unsafe { DestroyWindow(hwnd) };
                 }
             }

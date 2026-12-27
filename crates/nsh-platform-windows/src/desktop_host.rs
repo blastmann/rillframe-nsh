@@ -110,7 +110,7 @@ unsafe extern "C" fn duplicate_wake_event(id: u64, out: *mut usize) -> i32 {
             return CLOSED;
         }
         if queue.wake.is_none() {
-            let Ok(event) = WakeEvent::new(!queue.waiting.is_empty()) else {
+            let Ok(event) = WakeEvent::new(queue.has_waiting()) else {
                 return INTERNAL;
             };
             queue.wake = Some(event);
@@ -190,6 +190,10 @@ mod tests {
     }
 
     fn test_view() -> TestView {
+        test_view_mode(false)
+    }
+
+    fn test_view_mode(owner_managed_close: bool) -> TestView {
         let app = crate::AppView::new(
             None,
             crate::AppOptions {
@@ -200,6 +204,7 @@ mod tests {
             },
         )
         .unwrap();
+        app.surface().owner_managed_close.set(owner_managed_close);
         let id = NEXT.fetch_add(1, Ordering::Relaxed);
         VIEWS.with_borrow_mut(|views| {
             views.insert(
@@ -207,6 +212,9 @@ mod tests {
                 Rc::new(View {
                     app,
                     queue: Arc::new(Mutex::new(Queue::default())),
+                    owner_managed_close,
+                    snapshot_allowed: false,
+                    snapshotting: std::cell::Cell::new(false),
                 }),
             )
         });
@@ -219,6 +227,89 @@ mod tests {
         assert_eq!(unsafe { duplicate_wake_event(id, &mut handle) }, OK);
         assert_ne!(handle, 0);
         WaitHandle(HANDLE(handle as *mut _))
+    }
+
+    #[test]
+    fn native_v3_close_is_owner_control_not_window_destruction() {
+        use super::super::{EMPTY, take_close_request};
+        use windows::Win32::{
+            Foundation::{LPARAM, WPARAM},
+            UI::WindowsAndMessaging::{SendMessageW, WM_CLOSE},
+        };
+        let first = test_view_mode(true);
+        let other = test_view();
+        let first_view = view(first.0).unwrap();
+        let hwnd = first_view.app.hwnd();
+        // A native close before duplicate/wake creation remains pending.
+        unsafe {
+            SendMessageW(hwnd, WM_CLOSE, Some(WPARAM(0)), Some(LPARAM(0)));
+        }
+        let wake = duplicate(first.0);
+        let isolated = duplicate(other.0);
+        assert!(wake.ready() && !isolated.ready());
+        let mut raw = 0;
+        assert_eq!(unsafe { owner_hwnd(first.0, &mut raw) }, OK);
+        let mut reason = 0;
+        assert_eq!(unsafe { take_close_request(first.0, &mut reason) }, OK);
+        assert_eq!(reason, 1);
+        assert!(!wake.ready());
+        // A payload and native close are independent even with one shared wake.
+        {
+            let mut q = first_view.queue.lock().unwrap();
+            q.signal_wake().unwrap();
+            q.waiting.push_back(Request {
+                id: 0,
+                wire: b"test".to_vec(),
+                reply: None,
+            });
+        }
+        // Direct app close also routes to owner, without a JS handler.
+        crate::window_close::close(first_view.app.surface());
+        assert!(wake.ready());
+        let mut payload = [0u8; 4];
+        let mut needed = 0;
+        assert_eq!(
+            unsafe { poll(first.0, payload.as_mut_ptr(), 4, &mut needed) },
+            OK
+        );
+        assert_eq!(&payload, b"test");
+        assert!(wake.ready()); // final business item cannot reset pending close
+        let mut reason = 0;
+        assert_eq!(unsafe { take_close_request(first.0, &mut reason) }, OK);
+        assert_eq!(reason, 2);
+        assert_eq!(unsafe { take_close_request(first.0, &mut reason) }, EMPTY);
+        assert_eq!(reason, 0);
+        assert_eq!(unsafe { owner_hwnd(first.0, &mut raw) }, OK);
+        assert_eq!(unsafe { take_close_request(other.0, &mut reason) }, INVALID);
+        let id = first.0;
+        std::thread::spawn(move || {
+            let mut reason = u32::MAX;
+            assert_eq!(unsafe { take_close_request(id, &mut reason) }, CLOSED);
+            assert_eq!(reason, 0);
+        })
+        .join()
+        .unwrap();
+        let (mut needed, mut w, mut h, mut stride) = (1, 1, 1, 1);
+        // A v3 normal hidden view must not expose readback; owner checks alone
+        // cannot grant the separately opted-in synthetic evaluation operation.
+        assert_eq!(
+            unsafe {
+                super::super::snapshot_hidden_bgra(
+                    first.0,
+                    std::ptr::null_mut(),
+                    0,
+                    &mut needed,
+                    &mut w,
+                    &mut h,
+                    &mut stride,
+                )
+            },
+            INVALID
+        );
+        assert_eq!((needed, w, h, stride), (0, 0, 0, 0));
+        assert_eq!(close(first.0), OK);
+        assert!(wake.ready() && !isolated.ready());
+        assert_eq!(unsafe { owner_hwnd(first.0, &mut raw) }, CLOSED);
     }
 
     #[test]

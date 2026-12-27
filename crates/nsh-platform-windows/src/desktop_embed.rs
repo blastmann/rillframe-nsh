@@ -7,7 +7,7 @@ mod host;
 use nsh_engine::{HostCall, HostReply, HostSender};
 use serde_json::Value;
 use std::{
-    cell::RefCell,
+    cell::{Cell, RefCell},
     collections::{BTreeMap, BTreeSet, VecDeque},
     path::PathBuf,
     rc::Rc,
@@ -18,7 +18,9 @@ use std::{
 };
 use windows::Win32::{
     Foundation::HWND,
-    UI::WindowsAndMessaging::{DestroyWindow, GA_ROOT, GetAncestor, SW_SHOW, ShowWindow},
+    UI::WindowsAndMessaging::{
+        DestroyWindow, GA_ROOT, GetAncestor, IsWindowVisible, SW_SHOW, ShowWindow,
+    },
 };
 
 const OK: i32 = 0;
@@ -137,6 +139,7 @@ struct Request {
 #[derive(Default)]
 struct Queue {
     closed: bool,
+    close_request: u32,
     waiting: VecDeque<Request>,
     pending: BTreeMap<u64, (HostReply, HostSender)>,
     wake: Option<host::WakeEvent>,
@@ -215,10 +218,36 @@ impl Queue {
         self.wake.as_ref().map_or(Ok(()), host::WakeEvent::signal)
     }
 
+    fn has_waiting(&self) -> bool {
+        self.close_request != 0 || !self.waiting.is_empty()
+    }
+
+    // A single native owner control slot is independent of the business queue.
+    // Keep the first request until consumed, even if the wake itself fails.
+    fn request_close(&mut self, reason: u32) {
+        if !self.closed && self.close_request == 0 {
+            self.close_request = reason;
+            let _ = self.signal_wake();
+        }
+    }
+
+    fn take_close(&mut self) -> windows::core::Result<u32> {
+        if self.close_request == 0 {
+            return Ok(0);
+        }
+        if self.waiting.is_empty()
+            && let Some(wake) = &self.wake
+        {
+            wake.reset()?;
+        }
+        Ok(std::mem::take(&mut self.close_request))
+    }
+
     fn pop_front(&mut self) -> windows::core::Result<Option<Request>> {
         // Only a successfully consumed final item resets the manual event.
         // Buffer probes leave it set; enqueue and retire share this lock.
         if self.waiting.len() == 1
+            && self.close_request == 0
             && let Some(wake) = &self.wake
         {
             wake.reset()?;
@@ -228,6 +257,7 @@ impl Queue {
 
     fn retire(&mut self) -> windows::core::Result<()> {
         self.closed = true;
+        self.close_request = 0;
         // HostCall drop fails unanswered calls on their originating engine.
         self.waiting.clear();
         self.pending.clear();
@@ -238,6 +268,9 @@ impl Queue {
 struct View {
     app: Rc<crate::AppView>,
     queue: Arc<Mutex<Queue>>,
+    owner_managed_close: bool,
+    snapshot_allowed: bool,
+    snapshotting: Cell<bool>,
 }
 
 thread_local! {
@@ -262,7 +295,7 @@ unsafe extern "C" fn create(
     out: *mut u64,
 ) -> i32 {
     // SAFETY: the v1 caller promises the same writable output and input buffers.
-    unsafe { create_impl(bundle, data, allowed, visible, None, out) }
+    unsafe { create_impl(bundle, data, allowed, visible, None, false, false, out) }
 }
 
 unsafe extern "C" fn create_v2(
@@ -274,7 +307,50 @@ unsafe extern "C" fn create_v2(
     out: *mut u64,
 ) -> i32 {
     // SAFETY: v2 uses the same caller-owned bounded buffer and output contract.
-    unsafe { create_impl(bundle, data, allowed, visible, Some(options), out) }
+    unsafe {
+        create_impl(
+            bundle,
+            data,
+            allowed,
+            visible,
+            Some(options),
+            false,
+            false,
+            out,
+        )
+    }
+}
+
+/// V3 never lets UI or JS destroy the main owner window implicitly. Mode 2
+/// is a separately opted-in hidden evaluation view, not a normal hidden view.
+unsafe extern "C" fn create_v3(
+    bundle: Bytes,
+    data: Bytes,
+    allowed: Bytes,
+    mode: u32,
+    options: Bytes,
+    out: *mut u64,
+) -> i32 {
+    if mode > 2 {
+        if !out.is_null() && out.is_aligned() {
+            // SAFETY: caller guarantees a valid writable aligned scalar.
+            unsafe { *out = 0 };
+        }
+        return INVALID;
+    }
+    // SAFETY: same bounded caller-owned inputs as v2.
+    unsafe {
+        create_impl(
+            bundle,
+            data,
+            allowed,
+            u32::from(mode == 1),
+            Some(options),
+            true,
+            mode == 2,
+            out,
+        )
+    }
 }
 
 unsafe fn create_impl(
@@ -283,6 +359,8 @@ unsafe fn create_impl(
     allowed: Bytes,
     visible: u32,
     options: Option<Bytes>,
+    owner_managed_close: bool,
+    snapshot_allowed: bool,
     out: *mut u64,
 ) -> i32 {
     guarded(|| {
@@ -358,6 +436,7 @@ unsafe fn create_impl(
         let Ok(app) = crate::AppView::new(None, options) else {
             return INTERNAL;
         };
+        app.surface().owner_managed_close.set(owner_managed_close);
         let queue = Arc::new(Mutex::new(Queue::default()));
         for name in names {
             let queue = Arc::clone(&queue);
@@ -369,7 +448,13 @@ unsafe fn create_impl(
         }
         #[cfg(feature = "desktop-d3d11")]
         d3d11::register(id, &app);
-        let state = Rc::new(View { app, queue });
+        let state = Rc::new(View {
+            app,
+            queue,
+            owner_managed_close,
+            snapshot_allowed,
+            snapshotting: Cell::new(false),
+        });
         VIEWS.with_borrow_mut(|views| views.insert(id, state.clone()));
         if std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
             state
@@ -458,6 +543,170 @@ fn owned_hwnd(view: &View) -> Option<HWND> {
 
 fn alive(view: &View) -> bool {
     owned_hwnd(view).is_some()
+}
+
+// Called only on the main window owner thread, before shell/JS close policy.
+// The v3 view is registered before app load or ShowWindow. Unlike an async JS
+// close handler this cannot be overridden by later mounted window attributes.
+pub(crate) fn host_request_close(surface: &crate::surface::Surface, reason: u32) -> bool {
+    if !surface.owner_managed_close.get() {
+        return false;
+    }
+    let state = VIEWS
+        .try_with(|views| {
+            views
+                .try_borrow()
+                .ok()?
+                .values()
+                .find(|v| {
+                    v.owner_managed_close
+                        && std::ptr::eq(v.app.surface().as_ref(), surface)
+                        && v.app.hwnd() == surface.hwnd()
+                })
+                .cloned()
+        })
+        .ok()
+        .flatten();
+    let Some(state) = state else {
+        return true;
+    };
+    // Fail closed: no implicit destruction, including a poisoned queue.
+    if let Ok(mut q) = state.queue.lock() {
+        q.request_close(reason);
+    }
+    true
+}
+
+unsafe extern "C" fn take_close_request(id: u64, out: *mut u32) -> i32 {
+    guarded(|| {
+        if out.is_null() || !out.is_aligned() {
+            return INVALID;
+        }
+        // SAFETY: caller guarantees one aligned writable scalar.
+        unsafe {
+            *out = 0;
+        }
+        let Some(v) = view(id) else {
+            return CLOSED;
+        };
+        if !v.owner_managed_close {
+            return INVALID;
+        }
+        let Ok(mut q) = v.queue.lock() else {
+            return INTERNAL;
+        };
+        if q.closed || !alive(&v) {
+            return CLOSED;
+        }
+        let Ok(reason) = q.take_close() else {
+            return INTERNAL;
+        };
+        if reason == 0 {
+            return EMPTY;
+        }
+        unsafe {
+            *out = reason;
+        }
+        OK
+    })
+}
+
+const SNAPSHOT_MAX_BYTES: u32 = 16 * 1024 * 1024;
+fn snapshot_layout(w: f32, h: f32) -> Option<(u32, u32, u32, u32)> {
+    if !w.is_finite() || !h.is_finite() || w <= 0.0 || h <= 0.0 || w > 4096.0 || h > 4096.0 {
+        return None;
+    }
+    let width = w.round().max(1.0) as u32;
+    let height = h.round().max(1.0) as u32;
+    let stride = width.checked_mul(4)?;
+    let len = stride.checked_mul(height)?;
+    (len <= SNAPSHOT_MAX_BYTES).then_some((width, height, stride, len))
+}
+
+unsafe extern "C" fn snapshot_hidden_bgra(
+    id: u64,
+    buf: *mut u8,
+    cap: u32,
+    needed: *mut u32,
+    width: *mut u32,
+    height: *mut u32,
+    stride: *mut u32,
+) -> i32 {
+    guarded(|| {
+        if [needed, width, height, stride]
+            .iter()
+            .any(|p| p.is_null() || !p.is_aligned())
+            || (buf.is_null() && cap != 0)
+        {
+            return INVALID;
+        }
+        // SAFETY: caller guarantees distinct aligned writable scalar outputs and
+        // a nonoverlapping writable byte buffer if capacity is nonzero.
+        unsafe {
+            *needed = 0;
+            *width = 0;
+            *height = 0;
+            *stride = 0;
+        }
+        let Some(v) = view(id) else {
+            return CLOSED;
+        };
+        if !v.snapshot_allowed || v.snapshotting.get() {
+            return INVALID;
+        }
+        let Ok(q) = v.queue.lock() else {
+            return INTERNAL;
+        };
+        let Some(hwnd) = owned_hwnd(&v) else {
+            return CLOSED;
+        };
+        if q.closed {
+            return CLOSED;
+        }
+        if unsafe { IsWindowVisible(hwnd).as_bool() } {
+            return INVALID;
+        }
+        drop(q);
+        let (w, h) = v.app.surface().size();
+        let Some((w, h, row, needed_bytes)) = snapshot_layout(w, h) else {
+            return INVALID;
+        };
+        unsafe {
+            *needed = needed_bytes;
+            *width = w;
+            *height = h;
+            *stride = row;
+        }
+        if cap < needed_bytes {
+            return NEED_BUFFER;
+        }
+        // Probe never paints. On real readback, no nested snapshot or message
+        // pumping; the D3D callback's borrowed target remains synchronous.
+        struct Reset<'a>(&'a Cell<bool>);
+        impl Drop for Reset<'_> {
+            fn drop(&mut self) {
+                self.0.set(false);
+            }
+        }
+        v.snapshotting.set(true);
+        let _reset = Reset(&v.snapshotting);
+        let Ok(pixels) = crate::render::snapshot(v.app.surface(), 1.0, None) else {
+            return INTERNAL;
+        };
+        if pixels.width != w
+            || pixels.height != h
+            || pixels.data.len() != needed_bytes as usize
+            || owned_hwnd(&v) != Some(hwnd)
+            || unsafe { IsWindowVisible(hwnd).as_bool() }
+        {
+            return INTERNAL;
+        }
+        // SAFETY: bounded output, actual exact dimensions and distinct caller buffer.
+        unsafe {
+            std::ptr::copy_nonoverlapping(pixels.data.as_ptr(), buf, needed_bytes as usize);
+        }
+        OK
+    })
 }
 
 /// Called on the window's UI thread just before its own WindowData is detached.
@@ -570,6 +819,9 @@ extern "C" fn close(id: u64) -> i32 {
         let Ok(mut queue) = view.queue.lock() else {
             return INTERNAL;
         };
+        if view.snapshotting.get() {
+            return INVALID;
+        }
         if queue.retire().is_err() {
             return INTERNAL;
         }
@@ -641,6 +893,97 @@ pub(crate) extern "C" fn nsh_desktop_embed_query_v2(requested: u32) -> *const Ta
         &TABLE_V2
     } else {
         std::ptr::null()
+    }
+}
+
+/// A third table; all released v1/v2 table layouts and queries are unchanged.
+#[repr(C)]
+pub(crate) struct TableV3 {
+    version: u32,
+    size: u32,
+    create: unsafe extern "C" fn(Bytes, Bytes, Bytes, u32, Bytes, *mut u64) -> i32,
+    poll: unsafe extern "C" fn(u64, *mut u8, u32, *mut u32) -> i32,
+    reply: unsafe extern "C" fn(u64, u64, u32, Bytes) -> i32,
+    event: unsafe extern "C" fn(u64, Bytes, Bytes) -> i32,
+    close: extern "C" fn(u64) -> i32,
+    take_close_request: unsafe extern "C" fn(u64, *mut u32) -> i32,
+    snapshot_hidden_bgra:
+        unsafe extern "C" fn(u64, *mut u8, u32, *mut u32, *mut u32, *mut u32, *mut u32) -> i32,
+}
+static TABLE_V3: TableV3 = TableV3 {
+    version: 3,
+    size: std::mem::size_of::<TableV3>() as u32,
+    create: create_v3,
+    poll,
+    reply,
+    event,
+    close,
+    take_close_request,
+    snapshot_hidden_bgra,
+};
+#[unsafe(no_mangle)]
+pub(crate) extern "C" fn nsh_desktop_embed_query_v3(requested: u32) -> *const TableV3 {
+    if requested == 3 {
+        &TABLE_V3
+    } else {
+        std::ptr::null()
+    }
+}
+
+#[cfg(test)]
+mod v3_tests {
+    use super::*;
+    #[test]
+    fn v3_separate_query_and_snapshot_bounds() {
+        assert!(nsh_desktop_embed_query_v1(3).is_null());
+        assert!(nsh_desktop_embed_query_v2(3).is_null());
+        for n in [0, 1, 2, 4] {
+            assert!(nsh_desktop_embed_query_v3(n).is_null());
+        }
+        assert!(std::ptr::eq(nsh_desktop_embed_query_v3(3), &TABLE_V3));
+        #[cfg(target_pointer_width = "64")]
+        assert_eq!(std::mem::size_of::<TableV3>(), 64);
+        assert_eq!(
+            snapshot_layout(1920.0, 1080.0),
+            Some((1920, 1080, 7680, 8294400))
+        );
+        assert_eq!(
+            snapshot_layout(2048.0, 2048.0),
+            Some((2048, 2048, 8192, SNAPSHOT_MAX_BYTES))
+        );
+        for (w, h) in [
+            (4096.0, 4096.0),
+            (4097.0, 1.0),
+            (0.0, 1.0),
+            (f32::NAN, 1.0),
+            (1.0, f32::INFINITY),
+        ] {
+            assert!(snapshot_layout(w, h).is_none());
+        }
+    }
+    #[test]
+    fn close_control_coalesces_independent_of_full_queue() {
+        let mut q = Queue::default();
+        for _ in 0..MAX_QUEUE {
+            q.waiting.push_back(Request {
+                id: 0,
+                wire: vec![],
+                reply: None,
+            });
+        }
+        q.request_close(1);
+        q.request_close(2);
+        assert_eq!(q.take_close().unwrap(), 1);
+        assert_eq!(q.take_close().unwrap(), 0);
+        assert_eq!(q.waiting.len(), MAX_QUEUE);
+        q.request_close(2);
+        while q.pop_front().unwrap().is_some() {}
+        assert!(q.has_waiting());
+        assert_eq!(q.take_close().unwrap(), 2);
+        assert!(!q.has_waiting());
+        q.request_close(1);
+        q.retire().unwrap();
+        assert!(!q.has_waiting());
     }
 }
 

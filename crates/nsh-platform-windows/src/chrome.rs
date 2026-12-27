@@ -731,6 +731,10 @@ pub(crate) fn popup_tray(surface: &Surface, items: Arc<[MenuItem]>, at: (f32, f3
 /// tray icon would keep it running. It approves a pending quit request,
 /// the session's end included.
 fn quit(surface: &Surface) {
+    #[cfg(feature = "desktop-embed")]
+    if crate::desktop_embed::host_request_close(surface, 2) {
+        return;
+    }
     crate::quit_request::answer(surface);
     crate::window_close::close(surface);
     // SAFETY: a plain call. The loop gets `WM_QUIT` only after the posted

@@ -170,6 +170,10 @@ pub(crate) type ErrorHandler = Box<dyn Fn(&str)>;
 /// One engine and its views.
 pub(crate) struct Surface {
     key: u64,
+    // Immutable opt-in from v3 creation, before load/show. Native close paths
+    // fail closed even if the view registry or its queue cannot be borrowed.
+    #[cfg(feature = "desktop-embed")]
+    pub(crate) owner_managed_close: Cell<bool>,
     /// The UI thread the surface was made on: where work that finishes
     /// elsewhere returns to.
     ui_thread: crate::window::UiThread,
@@ -352,6 +356,8 @@ impl Surface {
         let mounter = Mounter::new(root.clone());
         let surface = Rc::new(Surface {
             key,
+            #[cfg(feature = "desktop-embed")]
+            owner_managed_close: Cell::new(false),
             ui_thread: crate::window::UiThread::current(),
             root: root.clone(),
             views: mounter.views.clone(),

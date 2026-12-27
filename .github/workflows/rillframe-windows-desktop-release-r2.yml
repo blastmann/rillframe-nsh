@@ -1,4 +1,4 @@
-name: NSH Windows desktop r2 package candidate
+name: NSH Windows desktop r2/r3 package candidate
 on:
   workflow_dispatch:
     inputs:
@@ -7,14 +7,21 @@ on:
         type: boolean
         required: true
         default: false
+      package_reviewed_r3:
+        description: Build exact reviewed v1-r3 candidate (no Release publication)
+        type: boolean
+        required: true
+        default: false
 permissions:
   contents: read
   actions: read
 jobs:
   windows-desktop-release-build:
-    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && inputs.package_reviewed_r2
+    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && inputs.package_reviewed_r2 != inputs.package_reviewed_r3
     runs-on: windows-2025
     timeout-minutes: 60
+    env:
+      NSH_REVIEWED_PROFILE: ${{ inputs.package_reviewed_r3 && 'r3' || 'r2' }}
     outputs:
       archive_sha256: ${{ steps.build_engine.outputs.archiveSha256 }}
       receipt_sha256: ${{ steps.build_engine.outputs.receiptSha256 }}
@@ -24,12 +31,14 @@ jobs:
         with:
           fetch-depth: 0
           persist-credentials: false
-      - name: Validate exact r2 reviewed source and policy
+      - name: Validate exact reviewed source and policy
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'
-          if ($env:GITHUB_RUN_ATTEMPT -ne '1') { throw 'R2 package requires first attempt' }
+          if ($env:GITHUB_RUN_ATTEMPT -ne '1') { throw 'Reviewed package requires first attempt' }
           python -B rillframe-dist/test-build-windows-desktop-r2-release.py
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          python -B rillframe-dist/test-build-windows-desktop-r3-release.py
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           python -B rillframe-dist/test-build-windows-desktop-release.py
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
@@ -52,30 +61,30 @@ jobs:
           Invoke-WebRequest "$release/rillframe-nsh-0.9.0-windows-x64.zip" -OutFile $archive
           if ((Get-FileHash $archive -Algorithm SHA256).Hash.ToLowerInvariant() -ne 'd31c61e49af706d7469c029f2ec8fdfcdd69b78b618ae19ae8939e22de9481d9') { throw 'Wrong fixture compiler archive' }
           Expand-Archive $archive (Join-Path $dir 'unpacked')
-      - name: Build r2 DLL, execute actual native ABI and package
+      - name: Build reviewed DLL, execute actual native ABI and package
         id: build_engine
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'
           $env:CARGO_HOME = Join-Path $env:RUNNER_TEMP 'nsh-desktop-cargo'
           $fixture = Join-Path $env:RUNNER_TEMP 'nsh-stable-fixture-cli/unpacked/bin/nsh.exe'
-          python -B rillframe-dist/build-windows-desktop-r2-release.py build --out (Join-Path $env:RUNNER_TEMP 'nsh-windows-r2-work') --compiler $fixture
+          python -B rillframe-dist/build-windows-desktop-r2-release.py --profile $env:NSH_REVIEWED_PROFILE build --out (Join-Path $env:RUNNER_TEMP 'nsh-windows-desktop-work') --compiler $fixture
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       - name: Upload only exact normal package candidate
         if: success()
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
         with:
-          name: nsh-windows-desktop-v1-r2-package-candidate
+          name: ${{ inputs.package_reviewed_r3 && 'nsh-windows-desktop-v1-r3-package-candidate' || 'nsh-windows-desktop-v1-r2-package-candidate' }}
           path: |
-            ${{ runner.temp }}/nsh-windows-r2-work/release-input/nsh-windows-x64-desktop-v1-d3d11.zip
-            ${{ runner.temp }}/nsh-windows-r2-work/release-input/nsh-windows-x64-desktop-v1-d3d11.zip.sha256
-            ${{ runner.temp }}/nsh-windows-r2-work/release-input/release-bom.json
-            ${{ runner.temp }}/nsh-windows-r2-work/release-input/release-receipt.json
+            ${{ runner.temp }}/nsh-windows-desktop-work/release-input/nsh-windows-x64-desktop-v1-d3d11.zip
+            ${{ runner.temp }}/nsh-windows-desktop-work/release-input/nsh-windows-x64-desktop-v1-d3d11.zip.sha256
+            ${{ runner.temp }}/nsh-windows-desktop-work/release-input/release-bom.json
+            ${{ runner.temp }}/nsh-windows-desktop-work/release-input/release-receipt.json
           if-no-files-found: error
           retention-days: 7
   attest-reviewed-package:
     needs: windows-desktop-release-build
-    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && inputs.package_reviewed_r2 && needs.windows-desktop-release-build.result == 'success'
+    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && inputs.package_reviewed_r2 != inputs.package_reviewed_r3 && needs.windows-desktop-release-build.result == 'success'
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     permissions:
@@ -84,6 +93,7 @@ jobs:
       attestations: write
       id-token: write
     env:
+      NSH_REVIEWED_PROFILE: ${{ inputs.package_reviewed_r3 && 'r3' || 'r2' }}
       NSH_CANDIDATE_ARCHIVE_SHA256: ${{ needs.windows-desktop-release-build.outputs.archive_sha256 }}
       NSH_CANDIDATE_RECEIPT_SHA256: ${{ needs.windows-desktop-release-build.outputs.receipt_sha256 }}
       NSH_CANDIDATE_DLL_SHA256: ${{ needs.windows-desktop-release-build.outputs.dll_sha256 }}
@@ -93,15 +103,15 @@ jobs:
           persist-credentials: false
       - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
         with:
-          name: nsh-windows-desktop-v1-r2-package-candidate
-          path: ${{ runner.temp }}/nsh-reviewed-r2-candidate
-      - name: Verify exact downloaded r2 package and emit two subject hashes
-        run: python -B rillframe-dist/build-windows-desktop-r2-release.py verify --directory "$RUNNER_TEMP/nsh-reviewed-r2-candidate" --emit-subjects "$RUNNER_TEMP/nsh-r2-subjects.sha256"
-      - name: Attest exact r2 ZIP and authenticated receipt
+          name: ${{ inputs.package_reviewed_r3 && 'nsh-windows-desktop-v1-r3-package-candidate' || 'nsh-windows-desktop-v1-r2-package-candidate' }}
+          path: ${{ runner.temp }}/nsh-reviewed-desktop-candidate
+      - name: Verify exact downloaded reviewed package and emit two subject hashes
+        run: python -B rillframe-dist/build-windows-desktop-r2-release.py --profile "$NSH_REVIEWED_PROFILE" verify --directory "$RUNNER_TEMP/nsh-reviewed-desktop-candidate" --emit-subjects "$RUNNER_TEMP/nsh-desktop-subjects.sha256"
+      - name: Attest exact reviewed ZIP and authenticated receipt
         uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6
         with:
-          subject-checksums: ${{ runner.temp }}/nsh-r2-subjects.sha256
+          subject-checksums: ${{ runner.temp }}/nsh-desktop-subjects.sha256
           push-to-registry: false
           create-storage-record: false
-      - name: Recheck immutable downloaded r2 package after attestation
-        run: python -B rillframe-dist/build-windows-desktop-r2-release.py verify --directory "$RUNNER_TEMP/nsh-reviewed-r2-candidate" --compare-subjects "$RUNNER_TEMP/nsh-r2-subjects.sha256"
+      - name: Recheck immutable downloaded reviewed package after attestation
+        run: python -B rillframe-dist/build-windows-desktop-r2-release.py --profile "$NSH_REVIEWED_PROFILE" verify --directory "$RUNNER_TEMP/nsh-reviewed-desktop-candidate" --compare-subjects "$RUNNER_TEMP/nsh-desktop-subjects.sha256"

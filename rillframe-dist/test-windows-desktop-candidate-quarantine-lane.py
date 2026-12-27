@@ -124,8 +124,20 @@ class CandidateLane(unittest.TestCase):
         self.assertIn("review_candidate_quarantine:\n        description:",workflow)
         self.assertIn("default: false\npermissions:",workflow)
         self.assertIn("if: inputs.review_candidate_quarantine && success()",workflow)
-        paths=[l.strip() for l in workflow.splitlines() if l.strip().startswith("path:")]
+        metadata, ordinary=workflow.split("      - name: Upload only reviewed engine package candidate",1)
+        paths=[l.strip() for l in metadata.splitlines() if l.strip().startswith("path:")]
         self.assertEqual(paths,["path: ${{ runner.temp }}/nsh-windows-stable-work/link-review-only.json","path: ${{ runner.temp }}/nsh-windows-stable-work/candidate-quarantine-review-only.json"])
+        candidate, attest=ordinary.split("  attest-reviewed-package:",1)
+        self.assertIn("if: inputs.package_reviewed_desktop && success()",candidate)
+        paths=[l.strip() for l in candidate.splitlines() if "/release-input/" in l]
+        root="${{ runner.temp }}/nsh-windows-stable-work/release-input/"
+        self.assertEqual(paths,[root+n for n in ("nsh-windows-x64-desktop-v1-d3d11.zip",
+            "nsh-windows-x64-desktop-v1-d3d11.zip.sha256","release-bom.json","release-receipt.json")])
+        self.assertNotIn("id-token: write",metadata+candidate)
+        self.assertNotIn("attestations: write",metadata+candidate)
+        self.assertIn("if: inputs.package_reviewed_desktop && needs.windows-desktop-release-build.result == 'success'",attest)
+        self.assertIn("name: nsh-windows-desktop-v1-r1-package-candidate",attest)
+        self.assertIn("subject-checksums:",attest)
         self.assertEqual(workflow.count("GH_TOKEN:"),1);self.assertNotIn("contents: write",workflow);self.assertNotIn("actions: write",workflow)
         source=(HERE/"build-windows-desktop-release.py").read_text(encoding="utf8")
         self.assertLess(source.index('candidate_lane["validate_mode"]'),source.index('work.mkdir(exist_ok=False'))

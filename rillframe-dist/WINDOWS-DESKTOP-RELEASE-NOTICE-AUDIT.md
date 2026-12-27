@@ -349,3 +349,61 @@ The extra archive is metadata resolution evidence, not a new linked
 package. Synthetic tests prove no online preparation for an offline
 audit, identical prefetch/offline target and features, and no audit
 fallback after fetch/auth failure.
+
+## Ordinary versioned Windows desktop package candidate
+
+The release recipe now has an explicit reviewed notice policy for the exact
+443-package locked graph (418 normal and 25 additional build entries), based
+on the independently pinned public source and notice inventory. All declared
+crate license expressions in this locked cohort are permissive. The sole
+copyleft notice text in the 844-file review corpus is Zstandard's alternative
+GPL COPYING; the BSD-3-Clause option is selected and the BSD terms retained.
+There is no claim of exhaustive LTO per-crate link membership or redistribution
+rights for MSVC/Windows SDK binaries, which are not shipped.
+
+The exact review corpus was materialized with 433 lock-matching public registry
+archives, 844 notices (4,468,294 bytes), inventory SHA256
+`caca3c397f9c93ea726c6655e489235506e37559c8f0a8e8150c0fa7551a1901`,
+matching every earlier package receipt and archive commitment. The final
+ordinary engine package includes the exact notice candidates, except the
+Zstandard unselected license and the raw CRC sources. For CRC the original
+derivative attribution and zlib copyright/license blocks are included, not
+the raw implementation/header; hexf-parse and mac include exact author
+declarations and canonical CC0 and Apache terms respectively. In addition,
+the native source notices explicitly cover KaTeX OFL 1.1 (font bundling only,
+unmodified), emoji/Unicode CLDR V3 (English currency data from CLDR 49),
+the vendored LLRT declarations, and the actual WGL XML Khronos attribution
+from the lock-matching khronos_api archive. Exact source/lock links and the
+Windows VC runtime prerequisite are included; no private application files,
+proprietary SDK/CRT binaries, raw maps, logs or source archives are shipped.
+
+The reviewed policy and BOM contain 852 static member pins (4,296,645 bytes),
+with exact policy SHA256
+`5baad970efb4ee7e6ca55dbd0eb2ba9e7a50ac0ffe7eef27250fb04a87d11bb8`
+and BOM SHA256
+`dc6fbbb0b66d2fb0f8b459dcd41df7bb9cae602344156de046f5c611c74793aa`.
+The production collector has been executed against the exact pinned public
+notice sources and existing read-only local crate cache, furnishing the same
+852 hashes and both exact files without a native build.
+
+The main-only first-attempt workflow's new default-off
+`package_reviewed_desktop` input cannot be combined with review-only,
+skip-native or offline modes. It builds and runs the full real native ABI
+and D3D11 regression as before; verifies the exact original PE, path
+disclosure, locked audit and reviewed material hashes; reuses the existing
+ordinary engine ZIP builder and verifier. It uploads only the four expected
+candidate files under artifact name
+`nsh-windows-desktop-v1-r1-package-candidate` (intended tag
+`nsh-windows-desktop-v1-r1`). A separate package-only job downloads that
+same immutable artifact, rechecks the actual build's ZIP, receipt and DLL
+hashes, ordinary ZIP membership, native format and exact notices, attests
+only the ZIP and receipt, and rechecks those same bytes after attestation.
+No extra build or artifact write permission for metadata-only runs is added.
+
+No release is written by this workflow. A subsequent promotion must use the
+exact attested candidate bytes (not a re-created local ZIP or a separate
+build), confirm target tag and both subject digests, and only then create the
+versioned Release. The private Rillframe consumer remains unpinned until that
+actual official Release and its compatibility validation. This policy is
+specific to this standalone engine source, not the external media-runtime
+library or the application package.

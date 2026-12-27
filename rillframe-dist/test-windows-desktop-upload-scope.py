@@ -62,9 +62,20 @@ class TestUploadGate(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "commitment"):
             T["scope"](self.identity, raw + b"changed", "a" * 64, pin)
 
-    def test_public_reviewed_policy_is_deliberately_absent(self):
-        with self.assertRaisesRegex(ValueError, "absent"):
-            T["checked_policy"](self.identity["recipeHeadSha"], "a" * 64)
+    def test_missing_or_altered_reviewed_policy_is_refused(self):
+        fn = T["checked_policy"]
+        with tempfile.TemporaryDirectory() as tmp:
+            with patch.dict(fn.__globals__, HERE=Path(tmp)):
+                with self.assertRaisesRegex(ValueError, "absent"):
+                    fn(self.identity["recipeHeadSha"], "a" * 64)
+            raw = (Path(__file__).parent / "windows-desktop-release-policy.json").read_bytes()
+            with patch("subprocess.check_output", return_value=raw):
+                self.assertEqual(fn(self.identity["recipeHeadSha"], M["sha"](raw)), raw)
+                with self.assertRaisesRegex(ValueError, "commitment"):
+                    fn(self.identity["recipeHeadSha"], "a" * 64)
+            with patch("subprocess.check_output", return_value=raw+b"x"):
+                with self.assertRaisesRegex(ValueError, "commitment"):
+                    fn(self.identity["recipeHeadSha"], M["sha"](raw))
 
     def test_exact_receipt_files_and_tamper(self):
         dll = b"synthetic non-executable fixture"

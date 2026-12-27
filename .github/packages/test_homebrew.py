@@ -94,9 +94,14 @@ class PackageWorkflowTest(unittest.TestCase):
         self.assertIn(
             "      (github.event_name != 'release' ||\n"
             "       (!github.event.release.prerelease &&\n"
-            "        !startsWith(github.event.release.tag_name, 'nsh-0.9.0-windows-desktop-v1-r')))\n",
+            "        !startsWith(github.event.release.tag_name, 'nsh-0.9.0-windows-desktop-v1-r') &&\n"
+            "        !startsWith(github.event.release.tag_name, 'nsh-windows-desktop-v1-r')))\n",
             check,
         )
+        self.assertIn('gh api "repos/$GITHUB_REPOSITORY/releases/$id"', check)
+        self.assertIn('test "$(jq -er .tag_name <<< "$body")" = "$tag"', check)
+        self.assertIn("needs.fork_pr_inputs.result == 'success'", check)
+        self.assertIn("github.event_name == 'release' && startsWith(github.event.release.tag_name, 'nsh-windows-desktop-v1-r')", check)
         # Default success() dependency semantics prevent a skipped check from
         # scheduling the write-capable job; keep its other triggers intact.
         self.assertIn(

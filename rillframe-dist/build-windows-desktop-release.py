@@ -81,8 +81,9 @@ def trusted_file(root, member, limit=8 * 1024 * 1024):
     return path.read_bytes()
 
 
-def reviewed_legal(policy, bom_data, raw_bom, exact_notice, graph_ids):
-    fixed = {"format": 1, "target": TARGET, "sourceRevision": SOURCE, "sourceTree": TREE,
+def reviewed_legal(policy, bom_data, raw_bom, exact_notice, graph_ids, *, release_source=None):
+    revision, tree, headers = (SOURCE, TREE, HEADERS) if release_source is None else release_source
+    fixed = {"format": 1, "target": TARGET, "sourceRevision": revision, "sourceTree": tree,
              "lockSha256": LOCK, "features": FEATURES, "bomSha256": sha(raw_bom),
              "auditedPackageCount": len(graph_ids), "sourceReviewed": True,
              "completeThirdPartyNoticeBundle": True}
@@ -92,11 +93,11 @@ def reviewed_legal(policy, bom_data, raw_bom, exact_notice, graph_ids):
     if set(bom_data) != set(no_hash) | {"packages", "nativeNotices"} or any(type(bom_data[k]) is not type(v) or bom_data[k] != v for k, v in no_hash.items()):
         raise ValueError("Exact reviewed BOM metadata mismatch")
     pins = policy["staticMembers"]
-    if not isinstance(pins, dict) or not HEADERS <= set(pins) or len({p.casefold() for p in pins}) != len(pins):
+    if not isinstance(pins, dict) or not headers <= set(pins) or len({p.casefold() for p in pins}) != len(pins):
         raise ValueError("Invalid reviewed static members")
     if any(not isinstance(h, str) or not HASH.fullmatch(h) for h in pins.values()):
         raise ValueError("Reviewed static member digest invalid")
-    permitted = set(pins) - HEADERS
+    permitted = set(pins) - headers
     if not permitted or any(not NOTICE.fullmatch(p) or any(s in {".", ".."} for s in p.split("/")) for p in permitted):
         raise ValueError("Invalid notice closure member")
     def list_notices(entries):
@@ -139,12 +140,13 @@ def hosted_identity():
             "cargoLockSha256": LOCK, "runId": int(run_id), "runAttempt": 1}
 
 
-def package(out, dll, raw_policy, raw_bom, members, identity, graph_ids):
+def package(out, dll, raw_policy, raw_bom, members, identity, graph_ids, *, release_source=None):
     if not 0 < len(raw_policy) <= 2 << 20 or not 0 < len(raw_bom) <= 2 << 20 or not 0 < len(dll) <= 64 << 20:
         raise ValueError("Stable input exceeds reviewed verifier bounds")
     if any(not 0 < len(body) <= 512 << 10 for body in members.values()):
         raise ValueError("Reviewed notice/header outside verifier bounds")
-    reviewed_legal(read_json(raw_policy), read_json(raw_bom), raw_bom, members, graph_ids)
+    reviewed_legal(read_json(raw_policy), read_json(raw_bom), raw_bom, members, graph_ids,
+                   release_source=release_source)
     identity = {**identity, "reviewPolicySha256": sha(raw_policy)}
     payload = {**members, DLL: dll, BOM: raw_bom}
     manifest = {"schemaVersion": 1, "purpose": PURPOSE, "provenance": identity,

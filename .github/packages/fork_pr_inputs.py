@@ -13,6 +13,9 @@ R4_ASSETS = {
 }
 WINDOWS_RELEASE = re.compile(r"nsh-0[.]9[.]0-windows-desktop-v1-r[1-9][0-9]*")
 WINDOWS_ARCHIVE = "nsh-windows-x64-desktop-v1-d3d11.zip"
+WINDOWS_REVIEWED_RELEASE = re.compile(r"nsh-windows-desktop-v1-r[1-9][0-9]*")
+WINDOWS_REVIEWED_ASSETS = {WINDOWS_ARCHIVE, WINDOWS_ARCHIVE + ".sha256",
+                           "release-bom.json", "release-receipt.json"}
 SHA256 = re.compile(r"sha256:[0-9a-f]{64}")
 REQUIRED = set(ASSETS.values()) | {name + ".sha256" for name in ASSETS.values()}
 
@@ -39,6 +42,12 @@ def classify(release):
         if set(verified) != set(R4_ASSETS) or any(
                 verified[name] != (True, digest) for name, digest in R4_ASSETS.items()):
             raise ValueError("known independent r4 release has incomplete or changed assets")
+        return "fixtures", ""
+    if WINDOWS_REVIEWED_RELEASE.fullmatch(tag):
+        if set(verified) != WINDOWS_REVIEWED_ASSETS or any(
+                not uploaded or not isinstance(digest, str) or not SHA256.fullmatch(digest)
+                for uploaded, digest in verified.values()):
+            raise ValueError("reviewed Windows desktop release must have its four complete SHA-256 assets")
         return "fixtures", ""
     if WINDOWS_RELEASE.fullmatch(tag):
         uploaded, digest = verified.get(WINDOWS_ARCHIVE, (False, None))

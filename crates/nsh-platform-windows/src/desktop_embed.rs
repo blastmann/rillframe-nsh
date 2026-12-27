@@ -24,6 +24,7 @@ const EMPTY: i32 = 4;
 const NEED_BUFFER: i32 = 5;
 const CLOSED: i32 = 6;
 const MAX_BYTES: usize = 256 * 1024;
+const MAX_OPTIONS_BYTES: usize = 16 * 1024;
 const MAX_QUEUE: usize = 64;
 
 #[repr(C)]
@@ -68,7 +69,7 @@ enum InitialAppearance {
 
 impl CreateOptions {
     fn parse(text: &str) -> Option<Self> {
-        if text.len() > 16 * 1024 {
+        if text.len() > MAX_OPTIONS_BYTES {
             return None;
         }
         let options: Self = serde_json::from_str(text).ok()?;
@@ -269,6 +270,10 @@ unsafe fn create_impl(
             return INVALID;
         };
         let host_options = if let Some(options) = options {
+            // Reject the v2-specific bound before forming or copying a slice.
+            if options.len as usize > MAX_OPTIONS_BYTES {
+                return INVALID;
+            }
             // SAFETY: v2 caller guarantees the input range is readable.
             let Some(text) = (unsafe { options.text() }) else {
                 return INVALID;
@@ -612,7 +617,23 @@ mod options_tests {
                 r#""appearance":"dark""#,
                 r#""appearance":"dark","iconPath":"relative.ico""#,
             ),
-            format!("{}{}", " ".repeat(16 * 1024), VALID),
+            VALID.replace(
+                r#""appearance":"dark""#,
+                r#""appearance":"dark","iconPath":null,"iconPath":null"#,
+            ),
+            VALID.replace(
+                r#""appearance":"dark""#,
+                r#""appearance":"dark","iconPath":"C:\\invalid\u0000.ico""#,
+            ),
+            VALID.replace(
+                r#""appearance":"dark""#,
+                r#""appearance":"dark","iconPath":"\\\\server\\share\\icon.ico""#,
+            ),
+            VALID.replace(
+                r#""appearance":"dark""#,
+                r#""appearance":"dark","iconPath":"C:\\invalid.png""#,
+            ),
+            format!("{}{}", " ".repeat(MAX_OPTIONS_BYTES), VALID),
         ] {
             assert!(
                 CreateOptions::parse(&text).is_none(),
@@ -646,6 +667,53 @@ mod options_tests {
         assert_eq!(rc, INVALID);
         assert_eq!(out, 0);
         assert_eq!(VIEWS.with_borrow(|views| views.len()), before);
+    }
+
+    #[test]
+    fn v2_invalid_option_buffers_rejected_before_read_or_create() {
+        fn bytes(raw: &[u8]) -> Bytes {
+            Bytes {
+                ptr: raw.as_ptr(),
+                len: raw.len() as u32,
+            }
+        }
+        let before = VIEWS.with_borrow(|views| views.len());
+        for options in [
+            // This intentionally unreadable address must never be dereferenced:
+            // the length exceeds the documented v2-specific pre-read bound.
+            Bytes {
+                ptr: std::ptr::dangling(),
+                len: MAX_OPTIONS_BYTES as u32 + 1,
+            },
+            Bytes {
+                ptr: std::ptr::null(),
+                len: 1,
+            },
+            bytes(&[0xff, 0xfe]),
+            bytes(b""),
+        ] {
+            let mut out = u64::MAX;
+            // SAFETY: all valid inputs and out are live. Invalid option ranges
+            // are deliberately outside the accepted length/pointer contract;
+            // the cases above must be rejected without any invalid dereference.
+            let rc = unsafe {
+                create_v2(
+                    bytes(b"unused/bundle.nshc"),
+                    bytes(b"unused"),
+                    bytes(b"[]"),
+                    0,
+                    options,
+                    &mut out,
+                )
+            };
+            assert_eq!(rc, INVALID);
+            assert_eq!(out, 0);
+            assert_eq!(VIEWS.with_borrow(|views| views.len()), before);
+        }
+        // A full-size readable buffer of otherwise valid JSON is accepted.
+        let padded = format!("{VALID}{}", " ".repeat(MAX_OPTIONS_BYTES - VALID.len()));
+        assert_eq!(padded.len(), MAX_OPTIONS_BYTES);
+        assert!(CreateOptions::parse(&padded).is_some());
     }
 
     #[test]

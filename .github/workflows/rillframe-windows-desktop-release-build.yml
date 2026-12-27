@@ -17,6 +17,11 @@ on:
         type: boolean
         required: true
         default: false
+      package_reviewed_desktop:
+        description: Build the reviewed candidate for nsh-windows-desktop-v1-r1 (not a published Release)
+        type: boolean
+        required: true
+        default: false
 permissions:
   contents: read
   actions: read
@@ -25,11 +30,29 @@ jobs:
     if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main'
     runs-on: windows-2025
     timeout-minutes: 50
+    outputs:
+      archive_sha256: ${{ steps.build_engine.outputs.archiveSha256 }}
+      receipt_sha256: ${{ steps.build_engine.outputs.receiptSha256 }}
+      dll_sha256: ${{ steps.build_engine.outputs.dllSha256 }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           fetch-depth: 0
           persist-credentials: false
+      - name: Validate ordinary reviewed package mode
+        if: inputs.package_reviewed_desktop
+        shell: pwsh
+        env:
+          REVIEW_LINK_WITNESS: ${{ inputs.review_link_witness }}
+          REVIEW_PRELINK_WITNESS: ${{ inputs.review_prelink_witness }}
+          REVIEW_CANDIDATE_QUARANTINE: ${{ inputs.review_candidate_quarantine }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          if ($env:GITHUB_RUN_ATTEMPT -ne '1' -or $env:REVIEW_LINK_WITNESS -eq 'true' -or $env:REVIEW_PRELINK_WITNESS -eq 'true' -or $env:REVIEW_CANDIDATE_QUARANTINE -eq 'true') { throw 'Reviewed package requires fresh ordinary full build' }
+          python -B rillframe-dist/test-prepare-windows-desktop-release-notices.py
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          python -B rillframe-dist/test-build-windows-desktop-release.py
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       - name: Validate candidate quarantine mode
         if: inputs.review_candidate_quarantine
         shell: pwsh
@@ -84,11 +107,13 @@ jobs:
           python -B rillframe-dist/test-observe-windows-desktop-prelink.py
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       - name: Build native Windows DLL and inspect release evidence
+        id: build_engine
         shell: pwsh
         env:
           REVIEW_LINK_WITNESS: ${{ inputs.review_link_witness }}
           REVIEW_PRELINK_WITNESS: ${{ inputs.review_prelink_witness }}
           REVIEW_CANDIDATE_QUARANTINE: ${{ inputs.review_candidate_quarantine }}
+          PACKAGE_REVIEWED_DESKTOP: ${{ inputs.package_reviewed_desktop }}
         run: |
           $ErrorActionPreference = 'Stop'
           $fixture = Join-Path $env:RUNNER_TEMP 'nsh-stable-fixture-cli/unpacked/bin/nsh.exe'
@@ -102,6 +127,7 @@ jobs:
           if ($env:REVIEW_CANDIDATE_QUARANTINE -eq 'true') {
             $witness += @('--candidate-quarantine-plan', (Join-Path $env:RUNNER_TEMP 'nsh-windows-candidate-plan.json'))
           }
+          if ($env:PACKAGE_REVIEWED_DESKTOP -eq 'true') { $witness += '--package-reviewed' }
           python -B rillframe-dist/build-windows-desktop-release.py --out (Join-Path $env:RUNNER_TEMP 'nsh-windows-stable-work') --compiler $fixture @witness
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       - name: Upload only sanitized linked review metadata
@@ -120,3 +146,47 @@ jobs:
           path: ${{ runner.temp }}/nsh-windows-stable-work/candidate-quarantine-review-only.json
           if-no-files-found: error
           retention-days: 7
+      - name: Upload only reviewed engine package candidate
+        if: inputs.package_reviewed_desktop && success()
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+        with:
+          name: nsh-windows-desktop-v1-r1-package-candidate
+          path: |
+            ${{ runner.temp }}/nsh-windows-stable-work/release-input/nsh-windows-x64-desktop-v1-d3d11.zip
+            ${{ runner.temp }}/nsh-windows-stable-work/release-input/nsh-windows-x64-desktop-v1-d3d11.zip.sha256
+            ${{ runner.temp }}/nsh-windows-stable-work/release-input/release-bom.json
+            ${{ runner.temp }}/nsh-windows-stable-work/release-input/release-receipt.json
+          if-no-files-found: error
+          retention-days: 7
+  attest-reviewed-package:
+    needs: windows-desktop-release-build
+    if: inputs.package_reviewed_desktop && needs.windows-desktop-release-build.result == 'success'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      actions: read
+      contents: read
+      attestations: write
+      id-token: write
+    env:
+      NSH_CANDIDATE_ARCHIVE_SHA256: ${{ needs.windows-desktop-release-build.outputs.archive_sha256 }}
+      NSH_CANDIDATE_RECEIPT_SHA256: ${{ needs.windows-desktop-release-build.outputs.receipt_sha256 }}
+      NSH_CANDIDATE_DLL_SHA256: ${{ needs.windows-desktop-release-build.outputs.dll_sha256 }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          name: nsh-windows-desktop-v1-r1-package-candidate
+          path: ${{ runner.temp }}/nsh-reviewed-candidate
+      - name: Verify exact downloaded package and emit two subject hashes
+        run: python -B rillframe-dist/verify-windows-desktop-package-candidate.py --directory "$RUNNER_TEMP/nsh-reviewed-candidate" --emit-subjects "$RUNNER_TEMP/nsh-candidate-subjects.sha256"
+      - name: Attest exact engine ZIP and its authenticated receipt
+        uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6
+        with:
+          subject-checksums: ${{ runner.temp }}/nsh-candidate-subjects.sha256
+          push-to-registry: false
+          create-storage-record: false
+      - name: Recheck immutable downloaded package after attestation
+        run: python -B rillframe-dist/verify-windows-desktop-package-candidate.py --directory "$RUNNER_TEMP/nsh-reviewed-candidate" --compare-subjects "$RUNNER_TEMP/nsh-candidate-subjects.sha256"

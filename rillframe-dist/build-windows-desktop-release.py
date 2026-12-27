@@ -23,6 +23,7 @@ TARGET = "x86_64-pc-windows-msvc"
 RUST = "1.99.1"
 FEATURES = "desktop-d3d11,net,websocket,media,webp,svg,shader,crypto,zlib".split(",")
 PURPOSE = "windows-desktop-release-input"
+INTENDED_PACKAGE_TAG = "nsh-windows-desktop-v1-r1"
 ARCHIVE = "nsh-windows-x64-desktop-v1-d3d11.zip"
 BOM = "release-bom.json"
 RECEIPT = "release-receipt.json"
@@ -169,6 +170,21 @@ def package(out, dll, raw_policy, raw_bom, members, identity, graph_ids):
     (out / RECEIPT).write_bytes(json_bytes(receipt))
 
 
+def validate_package_mode(enabled, hosted, reviewed, link, prelink, quarantine, skip, offline):
+    if enabled and (type(hosted) is not dict or type(hosted.get("runAttempt")) is not int
+                    or hosted["runAttempt"] != 1 or reviewed or link or prelink or quarantine or skip or offline):
+        raise ValueError("Reviewed package requires fresh full hosted build without review-only flags")
+
+
+def committed_recipe_file(path):
+    raw = path.read_bytes()
+    git_raw = subprocess.check_output(
+        ["git", "show", f"HEAD:{path.relative_to(REPO).as_posix()}"], cwd=REPO)
+    if raw != git_raw:
+        raise ValueError("Reviewed recipe bytes changed inside workflow")
+    return raw
+
+
 def build(args):
     if sys.platform != "win32" or os.environ.get("PROCESSOR_ARCHITECTURE") != "AMD64":
         raise ValueError("Native Windows x64 is required")
@@ -178,6 +194,14 @@ def build(args):
     link_witness = getattr(args, "link_witness", False)
     prelink_witness = getattr(args, "prelink_witness", False)
     candidate_plan = getattr(args, "candidate_quarantine_plan", None)
+    reviewed_package = getattr(args, "package_reviewed", False)
+    validate_package_mode(reviewed_package, hosted, args.reviewed, link_witness,
+                          prelink_witness, candidate_plan, args.skip_native_regression, args.offline)
+    package_lane = None
+    if reviewed_package:
+        package_lane = runpy.run_path(str(HERE / "prepare-windows-desktop-release-notices.py"))
+        committed_recipe_file(package_lane["POLICY"])
+        committed_recipe_file(package_lane["BOM"])
     candidate_lane = None
     if candidate_plan is not None:
         candidate_lane = runpy.run_path(str(HERE / "windows-desktop-candidate-quarantine-lane.py"))
@@ -271,11 +295,14 @@ def build(args):
         d3d_fixture = work / "d3d11/.nsh/out/bundle.nshc"
         testenv = dict(env, NSH_D3D11_FIXTURE_BUNDLE=str(d3d_fixture), NSH_D3D11_FIXTURE_DATA=str(test_data))
         test_command = ["cargo", "test", *switches, "d3d_owner_lease", "--", "--ignored"]
-        if candidate_lane is None:
+        if candidate_lane is None and not reviewed_package:
             proof = subprocess.check_output(test_command, cwd=source, env=testenv, text=True)
             print(proof, end="")
         else:
-            proof = candidate_lane["capture_native_proof"](test_command,source,testenv)
+            # Same bounded owned native regression used in quarantine, but
+            # only package output (no raw native logs) can leave this lane.
+            native_lane = candidate_lane or runpy.run_path(str(HERE / "windows-desktop-candidate-quarantine-lane.py"))
+            proof = native_lane["capture_native_proof"](test_command, source, testenv)
         if "test result: ok. 1 passed; 0 failed;" not in proof:
             raise ValueError("Exact D3D11 native regression must pass")
     if endpoints(source, "status", "--porcelain"):
@@ -308,6 +335,35 @@ def build(args):
         with (work / candidate_lane["RECEIPT_NAME"]).open("xb") as stream:
             stream.write(public)
         print("Hosted candidate material quarantine verified; metadata only; release not authorized.")
+        return
+    if reviewed_package:
+        initial = dll_path.read_bytes()
+        if sha(initial) != pe["sha256"]:
+            raise ValueError("Linked DLL changed during native regression")
+        # Refuse any unexpected native regression report before package creation.
+        native_lane["observed_native_gate"](hosted, initial, abi_result.returncode, proof)
+        if sha(cargo_evidence.read_bytes()) != package_lane["A"]["GRAPH"]:
+            raise ValueError("Exact reviewed locked audit differs")
+        inventory = runpy.run_path(str(HERE / "project-windows-desktop-notice-inventory.py"))[
+            "projection"](cargo_evidence.read_bytes())
+        members, raw_bom, raw_policy = package_lane["require_reviewed"](
+            *package_lane["collect"](work, source, cargo_home, json_bytes(inventory)))
+        if raw_policy != committed_recipe_file(package_lane["POLICY"]) or raw_bom != committed_recipe_file(package_lane["BOM"]):
+            raise ValueError("Reviewed notice recipe or BOM changed")
+        if dll_path.read_bytes() != initial or endpoints(source, "status", "--porcelain"):
+            raise ValueError("Tested DLL or pinned source changed during notice materialization")
+        graph_ids = {f'{p["name"]}-{p["version"]}' for p in evidence["packages"]}
+        out = work / "release-input"
+        package(out, initial, raw_policy, raw_bom, members, hosted, graph_ids)
+        checked = runpy.run_path(str(HERE / "check-windows-desktop-upload-scope.py"))["verify_input"](
+            out, hosted, raw_policy, {"reviewPolicySha256": sha(raw_policy), "engineDllSha256": sha(initial)})
+        with Path(os.environ["GITHUB_OUTPUT"]).open("a", encoding="ascii", newline="\n") as stream:
+            for key, value in checked.items():
+                if not HASH.fullmatch(value):
+                    raise ValueError("Invalid candidate byte commitment")
+                stream.write(f"{key}={value}\n")
+        print(json.dumps({"intendedReleaseTag": INTENDED_PACKAGE_TAG, "publishEligible": False,
+                          **checked}, sort_keys=True))
         return
     if not args.reviewed:
         print(json.dumps({"status": "verification-only: reviewed notice policy absent",
@@ -344,6 +400,7 @@ def main():
     cli.add_argument("--out", required=True, type=Path)
     cli.add_argument("--compiler", required=True, type=lambda p: Path(p).resolve())
     cli.add_argument("--reviewed", type=Path, help=argparse.SUPPRESS)
+    cli.add_argument("--package-reviewed", action="store_true", help="exact reviewed ordinary hosted package candidate")
     cli.add_argument("--offline", action="store_true")
     cli.add_argument("--link-witness", action="store_true", help="hosted review-only map/Cargo metadata")
     cli.add_argument("--prelink-witness", action="store_true", help="explicit hosted MSVC proxy review only")

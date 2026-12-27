@@ -1,0 +1,124 @@
+"""Offline packaging notice and mode regressions. No real binary or upload."""
+import json
+import os
+import tempfile
+from pathlib import Path
+import runpy
+import unittest
+from unittest.mock import patch
+
+HERE = Path(__file__).resolve().parent
+M = runpy.run_path(str(HERE / "prepare-windows-desktop-release-notices.py"))
+B = runpy.run_path(str(HERE / "build-windows-desktop-release.py"))
+V = runpy.run_path(str(HERE / "verify-windows-desktop-package-candidate.py"))
+POLICY = M["POLICY"].read_bytes()
+BOM = M["BOM"].read_bytes()
+
+
+class ReviewPackage(unittest.TestCase):
+    def test_actual_committed_notice_plan_and_bom_exact_closure(self):
+        p, b = json.loads(POLICY), json.loads(BOM)
+        self.assertEqual(M["sha"](POLICY), "5baad970efb4ee7e6ca55dbd0eb2ba9e7a50ac0ffe7eef27250fb04a87d11bb8")
+        self.assertEqual(M["sha"](BOM), "dc6fbbb0b66d2fb0f8b459dcd41df7bb9cae602344156de046f5c611c74793aa")
+        self.assertEqual(p["bomSha256"], M["sha"](BOM))
+        self.assertEqual(len(b["packages"]), p["auditedPackageCount"])
+        self.assertEqual(len(b["packages"]), 443)
+        declared = set(b["nativeNotices"])
+        for paths in b["packages"].values():
+            self.assertTrue(paths)
+            declared.update(paths)
+        self.assertEqual(declared, set(p["staticMembers"]) - B["HEADERS"])
+        self.assertEqual(len(p["staticMembers"]), 852)
+        self.assertFalse(any(path.endswith("-COPYING") for path in b["packages"][M["ZSTD"]]))
+        self.assertTrue(any(path.endswith("-LICENSE.BSD-3-Clause") for path in b["packages"][M["ZSTD"]]))
+        self.assertTrue(any("CC0-1.0.txt" in path for path in b["packages"]["hexf-parse-0.2.1"]))
+        self.assertTrue(any("Apache-2.0.txt" in path for path in b["packages"]["mac-0.1.1"]))
+        for leaf in ("katex-OFL.txt", "emoji-CLDR-LICENSE.txt", "llrt-types-Apache-2.0.txt",
+                     "WGL-Khronos-NOTICE.txt", "SOURCE-AND-RUNTIME.txt"):
+            self.assertIn("licenses/native-components/" + leaf, b["nativeNotices"])
+        for path in b["packages"]["crc32c-0.6.9"]:
+            if "combine.rs" in path or "zlib.h" in path:
+                self.assertTrue(path.endswith(".NOTICE.txt"))
+        self.assertTrue(all(not x.endswith((".crate", ".dll", ".map", ".obj", ".rlib")) for x in declared))
+
+    def test_policy_bom_exact_bytes_required(self):
+        f = M["require_reviewed"]
+        self.assertEqual(f({"runAttempt":1}, BOM, POLICY), ({"runAttempt":1}, BOM, POLICY))
+        for bom, policy in ((BOM+b" ", POLICY), (BOM, POLICY+b" ")):
+            with self.assertRaisesRegex(ValueError, "policy/BOM differs"):
+                f({"runAttempt":1}, bom, policy)
+
+    def test_stage_and_license_gate_fail_before_any_payload_read(self):
+        f = M["assemble_notices"]
+        def never(*args):
+            raise AssertionError("No payload read after evidence refusal")
+        with patch.dict(f.__globals__["S"], validate_private_stage=lambda *_: (1,"bad",{})):
+            with self.assertRaisesRegex(ValueError,"stage differs"):
+                f(None, {}, {}, {}, never, b"")
+        rows = [dict(name=f"fixture{i}", version="1", declaredLicense="MIT") for i in range(443)]
+        rows[-1]["declaredLicense"] = "LGPL-2.1-only"
+        normal = {f'{r["name"]}-{r["version"]}': [] for r in rows}
+        with patch.dict(f.__globals__["S"], validate_private_stage=lambda *_: (M["STAGE_BYTES"],M["STAGE_SHA"],{})):
+            with self.assertRaisesRegex(ValueError,"Unreviewed license"):
+                f(None, normal, {}, {"packages":rows}, never, b"")
+
+    def test_crc_only_attribution_not_implementation(self):
+        source = b"//! line-by-line translation, Mark Adler\n\nconst GF2_DIM: usize = 32;"
+        self.assertEqual(M["crc_notice"]("derivative/combine.rs", source),
+                         b"//! line-by-line translation, Mark Adler\n")
+        header = b"/* Copyright (C) fixture. This notice may not be removed */\n#define API"
+        self.assertEqual(M["crc_notice"]("upstream/zlib.h", header),
+                         b"/* Copyright (C) fixture. This notice may not be removed */\n")
+        for name, raw in (("derivative/combine.rs", b"fn code() {}"), ("upstream/zlib.h", b"/* bad */")):
+            with self.assertRaises(ValueError):
+                M["crc_notice"](name,raw)
+
+    def test_cache_ordinary_hardlinks_are_read_only_and_bounded(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            source, alias = root / "a.crate", root / "b.crate"
+            source.write_bytes(b"fixture archive bytes")
+            os.link(source, alias)
+            self.assertEqual(M["read_cache_archive"](alias, 1024), source.read_bytes())
+            self.assertEqual(source.stat().st_nlink, 2)
+            with self.assertRaises(ValueError):
+                M["read_cache_archive"](alias, 1)
+            self.assertEqual(source.read_bytes(), b"fixture archive bytes")
+
+    def test_attestation_subjects_bind_exact_current_build_commitments(self):
+        fn = V["verified_subjects"]
+        pins = dict(archiveSha256="a"*64, receiptSha256="b"*64, dllSha256="c"*64)
+        with patch.dict(fn.__globals__["B"], committed_recipe_file=lambda path: (
+                        POLICY if path.name.endswith("policy.json") else BOM),
+                        trusted_file=lambda *_: BOM):
+            with patch.dict(fn.__globals__["SCOPE"], verify_input=lambda *_: dict(pins)):
+                data = fn(Path("fixture"), {}, pins)
+                self.assertEqual(data, (f'{pins["archiveSha256"]}  {B["ARCHIVE"]}\n'
+                                        f'{pins["receiptSha256"]}  {B["RECEIPT"]}\n').encode("ascii"))
+                with self.assertRaisesRegex(ValueError,"Invalid same-run"):
+                    fn(Path("fixture"), {}, dict(pins, archiveSha256=""))
+                with self.assertRaisesRegex(ValueError,"same-run build commitments"):
+                    fn(Path("fixture"), {}, dict(pins, receiptSha256="d"*64))
+            with patch.dict(fn.__globals__["B"], trusted_file=lambda *_: BOM+b"x"):
+                with self.assertRaisesRegex(ValueError,"BOM differs"):
+                    fn(Path("fixture"), {}, pins)
+
+    def test_package_requires_fresh_hosted_full_non_review_mode(self):
+        f = B["validate_package_mode"]
+        f(True, {"runAttempt":1}, None, False, False, None, False, False)
+        f(False, None, None, False, False, None, True, True)
+        for flags in ((None,None,False,False,None,False,False),
+                      ({"runAttempt":2},None,False,False,None,False,False),
+                      ({"runAttempt":True},None,False,False,None,False,False),
+                      ({"runAttempt":1},Path("reviewed"),False,False,None,False,False),
+                      ({"runAttempt":1},None,True,False,None,False,False),
+                      ({"runAttempt":1},None,False,True,None,False,False),
+                      ({"runAttempt":1},None,False,False,Path("quarantine"),False,False),
+                      ({"runAttempt":1},None,False,False,None,True,False),
+                      ({"runAttempt":1},None,False,False,None,False,True)):
+            with self.assertRaisesRegex(ValueError,"fresh full hosted"):
+                f(True,*flags)
+
+
+if __name__ == "__main__":
+    unittest.main()

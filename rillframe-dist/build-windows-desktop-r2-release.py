@@ -120,7 +120,7 @@ def collect_r2(work, source, cargo_home, audit):
     # Old corpus materialization still requires ALL old exact license hashes,
     # read from checked current public source bytes and locked crate archives.
     members, old_bom, old_policy = N["require_reviewed"](
-        *N["collect"](work, source, cargo_home, inventory))
+        *N["collect"](work, source, cargo_home, inventory, workspace_git=source))
     bom, policy, new_notice = update_reviewed_manifest(old_bom, old_policy)
     need((bom, policy, new_notice) == (expected_bom, expected_policy, notice), "r2 material policy drift")
     for member, expected in NEW_HEADERS.items():

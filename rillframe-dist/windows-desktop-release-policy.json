@@ -1,6 +1,6 @@
 {
   "auditedPackageCount": 443,
-  "bomSha256": "dc6fbbb0b66d2fb0f8b459dcd41df7bb9cae602344156de046f5c611c74793aa",
+  "bomSha256": "b8e189fb566e6be6d79fa90d203669c30adb878c3cbfa8e7cd0ae3842b9c705f",
   "completeThirdPartyNoticeBundle": true,
   "features": [
     "desktop-d3d11",
@@ -423,6 +423,7 @@
     "licenses/native-components/emoji-CLDR-LICENSE.txt": "a2b77d899f2f895b70cac930d41a43931f92917c6e1aead69b7ffd979ba3d89e",
     "licenses/native-components/katex-OFL.txt": "9e327347eb2b3604ccc0ddc40d93be2702b9d0e22075ee43036a75f84af5a343",
     "licenses/native-components/llrt-types-Apache-2.0.txt": "58d1e17ffe5109a7ae296caafcadfdbe6a7d176f0bc4ab01e12a689b0499d8bd",
+    "licenses/native-components/llrt-types-NOTICE.txt": "53c5c653b7164c02212717b494d8010704cf966286b5f6a6e6d185fe8d29ceaf",
     "licenses/new_debug_unreachable-1.0.6/421f8eecf75a1acd-LICENSE-MIT": "f7715d38a3fa1b4ac97c5729740752505a39cb92ee83ab5b102aeb5eaa7cdea4",
     "licenses/nohash-hasher-0.2.0/1b7a45280246f35f-LICENSE-APACHE": "cfc7749b96f63bd31c3c42b5c471bf756814053e847c10f3eb003417bc523d30",
     "licenses/nohash-hasher-0.2.0/421f8eecf75a1acd-LICENSE-MIT": "ec353d4fecf7963b4c054384557e5dbc3c7a717997eb4a3815b315721a6aa75a",

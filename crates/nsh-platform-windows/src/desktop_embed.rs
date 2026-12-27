@@ -2,6 +2,8 @@
 #[cfg(feature = "desktop-d3d11")]
 #[path = "desktop_d3d11.rs"]
 mod d3d11;
+#[path = "desktop_host.rs"]
+mod host;
 use nsh_engine::{HostCall, HostReply, HostSender};
 use serde_json::Value;
 use std::{
@@ -14,7 +16,10 @@ use std::{
         atomic::{AtomicU64, Ordering},
     },
 };
-use windows::Win32::UI::WindowsAndMessaging::{DestroyWindow, IsWindow, SW_SHOW, ShowWindow};
+use windows::Win32::{
+    Foundation::HWND,
+    UI::WindowsAndMessaging::{DestroyWindow, GA_ROOT, GetAncestor, SW_SHOW, ShowWindow},
+};
 
 const OK: i32 = 0;
 const INVALID: i32 = 1;
@@ -134,6 +139,7 @@ struct Queue {
     closed: bool,
     waiting: VecDeque<Request>,
     pending: BTreeMap<u64, (HostReply, HostSender)>,
+    wake: Option<host::WakeEvent>,
 }
 
 impl Queue {
@@ -190,6 +196,12 @@ impl Queue {
             call.reject("Desktop embedding request too large");
             return;
         }
+        // Set the event while holding the same queue lock, before publishing
+        // the item. A waking consumer cannot observe an empty queue here.
+        if self.signal_wake().is_err() {
+            call.reject("Desktop embedding wake unavailable");
+            return;
+        }
         let sender = call.sender();
         let reply = call.into_reply().map(|reply| (reply, sender));
         self.waiting.push_back(Request {
@@ -199,11 +211,27 @@ impl Queue {
         });
     }
 
-    fn retire(&mut self) {
+    fn signal_wake(&self) -> windows::core::Result<()> {
+        self.wake.as_ref().map_or(Ok(()), host::WakeEvent::signal)
+    }
+
+    fn pop_front(&mut self) -> windows::core::Result<Option<Request>> {
+        // Only a successfully consumed final item resets the manual event.
+        // Buffer probes leave it set; enqueue and retire share this lock.
+        if self.waiting.len() == 1
+            && let Some(wake) = &self.wake
+        {
+            wake.reset()?;
+        }
+        Ok(self.waiting.pop_front())
+    }
+
+    fn retire(&mut self) -> windows::core::Result<()> {
         self.closed = true;
         // HostCall drop fails unanswered calls on their originating engine.
         self.waiting.clear();
         self.pending.clear();
+        self.signal_wake()
     }
 }
 
@@ -399,7 +427,7 @@ unsafe extern "C" fn poll(id: u64, buf: *mut u8, cap: u32, needed: *mut u32) -> 
         if (cap as usize) < len {
             return NEED_BUFFER;
         }
-        let Some(request) = queue.waiting.pop_front() else {
+        let Ok(Some(request)) = queue.pop_front() else {
             return INTERNAL;
         };
         // SAFETY: caller provides a non-overlapping writable buffer of cap bytes.
@@ -413,9 +441,50 @@ unsafe extern "C" fn poll(id: u64, buf: *mut u8, cap: u32, needed: *mut u32) -> 
     })
 }
 
+fn owned_hwnd(view: &View) -> Option<HWND> {
+    let hwnd = view.app.hwnd();
+    // IsWindow alone accepts a recycled native handle. surface_of verifies
+    // the process/thread/class and current WindowData before cloning its Rc.
+    if hwnd.0.is_null() || view.app.surface().hwnd() != hwnd {
+        return None;
+    }
+    let actual = crate::window::surface_of(hwnd)?;
+    // SAFETY: plain top-level ancestor query on our current window.
+    if !Rc::ptr_eq(&actual, view.app.surface()) || unsafe { GetAncestor(hwnd, GA_ROOT) } != hwnd {
+        return None;
+    }
+    Some(hwnd)
+}
+
 fn alive(view: &View) -> bool {
-    // SAFETY: all lookups are local to the view's owning thread.
-    unsafe { IsWindow(Some(view.app.hwnd())).as_bool() }
+    owned_hwnd(view).is_some()
+}
+
+/// Called on the window's UI thread just before its own WindowData is detached.
+/// A view's child/app windows can share a Surface: require exact host HWND and
+/// Rc identity, never a foreground search. Old v1 views without a wake need
+/// no extra close work here.
+pub(crate) fn host_window_destroyed(hwnd: HWND, surface: &Rc<crate::surface::Surface>) {
+    let queue = VIEWS
+        .try_with(|views| {
+            let views = views.try_borrow().ok()?;
+            views.values().find_map(|view| {
+                (view.app.hwnd() == hwnd && Rc::ptr_eq(view.app.surface(), surface))
+                    .then(|| Arc::clone(&view.queue))
+            })
+        })
+        .ok()
+        .flatten();
+    if let Some(queue) = queue {
+        // A poisoned lock still permits retiring this already-destroyed view.
+        // No normal operation is allowed to recover a poisoned queue.
+        let mut queue = queue.lock().unwrap_or_else(|e| e.into_inner());
+        if queue.wake.is_some()
+            && let Err(error) = queue.retire()
+        {
+            log::warn!("Desktop embedding close wake failed: {error}");
+        }
+    }
 }
 
 unsafe extern "C" fn reply(id: u64, request: u64, ok: u32, data: Bytes) -> i32 {
@@ -501,7 +570,9 @@ extern "C" fn close(id: u64) -> i32 {
         let Ok(mut queue) = view.queue.lock() else {
             return INTERNAL;
         };
-        queue.retire();
+        if queue.retire().is_err() {
+            return INTERNAL;
+        }
         drop(queue);
         // SAFETY: only the creator thread can retrieve the view.
         if alive(&view) && (unsafe { DestroyWindow(view.app.hwnd()) }.is_err() || alive(&view)) {

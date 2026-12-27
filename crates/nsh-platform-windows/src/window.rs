@@ -1337,6 +1337,10 @@ unsafe extern "system" fn window_proc(
         return unsafe { DefWindowProcW(hwnd, msg, wparam, lparam) };
     };
     if msg == WM_NCDESTROY {
+        #[cfg(feature = "desktop-embed")]
+        if let Some(surface) = data.surface.upgrade() {
+            crate::desktop_embed::host_window_destroyed(hwnd, &surface);
+        }
         // SAFETY: clears `GWLP_USERDATA` before releasing the window's own `Rc`
         // ref stored at `WM_NCCREATE`. Any live `Rc<WindowData>` (`ShellRef`,
         // `TrackingRef`, or an outer `window_proc` frame) keeps the allocation

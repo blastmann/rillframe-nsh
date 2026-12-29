@@ -103,6 +103,7 @@ jobs:
       # Cargo retries oversized compiler commands with an argument file when
       # it receives the Windows launch error directly from starting rustc.
       - name: Use the toolchain compiler directly
+        id: compiler_verified
         shell: pwsh
         run: |
           $rustc = rustup which rustc
@@ -128,8 +129,29 @@ jobs:
       - name: Check without optional features
         run: cargo clippy -p nsh-windows-app --no-default-features --features js -- -D warnings
 
+      # A lint failure remains a job failure, but must not prevent the
+      # independently observable regressions on the verified compiler.
+      - name: Test image callback TLS cancellation
+        if: ${{ !cancelled() && steps.compiler_verified.outcome == 'success' }}
+        shell: pwsh
+        run: |
+          $expected = @(
+            'image::tests::image_callback_cancellation_during_own_tls_destruction_does_not_panic: test'
+            'image::tests::image_callback_cancellation_handles_reentrancy_and_releases_borrow_before_drop: test'
+          )
+          $listed = @(& cargo test --locked -p nsh-platform-windows --lib image::tests::image_callback_cancellation -- --list)
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          Write-Output $listed
+          $actual = @($listed | Where-Object { $_ -match ': test$' })
+          if ($actual.Count -ne $expected.Count -or (Compare-Object $expected $actual -CaseSensitive)) {
+            throw 'Exact image callback TLS test listing differs'
+          }
+          cargo test --locked -p nsh-platform-windows --lib image::tests::image_callback_cancellation -- --test-threads=1
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
       # Tests need no display: they open no window.
       - name: Test
+        if: ${{ !cancelled() && steps.compiler_verified.outcome == 'success' }}
         run: cargo test -p nsh-platform-windows -p nsh-windows-host -p nsh-windows-app -p nsh-cli -p nsh-dev -p xtask
 
       # The apps with Rust crates build a host of their own from the

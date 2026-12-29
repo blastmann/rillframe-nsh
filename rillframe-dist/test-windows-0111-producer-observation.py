@@ -29,6 +29,12 @@ class Producer(unittest.TestCase):
             with self.subTest(key=key), self.assertRaises(ValueError):
                 M["hosted_identity"](dict(ENV, **{key: value}), SHA, TREE)
 
+    @staticmethod
+    def observation(imports, delayed):
+        return {"sha256": "c"*64, "size": 4096, "machine": "AMD64", "exports": list(M["EXPORTS"]),
+                "imports": sorted(imports), "delayImports": sorted(delayed),
+                "importObservation": PE["import_review"](imports, delayed, observe_imports=True)}
+
     def test_strict_r4_imports_unchanged_and_observation_not_approval(self):
         old = set(PE["IMPORTS"])
         self.assertFalse(PE["import_review"](old, set())["required"])
@@ -37,8 +43,8 @@ class Producer(unittest.TestCase):
                 PE["import_review"](imports, delayed)
             review = PE["import_review"](imports, delayed, observe_imports=True)
             self.assertTrue(review["required"])
-            self.assertFalse(M["native_decision"]({"importObservation": review, "delayImports": list(delayed), "exports": list(M["EXPORTS"])}))
-        self.assertTrue(M["native_decision"]({"importObservation": PE["import_review"](old, set()), "delayImports": [], "exports": list(M["EXPORTS"])}))
+            self.assertFalse(M["native_decision"](self.observation(imports, delayed)))
+        self.assertTrue(M["native_decision"](self.observation(old, set())))
 
     def fixture(self, root, status):
         graph = {"sourceRevision": SHA, "sourceTree": TREE, "cargoLockSha256": M["LOCK"], "normalCount": 1,
@@ -51,7 +57,7 @@ class Producer(unittest.TestCase):
                    "normalCount": 1, "normalAndBuildCount": 1, "cHeaderChecks": "3/3 passed",
                    "cargoReviewSha256": M["sha_file"](root / "cargo-review.json"),
                    "workspaceAssetsSha256": M["sha_file"](root / "workspace-asset-candidates.json"),
-                   "dll": {"importObservation": {"required": drift}, "delayImports": [], "exports": list(M["EXPORTS"])},
+                   "dll": self.observation(set(PE["IMPORTS"]) | ({"new.dll"} if drift else set()), set()), "dllSha256": "c"*64,
                    "foreignAbi": {name: "NOT_RUN_UNREVIEWED_IMPORTS" if drift else "PASS" for name, _, _ in M["FOREIGN"]},
                    "nativeRust": {name: "NOT_RUN_UNREVIEWED_IMPORTS" if drift else "PASS" for name in (*SOURCE_TESTS["TESTS"], SOURCE_TESTS["D3D_FIXTURE_TEST"])}}
         return receipt
@@ -89,6 +95,40 @@ class Producer(unittest.TestCase):
             with self.assertRaises(ValueError): M["verify_evidence"](root, paths)
             self.seal(root, receipt); (root / "cargo-review.json").write_bytes(b"{}")
             with self.assertRaises(ValueError): M["verify_evidence"](root, paths)
+
+    def test_resealed_dll_shape_and_observation_drift_rejected(self):
+        paths = {"require_no_private_paths": lambda raw: None}
+        for status in ("IMPORT_REVIEW_REQUIRED", "ABI_TESTS_PASSED_GRAPH_UNAPPROVED"):
+            with tempfile.TemporaryDirectory() as scratch:
+                root = pathlib.Path(scratch); receipt = self.fixture(root, status)
+                for key in receipt["dll"]:
+                    bad = copy.deepcopy(receipt); bad["dll"].pop(key)
+                    self.seal(root, bad)
+                    with self.subTest(status=status, missing=key), self.assertRaises(ValueError):
+                        M["verify_evidence"](root, paths)
+                for key, value in (("sha256", "bad"), ("sha256", "d"*64), ("size", True), ("size", 0),
+                                   ("size", M["MAX_DLL"]+1), ("machine", "ARM64"), ("exports", []),
+                                   ("imports", ["invalid/path.dll"]), ("delayImports", ["late.dll"]),
+                                   ("imports", sorted(set(PE["IMPORTS"]) | {"another.dll"}))):
+                    bad = copy.deepcopy(receipt); bad["dll"][key] = value
+                    self.seal(root, bad)
+                    with self.subTest(status=status, field=key, value=value), self.assertRaises(ValueError):
+                        M["verify_evidence"](root, paths)
+                for key, value in (("required", not receipt["dll"]["importObservation"]["required"]),
+                                   ("required", 0), ("missingR4", ["fake.dll"]), ("extraR4", ["fake.dll"]),
+                                   ("delayed", ["fake.dll"])):
+                    bad = copy.deepcopy(receipt); bad["dll"]["importObservation"][key] = value
+                    self.seal(root, bad)
+                    with self.subTest(status=status, declared=key, value=value), self.assertRaises(ValueError):
+                        M["verify_evidence"](root, paths)
+                bad = copy.deepcopy(receipt); bad["cHeaderChecks"] = "NOT_RUN"; self.seal(root, bad)
+                with self.assertRaises(ValueError): M["verify_evidence"](root, paths)
+                bad = copy.deepcopy(receipt); bad["dllSha256"] = None; self.seal(root, bad)
+                with self.assertRaises(ValueError): M["verify_evidence"](root, paths)
+                bad = copy.deepcopy(receipt)
+                bad["dll"] = self.observation(set(PE["IMPORTS"]) | (set() if status == "IMPORT_REVIEW_REQUIRED" else {"new.dll"}), set())
+                self.seal(root, bad)
+                with self.assertRaises(ValueError): M["verify_evidence"](root, paths)
 
     def test_workflow_uploads_only_named_evidence(self):
         workflow = (HERE.parent / M["WORKFLOW"]).read_text(encoding="utf-8")

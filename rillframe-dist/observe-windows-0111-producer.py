@@ -172,10 +172,28 @@ def asset_candidates(graph):
 
 
 def native_decision(observation):
-    # New direct or delay imports must never silently become release or native
-    # DLL admission. A later review may approve an exact new policy separately.
-    return (observation["importObservation"]["required"] is False
-            and not observation["delayImports"] and tuple(observation["exports"]) == EXPORTS)
+    # Recompute the pinned policy from a closed observation, independently
+    # of the producer's declared required/missing/extra/delayed verdict.
+    need(type(observation) is dict and set(observation) == {
+        "sha256", "size", "machine", "exports", "imports", "delayImports", "importObservation"
+    }, "Incomplete DLL PE observation")
+    sha, size = observation["sha256"], observation["size"]
+    need(type(sha) is str and HEX.fullmatch(sha) is not None
+         and type(size) is int and 256 <= size <= MAX_DLL
+         and observation["machine"] == "AMD64"
+         and observation["exports"] == list(EXPORTS), "Invalid DLL identity/export observation")
+    for key in ("imports", "delayImports"):
+        names = observation[key]
+        need(type(names) is list and len(names) <= 512
+             and all(type(name) is str and re.fullmatch(r"[a-z0-9_.-]{1,251}\.dll", name) for name in names)
+             and names == sorted(set(names)), "Invalid PE import inventory")
+    pe = runpy.run_path(str(HERE / "windows-0111-pe-review.py"))
+    expected = pe["import_review"](observation["imports"], observation["delayImports"], observe_imports=True)
+    declared = observation["importObservation"]
+    need(type(declared) is dict and set(declared) == set(expected)
+         and type(declared["required"]) is bool and declared == expected,
+         "Contradictory PE import observation")
+    return not expected["required"]
 
 
 def verify_evidence(directory, paths):
@@ -199,12 +217,21 @@ def verify_evidence(directory, paths):
     need(set(receipt["foreignAbi"]) == {name for name, _, _ in FOREIGN}
          and set(receipt["nativeRust"]) == test_names, "Incomplete native verdict inventory")
     status = receipt["status"]
+    dll = receipt.get("dll")
+    admitted = False
+    if dll is not None:
+        admitted = native_decision(dll)
+        need(receipt.get("dllSha256") == dll["sha256"], "Inconsistent DLL digest observation")
+    else:
+        need(receipt.get("dllSha256") is None, "DLL digest without PE observation")
+    if status in ("IMPORT_REVIEW_REQUIRED", "ABI_TESTS_PASSED_GRAPH_UNAPPROVED"):
+        need(dll is not None and receipt["cHeaderChecks"] == "3/3 passed", "Incomplete DLL/C header observation")
     if status == "IMPORT_REVIEW_REQUIRED":
-        need(receipt["failedStage"] is None and not native_decision(receipt["dll"])
+        need(receipt["failedStage"] is None and not admitted
              and set(receipt["foreignAbi"].values()) == set(receipt["nativeRust"].values()) == {"NOT_RUN_UNREVIEWED_IMPORTS"},
              "Import review cannot claim native execution")
     elif status == "ABI_TESTS_PASSED_GRAPH_UNAPPROVED":
-        need(receipt["failedStage"] is None and native_decision(receipt["dll"])
+        need(receipt["failedStage"] is None and admitted
              and receipt["cHeaderChecks"] == "3/3 passed"
              and set(receipt["foreignAbi"].values()) == set(receipt["nativeRust"].values()) == {"PASS"},
              "Incomplete actual ABI observation")
@@ -250,7 +277,7 @@ def main():
     receipt = {"schema": "nsh-windows-0111-producer-observation-v1", **identity, **dict.fromkeys(NEGATIVE, False),
                "r4RecipeReference": R4_RECIPE, "target": TARGET, "features": FEATURES.split(","), "rustc": rust,
                "expectedExports": list(EXPORTS), "headerSha256": HEADERS, "fixtureSourceSha256": FIXTURES,
-               "cli": None, "fixtureBundles": {}, "dll": None, "cHeaderChecks": "NOT_RUN", "foreignAbi": {},
+               "cli": None, "fixtureBundles": {}, "dll": None, "dllSha256": None, "cHeaderChecks": "NOT_RUN", "foreignAbi": {},
                "nativeRust": {}, "status": "NOT_RUN", "failedStage": None}
     # Obtain the actual current target graph and archive/license observations,
     # not an old normalized or guessed BOM. No raw DLL is an evidence member.
@@ -298,6 +325,8 @@ def main():
         need(link_map.is_file() and 0 < link_map.stat().st_size <= 64 << 20, "Missing bounded link map")
         stage = "static-pe"
         receipt["dll"] = pe["inspect"](initial, expected_exports=EXPORTS, observe_imports=True)
+        receipt["dllSha256"] = digest(initial)
+        need(receipt["dllSha256"] == receipt["dll"]["sha256"], "Static PE digest differs")
         stage = "c-header-layouts"
         clang = Path(os.environ["LIBCLANG_PATH"]) / "clang.exe"
         need(clang.is_file(), "Hosted Clang unavailable")
@@ -305,7 +334,7 @@ def main():
             subprocess.run([str(clang), "--target=x86_64-pc-windows-msvc", "-std=c11", "-Werror", "-fsyntax-only", str(HERE / header)],
                            cwd=ROOT, env=env, check=True, timeout=90)
         receipt["cHeaderChecks"] = "3/3 passed"
-        if not native_decision(receipt["dll"]):
+        if not admitted:
             receipt["status"] = "IMPORT_REVIEW_REQUIRED"
             receipt["foreignAbi"] = {name: "NOT_RUN_UNREVIEWED_IMPORTS" for name, _, _ in FOREIGN}
             receipt["nativeRust"] = {name: "NOT_RUN_UNREVIEWED_IMPORTS" for name in (*source_tests["TESTS"], source_tests["D3D_FIXTURE_TEST"])}
@@ -328,8 +357,8 @@ def main():
                 proof = native["capture_native_proof"](command, ROOT, testenv, timeout=900)
                 source_tests["verify_test"](proof, name)
                 receipt["nativeRust"][name] = "PASS"
-            need(dll.read_bytes() == initial, "Actual tested DLL changed")
             receipt["status"] = "ABI_TESTS_PASSED_GRAPH_UNAPPROVED"
+        need(sha_file(dll) == receipt["dllSha256"], "Observed DLL changed")
         attest_source_paths()
     except (OSError, ValueError, subprocess.SubprocessError, KeyError) as problem:
         failure = problem

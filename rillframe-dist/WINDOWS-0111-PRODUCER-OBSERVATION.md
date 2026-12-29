@@ -29,7 +29,10 @@ as an approval for new code.
    release DLL. The historical 0.9 fixture compiler is not used.
 3. Hash the six unchanged public ABI headers, compile three C layout fixtures,
    verify the exact six PE exports, path normalization and actual direct/delay
-   import inventory. The old r4 import contract is still strict. **If any
+   import inventory. For either successful observation the verifier requires
+   all three C checks, a closed AMD64 PE identity and matching DLL digest, then
+   recomputes the old import contract rather than trusting its declared verdict.
+   The old r4 import contract is still strict. **If any
    import differs, the lane emits IMPORT_REVIEW_REQUIRED and does not load the
    DLL or run D3D/native ABI tests until a new independent policy review.**
 4. Only on exact old import compatibility, use the previous owned Windows

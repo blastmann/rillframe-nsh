@@ -48,6 +48,22 @@ on:
   merge_group:
     types: [checks_requested]
   workflow_dispatch:
+    inputs:
+      rillframe_desktop_abi_candidate:
+        description: Validate reviewed 0.11.1 Windows source only (no package or Release)
+        type: boolean
+        default: false
+        required: false
+      expected_source_sha:
+        description: Exact independently reviewed candidate commit
+        type: string
+        default: ''
+        required: false
+      expected_source_tree:
+        description: Exact independently reviewed candidate tree
+        type: string
+        default: ''
+        required: false
 
 permissions:
   contents: read
@@ -65,6 +81,50 @@ env:
   RUSTUP_TOOLCHAIN: stable
 
 jobs:
+  # A separate explicitly selected source gate on the existing Windows action.
+  # It never runs packaging, DLL staging, artifact upload, or publication.
+  rillframe-desktop-source:
+    if: ${{ github.event_name == 'workflow_dispatch' && inputs.rillframe_desktop_abi_candidate }}
+    runs-on: windows-2025
+    timeout-minutes: 60
+    permissions:
+      contents: read
+    env:
+      RUSTUP_TOOLCHAIN: 1.99.1-x86_64-pc-windows-msvc
+      RUST_MIN_STACK: "268435456"
+      LIBCLANG_PATH: C:\Program Files\LLVM\bin
+      RF_EXPECTED_SOURCE_SHA: ${{ inputs.expected_source_sha }}
+      RF_EXPECTED_SOURCE_TREE: ${{ inputs.expected_source_tree }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - name: Require exact reviewed first-attempt source
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          if ($env:GITHUB_REPOSITORY -ne 'blastmann/rillframe-nsh' -or $env:GITHUB_RUN_ATTEMPT -ne '1' -or $env:GITHUB_REF -notlike 'refs/heads/*' -or $env:GITHUB_REF -eq 'refs/heads/main') { throw 'Not the reviewed source candidate' }
+          if ($env:RF_EXPECTED_SOURCE_SHA -cnotmatch '^[0-9a-f]{40}$' -or $env:RF_EXPECTED_SOURCE_TREE -cnotmatch '^[0-9a-f]{40}$') { throw 'Missing reviewed commit/tree' }
+          $head = git rev-parse HEAD
+          if ($LASTEXITCODE -ne 0 -or $head -cne $env:RF_EXPECTED_SOURCE_SHA -or $head -cne $env:GITHUB_SHA) { throw 'Reviewed commit differs' }
+          $tree = git rev-parse 'HEAD^{tree}'
+          if ($LASTEXITCODE -ne 0 -or $tree -cne $env:RF_EXPECTED_SOURCE_TREE) { throw 'Reviewed tree differs' }
+      - uses: actions-rust-lang/setup-rust-toolchain@a188e68d0fd2bd36ad51dccb2b07ba6e75105f30
+        with:
+          toolchain: 1.99.1-x86_64-pc-windows-msvc
+          cache: false
+          override: false
+          build-warnings: ''
+      - name: Use the exact compiler
+        shell: pwsh
+        run: |
+          $rustc = rustup which rustc
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          "RUSTC=$rustc" >> $env:GITHUB_ENV
+      - name: Validate source contracts and exact Rust test inventory/results
+        run: python -B rillframe-dist/check-windows-0111-source.py
+
   # Scheduled runs: only when main moved since the last one.
   changed:
     if: github.event_name == 'schedule'
@@ -76,7 +136,7 @@ jobs:
     needs: changed
     # Nothing for drafts or a pull request being closed, nor for a scheduled
     # run when main has not changed since the last one.
-    if: ${{ !cancelled() && needs.changed.outputs.run != 'false' && (github.event_name != 'pull_request' || (github.event.action != 'closed' && !github.event.pull_request.draft)) }}
+    if: ${{ !cancelled() && (github.event_name != 'workflow_dispatch' || !inputs.rillframe_desktop_abi_candidate) && needs.changed.outputs.run != 'false' && (github.event_name != 'pull_request' || (github.event.action != 'closed' && !github.event.pull_request.draft)) }}
     # Debounce (AGENTS.md "CI"): waits without a runner, so a newer
     # push cancels this run before it takes one.
     environment:
@@ -147,7 +207,7 @@ jobs:
     needs: changed
     # Nothing for drafts or a pull request being closed, nor for a scheduled
     # run when main has not changed since the last one.
-    if: ${{ !cancelled() && needs.changed.outputs.run != 'false' && (github.event_name != 'pull_request' || (github.event.action != 'closed' && !github.event.pull_request.draft)) }}
+    if: ${{ !cancelled() && (github.event_name != 'workflow_dispatch' || !inputs.rillframe_desktop_abi_candidate) && needs.changed.outputs.run != 'false' && (github.event_name != 'pull_request' || (github.event.action != 'closed' && !github.event.pull_request.draft)) }}
     # Debounce (AGENTS.md "CI"): waits without a runner, so a newer
     # push cancels this run before it takes one.
     environment:
@@ -210,7 +270,7 @@ jobs:
   # runs `nsh/base`'s tests there, and packages the counter from the kit.
   gnullvm:
     needs: changed
-    if: ${{ !cancelled() && needs.changed.outputs.run != 'false' && (github.event_name != 'pull_request' || (github.event.action != 'closed' && !github.event.pull_request.draft)) }}
+    if: ${{ !cancelled() && (github.event_name != 'workflow_dispatch' || !inputs.rillframe_desktop_abi_candidate) && needs.changed.outputs.run != 'false' && (github.event_name != 'pull_request' || (github.event.action != 'closed' && !github.event.pull_request.draft)) }}
     environment:
       name: ci-debounce
       deployment: false

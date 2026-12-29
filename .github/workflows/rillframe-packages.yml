@@ -1,11 +1,11 @@
-name: Rillframe Android 0.11.1 validation-only candidate
+name: Rillframe 0.11.1 core Sheet ordering diagnostic
 # The fork already registers this filename on main. Its normal release recipe
 # remains on the old services ref. This ref has no release or upload job.
 on:
   workflow_dispatch:
     inputs:
       rillframe_android_0111_candidate:
-        description: Validate exact reviewed Android migration candidate (not a release)
+        description: Run exact reviewed Sheet ordering diagnostic (not a release)
         type: boolean
         default: false
       expected_revision:
@@ -20,7 +20,7 @@ permissions:
   contents: read
 
 concurrency:
-  group: rillframe-android-0111-validation-${{ github.ref }}
+  group: rillframe-sheet-0111-diagnostic-${{ github.ref }}
   cancel-in-progress: false
 
 env:
@@ -53,11 +53,11 @@ jobs:
           persist-credentials: false
       - name: Require reviewed first-attempt identity
         if: ${{ inputs.rillframe_android_0111_candidate }}
-        run: python3 -B rillframe-dist/validate-android-0111.py preflight
+        run: python3 -B rillframe-dist/diagnose-sheet-ordering-0111.py preflight
 
   candidate-host-tests:
     needs: candidate-guard
-    if: ${{ needs.candidate-guard.result == 'success' && github.repository == 'blastmann/rillframe-nsh' && github.ref == 'refs/heads/dot/nsh-0111-android-validation' && github.run_attempt == 1 }}
+    if: ${{ needs.candidate-guard.result == 'success' && github.repository == 'blastmann/rillframe-nsh' && github.ref == 'refs/heads/dot/nsh-0111-sheet-ordering-diagnostic' && github.run_attempt == 1 }}
     runs-on: ubuntu-24.04
     timeout-minutes: 110
     steps:
@@ -67,7 +67,7 @@ jobs:
           fetch-depth: 3
           persist-credentials: false
       - name: Recheck exact source
-        run: python3 -B rillframe-dist/validate-android-0111.py preflight
+        run: python3 -B rillframe-dist/diagnose-sheet-ordering-0111.py preflight
       - name: Set up existing pinned Rust toolchain
         uses: actions-rust-lang/setup-rust-toolchain@a188e68d0fd2bd36ad51dccb2b07ba6e75105f30
         with:
@@ -75,79 +75,5 @@ jobs:
           cache: false
           override: false
           build-warnings: ''
-      - name: Install hosted Linux build prerequisites
-        run: sudo apt-get update && sudo apt-get install -y clang libclang-dev libgtk-4-dev libwebkitgtk-6.0-dev libasound2-dev libwayland-dev pkg-config
-      - name: Run exact migration source and Rust regression tests
-        run: python3 -B rillframe-dist/validate-android-0111.py host-tests
-
-  candidate-android-compile:
-    needs: candidate-guard
-    if: ${{ needs.candidate-guard.result == 'success' && github.repository == 'blastmann/rillframe-nsh' && github.ref == 'refs/heads/dot/nsh-0111-android-validation' && github.run_attempt == 1 }}
-    strategy:
-      fail-fast: false
-      max-parallel: 3
-      matrix:
-        include:
-          - abi: arm64-v8a
-            target: aarch64-linux-android
-          - abi: armeabi-v7a
-            target: armv7-linux-androideabi
-          - abi: x86_64
-            target: x86_64-linux-android
-    runs-on: ubuntu-24.04
-    timeout-minutes: 120
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
-        with:
-          ref: ${{ github.sha }}
-          fetch-depth: 3
-          persist-credentials: false
-      - name: Recheck exact source
-        run: python3 -B rillframe-dist/validate-android-0111.py preflight
-      - uses: actions/setup-java@dded0888837ed1f317902acf8a20df0ad188d165
-        with:
-          distribution: temurin
-          java-version: '21'
-      - uses: actions-rust-lang/setup-rust-toolchain@a188e68d0fd2bd36ad51dccb2b07ba6e75105f30
-        with:
-          toolchain: '1.99.1'
-          target: ${{ matrix.target }}
-          cache: false
-          override: false
-          build-warnings: ''
-      - name: Install hosted Linux build prerequisites
-        run: sudo apt-get update && sudo apt-get install -y clang libclang-dev libgtk-4-dev libasound2-dev libwayland-dev pkg-config
-      - name: Install existing pinned Android SDK and Kotlin toolchains
-        shell: bash
-        run: |
-          set -euo pipefail
-          sdk="$RUNNER_TEMP/android-sdk"
-          test ! -e "$sdk"
-          mkdir -p "$sdk/cmdline-tools"
-          curl --fail --location --retry 3 https://dl.google.com/android/repository/commandlinetools-linux-11076708_latest.zip -o "$RUNNER_TEMP/android-cli.zip"
-          echo "2d2d50857e4eb553af5a6dc3ad507a17adf43d115264b1afc116f95c92e5e258  $RUNNER_TEMP/android-cli.zip" | sha256sum --check
-          unzip -q "$RUNNER_TEMP/android-cli.zip" -d "$sdk/cmdline-tools"
-          mv "$sdk/cmdline-tools/cmdline-tools" "$sdk/cmdline-tools/latest"
-          manager="$sdk/cmdline-tools/latest/bin/sdkmanager"
-          (yes || true) | "$manager" --sdk_root="$sdk" --licenses >/dev/null
-          "$manager" --sdk_root="$sdk" 'platforms;android-35' 'build-tools;35.0.0' 'ndk;30.0.16248370'
-          ndk="$sdk/ndk/30.0.16248370"
-          bin="$ndk/toolchains/llvm/prebuilt/linux-x86_64/bin"
-          echo "ANDROID_HOME=$sdk" >> "$GITHUB_ENV"
-          echo "ANDROID_NDK_HOME=$ndk" >> "$GITHUB_ENV"
-          echo "CXX_aarch64_linux_android=$bin/aarch64-linux-android28-clang++" >> "$GITHUB_ENV"
-          echo "CXX_armv7_linux_androideabi=$bin/armv7a-linux-androideabi28-clang++" >> "$GITHUB_ENV"
-          echo "CXX_x86_64_linux_android=$bin/x86_64-linux-android28-clang++" >> "$GITHUB_ENV"
-          curl --fail --location --retry 3 https://github.com/JetBrains/kotlin/releases/download/v2.1.20/kotlin-compiler-2.1.20.zip -o "$RUNNER_TEMP/kotlin.zip"
-          echo "a118197b0de55ffab2bc8d5cd03a5e39033cfb53383d6931bc761dec0784891a  $RUNNER_TEMP/kotlin.zip" | sha256sum --check
-          unzip -q "$RUNNER_TEMP/kotlin.zip" -d "$RUNNER_TEMP/kotlin"
-          echo "KOTLIN_HOME=$RUNNER_TEMP/kotlin/kotlinc" >> "$GITHUB_ENV"
-          java -version
-          cat "$sdk/platforms/android-35/source.properties" "$ndk/source.properties"
-      - name: Compile exact ABI and run injected Kotlin regression on arm64 job
-        env:
-          VALIDATION_ABI: ${{ matrix.abi }}
-        run: python3 -B rillframe-dist/validate-android-0111.py android-compile "$VALIDATION_ABI"
-      - name: Explicit non-release evidence boundary
-        run: |
-          echo 'Android native/DEX host compile only; compact Sheet, APK, device, TV and Store NOT ADMITTED.' >> "$GITHUB_STEP_SUMMARY"
+      - name: Run exact five positive witnesses and one expected-RED diagnostic
+        run: python3 -B rillframe-dist/diagnose-sheet-ordering-0111.py host-tests

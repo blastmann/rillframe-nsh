@@ -1906,6 +1906,8 @@ fn nearest_into_view() -> Op {
 /// Components that run once: their views mounted with bindings.
 mod views;
 
+mod sheet_prior_native;
+
 mod rust_desktop;
 
 mod rust_windows;

@@ -45,6 +45,11 @@ pub struct PopoverProps {
     /// opens the menu it asks for as well.
     #[prop(default = true)]
     pub close_on_press_outside: Prop<bool>,
+    /// On touch screens, hides the pointer backdrop from assistive
+    /// technologies (default true, as in NSH 0.11). Explicit false keeps
+    /// the older opt-in backdrop exposure, without changing pointer dismissal.
+    #[prop(default = true)]
+    pub backdrop_accessibility_hidden: Prop<bool>,
     /// The classes of the popup: the box its content is in, placed by the
     /// core.
     pub popup_class: Prop<Option<SharedString>>,
@@ -226,11 +231,11 @@ pub fn Popover(props: PopoverProps, cx: Scope<PopoverEvent>) -> impl IntoElement
                 let backdrop = (!desktop).then(|| {
                     overlay()
                         .inset_0()
-                        // The pointer's alone: no stop of Tab, and nothing for
-                        // assistive technologies (an unnamed button), which close
-                        // the popover with Escape, back or its own controls.
+                        // No stop of Tab. By default assistive technologies close
+                        // the popover with Escape, back or its own controls;
+                        // explicit exposure retains the older compatibility path.
                         .focusable(false)
-                        .accessibility_elements_hidden(true)
+                        .accessibility_elements_hidden(move || props.backdrop_accessibility_hidden.get())
                         .pointer_events(move || {
                             if open.get() && props.close_on_press_outside.get() {
                                 PointerEvents::Auto

@@ -167,6 +167,7 @@ Popover 仍按完整尺寸选择方向：完整内容能放进上方时会放到
 | `margin` | `.margin(..)` | `number` | `0` | 它与安全区边缘保持的距离。 |
 | `closeOnEscape` | `.close_on_escape(..)` | `boolean` | `true` | Escape 和 Android 返回键会关闭它。 |
 | `closeOnPressOutside` | `.close_on_press_outside(..)` | `boolean` | `true` | 外部按压会关闭它。 |
+| `backdropAccessibilityHidden` | `.backdrop_accessibility_hidden(..)` | `boolean` | `true` | 向辅助技术隐藏触屏背景遮罩，不改变指针关闭行为。NSH 0.11 默认隐藏，旧版 Rillframe 0.9 默认可见。显式 `false` 仅供兼容旧版本，不建议新弹层使用。 |
 | `popupClass`、`popupStyle` | `popup_class`、`popup_style` | `string`、`StyleProp<ViewStyle>` | 无 | 弹出层（装着内容的盒子）的外观。 |
 | `popupStartingClass`、`popupStartingStyle` | `popup_starting_class`、`popup_starting_style` | `string`、`StyleProp<ViewStyle>` | 无 | 弹出层第一帧的外观，叠加在它自己的外观之上：它的过渡从这里开始。 |
 | `popupEndingClass`、`popupEndingStyle` | `popup_ending_class`、`popup_ending_style` | `string`、`StyleProp<ViewStyle>` | 无 | 弹出层关闭后的外观，叠加在它自己的外观之上：过渡播放期间它会保留。 |

@@ -180,6 +180,7 @@ reports the new room.
 | `margin` | `.margin(..)` | `number` | `0` | The distance it keeps from the edges of the safe area. |
 | `closeOnEscape` | `.close_on_escape(..)` | `boolean` | `true` | Escape and the Android back button close it. |
 | `closeOnPressOutside` | `.close_on_press_outside(..)` | `boolean` | `true` | A press outside closes it. |
+| `backdropAccessibilityHidden` | `.backdrop_accessibility_hidden(..)` | `boolean` | `true` | Hides the touch backdrop from assistive technologies; pointer dismissal is unchanged. NSH 0.11 defaults to hidden; older Rillframe 0.9 defaulted to visible. Explicit `false` is a compatibility opt-in, not recommended for new popovers. |
 | `popupClass`, `popupStyle` | `.popup_class(..)`, `.popup_style(..)` | `string`, `StyleProp<ViewStyle>` | none | The look of the popup, the box the content is in. |
 | `popupStartingClass`, `popupStartingStyle` | `.popup_starting_class(..)`, `.popup_starting_style(..)` | `string`, `StyleProp<ViewStyle>` | none | The popup's look in its first frame, over its own: its transitions run from it. |
 | `popupEndingClass`, `popupEndingStyle` | `.popup_ending_class(..)`, `.popup_ending_style(..)` | `string`, `StyleProp<ViewStyle>` | none | The popup's look once closed, over its own: it stays while its transitions run. |

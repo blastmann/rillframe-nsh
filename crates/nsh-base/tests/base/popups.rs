@@ -447,6 +447,67 @@ fn popover_touch_backdrop_is_hidden_from_assistive_technologies() {
     );
 }
 
+/// Older clients can explicitly expose the touch backdrop; this must not
+/// make pointer presses leak to the page or change dismissal ownership.
+#[test]
+fn popover_touch_backdrop_explicit_exposure_preserves_pointer_dismissal() {
+    #[component]
+    fn ExposedBackdropScreen() -> impl IntoElement {
+        let open = signal(false);
+        let background = signal(0);
+        let reasons = signal(Vec::<String>::new());
+        view()
+            .pt(px(100.0))
+            .pl(px(40.0))
+            .child(
+                popover()
+                    .open(move || Some(open.get()))
+                    .backdrop_accessibility_hidden(false)
+                    .on_open_change(move |e: &PopoverEvent| {
+                        if let PopoverEvent::OpenChange(next, reason) = e {
+                            reasons.update(|r| r.push(format!("{next}:{reason:?}")));
+                            open.set(*next);
+                        }
+                    })
+                    .trigger(view().test_id("trigger").label("Details").w(px(100.0)).h(px(30.0)).child(text("Details")))
+                    .child(view().test_id("body").label("Popover content").w(px(120.0)).h(px(40.0)).child(text("Body"))),
+            )
+            .child(view().test_id("background").label("Background").absolute().left(px(160.0)).top(px(400.0))
+                .w(px(80.0)).h(px(80.0)).on_press(move || background.update(|n| *n += 1)))
+            .child(text(move || format!("Background:{}", background.get())))
+            .child(text(move || format!("Reasons:{}", reasons.get().join(" "))))
+    }
+    for os in [Os::Android, Os::Ios] {
+        let mut app = start_on(nsh_testing::windowed_root::<ExposedBackdropScreen>(), false, os, Idiom::Phone);
+        app.app.press("id:trigger").unwrap();
+        app.app.wait_for("Body").unwrap();
+        let backdrop = {
+            let seen = app.seen.lock().unwrap();
+            let popup = seen.popup("body");
+            let stack = &seen.stacks[&seen.parents[&popup]];
+            assert_eq!(stack.last(), Some(&popup));
+            let backdrop = stack[stack.len() - 2];
+            assert!(seen.presses.get(&backdrop).copied().unwrap_or(false));
+            assert!(!seen.inert.get(&backdrop).copied().unwrap_or(false));
+            assert!(!seen.accessibility.get(&backdrop).is_some_and(|&(_, hidden)| hidden));
+            backdrop
+        };
+        let selector = format!("view:{backdrop}");
+        assert!(app.app.screen().accessibility(Some(&selector)).unwrap().is_some());
+        assert!(app.app.screen().accessibility(Some("id:body")).unwrap().is_some());
+        app.app.press(&selector).unwrap();
+        app.app.wait_for("Reasons:true:TriggerPress false:PressOutside").unwrap();
+        assert!(!app.app.shows("Body"));
+        assert!(app.app.shows("Background:0"));
+        app.app.press("id:background").unwrap();
+        assert!(app.app.shows("Background:1"));
+    }
+    let declarations = nsh_core::element::declarations(&nsh_base::registry(), &[]);
+    let props = declarations.split_once("export interface PopoverProps").unwrap().1
+        .split_once("\n}").unwrap().0;
+    assert!(props.contains("backdropAccessibilityHidden?: boolean;"), "{props}");
+}
+
 /// A desktop menu with a submenu, both fading for 200 ms on their way out.
 #[component]
 fn MenuScreen() -> impl IntoElement {

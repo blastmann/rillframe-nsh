@@ -213,7 +213,7 @@ events! {
     LoadStart = "onLoadStart": "A web view, video or image started loading.",
     Message = "onMessage": "A web page posted a message (payload: `data`).",
     NavigationStateChange = "onNavigationStateChange": "A web view navigated (payload: `url`, `title`, `loading`, `canGoBack`, `canGoForward`).",
-    Progress = "onProgress": "Video playback progressed (payload: `currentTime`, `duration`).",
+    Progress = "onProgress": "Video playback progressed (payload: `currentTime`, `duration`, optional Android `audioFocusPaused` and `audioFocusInterrupted`).",
     End = "onEnd": "A video played to its end.",
     Buffer = "onBuffer": "A video started or stopped buffering (payload: `isBuffering`).",
     ViewableItemsChange = "onViewableItemsChange": "The range of visible list items changed (payload: `first`, `last`).",

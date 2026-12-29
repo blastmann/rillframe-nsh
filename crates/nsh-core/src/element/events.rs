@@ -255,6 +255,12 @@ pub struct VideoProgress {
     pub current_time: f32,
     /// Seconds in all.
     pub duration: f32,
+    /// Android exclusive playback was denied or permanently lost.
+    /// Absent from ordinary progress ticks and other platforms.
+    pub audio_focus_paused: Option<bool>,
+    /// Android exclusive playback was temporarily interrupted.
+    /// Absent from ordinary progress ticks and other platforms.
+    pub audio_focus_interrupted: Option<bool>,
 }
 
 /// An image's download went on (`Image::on_progress`): bytes so far and in
@@ -805,6 +811,14 @@ pub(crate) fn progress(p: &EventPayload) -> Option<Cow<'_, VideoProgress>> {
     Some(Cow::Owned(VideoProgress {
         current_time: number(p, "currentTime"),
         duration: number(p, "duration"),
+        audio_focus_paused: match field(p, "audioFocusPaused") {
+            Some(PayloadValue::Bool(value)) => Some(*value),
+            _ => None,
+        },
+        audio_focus_interrupted: match field(p, "audioFocusInterrupted") {
+            Some(PayloadValue::Bool(value)) => Some(*value),
+            _ => None,
+        },
     }))
 }
 
@@ -1110,6 +1124,26 @@ mod tests {
             let err = split_dropped_urls(vec![rejected.into()]).unwrap_err();
             assert!(err.contains(rejected), "{err}");
         }
+    }
+
+    #[test]
+    fn video_progress_distinguishes_absent_and_false_focus_fields() {
+        use crate::{EventPayload, PayloadValue};
+        let normal = EventPayload::Map(vec![
+            ("currentTime", PayloadValue::Number(3.0)),
+            ("duration", PayloadValue::Number(10.0)),
+        ]);
+        let progress = super::progress(&normal).unwrap();
+        assert_eq!(progress.current_time, 3.0);
+        assert_eq!(progress.audio_focus_paused, None);
+        assert_eq!(progress.audio_focus_interrupted, None);
+        let interrupted = EventPayload::Map(vec![
+            ("audioFocusPaused", PayloadValue::Bool(false)),
+            ("audioFocusInterrupted", PayloadValue::Bool(true)),
+        ]);
+        let progress = super::progress(&interrupted).unwrap();
+        assert_eq!(progress.audio_focus_paused, Some(false));
+        assert_eq!(progress.audio_focus_interrupted, Some(true));
     }
 
     #[test]

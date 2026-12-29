@@ -2465,6 +2465,8 @@ fn intern_event_key(key: &str) -> Option<&'static str> {
         "width" => "width",
         "height" => "height",
         "currentTime" => "currentTime",
+        "audioFocusPaused" => "audioFocusPaused",
+        "audioFocusInterrupted" => "audioFocusInterrupted",
         "isBuffering" => "isBuffering",
         "id" => "id",
         "state" => "state",

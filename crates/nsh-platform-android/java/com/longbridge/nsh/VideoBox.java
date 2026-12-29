@@ -7,8 +7,6 @@ import android.graphics.Matrix;
 import android.graphics.SurfaceTexture;
 import android.graphics.drawable.Drawable;
 import android.media.AudioAttributes;
-import android.media.AudioFocusRequest;
-import android.media.AudioManager;
 import android.media.MediaPlayer;
 import android.view.MotionEvent;
 import android.view.Surface;
@@ -53,9 +51,8 @@ final class VideoBox extends WidgetBox implements TextureView.SurfaceTextureList
     private float progressInterval = 250;
     /** 0 default, 1 playback, 2 mix with others. */
     private int audioSession;
-    /** Audio focus while a `playback` video plays (`updateFocus`). */
-    private AudioFocusRequest focusRequest;
-    private boolean hasFocus;
+    /** Exclusive playback is admitted before starting, with generation-scoped callbacks. */
+    private final VideoAudioFocus focus;
     /** Pauses it, as the controller does, when its sound would move to the speaker. */
     private final NoisyAudio noisy;
     private int videoWidth, videoHeight;
@@ -65,6 +62,8 @@ final class VideoBox extends WidgetBox implements TextureView.SurfaceTextureList
     VideoBox(Context context, Mounter mounter, NshView host, int id) {
         super(context, mounter, id, new TextureView(context));
         this.host = host;
+        focus = new VideoAudioFocus(context, this::audioAttributes, () -> apply(true),
+                this::notifyFocusPause, interrupted -> notifyFocus(false, interrupted));
         noisy = new NoisyAudio(context, this::pause);
         texture = (TextureView) widget;
         // The system draws an opaque one without blending, so where a view around it hands its opacity to what is in
@@ -83,6 +82,7 @@ final class VideoBox extends WidgetBox implements TextureView.SurfaceTextureList
         // controller paused would play on, whenever another prop (the
         // volume, say) changed.
         boolean toggled = paused != pausedProp || !Objects.equals(source, this.source);
+        if (!paused && pausedProp) focus.retryAfterExplicitPlay();
         pausedProp = paused;
         if (toggled) this.paused = paused;
         this.muted = muted;
@@ -95,10 +95,7 @@ final class VideoBox extends WidgetBox implements TextureView.SurfaceTextureList
         boolean reopen = audioSession != this.audioSession && player != null;
         if (audioSession != this.audioSession) {
             this.audioSession = audioSession;
-            if (focusRequest != null) {
-                abandonFocus();
-                focusRequest = null;
-            }
+            focus.release();
         }
         if (resizeMode != this.resizeMode) {
             this.resizeMode = resizeMode;
@@ -170,9 +167,10 @@ final class VideoBox extends WidgetBox implements TextureView.SurfaceTextureList
             mounter.event(id, Native.END);
             if (repeat) {
                 if (seekable(mp)) mp.seekTo(0);
-                mp.start();
+                apply(true);
             } else {
                 // It stopped: the other apps' audio may play again.
+                focus.release();
                 playingChanged();
             }
         });
@@ -214,20 +212,25 @@ final class VideoBox extends WidgetBox implements TextureView.SurfaceTextureList
      */
     private void apply(boolean toggled) {
         MediaPlayer p = player;
-        if (p == null || !prepared) return;
+        if (p == null || !prepared || silenced) return;
         float v = muted ? 0 : Math.max(0, Math.min(1, volume));
         p.setVolume(v, v);
         if (toggled) {
-            if (paused) {
-                if (p.isPlaying()) p.pause();
+            boolean userPaused = paused;
+            boolean admitted = focus.canPlay(audioSession == 1, userPaused);
+            // The denial/release notification can leave for another source.
+            if (player != p || !prepared || silenced) return;
+            if (!admitted) {
+                if (p.isPlaying()) focus.pausePlaying(userPaused, p::pause);
             } else if (!p.isPlaying()) {
                 p.start();
                 ended = false;
             }
         }
+        if (player != p || !prepared || silenced) return;
         applySpeed(p);
         removeCallbacks(progress);
-        if (!paused && !ended) postDelayed(progress, (long) progressInterval);
+        if (!paused && !ended && !focus.blocksProgress()) postDelayed(progress, (long) progressInterval);
         playingChanged();
     }
 
@@ -240,7 +243,7 @@ final class VideoBox extends WidgetBox implements TextureView.SurfaceTextureList
 
     private void progress() {
         MediaPlayer p = player;
-        if (p == null || !prepared || paused || ended) return;
+        if (p == null || !prepared || paused || ended || silenced || focus.blocksProgress()) return;
         reportProgress(p.getCurrentPosition(), p.getDuration());
         postDelayed(progress, (long) Math.max(16, progressInterval));
     }
@@ -350,6 +353,7 @@ final class VideoBox extends WidgetBox implements TextureView.SurfaceTextureList
     }
 
     private void release() {
+        focus.release();
         removeCallbacks(progress);
         prepared = false;
         ended = false;
@@ -374,7 +378,9 @@ final class VideoBox extends WidgetBox implements TextureView.SurfaceTextureList
 
     /** The player may have started or stopped. */
     private void playingChanged() {
-        updateFocus();
+        MediaPlayer p = player;
+        boolean playing = p != null && prepared && p.isPlaying();
+        noisy.heard(playing && !muted && volume > 0);
         keepAwake();
     }
 
@@ -396,61 +402,20 @@ final class VideoBox extends WidgetBox implements TextureView.SurfaceTextureList
         keepAwake();
     }
 
-    /**
-     * Holds audio focus while a `playback` video plays, and only then: other
-     * apps pause while it plays and resume once it pauses, ends or goes
-     * (`AUDIOFOCUS_GAIN_TRANSIENT`). Speech pauses rather than ducks when
-     * another app takes the focus, and plays on when it comes back.
-     */
-    private void updateFocus() {
-        MediaPlayer p = player;
-        boolean playing = p != null && prepared && p.isPlaying();
-        noisy.heard(playing && !muted && volume > 0);
-        boolean wanted = audioSession == 1 && playing;
-        if (wanted == hasFocus) return;
-        AudioManager manager = (AudioManager) getContext().getSystemService(Context.AUDIO_SERVICE);
-        if (manager == null) return;
-        if (!wanted) {
-            abandonFocus();
-            return;
-        }
-        if (focusRequest == null) {
-            focusRequest = new AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN_TRANSIENT)
-                    .setAudioAttributes(audioAttributes())
-                    .setWillPauseWhenDucked(true)
-                    .setOnAudioFocusChangeListener(this::focusChanged)
-                    .build();
-        }
-        hasFocus = manager.requestAudioFocus(focusRequest) == AudioManager.AUDIOFOCUS_REQUEST_GRANTED;
+    /** A denied or permanently lost request pauses until another explicit play. */
+    private void notifyFocusPause() {
+        paused = true;
+        removeCallbacks(progress);
+        notifyFocus(true, false);
     }
 
-    private void focusChanged(int change) {
+    /** Focus changes are extra progress events, distinguished from normal clock ticks. */
+    private void notifyFocus(boolean paused, boolean interrupted) {
         MediaPlayer p = player;
-        if (change == AudioManager.AUDIOFOCUS_GAIN) {
-            hasFocus = true;
-            if (p != null && prepared && !paused && !p.isPlaying()) {
-                p.start();
-                applySpeed(p);
-                updateFocus();
-            }
-        } else if (change == AudioManager.AUDIOFOCUS_LOSS) {
-            // Gone for good: paused as by the controller, until the
-            // `paused` prop changes or the controller plays it.
-            hasFocus = false;
-            if (p != null && prepared && p.isPlaying()) p.pause();
-            paused = true;
-        } else if (p != null && prepared && p.isPlaying()) {
-            // Lost for a while (a call, a navigation prompt): back on GAIN.
-            p.pause();
-        }
-        keepAwake();
-    }
-
-    private void abandonFocus() {
-        if (focusRequest == null) return;
-        hasFocus = false;
-        AudioManager manager = (AudioManager) getContext().getSystemService(Context.AUDIO_SERVICE);
-        if (manager != null) manager.abandonAudioFocusRequest(focusRequest);
+        if (p == null || !prepared || silenced || !mounter.wants(id, Native.PROGRESS)) return;
+        mounter.eventMap(id, Native.PROGRESS,
+                new String[] {"currentTime", "duration", "audioFocusPaused", "audioFocusInterrupted"},
+                new Object[] {p.getCurrentPosition() / 1000.0, p.getDuration() / 1000.0, paused, interrupted});
     }
 
     /**
@@ -459,6 +424,7 @@ final class VideoBox extends WidgetBox implements TextureView.SurfaceTextureList
      */
     void silence() {
         silenced = true;
+        focus.release();
         removeCallbacks(progress);
         paused = true;
         muted = true;
@@ -478,7 +444,6 @@ final class VideoBox extends WidgetBox implements TextureView.SurfaceTextureList
     void destroy() {
         if (controller != null) controller.hide();
         release();
-        abandonFocus();
         if (surface != null) {
             surface.release();
             surface = null;
@@ -521,22 +486,27 @@ final class VideoBox extends WidgetBox implements TextureView.SurfaceTextureList
 
     @Override
     public void start() {
-        if (player != null && prepared) {
-            player.start();
-            ended = false;
-            applySpeed(player);
+        MediaPlayer p = player;
+        if (p != null && prepared && !silenced) {
+            focus.retryAfterExplicitPlay();
             paused = false;
-            removeCallbacks(progress);
-            post(progress);
-            playingChanged();
+            apply(true);
+            if (player == p && prepared && !silenced && p.isPlaying()) {
+                removeCallbacks(progress);
+                post(progress);
+            }
         }
     }
 
     @Override
     public void pause() {
-        if (player != null && prepared) player.pause();
         paused = true;
-        playingChanged();
+        if (player != null && prepared && !silenced) {
+            apply(true);
+        } else {
+            focus.release();
+            playingChanged();
+        }
     }
 
     @Override

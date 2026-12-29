@@ -59,9 +59,14 @@ internal class VideoAudioFocus(
                     }
                     else -> state = State.INTERRUPTED
                 }
+                // Applying playback may synchronously notify JS, which can
+                // replace or destroy the source and release this generation.
+                val appliedGeneration = generation
                 applyPlayback.run()
-                if (state == State.WAIT_FOR_PAUSE) notifyPause.run()
-                else notifyInterrupted(state == State.INTERRUPTED)
+                if (generation == appliedGeneration) {
+                    if (state == State.WAIT_FOR_PAUSE) notifyPause.run()
+                    else notifyInterrupted(state == State.INTERRUPTED)
+                }
             }
         }
         if (abandon == null) {
@@ -72,6 +77,15 @@ internal class VideoAudioFocus(
         state = State.PLAYING
         return true
     }
+
+    /** A new explicit play can retry a denied/permanently lost request.
+     * A transient loss must wait for its own gain, not request again. */
+    fun retryAfterExplicitPlay() {
+        if (state == State.WAIT_FOR_PAUSE) release()
+    }
+
+    fun blocksProgress(): Boolean =
+        state == State.INTERRUPTED || state == State.WAIT_FOR_PAUSE
 
     fun release() {
         generation++

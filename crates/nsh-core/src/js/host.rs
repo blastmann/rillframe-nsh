@@ -979,7 +979,7 @@ pub const EVENTS: &[(EventKind, u32, &str, &str)] = &[
     (
         EventKind::Progress,
         on::VIDEO,
-        "(e: { currentTime: number; duration: number }) => void",
+        "(e: { currentTime: number; duration: number; audioFocusPaused?: boolean; audioFocusInterrupted?: boolean }) => void",
         "",
     ),
     (

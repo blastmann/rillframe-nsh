@@ -1,0 +1,26 @@
+diff --git a/crates/xtask/src/android.rs b/crates/xtask/src/android.rs
+index aad4477..755d0e9 100644
+--- a/crates/xtask/src/android.rs
++++ b/crates/xtask/src/android.rs
+@@ -21 +21 @@ pub(crate) const ABIS: [&str; 3] = ["arm64-v8a", "armeabi-v7a", "x86_64"];
+-pub(crate) const MIN_SDK: u32 = 26;
++pub(crate) const MIN_SDK: u32 = 28;
+@@ -528,0 +529,12 @@ fn java(sdk: &Sdk, out: &Path, sources: &[PathBuf]) -> anyhow::Result<()> {
++    let kotlin = PathBuf::from(env::var_os("KOTLIN_HOME").context("KOTLIN_HOME")?);
++    let stdlib = kotlin.join("lib/kotlin-stdlib.jar");
++    let focus = env::var_os("NSH_VIDEO_FOCUS").context("missing pinned focus input")?;
++    term::run(
++        Command::new(kotlin.join("bin/kotlinc"))
++            .args(["-jvm-target", "17", "-module-name", "nsh_focus", "-classpath"])
++            .arg(sdk.android_jar())
++            .arg("-d")
++            .arg(&classes)
++            .arg(focus),
++    )?;
++    let cp = env::join_paths([sdk.android_jar(), classes.clone(), stdlib.clone()])?;
+@@ -540 +552 @@ fn java(sdk: &Sdk, out: &Path, sources: &[PathBuf]) -> anyhow::Result<()> {
+-            .arg(sdk.android_jar())
++            .arg(cp)
+@@ -563,0 +576,2 @@ fn java(sdk: &Sdk, out: &Path, sources: &[PathBuf]) -> anyhow::Result<()> {
++        .arg("--classpath")
++        .arg(stdlib)

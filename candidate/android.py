@@ -14,7 +14,7 @@ from wire import verify_wire
 
 XTASK = "crates/xtask/src/android.rs"
 BEFORE = "617add96602501374292ba5c973845aec8abb5cd171740388956322dd7ba2b99"
-AFTER = "664ae40b07f3f899c8e547f5e367d2daeb3027d0a5913c98a4db084ebf92b689"
+AFTER = "d0b57a7aa6c270a9c3a04df73d04de944adb14035f387f0648f1f8d89ea4f86d"
 
 
 def mixed_probe(aar):
@@ -60,20 +60,48 @@ def main(source, out):
          "Review upstream Kotlin inputs before building")
     task = source / XTASK
     need(digest(task) == BEFORE, "Unexpected xtask input")
-    original = task.read_bytes()
+    compat = Path(__file__).resolve().parents[1] / "rillframe-dist/compat-0111"
+    previous = source.parent / "previous"
+    revision = "3c40b578ffc4fd377d57264976c4786ddc32c166"
+    focus = previous / "crates/nsh-platform-android/kotlin/com/longbridge/nsh/VideoAudioFocus.kt"
+    need(subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=previous, text=True).strip() == revision
+         and digest(focus) == "097b9acb6fc3fa77a4fda3d4db41d537bb50ad44045c5d1d6e9afdb060366f78",
+         "Wrong Kotlin helper")
+    patches = [compat / name for name in ("video.patch", "mixed.patch")]
+    need(digest(patches[0]) == "1c778017fd4fdc13dd1431c42810c626d2c8a6ad6f891dc212529a6f90b3aab3",
+         "Review changed video patch")
+    stdlib = Path(os.environ["KOTLIN_HOME"]) / "lib/kotlin-stdlib.jar"
     aar = source / "dist/nsh/embed/android/nsh.aar"
     need(not aar.exists() and not (source / "target/android").exists(), "Require clean Android outputs")
+    applied = []
     try:
-        # One substitution applies to NDK, bindgen, D8 and the release manifest.
-        task.write_bytes(original.replace(b"const MIN_SDK: u32 = 26;", b"const MIN_SDK: u32 = 28;"))
+        for patch in patches:
+            flags = ["--unidiff-zero"] if patch.name == "mixed.patch" else []
+            subprocess.run(["git", "apply", "--whitespace=error-all", *flags, patch], cwd=source, check=True)
+            applied.append((patch, flags))
         need(digest(task) == AFTER, "Unexpected xtask patch")
         subprocess.run(["cargo", "run", "--locked", "-p", "xtask", "--", "android-embed", "--no-dev",
-                        *(arg for abi in ABIS for arg in ("--abi", abi))], cwd=source, check=True)
+                        *(arg for abi in ABIS for arg in ("--abi", abi))], cwd=source, check=True,
+                       env=dict(os.environ, NSH_VIDEO_FOCUS=str(focus)))
     finally:
-        task.write_bytes(original)
+        for patch, flags in reversed(applied):
+            subprocess.run(["git", "apply", "-R", *flags, patch], cwd=source, check=True)
     subprocess.run(["git", "diff", "--exit-code", "--quiet", "HEAD"], cwd=source, check=True)
     sums = verify_aar(aar)
     mixed_probe(aar)
+    # Re-run the JVM test against the shipped jar, with no second helper on the classpath.
+    with tempfile.TemporaryDirectory() as temp:
+        jar = Path(temp) / "classes.jar"
+        with zipfile.ZipFile(aar) as package:
+            jar.write_bytes(package.read("classes.jar"))
+        with zipfile.ZipFile(jar) as archive:
+            inventory = sorted(n for n in archive.namelist() if n.endswith(".class"))
+        sdk = Path(os.environ["ANDROID_HOME"]) / "platforms/android-35/android.jar"
+        cp = os.pathsep.join(map(str, [jar, sdk, stdlib]))
+        subprocess.run([Path(os.environ["KOTLIN_HOME"]) / "bin/kotlinc", "-jvm-target", "17",
+                        f"-Xfriend-paths={jar}", "-classpath", cp, "-d", temp, compat / "FocusTest.kt"],
+                       check=True)
+        subprocess.run(["java", "-cp", temp + os.pathsep + cp, "com.longbridge.nsh.FocusTestKt"], check=True)
     out.mkdir(parents=True)
     shutil.copyfile(aar, out / "nsh.aar")
     shutil.copyfile(source / "LICENSE-APACHE", out / "LICENSE-APACHE")
@@ -82,7 +110,11 @@ def main(source, out):
         "xtask": {"path": XTASK, "before": BEFORE, "after": AFTER},
         "aarSha256": digest(out / "nsh.aar"),
         "membersSha256": sums,
-        "checks": ["release-aar", "java-kotlin-consumer-compile", "media-session-71-source"],
+        "patchesSha256": {p.name: digest(p) for p in patches},
+        "focus": {"revision": revision, "sha256": digest(focus), "path": focus.relative_to(previous).as_posix()},
+        "externalKotlinStdlib": {"version": "2.1.20", "sha256": digest(stdlib)},
+        "classes": inventory,
+        "checks": ["release-aar", "java-kotlin-consumer-compile", "media-session-71-source", "packaged-focus-jvm"],
     })
     data = json.dumps(receipt, indent=2, sort_keys=True)
     (out / "candidate.json").write_text(data + "\n", encoding="utf-8")

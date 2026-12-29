@@ -12,6 +12,9 @@ import zipfile
 REPO = "blastmann/rillframe-nsh"
 REF = "refs/heads/dot/nsh-0111-android-validation"
 SOURCE_TREE = "bbba838d7894066a5218b1d921cc4bc3294a0285"
+PREVIOUS_VALIDATION_COMMIT = "3c0d09bb1ca32f1d6ec786e763e29d25ded3e298"
+PREVIOUS_VALIDATION_TREE = "3644d639a5e603ac8750597f98d4cbfa3efe0e3e"
+CORRECTION_PATHS = {".github/workflows/rillframe-packages.yml", "rillframe-dist/validate-android-0111.py"}
 LOCK_SHA = "b1654ecddebcfddec14f23cce0442e708479602df4f28f6cbdbdf417a68e9cb0"
 MANIFEST_SHA = "88a30badb5a30aa4c92132340d255a55714f1dceef44c8de66d56ffe4642d390"
 WORKFLOW_PATHS = {
@@ -47,8 +50,11 @@ def preflight():
         require(re.fullmatch("[0-9a-f]{40}", value), "missing or invalid reviewed Git pin")
     require(output("git", "rev-parse", "HEAD") == revision == os.environ.get("GITHUB_SHA"), "revision mismatch")
     require(output("git", "rev-parse", "HEAD^{tree}") == tree, "tree mismatch")
-    require(output("git", "rev-parse", "HEAD^1^{tree}") == SOURCE_TREE, "reviewed source parent mismatch")
-    require(set(output("git", "diff", "--name-only", "HEAD^1", "HEAD").splitlines()) == WORKFLOW_PATHS, "unexpected candidate source changes")
+    require(output("git", "rev-parse", "HEAD^1") == PREVIOUS_VALIDATION_COMMIT, "reviewed validation parent mismatch")
+    require(output("git", "rev-parse", "HEAD^1^{tree}") == PREVIOUS_VALIDATION_TREE, "reviewed validation parent tree mismatch")
+    require(output("git", "rev-parse", "HEAD~2^{tree}") == SOURCE_TREE, "reviewed source parent mismatch")
+    require(set(output("git", "diff", "--name-only", "HEAD~2", "HEAD").splitlines()) == WORKFLOW_PATHS, "unexpected candidate source changes")
+    require(set(output("git", "diff", "--name-only", "HEAD^1", "HEAD").splitlines()) == CORRECTION_PATHS, "unexpected validation correction")
     require(not output("git", "status", "--porcelain", "--untracked-files=no"), "tracked source changed")
     require(sha("Cargo.lock") == LOCK_SHA and sha("Cargo.toml") == MANIFEST_SHA, "unexpected dependency graph input")
     print(f"validation-only revision={revision} tree={tree} sourceParentTree={SOURCE_TREE}; compact Sheet NOT ADMITTED", flush=True)
@@ -76,11 +82,17 @@ def exact_tests(args, names):
     for name in names:
         require(listing.splitlines().count(f"{name}: test") == 1, f"test not registered exactly once: {name}")
         print(f"running exact test: {name}", flush=True)
-        result = subprocess.run([*cmd, "--", name, "--exact", "--nocapture"], check=True,
+        result = subprocess.run([*cmd, "--", name, "--exact", "--test-threads=1"], check=True,
                                 stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
         print(result.stdout, flush=True)
-        require(len(re.findall(r"test result: ok\. 1 passed; 0 failed; 0 ignored", result.stdout)) == 1,
-                f"no exact passing test receipt: {name}")
+        lines = result.stdout.splitlines()
+        named = [line for line in lines if re.fullmatch(r"test .+ \.\.\. .+", line)]
+        summaries = [line for line in lines if line.startswith("test result:")]
+        require(lines.count("running 1 test") == 1 and named == [f"test {name} ... ok"],
+                f"missing, wrong or duplicate named test receipt: {name}")
+        require(len(summaries) == 1 and re.fullmatch(
+            r"test result: ok\. 1 passed; 0 failed; 0 ignored; 0 measured; [0-9]+ filtered out; finished in [0-9]+(?:\.[0-9]+)?s",
+            summaries[0]), f"missing or malformed full test result: {name}")
 
 def host_tests():
     toolchain()
@@ -161,12 +173,18 @@ def self_test():
     receipts = {
         ("git", "rev-parse", "HEAD"): revision,
         ("git", "rev-parse", "HEAD^{tree}"): tree,
-        ("git", "rev-parse", "HEAD^1^{tree}"): SOURCE_TREE,
-        ("git", "diff", "--name-only", "HEAD^1", "HEAD"): "\n".join(sorted(WORKFLOW_PATHS)),
+        ("git", "rev-parse", "HEAD^1"): PREVIOUS_VALIDATION_COMMIT,
+        ("git", "rev-parse", "HEAD^1^{tree}"): PREVIOUS_VALIDATION_TREE,
+        ("git", "rev-parse", "HEAD~2^{tree}"): SOURCE_TREE,
+        ("git", "diff", "--name-only", "HEAD~2", "HEAD"): "\n".join(sorted(WORKFLOW_PATHS)),
+        ("git", "diff", "--name-only", "HEAD^1", "HEAD"): "\n".join(sorted(CORRECTION_PATHS)),
         ("git", "status", "--porcelain", "--untracked-files=no"): "",
     }
     hashes = {"Cargo.lock": LOCK_SHA, "Cargo.toml": MANIFEST_SHA}
+    cases = 0
     def check_env(overrides=None, changed=None, altered=None, success=False):
+        nonlocal cases
+        cases += 1
         try:
             with patch.dict(os.environ, env | (overrides or {}), clear=True), \
                  patch(__name__ + ".output", side_effect=lambda *args: (receipts | (changed or {}))[args]), \
@@ -185,17 +203,33 @@ def self_test():
     ]:
         check_env(overrides={key: value})
     for key, value in [
+        (("git", "rev-parse", "HEAD^1"), "c" * 40),
         (("git", "rev-parse", "HEAD^1^{tree}"), "c" * 40),
+        (("git", "rev-parse", "HEAD~2^{tree}"), "c" * 40),
+        (("git", "diff", "--name-only", "HEAD~2", "HEAD"), "Cargo.lock"),
         (("git", "diff", "--name-only", "HEAD^1", "HEAD"), "Cargo.lock"),
         (("git", "status", "--porcelain", "--untracked-files=no"), " M Cargo.toml"),
     ]:
         check_env(changed={key: value})
     check_env(altered={"Cargo.lock": "0" * 64})
+    summary = "test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 17 filtered out; finished in 0.01s"
+    good = f"running 1 test\ntest wanted ... ok\n\n{summary}"
     for listing, receipt, success in [
-        ("wanted: test", "test result: ok. 1 passed; 0 failed; 0 ignored", True),
-        ("other: test", "test result: ok. 1 passed; 0 failed; 0 ignored", False),
-        ("wanted: test", "test result: ok. 0 passed; 0 failed; 0 ignored", False),
+        ("wanted: test", good, True),
+        ("other: test", good, False),
+        ("wanted: test\nwanted: test", good, False),
+        ("wanted: test", summary, False),
+        ("wanted: test", good.replace("test wanted ... ok", "test other ... ok"), False),
+        ("wanted: test", good.replace("test wanted ... ok", "test wanted ... ok\ntest wanted ... ok"), False),
+        ("wanted: test", good.replace("test wanted ... ok", "test wanted ... ok\ntest other ... ok"), False),
+        ("wanted: test", good.replace("1 passed", "0 passed"), False),
+        ("wanted: test", good.replace(summary, "test result: ok. 1 passed; 0 failed; 0 ignored"), False),
+        ("wanted: test", good + "\n" + summary, False),
+        ("wanted: test", good.replace("running 1 test", "running 2 tests"), False),
+        ("wanted: test", good.replace("running 1 test", "running 1 test\nrunning 1 test"), False),
+        ("wanted: test", good + "\ntest result: FAILED. 0 passed", False),
     ]:
+        cases += 1
         try:
             with patch(__name__ + ".output", return_value=listing), \
                  patch("subprocess.run", return_value=subprocess.CompletedProcess([], 0, stdout=receipt)):
@@ -204,7 +238,7 @@ def self_test():
             require(not success, "valid synthetic test receipt rejected")
         else:
             require(success, "zero/missing test falsely accepted")
-    print("16 synthetic gate/receipt cases PASS (no actual GitHub run, compiler or package)", flush=True)
+    print(f"{cases} synthetic gate/receipt cases PASS (no actual GitHub run, compiler or package)", flush=True)
 
 if __name__ == "__main__":
     if sys.argv[1:] == ["self-test"]:

@@ -20,3 +20,6 @@ test -f "$runtime/com/longbridge/nsh/VideoBox.class"
 test -f "$runtime/com/longbridge/nsh/VideoAudioFocus.class"
 "$KOTLIN_HOME/bin/kotlinc" -jvm-target 17 -classpath "$android" -d "$work/test" "$focus" "$here/FocusTest.kt"
 java -classpath "$work/test:$android:$KOTLIN_HOME/lib/kotlin-stdlib.jar" com.longbridge.nsh.FocusTestKt
+
+python3 -B "$here/wire_roundtrip.py" upstream
+python3 -B "$here/source_test.py" upstream

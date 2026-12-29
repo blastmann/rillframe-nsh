@@ -57,7 +57,7 @@ env:
   CARGO_INCREMENTAL: "0"
   CARGO_PROFILE_DEV_DEBUG: "0"
   # The toolchain file's iOS and Android targets are only the release's.
-  RUSTUP_TOOLCHAIN: stable
+  RUSTUP_TOOLCHAIN: '1.99.1-x86_64-pc-windows-msvc'
 
 jobs:
   # Scheduled runs: only when main moved since the last one.
@@ -88,8 +88,9 @@ jobs:
       - uses: actions/checkout@v6
 
       - name: Setup Rust
-        uses: dtolnay/rust-toolchain@stable
+        uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1
         with:
+          toolchain: '1.99.1-x86_64-pc-windows-msvc'
           components: clippy
 
       # huacnlee/cargo, and the dependencies' builds: main's runs save
@@ -106,6 +107,13 @@ jobs:
         run: |
           $rustc = rustup which rustc
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $version = @(& $rustc --version --verbose)
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          if ($version.Count -lt 1 -or $version[0] -notmatch '^rustc 1\.99\.1(?:\s|$)' -or
+              $version -cnotcontains 'host: x86_64-pc-windows-msvc') {
+            throw 'Unexpected Windows Rust compiler release or host'
+          }
+          Write-Output $version
           "RUSTC=$rustc" >> $env:GITHUB_ENV
 
       - name: Clippy
@@ -159,7 +167,9 @@ jobs:
       - uses: actions/checkout@v6
 
       - name: Setup Rust
-        uses: dtolnay/rust-toolchain@stable
+        uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1
+        with:
+          toolchain: '1.99.1-x86_64-pc-windows-msvc'
 
       # huacnlee/cargo, and the dependencies' builds: main's runs save
       # them, pull requests restore them.
@@ -175,6 +185,13 @@ jobs:
         run: |
           $rustc = rustup which rustc
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $version = @(& $rustc --version --verbose)
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          if ($version.Count -lt 1 -or $version[0] -notmatch '^rustc 1\.99\.1(?:\s|$)' -or
+              $version -cnotcontains 'host: x86_64-pc-windows-msvc') {
+            throw 'Unexpected Windows Rust compiler release or host'
+          }
+          Write-Output $version
           "RUSTC=$rustc" >> $env:GITHUB_ENV
 
       - name: Run the examples' tests in Win32 windows
@@ -208,8 +225,9 @@ jobs:
       - uses: actions/checkout@v6
 
       - name: Setup Rust
-        uses: dtolnay/rust-toolchain@stable
+        uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1
         with:
+          toolchain: '1.99.1-x86_64-pc-windows-msvc'
           targets: x86_64-pc-windows-gnullvm
 
       - name: Cargo
@@ -222,26 +240,56 @@ jobs:
         run: |
           $rustc = rustup which rustc
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $version = @(& $rustc --version --verbose)
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          if ($version.Count -lt 1 -or $version[0] -notmatch '^rustc 1\.99\.1(?:\s|$)' -or
+              $version -cnotcontains 'host: x86_64-pc-windows-msvc') {
+            throw 'Unexpected Windows Rust compiler release or host'
+          }
+          Write-Output $version
           "RUSTC=$rustc" >> $env:GITHUB_ENV
 
       # The C code (QuickJS, zstd, ring) and the runner's link need a mingw
       # toolchain; bindgen's libclang rejects the gnullvm triple, so it is
       # given mingw's.
       - name: Set up llvm-mingw
-        shell: bash
+        shell: pwsh
         run: |
-          curl -sSfL -o "$RUNNER_TEMP/llvm-mingw.zip" \
-            "https://github.com/mstorsjo/llvm-mingw/releases/download/$LLVM_MINGW_VERSION/$LLVM_MINGW.zip"
-          unzip -q "$RUNNER_TEMP/llvm-mingw.zip" -d "$RUNNER_TEMP"
-          m="$(cygpath -m "$RUNNER_TEMP/$LLVM_MINGW")"
-          echo "$m/bin" >> "$GITHUB_PATH"
-          {
-            echo "CARGO_TARGET_X86_64_PC_WINDOWS_GNULLVM_LINKER=x86_64-w64-mingw32-clang"
-            echo "CC_x86_64_pc_windows_gnullvm=x86_64-w64-mingw32-clang"
-            echo "CXX_x86_64_pc_windows_gnullvm=x86_64-w64-mingw32-clang++"
-            echo "AR_x86_64_pc_windows_gnullvm=llvm-ar"
-            echo "BINDGEN_EXTRA_CLANG_ARGS_x86_64_pc_windows_gnullvm=--target=x86_64-w64-mingw32 -isystem $m/include"
-          } >> "$GITHUB_ENV"
+          $ErrorActionPreference = 'Stop'
+          $ProgressPreference = 'SilentlyContinue'
+          $archiveName = 'llvm-mingw-20261117-ucrt-x86_64.zip'
+          if ($env:LLVM_MINGW_VERSION -cne '20261117' -or "$($env:LLVM_MINGW).zip" -cne $archiveName) {
+            throw 'Unexpected llvm-mingw release identity'
+          }
+          $root = Join-Path $env:RUNNER_TEMP "llvm-mingw-$([Guid]::NewGuid().ToString('N'))"
+          if (Test-Path -LiteralPath $root) { throw 'llvm-mingw setup directory already exists' }
+          New-Item -ItemType Directory -Path $root | Out-Null
+          $archive = Join-Path $root $archiveName
+          $destination = Join-Path $root 'extract'
+          Invoke-WebRequest -Uri "https://github.com/mstorsjo/llvm-mingw/releases/download/20261117/$archiveName" -OutFile $archive
+          if ((Get-Item -LiteralPath $archive).Length -ne 191082415 -or
+              (Get-FileHash -LiteralPath $archive -Algorithm SHA256).Hash -ne '4d002e330a0f703625aa5ccbc37e96f8f824413e163bfc7336774aabd2c3a412') {
+            throw 'llvm-mingw release asset size or SHA256 differs'
+          }
+          Expand-Archive -LiteralPath $archive -DestinationPath $destination
+          $toolchain = (Resolve-Path -LiteralPath (Join-Path $destination $env:LLVM_MINGW)).Path
+          if (-not (Test-Path -LiteralPath (Join-Path $toolchain 'include') -PathType Container)) {
+            throw 'llvm-mingw include directory absent'
+          }
+          foreach ($tool in @('x86_64-w64-mingw32-clang.exe', 'x86_64-w64-mingw32-clang++.exe', 'llvm-ar.exe')) {
+            if (-not (Test-Path -LiteralPath (Join-Path $toolchain "bin/$tool") -PathType Leaf)) {
+              throw "llvm-mingw executable absent: $tool"
+            }
+          }
+          $m = $toolchain.Replace('\', '/')
+          "$m/bin" >> $env:GITHUB_PATH
+          @(
+            'CARGO_TARGET_X86_64_PC_WINDOWS_GNULLVM_LINKER=x86_64-w64-mingw32-clang'
+            'CC_x86_64_pc_windows_gnullvm=x86_64-w64-mingw32-clang'
+            'CXX_x86_64_pc_windows_gnullvm=x86_64-w64-mingw32-clang++'
+            'AR_x86_64_pc_windows_gnullvm=llvm-ar'
+            "BINDGEN_EXTRA_CLANG_ARGS_x86_64_pc_windows_gnullvm=--target=x86_64-w64-mingw32 -isystem `"$m/include`""
+          ) >> $env:GITHUB_ENV
 
       - name: Test nsh/base
         run: cargo test -p nsh-base --target x86_64-pc-windows-gnullvm

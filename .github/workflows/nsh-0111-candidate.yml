@@ -4,6 +4,7 @@ on:
     branches: [codex/nsh-0.11.1-clean-candidate]
     paths:
       - 'candidate/**'
+      - 'rillframe-dist/compat-0111/**'
       - '.github/workflows/nsh-0111-candidate.yml'
 
 permissions:
@@ -37,12 +38,22 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           persist-credentials: false
-          sparse-checkout: candidate
+          sparse-checkout: |
+            candidate
+            rillframe-dist/compat-0111
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           repository: longbridge/nsh
           ref: 9b9260cd8ce04e797729e424c6188f79715bce85
           path: upstream
+          persist-credentials: false
+      - if: matrix.part == 'android'
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: 3c40b578ffc4fd377d57264976c4786ddc32c166
+          path: previous
+          sparse-checkout-cone-mode: false
+          sparse-checkout: /crates/nsh-platform-android/kotlin/com/longbridge/nsh/VideoAudioFocus.kt
           persist-credentials: false
       - run: python -B candidate/source.py upstream
       - run: python -B candidate/wire.py upstream
@@ -108,6 +119,12 @@ jobs:
           echo "a118197b0de55ffab2bc8d5cd03a5e39033cfb53383d6931bc761dec0784891a  $RUNNER_TEMP/kotlin.zip" | sha256sum --check
           unzip -q "$RUNNER_TEMP/kotlin.zip" -d "$RUNNER_TEMP/kotlin"
           echo "KOTLIN_HOME=$RUNNER_TEMP/kotlin/kotlinc" >> "$GITHUB_ENV"
+      - name: Verify MediaSession wire format and mixed runtime
+        if: matrix.part == 'android'
+        run: |
+          bash rillframe-dist/compat-0111/check.sh
+          git -C upstream apply -R "$GITHUB_WORKSPACE/rillframe-dist/compat-0111/video.patch"
+          python3 -B candidate/source.py upstream
       - name: Test upstream opcode uniqueness and clean embedding
         if: matrix.part == 'android'
         run: |

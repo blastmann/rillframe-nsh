@@ -36,6 +36,8 @@ def elf(abi, alignment=16384):
 class Contract(unittest.TestCase):
     def setUp(self):
         self.classes = {name: b"\xca\xfe\xba\xbe\x00\x00\x00\x3dtest" for name in BRIDGE}
+        self.classes["META-INF/nsh_focus.kotlin_module"] = b"module"
+        self.classes["com/longbridge/nsh/VideoBox.class"] += b"com/longbridge/nsh/VideoAudioFocus"
         self.files = {**METADATA, "classes.jar": archive(self.classes).getvalue(),
                       **{f"jni/{abi}/libnsh.so": elf(abi) for abi in ELF}}
 
@@ -59,6 +61,20 @@ class Contract(unittest.TestCase):
         ]:
             with self.subTest(name=name), self.assertRaises(ValueError):
                 verify_aar(archive({**self.files, name: data}))
+
+    def test_packaged_focus(self):
+        for path in ("META-INF/nsh_focus.kotlin_module", "com/longbridge/nsh/VideoAudioFocus.class",
+                     "com/longbridge/nsh/VideoAudioFocus$State.class"):
+            with self.subTest(path=path), self.assertRaises(ValueError):
+                jar = archive({k: v for k, v in self.classes.items() if k != path})
+                verify_aar(archive({**self.files, "classes.jar": jar.getvalue()}))
+        for extra in ("kotlin/Unit.class", "META-INF/foreign.kotlin_module"):
+            with self.subTest(extra=extra), self.assertRaises(ValueError):
+                jar = archive({**self.classes, extra: self.classes["com/longbridge/nsh/Native.class"]})
+                verify_aar(archive({**self.files, "classes.jar": jar.getvalue()}))
+        self.classes["com/longbridge/nsh/VideoBox.class"] = self.classes["com/longbridge/nsh/Native.class"]
+        with self.assertRaisesRegex(ValueError, "Disconnected"):
+            verify_aar(archive({**self.files, "classes.jar": archive(self.classes).getvalue()}))
 
     def test_linked_reference(self):
         self.classes["com/longbridge/nsh/Native.class"] += b"PlaybackForegroundService"

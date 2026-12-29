@@ -9,7 +9,7 @@ import zipfile
 ABIS = ("arm64-v8a", "armeabi-v7a", "x86_64")
 ELF = {"arm64-v8a": (2, 183), "armeabi-v7a": (1, 40), "x86_64": (2, 62)}
 HOST = ("com/longbridge/nsh/", "org/rustls/platformverifier/")
-BRIDGE = {f"com/longbridge/nsh/{name}.class" for name in ("NshView", "NshHostReply", "VideoBox", "MediaSessions", "Native")}
+BRIDGE = {f"com/longbridge/nsh/{name}.class" for name in ("NshView", "NshHostReply", "VideoBox", "MediaSessions", "Native", "VideoAudioFocus", "VideoAudioFocus$State")}
 APP_MARKERS = re.compile(
     rb"RillframeHost|RillframeDownloadServiceBridge|Mpv(?:Component|EndReason|Unavailable)|MPVLib|"
     rb"PipComponent|Download(?:ServiceController|JobService|ForegroundService)|PlaybackForegroundService|"
@@ -60,9 +60,13 @@ def verify_classes(data):
                  f"App-owned class/package in embedding: {member.filename}")
         names = archive_entries(jar, dirs, 32 * 1024**2, 4096)
         need(BRIDGE <= names.keys(), "Missing prebuilt engine host bridge")
+        module = "META-INF/nsh_focus.kotlin_module"
+        need(module in names and 0 < names[module].file_size <= 65536, "Missing Kotlin module")
+        need(b"com/longbridge/nsh/VideoAudioFocus" in jar.read("com/longbridge/nsh/VideoBox.class"),
+             "Disconnected video focus helper")
         for name in names:
             need((name.startswith(HOST) and name.endswith(".class")) or
-                 name in ("META-INF/MANIFEST.MF",),
+                 name in ("META-INF/MANIFEST.MF", module),
                  f"Unexpected non-engine payload in classes.jar: {name}")
             if name.endswith(".class"):
                 payload = jar.read(name)

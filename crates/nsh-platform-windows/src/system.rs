@@ -3841,6 +3841,7 @@ pub(crate) fn show_dialog(surface: &Rc<Surface>, window: NodeId, dialog: &AlertD
         message: dialog.message.clone(),
         labels: buttons.iter().map(|b| b.text.clone()).collect(),
     });
+    crate::keyboard::cancel_activation_in(surface, window);
     add_overlay(surface, serial, OverlayKind::Dialog(item));
 }
 
@@ -4326,6 +4327,21 @@ pub(crate) fn dialog_shown_in(surface: &Surface, window: NodeId) -> bool {
                     if d.window == window && !d.closing.get())
         })
     })
+}
+
+/// A reentrant UIA/keyboard request cannot know the dialog stack while the
+/// overlay table is mutating. Refuse explicit focus until it is stable.
+pub(crate) fn focus_blocked_in(surface: &Surface, window: NodeId) -> bool {
+    OVERLAYS
+        .try_with(|overlays| {
+            overlays.try_borrow().map_or(true, |items| {
+                items.iter().any(|overlay| {
+                    overlay.key == surface.key()
+                        && matches!(&overlay.kind, OverlayKind::Dialog(d) if d.window == window && !d.closing.get())
+                })
+            })
+        })
+        .unwrap_or(true)
 }
 
 /// Whether a dialog shows over the app: it owns the keyboard, so a view

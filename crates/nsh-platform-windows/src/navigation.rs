@@ -1908,6 +1908,17 @@ pub(crate) fn in_focus_scope(surface: &Surface, view: &NshView) -> bool {
     })
 }
 
+/// Explicit keyboard and UIA focus must not enter an old modal scope while
+/// its per-window navigation stack is mutably borrowed by a transition.
+pub(crate) fn allows_focus(surface: &Surface, view: &NshView) -> bool {
+    let window = crate::app_window::window_of(surface, view);
+    let root = crate::app_window::root_view(surface, window);
+    surface
+        .nav
+        .try_borrow()
+        .is_ok_and(|nav| is_ancestor(&nav.focus_scope_in(surface, root), view))
+}
+
 /// Whether `view` is attached, belongs to the window receiving input, and is
 /// within that window's active modal focus scope.
 pub(crate) fn in_input_scope(surface: &Surface, view: &NshView) -> bool {

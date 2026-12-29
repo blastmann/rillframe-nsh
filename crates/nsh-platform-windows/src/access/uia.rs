@@ -1341,8 +1341,9 @@ fn supports_pattern(s: &ViewState, pattern: UIA_PATTERN_ID) -> bool {
 /// Whether `s` can receive keyboard focus in UI Automation, honoring
 /// explicit `focusable` overrides and disabled state.
 fn is_keyboard_focusable(s: &ViewState, control: Control) -> bool {
-    s.props
-        .focus_stop(control.focusable() || s.events.contains(nsh_core::EventKind::Press))
+    !s.props.accessibility.hidden
+        && s.props
+            .focus_stop(control.focusable() || s.events.contains(nsh_core::EventKind::Press))
 }
 
 impl IRawElementProviderSimple_Impl for Element_Impl {
@@ -1586,12 +1587,29 @@ impl IRawElementProviderFragment_Impl for Element_Impl {
 
     fn SetFocus(&self) -> Result<()> {
         let t = self.target()?;
+        // Preserve upstream's separate per-window accessibility focus, but a
+        // keyboard focus request cannot break through a changing/modal scope.
+        let window = window_of(&t.surface, &t.view);
+        if !crate::navigation::allows_focus(&t.surface, &t.view)
+            || crate::system::focus_blocked_in(&t.surface, window)
+        {
+            return Err(not_available());
+        }
         if t.view.kind() == ViewKind::Input {
+            if !crate::keyboard::may_focus(&t.surface, &t.view) {
+                return Err(not_available());
+            }
             crate::text_input::focus(&t.view);
             super::focus_changed(&t.surface, &t.view);
-        } else if !crate::keyboard::focus_control(&t.surface, &t.view) {
-            // A stop of the keyboard takes the focus as Tab gives it; the
-            // others keep UI Automation's focus alone.
+        } else if crate::keyboard::is_stop(&t.view) {
+            if !crate::keyboard::may_focus(&t.surface, &t.view)
+                || !crate::keyboard::focus_control(&t.surface, &t.view)
+            {
+                return Err(not_available());
+            }
+        } else {
+            // A heading and other exposed non-keyboard elements can retain
+            // screen-reader focus without claiming HasKeyboardFocus.
             super::focus(&t.surface, &t.view);
         }
         Ok(())

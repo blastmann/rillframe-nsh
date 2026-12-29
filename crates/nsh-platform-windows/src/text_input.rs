@@ -4291,6 +4291,11 @@ pub(crate) fn window_focus(surface: &Rc<Surface>, focused_window: bool) {
 /// Like [window_focus], naming window directly (for teardown paths where
 /// window has already left surface.windows).
 pub(crate) fn window_focus_for(surface: &Rc<Surface>, window: NodeId, focused_window: bool) {
+    if focused_window {
+        crate::keyboard::cancel_activation_outside(surface, window);
+    } else {
+        crate::keyboard::cancel_activation_in(surface, window);
+    }
     let active = FOCUS.with(|f| {
         let mut map = f.borrow_mut();
         let state = map.entry(surface.key()).or_default();

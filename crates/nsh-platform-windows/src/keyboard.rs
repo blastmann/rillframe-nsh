@@ -80,10 +80,13 @@ pub(crate) struct Keyboard {
     /// announcement and hosted child focus wait for the next `WM_SETFOCUS`
     /// (or an explicit `focus()`).
     pending_activation: RefCell<FxHashSet<NodeId>>,
+    /// One physical Return/Space press, bound to its window and control.
+    activation: RefCell<Option<(u16, NodeId, NshView)>>,
 }
 
 /// The app stopped: its views are gone with it.
 pub(crate) fn reset(surface: &Surface) {
+    surface.keyboard.activation.borrow_mut().take();
     surface.keyboard.focus.borrow_mut().clear();
     surface.keyboard.pending_activation.borrow_mut().clear();
 }
@@ -101,6 +104,45 @@ pub(crate) fn is_stop(view: &NshView) -> bool {
         }
     }
     has_area(view) && targetable(view)
+}
+
+/// Actual Tab eligibility. Keep upstream's pointerless RichEdit sink: pointer
+/// participation is not a condition on a text field's keyboard eligibility.
+pub(crate) fn tab_stop(view: &NshView) -> bool {
+    if view.kind() == ViewKind::Input {
+        return view.state().props.focusable != Some(false) && field_targetable(view);
+    }
+    is_stop(view)
+}
+
+fn field_targetable(view: &NshView) -> bool {
+    if !view.attached() || !seen(view) {
+        return false;
+    }
+    let mut current = Some(view.clone());
+    while let Some(view) = current {
+        let state = view.state();
+        if state.concealed || state.live.as_ref().is_some_and(|live| live.dying()) {
+            return false;
+        }
+        drop(state);
+        current = view.parent_view();
+    }
+    true
+}
+
+/// Explicit keyboard focus may address a pointerless field excluded from Tab,
+/// but never one behind its own window's modal or OS dialog. Fail closed on a
+/// reentrant scope query rather than stealing focus from the new modal.
+pub(crate) fn may_focus(surface: &Surface, view: &NshView) -> bool {
+    let eligible = if view.kind() == ViewKind::Input {
+        field_targetable(view)
+    } else {
+        is_stop(view)
+    };
+    eligible
+        && crate::navigation::allows_focus(surface, view)
+        && !crate::system::focus_blocked_in(surface, window_of(surface, view))
 }
 
 /// Whether `view`'s hosted items participate in keyboard focus: any
@@ -137,7 +179,10 @@ pub(crate) fn seen(view: &NshView) -> bool {
     let mut current = Some(view.clone());
     while let Some(view) = current {
         let state = view.state();
-        if state.style.hidden || state.props.accessibility.state.disabled {
+        if state.style.hidden
+            || state.props.accessibility.hidden
+            || state.props.accessibility.state.disabled
+        {
             return false;
         }
         drop(state);
@@ -153,7 +198,7 @@ pub(crate) fn seen(view: &NshView) -> bool {
 /// still act on what the user cannot see.
 pub(crate) fn release_hidden_focus(surface: &Surface) {
     if let Some(field) = crate::text_input::focused(surface)
-        && !seen(&field)
+        && !field_targetable(&field)
     {
         crate::text_input::blur(&field);
     }
@@ -162,7 +207,7 @@ pub(crate) fn release_hidden_focus(surface: &Surface) {
         .focus
         .borrow()
         .iter()
-        .filter(|(_, view)| view.attached() && !seen(view))
+        .filter(|(_, view)| view.attached() && !is_stop(view))
         .map(|(window, _)| *window)
         .collect();
     for window in hidden {
@@ -180,6 +225,8 @@ fn targetable(view: &NshView) -> bool {
             if state.style.hidden
                 || state.concealed
                 || state.props.pointer_events == PointerEvents::None
+                || state.props.accessibility.hidden
+                || state.props.accessibility.state.disabled
                 || state.live.as_ref().is_some_and(|live| live.dying())
             {
                 return false;
@@ -812,6 +859,7 @@ pub(crate) fn blur_within(surface: &Surface, ancestor: &NshView) {
 /// still blurring any hosted component that held it. Returns the view that
 /// had it, in the one window `view` is in.
 pub(crate) fn forget(surface: &Surface, view: &NshView) -> Option<NshView> {
+    cancel_matching(surface, |_, held| within(held, view), false);
     let mut forgotten = Vec::new();
     {
         let mut focus = surface.keyboard.focus.borrow_mut();
@@ -840,6 +888,7 @@ pub(crate) fn forget(surface: &Surface, view: &NshView) -> Option<NshView> {
 
 /// The window showing dialog root `window` was destroyed.
 pub(crate) fn forget_window(surface: &Surface, window: NodeId) {
+    cancel_matching(surface, |owner, _| owner == window, false);
     surface
         .keyboard
         .pending_activation
@@ -873,6 +922,7 @@ pub(crate) fn take_focused_hosted(surface: &Surface, view: &NshView) -> bool {
     let Some(removed) = removed else {
         return false;
     };
+    cancel_matching(surface, |_, held| held == &removed, true);
     crate::text_input::update_ime(surface);
     crate::input::set_state(surface, &removed, nsh_core::tailwind::state::FOCUSED, false);
     hosts_focus(&removed.state())
@@ -907,6 +957,7 @@ fn hosted(view: &NshView) -> Vec<std::rc::Rc<dyn crate::view::Hosted>> {
 /// back: with the state left on, its next focus would be no change to report,
 /// and its next hover would report a focus it does not have.
 fn blur_quietly(surface: &Surface, view: &NshView) {
+    cancel_matching(surface, |_, held| held == view, false);
     for item in hosted(view) {
         item.blur();
     }
@@ -916,6 +967,7 @@ fn blur_quietly(surface: &Surface, view: &NshView) {
 /// Reports the blur of `view`: its `focus:` state goes off and a `Blur`
 /// event follows.
 fn blur_view(surface: &Surface, view: &NshView) {
+    cancel_matching(surface, |_, held| held == view, true);
     for item in hosted(view) {
         item.blur();
     }
@@ -1596,9 +1648,76 @@ pub(crate) fn activate(surface: &std::rc::Rc<Surface>, event: &KeyEvent) -> bool
     let Some(view) = focused_control(surface) else {
         return false;
     };
-    // A held key presses once: its auto-repeats stay the control's without
-    // pressing it again, as on macOS and Linux.
-    if !event.repeat {
+    let window = surface.input_root().id();
+    // Do not let a stale physical key migrate into another window.
+    cancel_matching(surface, |owner, _| owner != window, true);
+    if let Some((held, owner, _)) = surface.keyboard.activation.borrow().as_ref() {
+        return event.vk == *held && window == *owner;
+    }
+    if !event.repeat && may_focus(surface, &view) {
+        *surface.keyboard.activation.borrow_mut() = Some((event.vk, window, view.clone()));
+        set_pressed(surface, &view, true, true);
+    }
+    true
+}
+
+fn set_pressed(surface: &Surface, view: &NshView, pressed: bool, notify: bool) {
+    crate::input::set_state(surface, view, nsh_core::tailwind::state::PRESSED, pressed);
+    let kind = if pressed {
+        EventKind::PressDown
+    } else {
+        EventKind::PressUp
+    };
+    if notify && view.state().events.contains(kind) {
+        surface.event(view.id(), kind, EventPayload::None);
+    }
+    view.changed();
+}
+
+/// Take the retained activation before changing state or calling any view
+/// callback. Removed views silently clear their press, without JS events.
+fn cancel_matching(
+    surface: &Surface,
+    matches: impl FnOnce(NodeId, &NshView) -> bool,
+    notify: bool,
+) {
+    let held = surface
+        .keyboard
+        .activation
+        .borrow_mut()
+        .take_if(|(_, owner, view)| matches(*owner, view));
+    if let Some((_, _, view)) = held {
+        set_pressed(surface, &view, false, notify);
+    }
+}
+
+pub(crate) fn cancel_activation_in(surface: &Surface, window: NodeId) {
+    cancel_matching(surface, |owner, _| owner == window, true);
+}
+
+pub(crate) fn cancel_activation_outside(surface: &Surface, window: NodeId) {
+    cancel_matching(surface, |owner, _| owner != window, true);
+}
+
+/// Only the corresponding release can finish a press. A focus/modal/window
+/// change clears the press without emitting a click on the old control.
+pub(crate) fn finish_activation(surface: &Surface, event: &KeyEvent) -> bool {
+    if event.down {
+        return false;
+    }
+    let Some((_, owner, view)) = surface
+        .keyboard
+        .activation
+        .borrow_mut()
+        .take_if(|(key, _, _)| *key == event.vk)
+    else {
+        return false;
+    };
+    set_pressed(surface, &view, false, true);
+    if owner == surface.input_root().id()
+        && focused_control(surface).as_ref() == Some(&view)
+        && may_focus(surface, &view)
+    {
         surface.event(view.id(), EventKind::Press, EventPayload::None);
     }
     true
@@ -2698,22 +2817,25 @@ mod tests {
         );
         assert!(focused_control(&surface).is_some());
         surface.record_events();
-        assert!(activate(&surface, &key(0x0D)), "Return");
-        assert!(activate(&surface, &key(0x20)), "Space");
-        assert_eq!(
-            surface.take_events(),
-            vec![
-                (view.id(), EventKind::Press, EventPayload::None),
-                (view.id(), EventKind::Press, EventPayload::None),
-            ]
-        );
-        // Auto-repeats stay consumed by the control without pressing it again.
         for vk in [0x0D, 0x20] {
+            assert!(crate::input::key(&surface, key(vk)));
+            assert!(surface.take_events().is_empty(), "press waits for release");
             let mut held = key(vk);
             held.repeat = true;
             assert!(activate(&surface, &held), "a repeat stays the control's");
+            assert!(surface.take_events().is_empty(), "repeats press nothing");
+            assert!(crate::input::key(&surface, KeyEvent { down: false, ..key(vk) }));
+            assert_eq!(surface.take_events(), vec![(view.id(), EventKind::Press, EventPayload::None)]);
+            assert!(!finish_activation(&surface, &KeyEvent { down: false, ..key(vk) }));
         }
-        assert!(surface.take_events().is_empty(), "repeats press nothing");
+        view.state_mut().events.set(EventKind::PressDown, true);
+        view.state_mut().events.set(EventKind::PressUp, true);
+        assert!(activate(&surface, &key(0x20)));
+        cancel_activation_in(&surface, ROOT_ID + 99);
+        assert!(surface.keyboard.activation.borrow().is_some(), "other window cannot cancel");
+        crate::text_input::window_focus_for(&surface, ROOT_ID, false);
+        assert!(!finish_activation(&surface, &KeyEvent { down: false, ..key(0x20) }));
+        assert_eq!(surface.take_events(), vec![(view.id(), EventKind::PressDown, EventPayload::None), (view.id(), EventKind::PressUp, EventPayload::None)]);
         assert!(!activate(&surface, &key(0x41)), "another key");
         let mut ctrl = key(0x0D);
         ctrl.modifiers.ctrl = true;
@@ -2725,6 +2847,36 @@ mod tests {
         props.accessibility.state.disabled = true;
         apply(&surface, &[MountItem::ViewProps { id: 2, props }]);
         assert!(!activate(&surface, &key(0x0D)), "a disabled control");
+    }
+
+    #[test]
+    fn explicit_focus_waits_for_stable_window_scope() {
+        let surface = surface();
+        let view = focusable(&surface, 2);
+        assert!(may_focus(&surface, &view));
+        let transition = surface.nav.borrow_mut();
+        assert!(!may_focus(&surface, &view));
+        drop(transition);
+        assert!(may_focus(&surface, &view));
+    }
+
+    #[test]
+    fn pointerless_input_remains_a_tab_stop_unless_explicitly_excluded() {
+        let surface = surface();
+        apply(&surface, &[
+            MountItem::Create { id: 2, kind: ViewKind::Input },
+            MountItem::Insert { parent: ROOT_ID, child: 2, before: None },
+            MountItem::Frame { id: 2, frame: rect(0.0, 0.0, 1.0, 18.0) },
+        ]);
+        let field = surface.view(2).unwrap();
+        field.state_mut().props.pointer_events = PointerEvents::None;
+        assert!(tab_stop(&field));
+        field.state_mut().props.focusable = Some(false);
+        assert!(!tab_stop(&field));
+        assert!(may_focus(&surface, &field), "explicit focus remains available");
+        field.state_mut().props.accessibility.state.disabled = true;
+        assert!(!tab_stop(&field));
+        assert!(!may_focus(&surface, &field));
     }
 
     #[test]

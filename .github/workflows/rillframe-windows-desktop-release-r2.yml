@@ -1,4 +1,4 @@
-name: NSH Windows desktop r2/r3 package candidate
+name: NSH Windows desktop r2/r3/r4 package candidate
 on:
   workflow_dispatch:
     inputs:
@@ -12,16 +12,21 @@ on:
         type: boolean
         required: true
         default: false
+      package_reviewed_r4:
+        description: Build exact reviewed v1-r4 candidate (no Release publication)
+        type: boolean
+        required: true
+        default: false
 permissions:
   contents: read
   actions: read
 jobs:
   windows-desktop-release-build:
-    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && inputs.package_reviewed_r2 != inputs.package_reviewed_r3
+    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && ((inputs.package_reviewed_r2 && !inputs.package_reviewed_r3 && !inputs.package_reviewed_r4) || (!inputs.package_reviewed_r2 && inputs.package_reviewed_r3 && !inputs.package_reviewed_r4) || (!inputs.package_reviewed_r2 && !inputs.package_reviewed_r3 && inputs.package_reviewed_r4))
     runs-on: windows-2025
     timeout-minutes: 60
     env:
-      NSH_REVIEWED_PROFILE: ${{ inputs.package_reviewed_r3 && 'r3' || 'r2' }}
+      NSH_REVIEWED_PROFILE: ${{ inputs.package_reviewed_r4 && 'r4' || inputs.package_reviewed_r3 && 'r3' || 'r2' }}
     outputs:
       archive_sha256: ${{ steps.build_engine.outputs.archiveSha256 }}
       receipt_sha256: ${{ steps.build_engine.outputs.receiptSha256 }}
@@ -39,6 +44,8 @@ jobs:
           python -B rillframe-dist/test-build-windows-desktop-r2-release.py
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           python -B rillframe-dist/test-build-windows-desktop-r3-release.py
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          python -B rillframe-dist/test-build-windows-desktop-r4-release.py
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           python -B rillframe-dist/test-build-windows-desktop-release.py
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
@@ -74,7 +81,7 @@ jobs:
         if: success()
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
         with:
-          name: ${{ inputs.package_reviewed_r3 && 'nsh-windows-desktop-v1-r3-package-candidate' || 'nsh-windows-desktop-v1-r2-package-candidate' }}
+          name: ${{ inputs.package_reviewed_r4 && 'nsh-windows-desktop-v1-r4-package-candidate' || inputs.package_reviewed_r3 && 'nsh-windows-desktop-v1-r3-package-candidate' || 'nsh-windows-desktop-v1-r2-package-candidate' }}
           path: |
             ${{ runner.temp }}/nsh-windows-desktop-work/release-input/nsh-windows-x64-desktop-v1-d3d11.zip
             ${{ runner.temp }}/nsh-windows-desktop-work/release-input/nsh-windows-x64-desktop-v1-d3d11.zip.sha256
@@ -84,7 +91,7 @@ jobs:
           retention-days: 7
   attest-reviewed-package:
     needs: windows-desktop-release-build
-    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && inputs.package_reviewed_r2 != inputs.package_reviewed_r3 && needs.windows-desktop-release-build.result == 'success'
+    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && ((inputs.package_reviewed_r2 && !inputs.package_reviewed_r3 && !inputs.package_reviewed_r4) || (!inputs.package_reviewed_r2 && inputs.package_reviewed_r3 && !inputs.package_reviewed_r4) || (!inputs.package_reviewed_r2 && !inputs.package_reviewed_r3 && inputs.package_reviewed_r4)) && needs.windows-desktop-release-build.result == 'success'
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     permissions:
@@ -93,7 +100,7 @@ jobs:
       attestations: write
       id-token: write
     env:
-      NSH_REVIEWED_PROFILE: ${{ inputs.package_reviewed_r3 && 'r3' || 'r2' }}
+      NSH_REVIEWED_PROFILE: ${{ inputs.package_reviewed_r4 && 'r4' || inputs.package_reviewed_r3 && 'r3' || 'r2' }}
       NSH_CANDIDATE_ARCHIVE_SHA256: ${{ needs.windows-desktop-release-build.outputs.archive_sha256 }}
       NSH_CANDIDATE_RECEIPT_SHA256: ${{ needs.windows-desktop-release-build.outputs.receipt_sha256 }}
       NSH_CANDIDATE_DLL_SHA256: ${{ needs.windows-desktop-release-build.outputs.dll_sha256 }}
@@ -103,7 +110,7 @@ jobs:
           persist-credentials: false
       - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
         with:
-          name: ${{ inputs.package_reviewed_r3 && 'nsh-windows-desktop-v1-r3-package-candidate' || 'nsh-windows-desktop-v1-r2-package-candidate' }}
+          name: ${{ inputs.package_reviewed_r4 && 'nsh-windows-desktop-v1-r4-package-candidate' || inputs.package_reviewed_r3 && 'nsh-windows-desktop-v1-r3-package-candidate' || 'nsh-windows-desktop-v1-r2-package-candidate' }}
           path: ${{ runner.temp }}/nsh-reviewed-desktop-candidate
       - name: Verify exact downloaded reviewed package and emit two subject hashes
         run: python -B rillframe-dist/build-windows-desktop-r2-release.py --profile "$NSH_REVIEWED_PROFILE" verify --directory "$RUNNER_TEMP/nsh-reviewed-desktop-candidate" --emit-subjects "$RUNNER_TEMP/nsh-desktop-subjects.sha256"

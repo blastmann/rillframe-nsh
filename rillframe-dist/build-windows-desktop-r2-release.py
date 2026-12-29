@@ -1,4 +1,4 @@
-"""Normal hosted r2/r3 candidates: exact reviewed additive desktop source.
+"""Normal hosted r2/r3/r4 candidates: exact reviewed additive desktop source.
 Default profile remains r2. No public Release is created; r1 stays independent.
 """
 import argparse
@@ -51,6 +51,13 @@ V3_TESTS = {
 }
 
 
+IMAGE_TLS_TESTS = {
+    "image::tests::image_callback_cancellation_during_own_tls_destruction_does_not_panic",
+    "image::tests::image_callback_cancellation_handles_reentrancy_and_releases_borrow_before_drop",
+}
+IMAGE_TLS_FILTER = "image::tests::image_callback_cancellation"
+
+
 def select_profile(profile):
     """One explicit immutable reviewed profile per CLI invocation.
 
@@ -61,19 +68,25 @@ def select_profile(profile):
     global RELEASE_SOURCE, EXPORTS, POLICY, BOM, HOST_TESTS
     if profile == PROFILE:
         return
-    need(PROFILE == "r2" and profile == "r3", "Unsupported or mixed reviewed package profile")
-    PROFILE = "r3"
-    SOURCE = "1dea92f4cba2f37a13fe622f4e74a39ddf780dba"
-    TREE = "4a6a45ea8a298f732f7d00d8f1a4e728dfc838ac"
-    ENGINE_REF = "refs/remotes/origin/codex/windows-desktop-release-source-r3"
-    TAG = "nsh-windows-desktop-v1-r3"
+    need(PROFILE == "r2" and profile in ("r3", "r4"), "Unsupported or mixed reviewed package profile")
+    PROFILE = profile
+    if profile == "r3":
+        SOURCE = "1dea92f4cba2f37a13fe622f4e74a39ddf780dba"
+        TREE = "4a6a45ea8a298f732f7d00d8f1a4e728dfc838ac"
+        ENGINE_REF = "refs/remotes/origin/codex/windows-desktop-release-source-r3"
+        TAG = "nsh-windows-desktop-v1-r3"
+    else:
+        SOURCE = "712c77097c1fed5e9a5f4a4713837355352920bb"
+        TREE = "c46cd85c2136036c574c2d576fb1ea5df994296a"
+        ENGINE_REF = "refs/remotes/origin/codex/windows-desktop-release-source-r4-candidate"
+        TAG = "nsh-windows-desktop-v1-r4"
     NEW_HEADERS = {**NEW_HEADERS, "include/nsh_desktop_embed_v3.h":
         "108d9a460466fd6ddc8ab3ed3963de7bf895de0d21f7596f01ee2eb48508cce9"}
     HEADERS = B["HEADERS"] | set(NEW_HEADERS)
     RELEASE_SOURCE = (SOURCE, TREE, HEADERS)
     EXPORTS = tuple(sorted((*EXPORTS, "nsh_desktop_embed_query_v3")))
-    POLICY = HERE / "windows-desktop-r3-release-policy.json"
-    BOM = HERE / "windows-desktop-r3-release-bom.json"
+    POLICY = HERE / f"windows-desktop-{profile}-release-policy.json"
+    BOM = HERE / f"windows-desktop-{profile}-release-bom.json"
     HOST_TESTS = HOST_TESTS | {
         "desktop_embed::host::tests::native_v3_close_is_owner_control_not_window_destruction",
         "desktop_embed::host::tests::evaluation_snapshot_refuses_any_ordinary_shared_draw",
@@ -120,7 +133,7 @@ def normalize_audit(raw):
 
 def old_inventory(actual_audit):
     normalized = normalize_audit(actual_audit)
-    need(sha(normalized) == N["A"]["GRAPH"], "Actual r2/r3 graph/notice evidence drift")
+    need(sha(normalized) == N["A"]["GRAPH"], "Actual reviewed desktop graph/notice evidence drift")
     return canonical(runpy.run_path(str(HERE / "project-windows-desktop-notice-inventory.py"))[
         "projection"](normalized))
 
@@ -192,6 +205,14 @@ def exact_native_tests(proof, names):
          "Exact reviewed native tests failed or ambiguous")
 
 
+def exact_native_test_listing(proof, names):
+    lines = [line for line in proof.splitlines() if line]
+    expected = {f"{name}: test" for name in names}
+    need(len(lines) == len(expected) + 1 and set(lines[:-1]) == expected
+         and lines[-1] == f"{len(expected)} tests, 0 benchmarks",
+         "Exact reviewed native test listing differs")
+
+
 def build(out, compiler):
     identity = hosted_identity()
     need(sys.platform == "win32" and os.environ.get("PROCESSOR_ARCHITECTURE") == "AMD64", "Native Windows x64 required")
@@ -242,7 +263,7 @@ def build(out, compiler):
     foreign_tests = [
             ("test-desktop-embed.py", "Generic desktop ABI: packaged JS roundtrip, event, bounds and owner/close gates passed", ["--expect-d3d11"]),
             ("test-desktop-host-r2.py", "R2 desktop ABI: real JS wake/request/post, v2 window options, owner identity and native/ABI close passed", [])]
-    if PROFILE == "r3":
+    if PROFILE in ("r3", "r4"):
         foreign_tests.append(("test-desktop-host-r3.py", "R3 desktop ABI: visible owner close, independent wake, hidden evaluation readback and old queries passed", []))
     for script, marker, flags in foreign_tests:
         proof = native["capture_native_proof"]([sys.executable, str(HERE / script), str(dll_path), str(synthetic), *flags],
@@ -257,9 +278,14 @@ def build(out, compiler):
             ("d3d_owner_lease", {native["D3D_TEST"]}, ["--ignored"]),
             ("desktop_embed::options_tests", OPTIONS_TESTS, []),
             ("desktop_embed::host::tests", HOST_TESTS, [])]
-    if PROFILE == "r3":
+    if PROFILE in ("r3", "r4"):
         subprocess.run([sys.executable, "-B", str(source / "rillframe-dist/test-desktop-v3-source.py")], cwd=source, check=True)
         native_tests.append(("desktop_embed::v3_tests", V3_TESTS, []))
+    if PROFILE == "r4":
+        listing = native["capture_native_proof"](
+            ["cargo", "test", *switches, IMAGE_TLS_FILTER, "--", "--list"], source, testenv)
+        exact_native_test_listing(listing, IMAGE_TLS_TESTS)
+        native_tests.append((IMAGE_TLS_FILTER, IMAGE_TLS_TESTS, []))
     for pattern, names, flags in native_tests:
         proof = native["capture_native_proof"](["cargo", "test", *switches, pattern, "--", *flags, "--test-threads=1"], source, testenv)
         exact_native_tests(proof, names)
@@ -285,7 +311,7 @@ def build(out, compiler):
 
 def main():
     cli = argparse.ArgumentParser(description=__doc__)
-    cli.add_argument("--profile", choices=("r2", "r3"), default="r2")
+    cli.add_argument("--profile", choices=("r2", "r3", "r4"), default="r2")
     subs = cli.add_subparsers(dest="mode", required=True)
     build_cli = subs.add_parser("build")
     build_cli.add_argument("--out", type=Path, required=True)

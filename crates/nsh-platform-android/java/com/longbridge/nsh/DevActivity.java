@@ -45,6 +45,7 @@ public final class DevActivity extends Activity {
     @Override
     protected void onCreate(Bundle state) {
         super.onCreate(state);
+        DownloadServiceController.attachActivity(this);
         edgeToEdge(this);
         // Made again for a configuration change (as AppActivity): the app keeps running.
         Object last = getLastNonConfigurationInstance();
@@ -71,6 +72,7 @@ public final class DevActivity extends Activity {
             view = new NshView(new android.content.MutableContextWrapper(this), trace);
         }
         // An app on its own, not a module embedded in another app: no limits.
+        RillframeHost.install(view);
         view.useStandaloneLimits();
         view.ownSystemBars();
         view.setMediaSessionEnabled(true);
@@ -127,6 +129,17 @@ public final class DevActivity extends Activity {
         }
     }
 
+    @Override
+    public void onPictureInPictureModeChanged(boolean enabled, android.content.res.Configuration config) {
+        super.onPictureInPictureModeChanged(enabled, config);
+        if (view != null) view.send("pictureInPictureModeChanged", java.util.Collections.singletonMap("enabled", enabled));
+    }
+
+    @Override
+    public boolean dispatchKeyEvent(android.view.KeyEvent event) {
+        return RillframeHost.dispatchPlaybackKey(this, event) || super.dispatchKeyEvent(event);
+    }
+
     /** Android 12 and older: the app gets the back button first. */
     @Override
     @SuppressWarnings("deprecation")
@@ -142,6 +155,7 @@ public final class DevActivity extends Activity {
 
     @Override
     protected void onDestroy() {
+        DownloadServiceController.detachActivity(this);
         if (isChangingConfigurations() && view.canMove()) {
             view.leaveActivity();
         } else {

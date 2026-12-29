@@ -1,4 +1,5 @@
 """Synthetic producer admission/evidence tests. Never launches Cargo or a DLL."""
+import ast
 import copy
 import pathlib
 import runpy
@@ -129,6 +130,28 @@ class Producer(unittest.TestCase):
                 bad["dll"] = self.observation(set(PE["IMPORTS"]) | (set() if status == "IMPORT_REVIEW_REQUIRED" else {"new.dll"}), set())
                 self.seal(root, bad)
                 with self.assertRaises(ValueError): M["verify_evidence"](root, paths)
+
+    def test_actual_main_native_branch_is_bound_to_strict_decision(self):
+        tree = ast.parse((HERE / "observe-windows-0111-producer.py").read_text(encoding="utf-8"))
+        main, = [node for node in tree.body if isinstance(node, ast.FunctionDef) and node.name == "main"]
+        # Select the actual branch that sets the import-review outcome, not
+        # the separately tested verifier. Compile its predicate and execute
+        # both old and drift observations as the actual main would.
+        branch, = [node for node in ast.walk(main) if isinstance(node, ast.If)
+                   and any(isinstance(item, ast.Assign) and isinstance(item.value, ast.Constant)
+                           and item.value.value == "IMPORT_REVIEW_REQUIRED" for item in node.body)]
+        expression = ast.fix_missing_locations(ast.Expression(body=branch.test))
+        decision = compile(expression, "main-native-branch", "eval")
+        for imports, delayed, expected in (
+                (set(PE["IMPORTS"]), set(), False),
+                (set(PE["IMPORTS"]) | {"new.dll"}, set(), True),
+                (set(PE["IMPORTS"]), {"delay.dll"}, True)):
+            receipt = {"dll": self.observation(imports, delayed)}
+            self.assertIs(eval(decision, {"native_decision": M["native_decision"]}, {"receipt": receipt}), expected)
+        self.assertTrue(any(isinstance(item, ast.Call) and isinstance(item.func, ast.Subscript)
+                            and isinstance(item.func.value, ast.Name) and item.func.value.id == "pe"
+                            and isinstance(item.func.slice, ast.Constant) and item.func.slice.value == "inspect"
+                            for item in ast.walk(ast.Module(body=branch.orelse, type_ignores=[]))))
 
     def test_workflow_uploads_only_named_evidence(self):
         workflow = (HERE.parent / M["WORKFLOW"]).read_text(encoding="utf-8")

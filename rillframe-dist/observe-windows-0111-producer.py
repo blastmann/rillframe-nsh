@@ -334,7 +334,7 @@ def main():
             subprocess.run([str(clang), "--target=x86_64-pc-windows-msvc", "-std=c11", "-Werror", "-fsyntax-only", str(HERE / header)],
                            cwd=ROOT, env=env, check=True, timeout=90)
         receipt["cHeaderChecks"] = "3/3 passed"
-        if not admitted:
+        if not native_decision(receipt["dll"]):
             receipt["status"] = "IMPORT_REVIEW_REQUIRED"
             receipt["foreignAbi"] = {name: "NOT_RUN_UNREVIEWED_IMPORTS" for name, _, _ in FOREIGN}
             receipt["nativeRust"] = {name: "NOT_RUN_UNREVIEWED_IMPORTS" for name in (*source_tests["TESTS"], source_tests["D3D_FIXTURE_TEST"])}

@@ -68,7 +68,7 @@ class R3(unittest.TestCase):
         self.assertIn('test-desktop-v3-source.py',body)
         self.assertIn('native_tests.append(("desktop_embed::v3_tests", V3_TESTS, []))',body)
         wf=(HERE.parent/m['WORKFLOW']).read_text(encoding='utf-8')
-        self.assertEqual(wf.count('inputs.package_reviewed_r2 != inputs.package_reviewed_r3'),2)
+        self.assertEqual(wf.count('!inputs.package_reviewed_r2 && inputs.package_reviewed_r3 && !inputs.package_reviewed_r4'),2)
         self.assertEqual(wf.count('attestations: write'),1)
         self.assertEqual(wf.count('/release-input/'),4)
         self.assertIn("'nsh-windows-desktop-v1-r3-package-candidate'",wf)

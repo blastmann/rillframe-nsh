@@ -1,0 +1,124 @@
+name: NSH 0.11.1 clean candidate
+on:
+  push:
+    branches: [codex/nsh-0.11.1-clean-candidate]
+    paths:
+      - 'candidate/**'
+      - '.github/workflows/nsh-0111-candidate.yml'
+
+permissions:
+  contents: read
+
+env:
+  RUSTUP_TOOLCHAIN: '1.99.1'
+  CARGO_BUILD_JOBS: '4'
+  CARGO_INCREMENTAL: '0'
+  CARGO_PROFILE_DEV_DEBUG: '0'
+  CARGO_PROFILE_TEST_DEBUG: '0'
+
+jobs:
+  build:
+    if: github.repository == 'blastmann/rillframe-nsh'
+    name: candidate / ${{ matrix.part }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - {part: windows-cli, runner: windows-2025}
+          - {part: linux-cli, runner: ubuntu-24.04}
+          - {part: android, runner: ubuntu-24.04}
+          - {part: windows-input, runner: windows-2025}
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 150
+    steps:
+      - name: Keep tracked bytes on the disposable Windows runner
+        if: runner.os == 'Windows'
+        run: git config --global core.autocrlf false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+          sparse-checkout: candidate
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          repository: longbridge/nsh
+          ref: 9b9260cd8ce04e797729e424c6188f79715bce85
+          path: upstream
+          persist-credentials: false
+      - run: python -B candidate/source.py upstream
+      - run: python -B candidate/wire.py upstream
+      - if: matrix.part != 'android'
+        uses: actions-rust-lang/setup-rust-toolchain@a188e68d0fd2bd36ad51dccb2b07ba6e75105f30
+        with:
+          toolchain: '1.99.1'
+          cache: false
+          override: false
+          build-warnings: ''
+      - if: matrix.part == 'linux-cli'
+        run: sudo apt-get update && sudo apt-get install -y libgtk-4-dev libasound2-dev libwayland-dev pkg-config clang libclang-dev
+      - if: endsWith(matrix.part, '-cli')
+        run: python -B candidate/cli.py upstream out/cli
+      - name: Test Windows release, focus loss, modal and popup handling
+        if: matrix.part == 'windows-input'
+        working-directory: upstream
+        shell: bash
+        run: |
+          git apply --check --whitespace=error-all ../candidate/windows-keyup.patch
+          git apply ../candidate/windows-keyup.patch
+          git diff --check
+          cargo test --locked -p nsh-platform-windows --lib -- keyboard::tests:: popup --test-threads=1
+      - if: matrix.part == 'android'
+        run: python3 -B -m unittest discover -s candidate -p 'test_android*.py' -v
+      - if: matrix.part == 'android'
+        uses: actions/setup-java@dded0888837ed1f317902acf8a20df0ad188d165
+        with:
+          distribution: temurin
+          java-version: '21'
+      - if: matrix.part == 'android'
+        uses: actions-rust-lang/setup-rust-toolchain@a188e68d0fd2bd36ad51dccb2b07ba6e75105f30
+        with:
+          toolchain: 1.99.1
+          target: aarch64-linux-android,armv7-linux-androideabi,x86_64-linux-android
+          cache: false
+          override: false
+          build-warnings: ''
+      - if: matrix.part == 'android'
+        name: Install Linux build libraries
+        run: sudo apt-get update && sudo apt-get install -y libgtk-4-dev libasound2-dev libwayland-dev pkg-config clang libclang-dev
+      - if: matrix.part == 'android'
+        name: Install pinned Android and Kotlin toolchains
+        shell: bash
+        run: |
+          sdk="$RUNNER_TEMP/android-sdk"
+          mkdir -p "$sdk/cmdline-tools"
+          curl --fail --location --retry 3 https://dl.google.com/android/repository/commandlinetools-linux-11076708_latest.zip -o "$RUNNER_TEMP/android-cli.zip"
+          echo "2d2d50857e4eb553af5a6dc3ad507a17adf43d115264b1afc116f95c92e5e258  $RUNNER_TEMP/android-cli.zip" | sha256sum --check
+          unzip -q "$RUNNER_TEMP/android-cli.zip" -d "$sdk/cmdline-tools"
+          mv "$sdk/cmdline-tools/cmdline-tools" "$sdk/cmdline-tools/latest"
+          manager="$sdk/cmdline-tools/latest/bin/sdkmanager"
+          (yes || true) | "$manager" --sdk_root="$sdk" --licenses >/dev/null
+          "$manager" --sdk_root="$sdk" 'platforms;android-35' 'build-tools;35.0.0' 'ndk;30.0.16248370'
+          ndk="$sdk/ndk/30.0.16248370"
+          bin="$ndk/toolchains/llvm/prebuilt/linux-x86_64/bin"
+          echo "ANDROID_HOME=$sdk" >> "$GITHUB_ENV"
+          echo "ANDROID_NDK_HOME=$ndk" >> "$GITHUB_ENV"
+          echo "CXX_aarch64_linux_android=$bin/aarch64-linux-android28-clang++" >> "$GITHUB_ENV"
+          echo "CXX_armv7_linux_androideabi=$bin/armv7a-linux-androideabi28-clang++" >> "$GITHUB_ENV"
+          echo "CXX_x86_64_linux_android=$bin/x86_64-linux-android28-clang++" >> "$GITHUB_ENV"
+          curl --fail --location --retry 3 https://github.com/JetBrains/kotlin/releases/download/v2.1.20/kotlin-compiler-2.1.20.zip -o "$RUNNER_TEMP/kotlin.zip"
+          echo "a118197b0de55ffab2bc8d5cd03a5e39033cfb53383d6931bc761dec0784891a  $RUNNER_TEMP/kotlin.zip" | sha256sum --check
+          unzip -q "$RUNNER_TEMP/kotlin.zip" -d "$RUNNER_TEMP/kotlin"
+          echo "KOTLIN_HOME=$RUNNER_TEMP/kotlin/kotlinc" >> "$GITHUB_ENV"
+      - name: Test upstream opcode uniqueness and clean embedding
+        if: matrix.part == 'android'
+        run: |
+          (cd upstream/crates/nsh-platform-android && javac -d "$RUNNER_TEMP/nsh-wire" java/com/longbridge/nsh/MediaSessionModel.java tests/java/com/longbridge/nsh/MediaSessionModelTest.java)
+          java -cp "$RUNNER_TEMP/nsh-wire" com.longbridge.nsh.MediaSessionModelTest
+          (cd upstream && cargo test --locked -p xtask a_command_opcode_is_used_once)
+          python3 -B candidate/android.py upstream out/android
+      - if: matrix.part != 'windows-input'
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+        with:
+          name: candidate-0.11.1-${{ matrix.part }}-${{ github.run_attempt }}
+          path: out/
+          if-no-files-found: error
+          retention-days: 7

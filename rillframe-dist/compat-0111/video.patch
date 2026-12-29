@@ -1,0 +1,243 @@
+diff --git a/crates/nsh-platform-android/java/com/longbridge/nsh/NshView.java b/crates/nsh-platform-android/java/com/longbridge/nsh/NshView.java
+index dd232f6..4af17f8 100644
+--- a/crates/nsh-platform-android/java/com/longbridge/nsh/NshView.java
++++ b/crates/nsh-platform-android/java/com/longbridge/nsh/NshView.java
+@@ -1946,6 +1946,10 @@ public class NshView extends FrameLayout {
+      * the dev server, read from the asset directory or from the APK).
+      */
+     void setMediaSource(android.media.MediaPlayer player, String uri) throws java.io.IOException {
++        if (uri.startsWith("http://") || uri.startsWith("https://")) {
++            player.setDataSource(uri);
++            return;
++        }
+         if (!uri.startsWith("asset:/")) {
+             player.setDataSource(getContext(), android.net.Uri.parse(uri));
+             return;
+@@ -1956,7 +1960,7 @@ public class NshView extends FrameLayout {
+         String apk = assetApk;
+         File extension = extensionAsset(path);
+         if (http != null) {
+-            player.setDataSource(getContext(), android.net.Uri.parse(http + path));
++            player.setDataSource(http + path);
+         } else if (extension != null) {
+             player.setDataSource(extension.getPath());
+         } else if (dir != null) {
+diff --git a/crates/nsh-platform-android/java/com/longbridge/nsh/VideoBox.java b/crates/nsh-platform-android/java/com/longbridge/nsh/VideoBox.java
+index 37ac6bd..4bb95bb 100644
+--- a/crates/nsh-platform-android/java/com/longbridge/nsh/VideoBox.java
++++ b/crates/nsh-platform-android/java/com/longbridge/nsh/VideoBox.java
+@@ -7,8 +7,6 @@ import android.graphics.Matrix;
+ import android.graphics.SurfaceTexture;
+ import android.graphics.drawable.Drawable;
+ import android.media.AudioAttributes;
+-import android.media.AudioFocusRequest;
+-import android.media.AudioManager;
+ import android.media.MediaPlayer;
+ import android.view.MotionEvent;
+ import android.view.Surface;
+@@ -53,9 +51,7 @@ final class VideoBox extends WidgetBox implements TextureView.SurfaceTextureList
+     private float progressInterval = 250;
+     /** 0 default, 1 playback, 2 mix with others. */
+     private int audioSession;
+-    /** Audio focus while a `playback` video plays (`updateFocus`). */
+-    private AudioFocusRequest focusRequest;
+-    private boolean hasFocus;
++    private final VideoAudioFocus focus;
+     /** Pauses it, as the controller does, when its sound would move to the speaker. */
+     private final NoisyAudio noisy;
+     private int videoWidth, videoHeight;
+@@ -66,6 +62,8 @@ final class VideoBox extends WidgetBox implements TextureView.SurfaceTextureList
+         super(context, mounter, id, new TextureView(context));
+         this.host = host;
+         noisy = new NoisyAudio(context, this::pause);
++        focus = new VideoAudioFocus(context, this::audioAttributes, () -> apply(true),
++                () -> notifyFocus(true, false), interrupted -> notifyFocus(false, interrupted));
+         texture = (TextureView) widget;
+         // The system draws an opaque one without blending, so where a view around it hands its opacity to what is in
+         // it (`Box.hasOverlappingRendering`: an outer shadow, an outline), the video fades to black, not to what is behind.
+@@ -95,10 +93,7 @@ final class VideoBox extends WidgetBox implements TextureView.SurfaceTextureList
+         boolean reopen = audioSession != this.audioSession && player != null;
+         if (audioSession != this.audioSession) {
+             this.audioSession = audioSession;
+-            if (focusRequest != null) {
+-                abandonFocus();
+-                focusRequest = null;
+-            }
++            focus.release();
+         }
+         if (resizeMode != this.resizeMode) {
+             this.resizeMode = resizeMode;
+@@ -170,9 +165,9 @@ final class VideoBox extends WidgetBox implements TextureView.SurfaceTextureList
+             mounter.event(id, Native.END);
+             if (repeat) {
+                 if (seekable(mp)) mp.seekTo(0);
+-                mp.start();
++                apply(true);
+             } else {
+-                // It stopped: the other apps' audio may play again.
++                focus.release();
+                 playingChanged();
+             }
+         });
+@@ -204,7 +199,8 @@ final class VideoBox extends WidgetBox implements TextureView.SurfaceTextureList
+             host.setMediaSource(p, source);
+             p.prepareAsync();
+         } catch (Exception e) {
+-            mounter.eventMap(id, Native.ERROR, new String[] {"message"}, new Object[] {String.valueOf(e.getMessage())});
++            release();
++            mounter.eventMap(id, Native.ERROR, new String[] {"message"}, new Object[] {"media source unavailable"});
+         }
+     }
+
+@@ -214,12 +210,12 @@ final class VideoBox extends WidgetBox implements TextureView.SurfaceTextureList
+      */
+     private void apply(boolean toggled) {
+         MediaPlayer p = player;
+-        if (p == null || !prepared) return;
++        if (p == null || !prepared || silenced) return;
+         float v = muted ? 0 : Math.max(0, Math.min(1, volume));
+         p.setVolume(v, v);
+         if (toggled) {
+-            if (paused) {
+-                if (p.isPlaying()) p.pause();
++            if (!focus.canPlay(audioSession == 1, paused)) {
++                if (p.isPlaying()) focus.pausePlaying(paused, p::pause);
+             } else if (!p.isPlaying()) {
+                 p.start();
+                 ended = false;
+@@ -227,7 +223,7 @@ final class VideoBox extends WidgetBox implements TextureView.SurfaceTextureList
+         }
+         applySpeed(p);
+         removeCallbacks(progress);
+-        if (!paused && !ended) postDelayed(progress, (long) progressInterval);
++        if (!paused && !ended && p.isPlaying()) postDelayed(progress, (long) progressInterval);
+         playingChanged();
+     }
+
+@@ -351,6 +347,7 @@ final class VideoBox extends WidgetBox implements TextureView.SurfaceTextureList
+
+     private void release() {
+         removeCallbacks(progress);
++        focus.release();
+         prepared = false;
+         ended = false;
+         if (player != null) {
+@@ -374,7 +371,7 @@ final class VideoBox extends WidgetBox implements TextureView.SurfaceTextureList
+
+     /** The player may have started or stopped. */
+     private void playingChanged() {
+-        updateFocus();
++        noisy.heard(isPlaying() && !muted && volume > 0);
+         keepAwake();
+     }
+
+@@ -396,61 +393,11 @@ final class VideoBox extends WidgetBox implements TextureView.SurfaceTextureList
+         keepAwake();
+     }
+
+-    /**
+-     * Holds audio focus while a `playback` video plays, and only then: other
+-     * apps pause while it plays and resume once it pauses, ends or goes
+-     * (`AUDIOFOCUS_GAIN_TRANSIENT`). Speech pauses rather than ducks when
+-     * another app takes the focus, and plays on when it comes back.
+-     */
+-    private void updateFocus() {
+-        MediaPlayer p = player;
+-        boolean playing = p != null && prepared && p.isPlaying();
+-        noisy.heard(playing && !muted && volume > 0);
+-        boolean wanted = audioSession == 1 && playing;
+-        if (wanted == hasFocus) return;
+-        AudioManager manager = (AudioManager) getContext().getSystemService(Context.AUDIO_SERVICE);
+-        if (manager == null) return;
+-        if (!wanted) {
+-            abandonFocus();
+-            return;
+-        }
+-        if (focusRequest == null) {
+-            focusRequest = new AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN_TRANSIENT)
+-                    .setAudioAttributes(audioAttributes())
+-                    .setWillPauseWhenDucked(true)
+-                    .setOnAudioFocusChangeListener(this::focusChanged)
+-                    .build();
+-        }
+-        hasFocus = manager.requestAudioFocus(focusRequest) == AudioManager.AUDIOFOCUS_REQUEST_GRANTED;
+-    }
+-
+-    private void focusChanged(int change) {
+-        MediaPlayer p = player;
+-        if (change == AudioManager.AUDIOFOCUS_GAIN) {
+-            hasFocus = true;
+-            if (p != null && prepared && !paused && !p.isPlaying()) {
+-                p.start();
+-                applySpeed(p);
+-                updateFocus();
+-            }
+-        } else if (change == AudioManager.AUDIOFOCUS_LOSS) {
+-            // Gone for good: paused as by the controller, until the
+-            // `paused` prop changes or the controller plays it.
+-            hasFocus = false;
+-            if (p != null && prepared && p.isPlaying()) p.pause();
+-            paused = true;
+-        } else if (p != null && prepared && p.isPlaying()) {
+-            // Lost for a while (a call, a navigation prompt): back on GAIN.
+-            p.pause();
++    private void notifyFocus(boolean paused, boolean interrupted) {
++        if (!silenced && player != null && prepared && mounter.wants(id, Native.PROGRESS)) {
++            mounter.eventMap(id, Native.PROGRESS, new String[] {"currentTime", "duration", "audioFocusPaused", "audioFocusInterrupted"},
++                    new Object[] {player.getCurrentPosition() / 1000.0, player.getDuration() / 1000.0, paused, interrupted});
+         }
+-        keepAwake();
+-    }
+-
+-    private void abandonFocus() {
+-        if (focusRequest == null) return;
+-        hasFocus = false;
+-        AudioManager manager = (AudioManager) getContext().getSystemService(Context.AUDIO_SERVICE);
+-        if (manager != null) manager.abandonAudioFocusRequest(focusRequest);
+     }
+
+     /**
+@@ -459,6 +406,7 @@ final class VideoBox extends WidgetBox implements TextureView.SurfaceTextureList
+      */
+     void silence() {
+         silenced = true;
++        focus.release();
+         removeCallbacks(progress);
+         paused = true;
+         muted = true;
+@@ -478,7 +426,6 @@ final class VideoBox extends WidgetBox implements TextureView.SurfaceTextureList
+     void destroy() {
+         if (controller != null) controller.hide();
+         release();
+-        abandonFocus();
+         if (surface != null) {
+             surface.release();
+             surface = null;
+@@ -521,22 +468,16 @@ final class VideoBox extends WidgetBox implements TextureView.SurfaceTextureList
+
+     @Override
+     public void start() {
+-        if (player != null && prepared) {
+-            player.start();
+-            ended = false;
+-            applySpeed(player);
+-            paused = false;
+-            removeCallbacks(progress);
+-            post(progress);
+-            playingChanged();
+-        }
++        if (player == null || !prepared || silenced) return;
++        paused = false;
++        apply(true);
+     }
+
+     @Override
+     public void pause() {
+-        if (player != null && prepared) player.pause();
++        if (silenced) return;
+         paused = true;
+-        playingChanged();
++        apply(true);
+     }
+
+     @Override

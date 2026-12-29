@@ -71,12 +71,15 @@ pub(super) fn build(sdk: &Sdk, out: &Path) -> anyhow::Result<()> {
             .collect::<String>()
     );
     let stamp = out.join("android-host-toolchain.txt");
+    let min_sdk_marker = out.join("android-host-min-sdk.txt");
+    let min_sdk_contents = format!("{MIN_SDK}\n");
     let jar = out.join("classes.jar");
     let packaged_stdlib = out.join("kotlin-stdlib.jar");
     let dex = out.join("classes.dex");
     if jar.is_file()
         && packaged_stdlib.is_file()
         && dex.is_file()
+        && fs::read_to_string(&min_sdk_marker).is_ok_and(|saved| saved == min_sdk_contents)
         && fs::read_to_string(&stamp).is_ok_and(|saved| saved == identity)
     {
         return Ok(());
@@ -151,6 +154,7 @@ pub(super) fn build(sdk: &Sdk, out: &Path) -> anyhow::Result<()> {
     if !dex.is_file() || out.join("classes2.dex").exists() {
         bail!("expected exactly one Android host dex file");
     }
+    fs::write(min_sdk_marker, min_sdk_contents)?;
     fs::write(stamp, identity)?;
     step.done("compiled the Android host");
     Ok(())

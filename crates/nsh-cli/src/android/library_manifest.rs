@@ -1300,6 +1300,8 @@ mod tests {
             target_sdk: super::super::DEFAULT_TARGET_SDK,
             min_sdk: MIN_SDK,
             screen_orientation: None,
+            tv_banner: None,
+            picture_in_picture: false,
             activity: "com.example.Main",
             dev: false,
             cleartext: super::super::Cleartext::Default,

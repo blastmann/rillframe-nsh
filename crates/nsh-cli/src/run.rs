@@ -1183,7 +1183,7 @@ fn run_android(
                 .filter(|&icon| android_icon_found(icon)),
             android: &config.android,
             target_sdk: config.android.target_sdk()?,
-            min_sdk: config.android.min_sdk()?,
+            min_sdk: config.android.min_sdk_for_runtime(&runtime)?,
             screen_orientation: config.android.screen_orientation()?,
             extract_native_libs: config.android.extract_native_libs,
             schemes: &config.schemes,
@@ -1360,6 +1360,15 @@ fn android_host_version(
     if !schemes.is_empty() {
         version.push_str(&format!("\nschemes {}", schemes.join(" ")));
     }
+    if let Some(app) = app {
+        if let Some(tv) = &app.android.tv {
+            version.push_str(&format!("\ntvBanner {}:{}", tv.banner.display(),
+                crate::android::file_sha256(&tv.banner).unwrap_or_default()));
+        }
+        if app.android.supports_picture_in_picture {
+            version.push_str("\npictureInPicture true");
+        }
+    }
     version.push_str("\ncleartext ");
     version.push_str(host.cleartext().stamp());
     version
@@ -1451,7 +1460,11 @@ pub(crate) fn install_android_host(
     });
     // The oldest API level it runs on: the app's (no higher than the level
     // it targets, so no higher than the host's either).
-    let min_sdk = app.map_or(android::MIN_SDK, |app| app.min_sdk);
+    let runtime_minimum = android::runtime_min_sdk(runtime)?;
+    let min_sdk = app.map_or(runtime_minimum, |app| app.min_sdk);
+    if min_sdk < runtime_minimum || min_sdk > target_sdk {
+        bail!("Android development host minimum is incompatible with the selected runtime");
+    }
     let screen_orientation = app.and_then(|app| app.screen_orientation);
     let extract_native_libs = app.and_then(|app| app.extract_native_libs);
     let placeholders = app.map(|_| &manifest.manifest_placeholders);
@@ -1473,6 +1486,8 @@ pub(crate) fn install_android_host(
                 target_sdk,
                 min_sdk,
                 screen_orientation,
+                tv_banner: app.and_then(|app| app.android.tv.as_ref()).map(|tv| tv.banner.as_path()),
+                picture_in_picture: app.is_some_and(|app| app.android.supports_picture_in_picture),
                 activity: "com.longbridge.nsh.DevActivity",
                 dev: true,
                 cleartext: host.cleartext(),
@@ -1551,6 +1566,9 @@ fn installed_host(sdk: &crate::android::Sdk, serial: &str, package: &str) -> Opt
 fn runtime_version(runtime: &Path, abis: &[String]) -> anyhow::Result<String> {
     let mut parts = Vec::new();
     let mut files = vec![runtime.join("classes.dex")];
+    if runtime.join(crate::android::RUNTIME_MIN_SDK_FILE).exists() {
+        files.push(runtime.join(crate::android::RUNTIME_MIN_SDK_FILE));
+    }
     for entry in fs::read_dir(runtime.join("lib"))? {
         let dir = entry?.path();
         // Libraries of other ABIs left from earlier runs are not in the APK.
@@ -1561,8 +1579,13 @@ fn runtime_version(runtime: &Path, abis: &[String]) -> anyhow::Result<String> {
         {
             continue;
         }
-        files.push(dir.join("libnsh.so"));
+        if dir.file_name().and_then(|name| name.to_str())
+            .is_some_and(|abi| crate::android::ABIS.contains(&abi) || abi == "x86")
+        {
+            files.extend(crate::android::runtime_native_files(&dir)?);
+        }
     }
+    files.sort();
     for file in files {
         if let Ok(meta) = fs::metadata(&file) {
             let modified = meta
@@ -1570,7 +1593,8 @@ fn runtime_version(runtime: &Path, abis: &[String]) -> anyhow::Result<String> {
                 .duration_since(std::time::UNIX_EPOCH)
                 .map(|d| d.as_secs())
                 .unwrap_or(0);
-            parts.push(format!("{}:{}:{modified}", file.display(), meta.len()));
+            let sha = crate::android::file_sha256(&file)?;
+            parts.push(format!("{}:{}:{modified}:{sha}", file.display(), meta.len()));
         }
     }
     Ok(parts.join("\n"))

@@ -258,6 +258,15 @@ pub(crate) fn dist() -> anyhow::Result<()> {
         let built = android::build(true, dev, &abis, false, None)?;
         let dest = out.join("runtime/android").join(name);
         copy(&built.join("classes.dex"), &dest.join("classes.dex"))?;
+        copy(&built.join("android-host-min-sdk.txt"), &dest.join("android-host-min-sdk.txt"))?;
+        // AAR consumers supply the matching standard library separately
+        // (it is already in classes.dex, never in classes.jar).
+        let stdlib = out.join("embed/android/kotlin-stdlib.jar");
+        let built_stdlib = built.join("kotlin-stdlib.jar");
+        if stdlib.exists() && fs::read(&stdlib)? != fs::read(&built_stdlib)? {
+            anyhow::bail!("Android development and release hosts use different Kotlin standard libraries");
+        }
+        copy(&built_stdlib, &stdlib)?;
         for abi in &abis {
             for dir in ["lib", "symbols"] {
                 copy(

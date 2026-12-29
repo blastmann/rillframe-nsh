@@ -68,6 +68,63 @@ pub(crate) use libraries::{Library, file_sha256};
 
 /// Minimum Android version (API 26, Android 8.0), as the runtime is built.
 pub(crate) const MIN_SDK: u32 = 26;
+/// The selected runtime can publish its own raised minimum. An absent
+/// marker means the unmodified upstream runtime; malformed markers fail.
+pub(crate) const RUNTIME_MIN_SDK_FILE: &str = "android-host-min-sdk.txt";
+pub(crate) fn runtime_min_sdk(runtime: &Path) -> anyhow::Result<u32> {
+    let marker = runtime.join(RUNTIME_MIN_SDK_FILE);
+    match fs::symlink_metadata(&marker) {
+        Ok(meta) if meta.is_file() && !meta.file_type().is_symlink() && meta.len() == 3 => {
+            let bytes = fs::read(&marker)?;
+            match bytes.as_slice() {
+                b"28\n" => Ok(28),
+                _ => bail!("invalid Android runtime minimum SDK marker in {}", runtime.display()),
+            }
+        }
+        Ok(_) => bail!("Android runtime minimum SDK marker is not an ordinary file"),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(MIN_SDK),
+        Err(e) => Err(e.into()),
+    }
+}
+
+/// Read the exact ordinary, uniquely named shared libraries in one runtime
+/// ABI directory. No link or arbitrary ZIP name is accepted.
+pub(crate) fn runtime_native_files(dir: &Path) -> anyhow::Result<Vec<PathBuf>> {
+    let parent = dir.parent().context("Android runtime ABI path parent")?;
+    match fs::symlink_metadata(parent) {
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(Vec::new()),
+        Err(e) => return Err(e.into()),
+        Ok(meta) if !meta.is_dir() || meta.file_type().is_symlink() => {
+            bail!("Android runtime native library root is not an ordinary directory")
+        }
+        Ok(_) => {}
+    }
+    match fs::symlink_metadata(dir) {
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(Vec::new()),
+        Err(e) => return Err(e.into()),
+        Ok(meta) if !meta.is_dir() || meta.file_type().is_symlink() => bail!("Android runtime ABI path is not an ordinary directory"),
+        Ok(_) => {}
+    }
+    let mut files = Vec::new();
+    for entry in fs::read_dir(dir)? {
+        let entry = entry?;
+        let path = entry.path();
+        if path.extension().is_none_or(|ext| ext != "so") {
+            continue;
+        }
+        let name = entry.file_name();
+        let name = name.to_str().context("non-UTF-8 Android runtime library name")?;
+        if !name.starts_with("lib") || !name.ends_with(".so")
+            || !name.bytes().all(|b| b.is_ascii_alphanumeric() || b"_.+-".contains(&b))
+            || !entry.file_type()?.is_file() || entry.file_type()?.is_symlink()
+        {
+            bail!("invalid Android runtime shared library name or file type: {name}");
+        }
+        files.push(path);
+    }
+    files.sort();
+    Ok(files)
+}
 /// The Android version apps target unless `nsh.json` `android.targetSdk`
 /// names another (API 36, Android 16: what Google Play requires of new apps
 /// and updates since 2026-08-31).
@@ -162,7 +219,10 @@ impl Sdk {
     /// A cargo command set up to cross-compile for `triple` with the NDK
     /// (`ANDROID_NDK_HOME`, else the newest NDK of the SDK): an app's own
     /// `libnsh.so` (`rust_app.rs`).
-    pub(crate) fn ndk_cargo(&self, triple: &str) -> anyhow::Result<Command> {
+    pub(crate) fn ndk_cargo(&self, triple: &str, runtime_minimum: u32) -> anyhow::Result<Command> {
+        if !matches!(runtime_minimum, MIN_SDK | 28) {
+            bail!("unsupported Android runtime NDK minimum {runtime_minimum}");
+        }
         let toolchain = self.ndk_toolchain()?;
         let bin = toolchain.join("bin");
         // On Windows the NDK's per-target compilers are batch files.
@@ -173,10 +233,10 @@ impl Sdk {
             "armv7-linux-androideabi" => "armv7a-linux-androideabi",
             other => other,
         };
-        let clang = bin.join(format!("{clang_target}{MIN_SDK}-clang{script}"));
+        let clang = bin.join(format!("{clang_target}{runtime_minimum}-clang{script}"));
         // cc-rs otherwise looks for `<triple>-clang++`, which the NDK does not
         // ship, so the C++ build scripts of dependencies (oboe-sys) fail.
-        let clangxx = bin.join(format!("{clang_target}{MIN_SDK}-clang++{script}"));
+        let clangxx = bin.join(format!("{clang_target}{runtime_minimum}-clang++{script}"));
         let env_triple = triple.replace('-', "_");
         // New NDKs keep the C standard headers their clang carries (stdbool.h
         // &c.) out of the sysroot: whatever libclang bindgen of the C
@@ -195,7 +255,7 @@ impl Sdk {
         // bindgen splits this variable like a shell: quoted, with forward slashes,
         // so that the backslashes and spaces of a Windows path survive.
         let mut extra = format!(
-            "--target={clang_target}{MIN_SDK} --sysroot=\"{}\"",
+            "--target={clang_target}{runtime_minimum} --sysroot=\"{}\"",
             toolchain
                 .join("sysroot")
                 .display()
@@ -332,6 +392,8 @@ pub(crate) struct Apk<'a> {
     /// (`android:screenOrientation`), from `nsh.json`
     /// `android.screenOrientation`. `None` leaves the attribute off.
     pub(crate) screen_orientation: Option<&'a str>,
+    pub(crate) tv_banner: Option<&'a Path>,
+    pub(crate) picture_in_picture: bool,
     /// `com.longbridge.nsh.DevActivity` or `com.longbridge.nsh.AppActivity`.
     pub(crate) activity: &'a str,
     /// Development builds: debuggable, uncompressed native libraries.
@@ -668,6 +730,10 @@ pub(crate) fn build_apk(sdk: &Sdk, apk: &Apk<'_>, out: &Path) -> anyhow::Result<
 /// laid out as Google Play reads them (module `base`): the same as Gradle's
 /// `bundleRelease`, without Gradle or bundletool.
 pub(crate) fn build(sdk: &Sdk, apk: &Apk<'_>, format: Format, out: &Path) -> anyhow::Result<()> {
+    let runtime_minimum = runtime_min_sdk(apk.runtime)?;
+    if apk.min_sdk < runtime_minimum || apk.min_sdk > apk.target_sdk {
+        bail!("Android package minSdk {} cannot use runtime minimum {runtime_minimum} and targetSdk {}", apk.min_sdk, apk.target_sdk);
+    }
     let work = out.with_extension(format!("{}-work", format.extension()));
     if work.exists() {
         fs::remove_dir_all(&work)?;
@@ -692,6 +758,19 @@ pub(crate) fn build(sdk: &Sdk, apk: &Apk<'_>, format: Format, out: &Path) -> any
         for entry in fs::read_dir(&compiled)? {
             flat.push(entry?.path());
         }
+    }
+
+    if let Some(banner) = apk.tv_banner {
+        let dir = work.join("res").join("drawable-xhdpi");
+        fs::create_dir_all(&dir)?;
+        let path = dir.join("tv_banner.png");
+        let png = image::load_from_memory_with_format(&fs::read(banner)?, image::ImageFormat::Png)
+            .with_context(|| format!("decode Android TV banner {}", banner.display()))?;
+        if png.width() < 320 || u64::from(png.width()) * 9 != u64::from(png.height()) * 16 {
+            bail!("Android TV banner must be a 16:9 PNG at least 320 × 180");
+        }
+        png.resize_exact(320, 180, image::imageops::FilterType::Lanczos3).save(&path)?;
+        flat.extend(compile_resources(sdk, &[path], &work.join("compiled-tv"))?);
     }
 
     // The launch screen: the theme the manifest names and what it uses.
@@ -1382,6 +1461,20 @@ fn manifest_xml(
         ),
         None => String::new(),
     };
+    let pip = if apk.picture_in_picture { r#" android:supportsPictureInPicture="true""# } else { "" };
+    let (features, banner, launcher) = if apk.tv_banner.is_some() {
+        (
+            r#"
+    <uses-feature android:name="android.software.leanback" android:required="false" />
+    <uses-feature android:name="android.hardware.touchscreen" android:required="false" />"#,
+            r#" android:banner="@drawable/tv_banner""#,
+            r#"
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LEANBACK_LAUNCHER" />
+            </intent-filter>"#,
+        )
+    } else { ("", "", "") };
     let schemes = if apk.schemes.is_empty() {
         String::new()
     } else {
@@ -1473,7 +1566,7 @@ fn manifest_xml(
     };
     format!(
         r#"<?xml version="1.0" encoding="utf-8"?>
-<manifest xmlns:android="http://schemas.android.com/apk/res/android" package="{package}">{permissions}
+<manifest xmlns:android="http://schemas.android.com/apk/res/android" package="{package}">{features}{permissions}
     <!-- Text actions (Translate and the like) the selection menu offers,
         as TextView's: Android 11+ hides other apps' activities otherwise. -->
     <queries>
@@ -1482,7 +1575,7 @@ fn manifest_xml(
             <data android:mimeType="text/plain" />
         </intent>{queries}
     </queries>
-    <application android:label="{label}"{icon}{cleartext}{backup}
+    <application android:label="{label}"{icon}{cleartext}{backup}{banner}
         android:extractNativeLibs="{extract}"{back}
         android:supportsRtl="true"
         android:theme="{theme}">{rust}{share_meta}
@@ -1493,13 +1586,13 @@ fn manifest_xml(
             android:authorities="{package}.files"
             android:exported="false"
             android:grantUriPermissions="true" />{updater_provider}
-        <activity android:name="{activity}" android:exported="true"{launch_mode}{screen_orientation}
+        <activity android:name="{activity}" android:exported="true"{launch_mode}{screen_orientation}{pip}
             android:windowSoftInputMode="adjustResize"
             android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboard|keyboardHidden|navigation|uiMode|density|fontScale|locale|layoutDirection">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />
                 <category android:name="android.intent.category.LAUNCHER" />
-            </intent-filter>{schemes}{links}{shares}
+            </intent-filter>{launcher}{schemes}{links}{shares}
         </activity>{components}
     </application>
 </manifest>
@@ -1776,17 +1869,21 @@ fn add_files(
         zip.write_all(&bytes)?;
     }
     let libs = apk.runtime.join("lib");
+    let library_root = fs::symlink_metadata(&libs)?;
+    if !library_root.is_dir() || library_root.file_type().is_symlink() {
+        bail!("Android runtime lib path is not an ordinary directory");
+    }
     let mut available = Vec::new();
     for entry in fs::read_dir(&libs).with_context(|| format!("read {}", libs.display()))? {
-        let abi_dir = entry?.path();
-        if abi_dir.join("libnsh.so").exists() {
-            available.push(
-                abi_dir
-                    .file_name()
-                    .context("abi")?
-                    .to_string_lossy()
-                    .into_owned(),
-            );
+        let entry = entry?;
+        let abi_dir = entry.path();
+        let name = entry.file_name();
+        let name = name.to_str().context("non-UTF-8 Android ABI")?;
+        if (ABIS.contains(&name) || name == "x86") && entry.file_type()?.is_dir()
+            && fs::symlink_metadata(abi_dir.join("libnsh.so"))
+                .is_ok_and(|meta| meta.is_file() && !meta.file_type().is_symlink())
+        {
+            available.push(name.to_owned());
         }
     }
     available.sort();
@@ -1798,17 +1895,31 @@ fn add_files(
     } else {
         apk.abis
     };
+    let mut requested = std::collections::BTreeSet::new();
     for abi in abis {
+        if !requested.insert(abi) {
+            bail!("duplicate Android ABI {abi}");
+        }
         if !available.contains(abi) {
             bail!(
                 "the Android runtime has no libnsh.so for {abi} (it has {})",
                 available.join(", ")
             );
         }
-        let so = libs.join(abi).join("libnsh.so");
-        zip.start_file(format!("{}/{abi}/libnsh.so", layout.lib), lib)?;
-        zip.write_all(&fs::read(&so)?)?;
+        let runtime_files = runtime_native_files(&libs.join(abi))?;
+        let mut runtime_names = std::collections::BTreeSet::new();
+        for path in runtime_files {
+            let name = path.file_name().and_then(|name| name.to_str()).context("Android runtime file name")?;
+            if !runtime_names.insert(name.to_owned()) {
+                bail!("duplicate Android runtime library {abi}/{name}");
+            }
+            zip.start_file(format!("{}/{abi}/{name}", layout.lib), lib)?;
+            zip.write_all(&fs::read(&path)?)?;
+        }
         for (name, bytes) in libraries::native_for(&java.native, abi)? {
+            if runtime_names.contains(name) {
+                bail!("runtime and Java library both provide {abi}/{name}");
+            }
             zip.start_file(format!("{}/{abi}/{name}", layout.lib), lib)?;
             zip.write_all(bytes)?;
         }
@@ -2850,6 +2961,8 @@ mod tests {
             target_sdk: super::DEFAULT_TARGET_SDK,
             min_sdk: super::MIN_SDK,
             screen_orientation: None,
+            tv_banner: None,
+            picture_in_picture: false,
             activity: "com.longbridge.nsh.AppActivity",
             dev: false,
             cleartext: super::Cleartext::Default,
@@ -3241,6 +3354,58 @@ mod tests {
         let mut bytes = Vec::new();
         file.read_to_end(&mut bytes).unwrap();
         bytes
+    }
+
+    #[test]
+    fn runtime_profile_and_native_libraries_are_exact_and_opt_in() {
+        let (dir, base) = runtime_and_base("runtime-profile");
+        let runtime = dir.join("runtime");
+        let marker = runtime.join(super::RUNTIME_MIN_SDK_FILE);
+        assert_eq!(super::runtime_min_sdk(&runtime).unwrap(), super::MIN_SDK);
+        std::fs::write(&marker, b"28\n").unwrap();
+        assert_eq!(super::runtime_min_sdk(&runtime).unwrap(), 28);
+        std::fs::write(&marker, b"29\n").unwrap();
+        assert!(super::runtime_min_sdk(&runtime).is_err());
+        std::fs::write(&marker, b"28\n").unwrap();
+        let arm = runtime.join("lib/arm64-v8a");
+        std::fs::write(arm.join("libmpv.so"), b"arm mpv").unwrap();
+        let other = runtime.join("lib/x86_64");
+        std::fs::create_dir_all(&other).unwrap();
+        std::fs::write(other.join("libnsh.so"), b"other nsh").unwrap();
+        std::fs::write(other.join("libmpv.so"), b"other mpv").unwrap();
+        let abis = ["arm64-v8a".to_owned()];
+        let package = super::Apk { runtime: &runtime, abis: &abis, min_sdk: 28, ..apk(false, false) };
+        let out = dir.join("extra.zip");
+        let mut java = super::libraries::Contents::default();
+        super::add_files(&base, &out, &package, &java, &super::Layout::APK, false).unwrap();
+        assert_eq!(read(&out, "lib/arm64-v8a/libmpv.so"), b"arm mpv");
+        assert!(!entries(&out).iter().any(|name| name.contains("x86_64")));
+        java.native.push(super::libraries::Native {
+            from: "duplicate AAR".to_owned(),
+            abis: [(abis[0].clone(), vec![("libmpv.so".to_owned(), b"duplicate".to_vec())])].into_iter().collect(),
+        });
+        assert!(super::add_files(&base, &out, &package, &java, &super::Layout::APK, false).is_err());
+        std::fs::write(arm.join("untrusted name.so"), b"bad").unwrap();
+        assert!(super::runtime_native_files(&arm).is_err());
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn tv_launcher_and_picture_in_picture_are_independent_opt_ins() {
+        let default = manifest_of(&apk(false, false));
+        assert!(!default.contains("LEANBACK_LAUNCHER"));
+        assert!(!default.contains("supportsPictureInPicture"));
+        let pip = manifest_of(&super::Apk { picture_in_picture: true, ..apk(false, false) });
+        assert!(pip.contains("supportsPictureInPicture"));
+        assert!(!pip.contains("LEANBACK_LAUNCHER"));
+        let television = manifest_of(&super::Apk {
+            tv_banner: Some(std::path::Path::new("banner.png")), ..apk(false, false)
+        });
+        for part in ["android.intent.category.LAUNCHER", "android.intent.category.LEANBACK_LAUNCHER",
+            r#"android.hardware.touchscreen" android:required="false""#, r#"android:banner="@drawable/tv_banner""#] {
+            assert!(television.contains(part), "{part}: {television}");
+        }
+        assert!(!television.contains("supportsPictureInPicture"));
     }
 
     #[test]

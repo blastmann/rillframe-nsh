@@ -545,6 +545,11 @@ pub(crate) struct AndroidConfig {
     ///
     /// [`android::MIN_SDK`]: crate::android::MIN_SDK
     min_sdk: Option<u32>,
+    /// Optional Android TV launcher banner (16:9 PNG, at least 320×180).
+    pub(crate) tv: Option<AndroidTv>,
+    /// Enable picture-in-picture on the main Android activity.
+    #[serde(default)]
+    pub(crate) supports_picture_in_picture: bool,
     /// Screen orientation declared on the app's main `<activity>`
     /// (`android:screenOrientation`). None leaves the attribute off, so
     /// Android follows the system default (`unspecified`). Read through
@@ -617,7 +622,32 @@ pub(crate) struct AndroidConfig {
     pub(crate) launch_screen: Option<crate::apple::LaunchScreen>,
 }
 
+#[derive(Clone, Debug, Deserialize)]
+pub(crate) struct AndroidTv {
+    pub(crate) banner: PathBuf,
+}
+
 impl AndroidConfig {
+    /// A product runtime may require a newer Android than stock NSH. An
+    /// explicit lower app minimum is an error; omitted values follow the
+    /// selected runtime, just as they do for the stock runtime.
+    pub(crate) fn min_sdk_for_runtime(&self, runtime: &Path) -> anyhow::Result<u32> {
+        let minimum = crate::android::runtime_min_sdk(runtime)?;
+        self.min_sdk_for_minimum(minimum)
+    }
+
+    fn min_sdk_for_minimum(&self, minimum: u32) -> anyhow::Result<u32> {
+        let requested = self.min_sdk()?;
+        if self.min_sdk.is_some() && requested < minimum {
+            bail!("nsh.json android.minSdk {requested} is below the selected runtime minimum {minimum}");
+        }
+        let level = requested.max(minimum);
+        if level > self.target_sdk()? {
+            bail!("the selected Android runtime needs API {level}, above android.targetSdk");
+        }
+        Ok(level)
+    }
+
     /// `allowBackup`: `true` unless the app turns it off.
     pub(crate) fn allow_backup(&self) -> bool {
         self.allow_backup.unwrap_or(true)
@@ -1773,6 +1803,9 @@ pub(crate) fn read_config(entry: &Path) -> anyhow::Result<AppConfig> {
             "logDir: `{dir}` is neither an absolute path nor `${{homeDir}}/...` (no `..`, no other `${{...}}`)"
         ));
         config.log_dir = None;
+    }
+    if let Some(tv) = &mut config.android.tv {
+        tv.banner = dir.join(&tv.banner);
     }
     for library in &mut config.android.libraries {
         library.path = dir.join(&library.path);
@@ -2991,7 +3024,7 @@ fn package_android(
     };
     fs::create_dir_all(options.out)?;
     let target_sdk = config.android.target_sdk()?;
-    let min_sdk = config.android.min_sdk()?;
+    let min_sdk = config.android.min_sdk_for_runtime(&runtime)?;
     let screen_orientation = config.android.screen_orientation()?;
     let permissions = config.android.permissions()?;
     let apk_path = android_output_path(options.out, name, options.format.extension());
@@ -3015,6 +3048,8 @@ fn package_android(
             target_sdk,
             min_sdk,
             screen_orientation,
+            tv_banner: config.android.tv.as_ref().map(|tv| tv.banner.as_path()),
+            picture_in_picture: config.android.supports_picture_in_picture,
             activity: "com.longbridge.nsh.AppActivity",
             dev: options.development,
             cleartext: if config.android.uses_cleartext_traffic {
@@ -5527,6 +5562,19 @@ mod tests {
             min(serde_json::json!({ "android": { "minSdk": 36, "targetSdk": 36 } })),
             Ok(36)
         );
+    }
+
+    #[test]
+    fn android_selected_product_runtime_never_lowers_or_globally_raises_min_sdk() {
+        let min = |json: serde_json::Value, runtime_minimum| {
+            serde_json::from_value::<AppConfig>(json).unwrap().android
+                .min_sdk_for_minimum(runtime_minimum)
+        };
+        assert_eq!(min(serde_json::json!({}), 26).unwrap(), 26);
+        assert_eq!(min(serde_json::json!({}), 28).unwrap(), 28);
+        assert_eq!(min(serde_json::json!({"android":{"minSdk":30}}), 28).unwrap(), 30);
+        assert!(min(serde_json::json!({"android":{"minSdk":26}}), 28).is_err());
+        assert!(min(serde_json::json!({"android":{"targetSdk":27}}), 28).is_err());
     }
 
     #[test]

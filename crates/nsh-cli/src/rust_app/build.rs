@@ -602,6 +602,14 @@ impl RustApp {
             .join(android_runtime_dir(rust, dev, development));
         fs::create_dir_all(&out)?;
         install(&prebuilt.join("classes.dex"), &out.join("classes.dex"))?;
+        let minimum = crate::android::runtime_min_sdk(prebuilt)?;
+        let marker = crate::android::RUNTIME_MIN_SDK_FILE;
+        if minimum > crate::android::MIN_SDK {
+            crate::android::runtime_min_sdk(&out)?;
+            install(&prebuilt.join(marker), &out.join(marker))?;
+        } else if fs::symlink_metadata(out.join(marker)).is_ok() {
+            bail!("stale Android product runtime marker in app runtime cache");
+        }
         // Only what the APK takes: each ABI is a build of its own,
         // named by the request (every ABI when it names none) — never
         // listed from a prebuilt lib/ directory, which a dex-only
@@ -651,13 +659,26 @@ impl RustApp {
                     p => format!("libnsh.so of {p} for {abi}"),
                 },
             };
-            let mut cargo = sdk.ndk_cargo(triple)?;
+            let mut cargo = sdk.ndk_cargo(triple, minimum)?;
             // The runner profile strips, but `symbols/<abi>` below keeps the
             // symbol table for crash reports: the APK's copy is stripped here.
             cargo.env("CARGO_PROFILE_RUNNER_STRIP", "false");
             let lib = self.build_with(cargo, &build)?;
             let dir = out.join("lib").join(&abi);
             fs::create_dir_all(&dir)?;
+            let prebuilt_dir = prebuilt.join("lib").join(&abi);
+            let extras: Vec<_> = crate::android::runtime_native_files(&prebuilt_dir)?
+                .into_iter().filter(|path| path.file_name().is_some_and(|name| name != "libnsh.so")).collect();
+            for path in crate::android::runtime_native_files(&dir)? {
+                let name = path.file_name().context("cached Android library name")?;
+                if name != "libnsh.so" && !extras.iter().any(|source| source.file_name() == Some(name)) {
+                    bail!("stale extra Android library in app runtime cache: {}", path.display());
+                }
+            }
+            for source in extras {
+                let name = source.file_name().context("Android runtime library name")?;
+                install(&source, &dir.join(name))?;
+            }
             let dest = dir.join("libnsh.so");
             // `symbols/<abi>` keeps the library whole, for `ndk-stack`,
             // debuggers and Play Console.

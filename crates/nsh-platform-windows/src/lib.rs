@@ -37,6 +37,8 @@ mod chrome;
 mod compose;
 mod cxx_guard;
 mod decor;
+#[cfg(feature = "desktop-embed")]
+mod desktop_embed;
 #[cfg(feature = "dev")]
 pub mod dev;
 mod file_drop;

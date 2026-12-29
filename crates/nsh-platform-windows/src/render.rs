@@ -1824,7 +1824,13 @@ pub(super) fn draw_content_inner(
         }
         cx.realize();
         cx.set_transform(m);
-        native.item.draw(cx, (r.size.width.0, r.size.height.0));
+        {
+            // Any native draw callback, including one from a nested/private
+            // context, must refuse external readback on this UI thread.
+            #[cfg(feature = "desktop-embed")]
+            let _shared_draw = SharedDrawGuard::enter();
+            native.item.draw(cx, (r.size.width.0, r.size.height.0));
+        }
         if let Some((x, y, bw, bh)) = m.bounds(0.0, 0.0, r.size.width.0, r.size.height.0) {
             let s = cx.scale;
             let rect = RECT {
@@ -2036,6 +2042,8 @@ pub(crate) fn draw_offscreen(
     scale: f32,
     f: impl FnOnce(&mut DrawCx<'_>),
 ) -> bool {
+    #[cfg(feature = "desktop-embed")]
+    let _shared_draw = SharedDrawGuard::enter();
     let Ok(gfx) = gfx::get() else { return false };
     let params_hwnd = if owner.is_invalid() {
         surface.hwnd()
@@ -3363,6 +3371,8 @@ pub(crate) fn draw_popup(
     inset: (f32, f32),
     backdrops: bool,
 ) -> windows::core::Result<Vec<Placement>> {
+    #[cfg(feature = "desktop-embed")]
+    let _shared_draw = SharedDrawGuard::enter();
     let _frame = crate::decor::begin_frame();
     let (session, _) =
         DrawSession::begin(gfx, target, scale, hwnd, Some(&color_f(Color::TRANSPARENT)));
@@ -3390,6 +3400,36 @@ pub(crate) fn draw_popup(
     drawn.and_then(|b| ended.map(|()| b))
 }
 
+// The owner-thread shared Gfx is already in use during any ordinary
+// or offscreen draw pass, including every native component callback.
+// Tracking is restricted to desktop embed builds; nested internal draws
+// preserve the prior state and all existing drawing behavior.
+#[cfg(feature = "desktop-embed")]
+thread_local! { static SHARED_DRAW_ACTIVE: std::cell::Cell<bool> = const { std::cell::Cell::new(false) }; }
+#[cfg(feature = "desktop-embed")]
+pub(crate) fn shared_draw_active() -> bool {
+    SHARED_DRAW_ACTIVE.with(std::cell::Cell::get)
+}
+#[cfg(feature = "desktop-embed")]
+pub(crate) struct SharedDrawGuard(bool);
+#[cfg(feature = "desktop-embed")]
+impl SharedDrawGuard {
+    pub(crate) fn enter() -> Self {
+        Self(SHARED_DRAW_ACTIVE.with(|state| state.replace(true)))
+    }
+}
+#[cfg(feature = "desktop-embed")]
+impl Drop for SharedDrawGuard {
+    fn drop(&mut self) {
+        SHARED_DRAW_ACTIVE.with(|state| state.set(self.0));
+    }
+}
+#[cfg(all(test, feature = "desktop-embed"))]
+pub(crate) fn test_inside_shared_draw(f: impl FnOnce()) {
+    let _guard = SharedDrawGuard::enter();
+    f();
+}
+
 /// Draws the tree into `target` (its DPI set for `scale`), and into the
 /// layers of `composition` above its web views.
 #[allow(clippy::too_many_arguments)]
@@ -3403,6 +3443,8 @@ pub(crate) fn draw_into(
     areas: Option<&[D2D_RECT_F]>,
     window: Option<(&NshView, (u32, u32))>,
 ) -> windows::core::Result<Drawn> {
+    #[cfg(feature = "desktop-embed")]
+    let _shared_draw = SharedDrawGuard::enter();
     // The decoration bitmaps this pass draws with are the last evicted if
     // the cache overflows mid-frame ([`crate::decor::begin_frame`]).
     let _frame = crate::decor::begin_frame();

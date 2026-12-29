@@ -386,6 +386,11 @@ impl AppView {
         Ok(view)
     }
 
+    #[cfg(all(test, feature = "desktop-d3d11"))]
+    pub(crate) fn d3d11_test_snapshot(&self) -> windows::core::Result<crate::render::Pixels> {
+        crate::render::snapshot(&self.surface, 1.0, None)
+    }
+
     /// The view's window.
     pub fn hwnd(&self) -> HWND {
         self.hwnd
@@ -480,6 +485,10 @@ impl AppView {
 
     /// Runs `app`, replacing what ran.
     pub fn load(&self, app: App) {
+        self.load_with_ui_sets(app, ui_sets());
+    }
+
+    pub(crate) fn load_with_ui_sets(&self, app: App, ui_sets: Vec<nsh_core::element::Registry>) {
         let access = match &app {
             App::Js(bundle) => bundle.policy.access(),
             // Native code reaches what the platform allows.
@@ -505,7 +514,7 @@ impl AppView {
             // NSH draws no header: a page's `header` sits at its top.
             header_heights: nsh_core::NO_NATIVE_HEADER,
             limits: options.limits,
-            ui_sets: ui_sets(),
+            ui_sets,
             runtime: None,
             support_dir: nsh_engine::support_dir(),
             data_dir: options.data_dir.clone(),

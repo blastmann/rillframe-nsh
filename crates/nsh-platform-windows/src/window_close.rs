@@ -34,6 +34,10 @@ const TIMER: usize = 0x4e53_4843;
 
 /// The user asked to close the main window, as `reason` says.
 pub(crate) fn close_press(surface: &Surface, reason: CloseReason) {
+    #[cfg(feature = "desktop-embed")]
+    if crate::desktop_embed::host_request_close(surface, 1) {
+        return;
+    }
     let hwnd = surface.hwnd();
     let Some(shell) = crate::window::shell(hwnd) else {
         return;
@@ -102,6 +106,10 @@ fn finish(surface: &Surface) {
 /// Closes the main window without asking (`Request(Close)`, `Quit`):
 /// after the batch being applied, from the message loop.
 pub(crate) fn close(surface: &Surface) {
+    #[cfg(feature = "desktop-embed")]
+    if crate::desktop_embed::host_request_close(surface, 2) {
+        return;
+    }
     let hwnd = surface.hwnd();
     // SAFETY: posting to the surface's live window.
     let _ = unsafe { PostMessageW(Some(hwnd), WM_NSH_CLOSE, WPARAM(0), LPARAM(0)) };

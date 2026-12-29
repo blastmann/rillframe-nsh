@@ -275,6 +275,8 @@ fn is_back_key(vk: u16, m: Modifiers) -> bool {
 /// 2 px shorter, #6138). `rasterize: false` keeps only the command list
 /// (for a shader, which reads it).
 fn record(surface: &Surface, view: &NshView, rasterize: bool) -> Option<Picture> {
+    #[cfg(feature = "desktop-embed")]
+    let _shared_draw = crate::render::SharedDrawGuard::enter();
     let gfx = crate::gfx::get().ok()?;
     let (hwnd, scale) = crate::app_window::window_showing(surface, view);
     let dark = crate::system::dark(surface);

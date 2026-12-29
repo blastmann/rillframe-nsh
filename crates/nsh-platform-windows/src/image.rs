@@ -877,11 +877,25 @@ impl Load {
     }
 }
 
+/// Cancel a callback without reentering a destroyed TLS key or dropping the
+/// callback while its table is borrowed. Ticket cancellation remains in Load.
+fn cancel_waiting<T: 'static>(key: &'static std::thread::LocalKey<Waiting<T>>, id: u64) {
+    let removed = key
+        .try_with(|slot| {
+            slot.try_borrow_mut()
+                .ok()
+                .and_then(|mut entries| entries.remove(&id))
+        })
+        .ok()
+        .flatten();
+    drop(removed);
+}
+
 impl Drop for Load {
     fn drop(&mut self) {
         if self.ticket.is_some() {
-            WAITING.with_borrow_mut(|w| w.remove(&self.ids.0));
-            PROGRESS.with_borrow_mut(|p| p.remove(&self.ids.1));
+            cancel_waiting(&WAITING, self.ids.0);
+            cancel_waiting(&PROGRESS, self.ids.1);
         }
     }
 }
@@ -2556,6 +2570,70 @@ mod tests {
     use nsh_core::image::loader::{Location, resolve};
 
     use super::*;
+
+    // This is the *same* TLS key that owns the value being destroyed.
+    // No ordering between unrelated TLS destructors is assumed.
+    struct CancelDuringOwnTlsDrop;
+
+    static EXIT_CANCELLED: AtomicBool = AtomicBool::new(false);
+    thread_local! {
+        static EXIT_WAITING: Waiting<CancelDuringOwnTlsDrop> = RefCell::default();
+    }
+
+    impl Drop for CancelDuringOwnTlsDrop {
+        fn drop(&mut self) {
+            let unavailable = EXIT_WAITING.try_with(|_| ()).is_err();
+            // An old-style unconditional with_borrow_mut would panic here.
+            // Catch it inside the destructor so a RED fixture does not abort
+            // the whole test process.
+            let cancelled =
+                std::panic::catch_unwind(|| cancel_waiting(&EXIT_WAITING, 1)).is_ok();
+            EXIT_CANCELLED.store(unavailable && cancelled, Ordering::SeqCst);
+        }
+    }
+
+    #[test]
+    fn image_callback_cancellation_during_own_tls_destruction_does_not_panic() {
+        EXIT_CANCELLED.store(false, Ordering::SeqCst);
+        std::thread::spawn(|| {
+            EXIT_WAITING.with_borrow_mut(|entries| entries.insert(1, CancelDuringOwnTlsDrop));
+        })
+        .join()
+        .unwrap();
+        assert!(EXIT_CANCELLED.load(Ordering::SeqCst));
+    }
+
+    struct CancelledCallback;
+
+    static CALLBACK_DROPPED_OUTSIDE_BORROW: AtomicBool = AtomicBool::new(false);
+    thread_local! {
+        static LIVE_WAITING: Waiting<CancelledCallback> = RefCell::default();
+    }
+
+    impl Drop for CancelledCallback {
+        fn drop(&mut self) {
+            CALLBACK_DROPPED_OUTSIDE_BORROW.store(
+                LIVE_WAITING
+                    .try_with(|slot| slot.try_borrow_mut().is_ok())
+                    .unwrap_or(false),
+                Ordering::SeqCst,
+            );
+        }
+    }
+
+    #[test]
+    fn image_callback_cancellation_handles_reentrancy_and_releases_borrow_before_drop() {
+        CALLBACK_DROPPED_OUTSIDE_BORROW.store(false, Ordering::SeqCst);
+        LIVE_WAITING.with(|slot| {
+            let mut entries = slot.borrow_mut();
+            entries.insert(1, CancelledCallback);
+            cancel_waiting(&LIVE_WAITING, 1);
+            assert!(entries.contains_key(&1));
+        });
+        cancel_waiting(&LIVE_WAITING, 1);
+        assert!(CALLBACK_DROPPED_OUTSIDE_BORROW.load(Ordering::SeqCst));
+        LIVE_WAITING.with_borrow(|entries| assert!(entries.is_empty()));
+    }
 
     #[test]
     fn deferred_source_change_and_placeholder_epoch_races() {

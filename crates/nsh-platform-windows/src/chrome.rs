@@ -318,6 +318,11 @@ pub(crate) fn close_open_menu(surface: &Surface) -> Result<(), String> {
     Err("no context menu is open".into())
 }
 
+#[cfg(all(test, feature = "desktop-embed"))]
+pub(crate) fn test_choose_quit(surface: &Rc<Surface>) {
+    choose(surface, surface.hwnd(), 0, Some(MenuRole::Quit), None);
+}
+
 fn top_level(hwnd: HWND) -> bool {
     crate::window_state::top_level(hwnd)
 }
@@ -944,6 +949,10 @@ fn menu_shape(items: &[MenuItem]) -> Vec<u8> {
 /// tray icon would keep it running. It approves a pending quit request,
 /// the session's end included.
 fn quit(surface: &Surface) {
+    #[cfg(feature = "desktop-embed")]
+    if crate::desktop_embed::host_request_close(surface, 2) {
+        return;
+    }
     crate::quit_request::answer(surface);
     crate::window_close::close(surface);
     // SAFETY: a plain call. The loop gets `WM_QUIT` only after the posted
@@ -2941,6 +2950,10 @@ fn choose(
     match role {
         // An embedding app's window is its own to close or keep.
         Some(MenuRole::Quit) if top_level(host) => {
+            #[cfg(feature = "desktop-embed")]
+            if crate::desktop_embed::host_request_close(surface, 2) {
+                return;
+            }
             // The app hears it and decides while it listens.
             if !crate::quit_request::ask(surface, false) {
                 quit(surface);

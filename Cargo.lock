@@ -4153,6 +4153,7 @@ dependencies = [
  "nsh-gpu",
  "nsh-testing",
  "rustc-hash 2.1.3",
+ "serde",
  "serde_json",
  "skrifa",
  "unicode-bidi",

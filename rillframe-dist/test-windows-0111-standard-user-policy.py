@@ -53,7 +53,7 @@ class Policy(unittest.TestCase):
         error=a["MembershipFailure"](diag)
         expected={"recipeHead":"a"*40,"recipeTree":"b"*40,"runId":123,"nonce":"c"*32,"policySha256":"d"*64}
         row=c["failure"](expected,error)
-        self.assertEqual(row["schema"],4);self.assertEqual(row["failureBoundary"],"account-membership")
+        self.assertEqual(row["schema"],5);self.assertEqual(row["failureBoundary"],"account-membership")
         self.assertIs(row["accountCleanupVerified"],False);self.assertEqual(row["membershipDiagnostic"],diag)
         error.accountCleanupVerified=True;error.cleanupStage="EXACT_SID_DELETED_ABSENT"
         row=c["failure"](expected,error);self.assertTrue(row["accountCleanupVerified"])
@@ -69,6 +69,49 @@ class Policy(unittest.TestCase):
         row=c["failure"](scope,error)
         self.assertEqual(row["failureBoundary"],"token");self.assertEqual(row["tokenDiagnostic"],diag)
         self.assertIsNone(row["membershipDiagnostic"])
+    def test_material_failure_receipt_exact_private_row(self):
+        a=runpy.run_path(str(HERE/"windows-0111-standard-user-account.py"));c=runpy.run_path(str(HERE/"windows-0111-standard-user-caller.py"))
+        old=json.loads((HERE/"producer-evidence-history/52732697299/standard-user-preflight.json").read_bytes())
+        self.assertEqual(old["failureBoundary"],"STANDARD_USER_HOST_MATERIAL_NONPASS");self.assertEqual(old["status"],"STANDARD_USER_PREFLIGHT_NONPASS")
+        trace=R["material_trace"]("module-access",4);trace["access"]={"accessCheckApiSuccess":True,"accessStatus":True,"maximumAllowedMappedAccess":0x1f01ff}
+        err=a["ProvisioningFailure"](R["MaterialDiagnosticFailure"](trace),old["membershipProvisioning"])
+        scope={k:old[k] for k in ("recipeHead","recipeTree","runId","nonce","policySha256")}
+        row=c["failure"](scope,err);self.assertEqual(row["schema"],5);self.assertEqual(row["materialDiagnostic"],trace);self.assertTrue(row["accountCleanupVerified"]);self.assertEqual(row["failureBoundary"],"STANDARD_USER_HOST_MATERIAL_NONPASS")
+        for k,v in (("stage","private-path"),("rowIndex",78),("reportedError",5),("openDenied",True),("observedSha256","b"*64)):
+            q=copy.deepcopy(trace);q[k]=v
+            with self.assertRaises(ValueError):R["validate_material_diagnostic"](q)
+    def test_material_path_scope_failure_no_real_api(self):
+        # Simulates only exact admission and an initial path check failure.
+        # The diagnostic must precede API setup and remain finite.
+        g=R["held_runtime"].__wrapped__.__globals__
+        with patch.dict(g,{"path_scope":lambda *_:(_ for _ in ()).throw(ValueError("private-path"))}),patch.dict(g["G"],{"require_preflight_admission":lambda _:None}),patch.object(C,"WinDLL",side_effect=AssertionError("actual API"),create=True) as api:
+            with self.assertRaises(R["MaterialDiagnosticFailure"]) as e:
+                with R["held_runtime"](None,None,{},HERE,HERE):self.fail()
+            self.assertEqual(e.exception.materialDiagnostic,R["material_trace"]("path-scope"));api.assert_not_called()
+    def test_material_exact_module_hash_and_access_failure_held_cleanup(self):
+        from contextlib import contextmanager
+        from types import SimpleNamespace
+        g=R["held_runtime"].__wrapped__.__globals__;pin={"base":"python","relative":"python.exe","sha256":"a"*64,"size":17,"signatureSha256":"c"*64}
+        for actual,mask,stage in (("b"*64,0x120089,"module-hash"),("a"*64,0x1f01ff,"module-access")):
+            events=[]
+            class Fake:
+                def duplicate(self,*args):
+                    C.cast(args[-1],C.POINTER(C.c_void_p))[0]=123;events.append("duplicate");return True
+                def close(self,h):events.append("close-token");return True
+                @contextmanager
+                def held(self,p,directory):
+                    events.append("hold");yield (123,None,actual);events.append("close-file")
+                def file_identity(self,h,directory):return (None,None,None,17)
+                def effective_access(self,h,imp):events.append("access");return {"accessCheckApiSuccess":True,"accessStatus":True,"maximumAllowedMappedAccess":mask}
+            def lookup(path):
+                return {"APIs":lambda:object()} if "signature-observation" in path else {}
+            with patch.dict(g,{"path_scope":lambda *_:None,"sys":SimpleNamespace(path=[],executable=str(HERE/"python.exe")),"runpy":SimpleNamespace(run_path=lookup)}),patch.dict(g["G"],{"require_preflight_admission":lambda _:None}),patch.dict(g["U"],{"canonical":lambda p:p}),patch.object(C,"WinDLL",side_effect=AssertionError("actual API"),create=True) as api:
+                with self.assertRaises(R["MaterialDiagnosticFailure"]) as e:
+                    with R["held_runtime"](Fake(),None,{"modulePins":[pin]},HERE,HERE):self.fail()
+                self.assertEqual(e.exception.materialDiagnostic["stage"],stage);self.assertEqual(e.exception.materialDiagnostic["rowIndex"],0)
+                if stage=="module-hash":self.assertEqual(e.exception.materialDiagnostic["observedSha256"],actual)
+                else:self.assertEqual(e.exception.materialDiagnostic["access"]["maximumAllowedMappedAccess"],mask)
+                self.assertEqual(events,["duplicate","hold"]+(["access"] if stage=="module-access" else [])+["close-file","close-token"]);api.assert_not_called()
     def test_workflow_separate_no_compiler_setup(self):
         raw=(HERE.parent/".github/workflows/rillframe-windows-desktop-release-r2.yml").read_text()
         self.assertIn("observe_0111_standard_user_preflight:\n        description:",raw)

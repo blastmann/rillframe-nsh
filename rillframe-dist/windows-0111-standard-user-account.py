@@ -88,9 +88,11 @@ class ProvisioningFailure(Exception):
         self.cleanupStage="EXACT_SID_DELETED_ABSENT" if self.accountCleanupVerified else "UNVERIFIED"
         self.diagnostic=problem.diagnostic if type(problem).__name__=="MembershipFailure" else None
         self.tokenDiagnostic=problem.tokenDiagnostic if type(problem).__name__=="TokenDiagnosticFailure" else None
+        self.materialDiagnostic=problem.materialDiagnostic if type(problem).__name__=="MaterialDiagnosticFailure" else None
         if self.tokenDiagnostic is not None:validate_token_diagnostic(self.tokenDiagnostic)
         if self.diagnostic is not None:validate_membership_report(self.diagnostic)
-        stage=problem.args[0] if type(problem).__name__ in ("Refusal","MembershipFailure","TokenDiagnosticFailure","ScopeError","JobError","ValueError") and len(problem.args)==1 and type(problem.args[0]) is str and re.fullmatch(r"[A-Za-z0-9_-]{1,64}",problem.args[0]) else "UNVERIFIED"
+        if self.materialDiagnostic is not None:runpy.run_path(str(HERE/"windows-0111-standard-user-runtime.py"))["validate_material_diagnostic"](self.materialDiagnostic)
+        stage=problem.args[0] if type(problem).__name__ in ("Refusal","MembershipFailure","TokenDiagnosticFailure","MaterialDiagnosticFailure","ScopeError","JobError","ValueError") and len(problem.args)==1 and type(problem.args[0]) is str and re.fullmatch(r"[A-Za-z0-9_-]{1,64}",problem.args[0]) else "UNVERIFIED"
         super().__init__(stage)
 def account_name(nonce):
     need(G["nonce"](nonce),"name")

@@ -116,69 +116,139 @@ def read_only_mask(row,directory):
     minimum=0x120089|(0x20 if directory else 0)
     m=row.get("maximumAllowedMappedAccess")
     return row.get("accessCheckApiSuccess") is True and row.get("accessStatus") is True and G["uint"](m) and m&minimum==minimum and m&~0x1200a9==0
+# Finite stage vocabulary. No path, SID, credential, raw exception or data bytes.
+MATERIAL_STAGES={
+    "path-scope":None,"python-executable":None,"api-setup":None,"duplicate-token":None,
+    "module-path":"module","module-hold":"module","module-hash":"module","module-size":"module","module-access":"module","module-signature":"module",
+    "stdlib-inventory":None,"stdlib-path":"stdlib","stdlib-hold":"stdlib","stdlib-size":"stdlib","stdlib-access":"stdlib","stdlib-validation":None,
+    "source-path":"source","source-hold":"source","source-hash":"source","source-access":"source",
+    "ancestor-inventory":None,"ancestor-hold":"ancestor","ancestor-access":"ancestor",
+    "probe-setup":None,"token-state":None,"impersonation":None,"file-open":"held","file-read":"held","file-identity":"held","restore":None,"normalized":"held","file-close":"held","runtime-cleanup":None}
+ACCESS_STAGES={"module-access","stdlib-access","source-access","ancestor-access"}
+PIN_STAGES={"module-hash","module-size","module-signature","source-hash"}
+MATERIAL_LIMITS={"module":78,"stdlib":MAX_ROWS,"source":128,"ancestor":128,"held":846}
+def material_trace(stage="path-scope",index=None):
+    return {"schema":1,"stage":stage,"rowKind":MATERIAL_STAGES[stage],"rowIndex":index,"expectedSha256":None,"observedSha256":None,"expectedSize":None,"observedSize":None,"access":None,"reportedError":None,"openDenied":False}
+def validate_material_diagnostic(row):
+    need(G["exact"](row,"schema stage rowKind rowIndex expectedSha256 observedSha256 expectedSize observedSize access reportedError openDenied") and type(row["schema"]) is int and row["schema"]==1 and row["stage"] in MATERIAL_STAGES)
+    kind=MATERIAL_STAGES[row["stage"]];need(row["rowKind"]==kind and (row["rowIndex"] is None if kind is None else G["uint"](row["rowIndex"],MATERIAL_LIMITS[kind]-1)))
+    for k in ("expectedSha256","observedSha256"):need(row[k] is None or row["stage"] in PIN_STAGES and G["digest"](row[k]))
+    for k in ("expectedSize","observedSize"):need(row[k] is None or row["stage"] in ("module-size","stdlib-size") and G["uint"](row[k],1<<34))
+    x=row["access"]
+    need(x is None or row["stage"] in ACCESS_STAGES and G["exact"](x,"accessCheckApiSuccess accessStatus maximumAllowedMappedAccess") and type(x["accessCheckApiSuccess"]) is bool and type(x["accessStatus"]) is bool and G["uint"](x["maximumAllowedMappedAccess"]) and (x["accessCheckApiSuccess"] or (not x["accessStatus"] and x["maximumAllowedMappedAccess"]==0)))
+    need(row["reportedError"] is None or row["stage"] in ("duplicate-token","impersonation","file-open","file-read","file-identity","restore","normalized","file-close") and G["uint"](row["reportedError"]) and row["reportedError"]>0)
+    need(type(row["openDenied"]) is bool and (not row["openDenied"] or row["stage"]=="file-open" and row["reportedError"]==5))
+    return row
+class MaterialDiagnosticFailure(ValueError):
+    def __init__(self,row):
+        super().__init__("STANDARD_USER_HOST_MATERIAL_NONPASS")
+        self.materialDiagnostic=validate_material_diagnostic(row)
+def access_projection(row):
+    return {k:row[k] for k in ("accessCheckApiSuccess","accessStatus","maximumAllowedMappedAccess")}
 @contextmanager
 def held_runtime(api,primary,policy,pyroot,system):
     G["require_preflight_admission"](os.environ)
-    path_scope(pyroot,sys.path);need(sys.executable==str(pyroot/"python.exe"))
-    R=runpy.run_path(str(HERE/"windows-0111-restricted-access-observation.py"))
-    T=runpy.run_path(str(HERE/"windows-0111-held-signature-observation.py"))
-    H=runpy.run_path(str(HERE/"windows-0111-native-host-preflight.py"))
-    trust=T["APIs"]();imp=W.HANDLE()
-    need(api.duplicate(primary,0x8|0x4,None,2,2,C.byref(imp)))
-    stack=ExitStack()
+    trace=material_trace();imp=W.HANDLE();stack=ExitStack();entered=False;duplicated=False
+    def begin(stage,index=None,**fields):
+        trace.clear();trace.update(material_trace(stage,index));trace.update(fields)
+    def access(h,directory):
+        row=api.effective_access(h,imp);trace["access"]=access_projection(row)
+        if directory:need(row["accessCheckApiSuccess"] is True and row["accessStatus"] is True and row["maximumAllowedMappedAccess"]&0x20)
+        else:need(read_only_mask(row,False))
+    def note_error(error):
+        if type(error).__name__=="StartupProbeFailure" and trace["stage"] in ("impersonation","file-open","file-read","file-identity","restore","normalized","file-close"):
+            trace["reportedError"]=error.error
+            trace["openDenied"]=trace["stage"]=="file-open" and error.open_denied is True
     try:
+        path_scope(pyroot,sys.path);begin("python-executable");need(sys.executable==str(pyroot/"python.exe"))
+        begin("api-setup")
+        R=runpy.run_path(str(HERE/"windows-0111-restricted-access-observation.py"))
+        T=runpy.run_path(str(HERE/"windows-0111-held-signature-observation.py"))
+        H=runpy.run_path(str(HERE/"windows-0111-native-host-preflight.py"))
+        trust=T["APIs"]()
+        begin("duplicate-token");C.set_last_error(0)
+        ok=api.duplicate(primary,0x8|0x4,None,2,2,C.byref(imp));e=C.get_last_error()&0xffffffff
+        if not ok:trace["reportedError"]=e or None
+        need(ok and bool(imp.value));duplicated=True
         rows=[];module_paths=set();held_files={};deadline=time.monotonic()+180
-        for pin in policy["modulePins"]:
-            need(time.monotonic()<deadline)
+        for i,pin in enumerate(policy["modulePins"]):
+            begin("module-path",i);need(time.monotonic()<deadline)
             base=pyroot if pin["base"]=="python" else system
             p=U["canonical"](base/Path(safe_relative(pin["relative"])))
             need(p not in module_paths);module_paths.add(p)
-            h=stack.enter_context(api.held(p,False));held_files[p]=h
-            need(h[2]==pin["sha256"] and api.file_identity(h[0],False)[3]==pin["size"] and read_only_mask(api.effective_access(h[0],imp),False))
+            begin("module-hold",i);h=stack.enter_context(api.held(p,False));held_files[p]=h
+            begin("module-hash",i,expectedSha256=pin["sha256"],observedSha256=h[2]);need(h[2]==pin["sha256"])
+            begin("module-size",i,expectedSize=pin["size"]);size=api.file_identity(h[0],False)[3];trace["observedSize"]=size;need(size==pin["size"])
+            begin("module-access",i);access(h[0],False)
+            begin("module-signature",i,expectedSha256=pin["signatureSha256"])
             it=T["FILE_INFO"](C.sizeof(T["FILE_INFO"]),str(p),h[0],None)
             sig=trust.verify(1,it)
             if sig["winVerifyTrustStatus"]==T["NOSIG"] and pin["base"]=="system32":sig=trust.catalog(p,h[0])
-            projected=H["signature_projection"](sig)
-            need(H["coherent_signature"](projected) and sha(H["canonical"](projected))==pin["signatureSha256"])
+            projected=H["signature_projection"](sig);trace["observedSha256"]=sha(H["canonical"](projected))
+            need(H["coherent_signature"](projected) and trace["observedSha256"]==pin["signatureSha256"])
         # Capture the finite actual stdlib source/bytecode closure present
         # in the parent, not entire installation or future release provenance.
-        for rel in imported_stdlib(pyroot,sys.modules):
-            need(time.monotonic()<deadline)
-            p=U["canonical"](pyroot/Path(rel));h=stack.enter_context(api.held(p,False));held_files[p]=h
-            size=api.file_identity(h[0],False)[3];need(read_only_mask(api.effective_access(h[0],imp),False))
+        begin("stdlib-inventory")
+        for i,rel in enumerate(imported_stdlib(pyroot,sys.modules)):
+            begin("stdlib-path",i);need(time.monotonic()<deadline)
+            p=U["canonical"](pyroot/Path(rel));begin("stdlib-hold",i);h=stack.enter_context(api.held(p,False));held_files[p]=h
+            begin("stdlib-size",i);size=api.file_identity(h[0],False)[3];trace["observedSize"]=size
+            begin("stdlib-access",i);access(h[0],False)
             rows.append({"relative":rel,"sha256":h[2],"size":size})
-        validate_rows(rows)
-        for name,pin in policy["sourcePins"].items():
-            p=U["canonical"](HERE/name);h=stack.enter_context(api.held(p,False));held_files[p]=h
-            need(h[2]==pin and read_only_mask(api.effective_access(h[0],imp),False))
-        ancestors={p for file in held_files for p in file.parents}
+        begin("stdlib-validation");validate_rows(rows)
+        for i,(name,pin) in enumerate(policy["sourcePins"].items()):
+            begin("source-path",i);p=U["canonical"](HERE/name)
+            begin("source-hold",i);h=stack.enter_context(api.held(p,False));held_files[p]=h
+            begin("source-hash",i,expectedSha256=pin,observedSha256=h[2]);need(h[2]==pin)
+            begin("source-access",i);access(h[0],False)
+        begin("ancestor-inventory");ancestors={p for file in held_files for p in file.parents}
         need(len(ancestors)<=128)
-        for p in sorted(ancestors,key=lambda p:str(p).casefold()):
-            need(time.monotonic()<deadline)
+        for i,p in enumerate(sorted(ancestors,key=lambda p:str(p).casefold())):
+            begin("ancestor-hold",i);need(time.monotonic()<deadline)
             h=stack.enter_context(api.held(U["canonical"](p),True));held_files[p]=h
-            # Ancestor traverse must be real; ordinary Users may have
-            # unrelated create-directory permission at a root, not on files.
-            access=api.effective_access(h[0],imp);need(access["accessCheckApiSuccess"] is True and access["accessStatus"] is True and access["maximumAllowedMappedAccess"]&0x20)
-        probe=U["StartupAPIs"](api,R)
+            begin("ancestor-access",i);access(h[0],True)
+        begin("probe-setup");probe=U["StartupAPIs"](api,R)
+        begin("token-state")
         with api.known_sid("S-1-5-32-544") as admin,api.known_sid("S-1-5-32-545") as users:
             ah=api.sid_hash(admin);uh=api.sid_hash(users);dangerous=api.dangerous_ids()
             state=api.token_state(primary,ah,uh,dangerous);impstate=api.token_state(imp,ah,uh,dangerous)
         need(state["restricted"] is False and impstate["restricted"] is False and state["adminEnabled"] is False and impstate["adminEnabled"] is False and state["tokenType"]==1 and impstate["tokenType"]==2 and state["effectiveStateSha256"]==impstate["effectiveStateSha256"])
-        trace=U["empty_token_trace"]();opened=[]
+        thread_trace=U["empty_token_trace"]();opened=[]
         try:
-            with probe.same_impersonation(imp,impstate,trace):
-                for p,h in held_files.items():
-                    need(time.monotonic()<deadline)
-                    directory=p in ancestors
-                    actual=probe.restricted_file_open(p,directory,0x1000a0 if directory else 0x80000000)
-                    opened.append((p,h,directory,actual))
-                    if not directory:probe.restricted_file_read(actual)
-                    probe.restricted_file_identity(actual,h,directory)
-            need(trace["verified"] is True and trace["restoreStage"]=="restored")
-            for p,h,directory,actual in opened:probe.normalized_file_after_restore(actual,p,h,directory)
+            begin("impersonation")
+            try:
+                with probe.same_impersonation(imp,impstate,thread_trace):
+                    for i,(p,h) in enumerate(held_files.items()):
+                        begin("file-open",i);need(time.monotonic()<deadline)
+                        directory=p in ancestors
+                        actual=probe.restricted_file_open(p,directory,0x1000a0 if directory else 0x80000000)
+                        opened.append((i,p,h,directory,actual))
+                        if not directory:
+                            begin("file-read",i);probe.restricted_file_read(actual)
+                        begin("file-identity",i);probe.restricted_file_identity(actual,h,directory)
+                    begin("restore")
+            except Exception:
+                if thread_trace.get("restoreErrorCode") is not None:begin("restore")
+                raise
+            need(thread_trace["verified"] is True and thread_trace["restoreStage"]=="restored")
+            for i,p,h,directory,actual in opened:
+                begin("normalized",i);probe.normalized_file_after_restore(actual,p,h,directory)
         finally:
-            for _,_,_,actual in reversed(opened):probe.close_restricted_file(actual)
+            # Successful close must not erase a prior failure stage.
+            for i,_,_,_,actual in reversed(opened):
+                try:probe.close_restricted_file(actual)
+                except Exception:
+                    begin("file-close",i);raise
+        entered=True
         yield rows
+    except Exception as e:
+        if entered:raise
+        note_error(e)
+        raise MaterialDiagnosticFailure(dict(trace)) from None
     finally:
-        # All file pins stay held across the actual child; no release claim.
-        stack.close();need(api.close(imp))
+        # Cleanup failure must not be presented as original material success.
+        try:
+            stack.close()
+            if duplicated:need(api.close(imp))
+        except Exception:
+            raise MaterialDiagnosticFailure(material_trace("runtime-cleanup")) from None

@@ -7,7 +7,7 @@ from run_hosted_fixture import (oracle,validate_ports,empty_ports,EXPECTED,Owner
  adb_environment,adb_server_args,probe_transport,legacy_bind_failure,ADB_SOCKET,ADB_PORT,PKG,
  install_result,installed_uid,installed_path,installed_sha,host_apk_sha,residual_details,
  instrumentation_observation,reap_owned_groups,own_children_absent,
- reap_adopted_zombies,graceful_emulator_stop,signal_owned_group)
+ reap_adopted_zombies,graceful_emulator_stop,signal_owned_group,tracked_descendants)
 GOOD="INSTRUMENTATION_RESULT: stream=NestedFixture PASS ["+", ".join(EXPECTED)+"]\n\nINSTRUMENTATION_CODE: -1\n"
 class RunnerTests(unittest.TestCase):
  def test_exact_markers(self):oracle(GOOD)
@@ -235,19 +235,38 @@ class RunnerTests(unittest.TestCase):
  def test_console_stop_only_exact_owned_serial(self):
   owner=Mock(pid=42);em=Mock(pid=43,returncode=0);owner.poll.return_value=None;em.poll.return_value=None
   b=io.StringIO()
-  with patch("run_hosted_fixture.rows",return_value={}),patch("run_hosted_fixture.validate_ports") as validate,patch("run_hosted_fixture.query_transports",return_value=b"emulator-5566\tdevice\n"),patch("run_hosted_fixture.subprocess.run",return_value=Mock(returncode=0,stdout="OK",stderr="")) as run,redirect_stdout(b):
-   graceful_emulator_stop("adb",{},[owner,em])
+  with patch("run_hosted_fixture.rows",return_value={}),patch("run_hosted_fixture.validate_ports") as validate,patch("run_hosted_fixture.query_transports",return_value=b"emulator-5566\tdevice\n"),patch("run_hosted_fixture.live_leader",return_value=(7,42,"S",100)),patch("run_hosted_fixture.subprocess.run",return_value=Mock(returncode=0,stdout="OK",stderr="")) as run,redirect_stdout(b):
+   graceful_emulator_stop("adb",{},[owner,em],{42:100,43:101})
   self.assertEqual(validate.call_count,2);run.assert_called_once()
   self.assertEqual(run.call_args.args[0],["adb","-H","127.0.0.1","-P","15066","-s","emulator-5566","emu","kill"])
   em.wait.assert_called_once_with(timeout=5)
-  with patch("run_hosted_fixture.rows",return_value={}),patch("run_hosted_fixture.validate_ports"),patch("run_hosted_fixture.query_transports",return_value=b"other\tdevice\n"),patch("run_hosted_fixture.subprocess.run") as run,redirect_stdout(b):
-   graceful_emulator_stop("adb",{},[owner,em])
+  with patch("run_hosted_fixture.rows",return_value={}),patch("run_hosted_fixture.validate_ports"),patch("run_hosted_fixture.query_transports",return_value=b"other\tdevice\n"),patch("run_hosted_fixture.live_leader",return_value=(7,42,"S",100)),patch("run_hosted_fixture.subprocess.run") as run,redirect_stdout(b):
+   graceful_emulator_stop("adb",{},[owner,em],{42:100,43:101})
   run.assert_not_called()
  def test_signal_exited_leader_only_witnessed_group(self):
   p=Mock(pid=42);p.poll.return_value=0
-  with patch("run_hosted_fixture.proc_snapshot",return_value={91:(7,42,"S",101)}),patch("run_hosted_fixture.os.killpg",create=True) as kill:
-   self.assertFalse(signal_owned_group(p,15,set()));kill.assert_not_called()
-   self.assertTrue(signal_owned_group(p,15,{(91,101)}));kill.assert_called_once_with(42,15)
+  with patch("run_hosted_fixture.proc_snapshot",return_value={91:(7,42,"S",101)}),patch("run_hosted_fixture.proc_identity",return_value=(7,42,"S",101)),patch("run_hosted_fixture.os.killpg",create=True) as kill:
+   self.assertFalse(signal_owned_group(p,15,set(),{42:100}));kill.assert_not_called()
+   self.assertTrue(signal_owned_group(p,15,{(91,101)},{42:100}));kill.assert_called_once_with(42,15)
+  with patch("run_hosted_fixture.proc_snapshot",side_effect=[{91:(7,42,"S",101)},{91:(7,42,"S",101),92:(7,42,"S",102)}]),patch("run_hosted_fixture.proc_identity",return_value=(7,42,"S",101)),patch("run_hosted_fixture.os.killpg",create=True) as kill:
+   self.assertFalse(signal_owned_group(p,15,{(91,101)},{42:100}));kill.assert_not_called()
+ def test_exited_or_reused_leader_never_self_certifies_group(self):
+  p=Mock(pid=42);p.poll.return_value=0
+  snap={42:(99,42,"S",500),91:(42,42,"S",501)}
+  with patch("run_hosted_fixture.proc_snapshot",return_value=snap),patch("run_hosted_fixture.proc_identity",return_value=snap[42]),patch("run_hosted_fixture.os.getpid",return_value=7),patch("run_hosted_fixture.os.killpg",create=True) as kill:
+   self.assertEqual(tracked_descendants([p],{42:100}),set())
+   self.assertFalse(signal_owned_group(p,15,set(),{42:100}));kill.assert_not_called()
+  p.poll.return_value=None
+  with patch("run_hosted_fixture.proc_snapshot",return_value=snap),patch("run_hosted_fixture.proc_identity",return_value=(7,42,"S",500)),patch("run_hosted_fixture.os.getpid",return_value=7),patch("run_hosted_fixture.os.killpg",create=True) as kill:
+   self.assertEqual(tracked_descendants([p],{42:100}),set())
+   self.assertFalse(signal_owned_group(p,15,set(),{42:100}));kill.assert_not_called()
+ def test_verified_live_leader_snapshot_requires_stable_identity(self):
+  p=Mock(pid=42);p.poll.return_value=None
+  ident=(7,42,"S",100);snap={42:ident,91:(42,42,"S",101)}
+  with patch("run_hosted_fixture.proc_snapshot",return_value=snap),patch("run_hosted_fixture.proc_identity",return_value=ident),patch("run_hosted_fixture.os.getpid",return_value=7):
+   self.assertEqual(tracked_descendants([p],{42:100}),{(42,100),(91,101)})
+  with patch("run_hosted_fixture.proc_snapshot",return_value=snap),patch("run_hosted_fixture.proc_identity",side_effect=[ident,(7,42,"S",500)]),patch("run_hosted_fixture.os.getpid",return_value=7):
+   self.assertEqual(tracked_descendants([p],{42:100}),set())
  def test_outer_failure_redacted_and_nonpass(self):
   b=io.StringIO()
   def fail(root,stage):

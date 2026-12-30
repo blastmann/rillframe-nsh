@@ -288,9 +288,23 @@ def proc_snapshot():
   pid=int(entry.name);identity=proc_identity(pid)
   if identity is not None:out[pid]=identity
  return out
-def tracked_descendants(processes):
- snapshot=proc_snapshot();roots={p.pid for p in processes};tracked=set(roots)
- # Known group membership or ancestry from earlier tracked leaders.
+def live_leader(p,leaders):
+ if p.poll() is not None:return None
+ ident=proc_identity(p.pid)
+ if ident is None:return None
+ parent,group,state,start=ident
+ return ident if parent==os.getpid() and group==p.pid and state!="Z" and start>0 and leaders.get(p.pid)==start else None
+def tracked_descendants(processes,leaders):
+ # Seed only exact verified live Popen direct children. Historical PID/PGID
+ # after leader exit cannot certify a reused unrelated group.
+ first={p.pid:live_leader(p,leaders) for p in processes}
+ snapshot=proc_snapshot()
+ roots={p.pid for p in processes if first[p.pid] is not None
+        and (after:=live_leader(p,leaders)) is not None
+        and after[0:2]==first[p.pid][0:2] and after[3]==first[p.pid][3]
+        and (at:=snapshot.get(p.pid)) is not None
+        and at[0:2]==after[0:2] and at[3]==after[3]}
+ tracked=set(roots)
  for pid,(_parent,group,_state,_start) in snapshot.items():
   if group in roots:tracked.add(pid)
  while True:
@@ -414,27 +428,30 @@ def probe_transport():
 def legacy_bind_failure(stage,code,exits,observed,labels):
  return (stage=="adb_listener" and code=="ADB_EXITED" and exits==[-6]
          and observed=={} and "adb_hostname_unsupported" in labels and "adb_smartsocket_listener" in labels)
-def signal_owned_group(p,sig,tracked):
+def signal_owned_group(p,sig,tracked,leaders):
  # A live leader is our exact Popen child. If it has already exited, only
  # signal a surviving group if every member has its witnessed PID/starttime.
  if p.poll() is None:
-  identity=proc_identity(p.pid)
-  if identity is None or identity[1]!=p.pid or identity[3]<=0:return False
+  if live_leader(p,leaders) is None:return False
+  if live_leader(p,leaders) is None:return False
  else:
-  members=[(pid,ident[3]) for pid,ident in proc_snapshot().items() if ident[1]==p.pid]
-  if not members or not all(member in tracked for member in members):return False
+  members={pid:ident for pid,ident in proc_snapshot().items() if ident[1]==p.pid}
+  if not members or not all((pid,ident[3]) in tracked and proc_identity(pid)==ident for pid,ident in members.items()):return False
+  again={pid:ident for pid,ident in proc_snapshot().items() if ident[1]==p.pid}
+  if set(again)!=set(members) or any(again[pid][0:2]!=ident[0:2] or again[pid][3]!=ident[3] for pid,ident in members.items()):return False
  try:os.killpg(p.pid,sig)
  except ProcessLookupError:return False
  return True
-def graceful_emulator_stop(adb,env,processes):
+def graceful_emulator_stop(adb,env,processes,leaders):
  if len(processes)!=2:return
  owner,em=processes
- if owner.poll() is not None or em.poll() is not None:return
+ if live_leader(owner,leaders) is None or live_leader(em,leaders) is None:return
  try:
   validate_ports(rows(),owner.pid,em.pid,True)
   need(query_transports()==(SERIAL+"\tdevice\n").encode(),"guest identity")
-  need(owner.poll() is None and em.poll() is None,"owner exited")
+  need(live_leader(owner,leaders) is not None and live_leader(em,leaders) is not None,"owner exited")
   validate_ports(rows(),owner.pid,em.pid,True)
+  need(live_leader(owner,leaders) is not None and live_leader(em,leaders) is not None,"owner exited")
   r=subprocess.run([adb,"-H","127.0.0.1","-P",str(ADB_PORT),"-s",SERIAL,"emu","kill"],
                    env=env,stdin=subprocess.DEVNULL,capture_output=True,text=True,timeout=6)
   out,_=describe_output(r.stdout);err,_=describe_output(r.stderr)
@@ -482,10 +499,15 @@ def execute(root,stage,probe_only=False,legacy_bind=False):
   return remain
  def free_now():return shutil.disk_usage(root).free
  initial=free_now();need(initial>=12*1024**3,"runner disk preflight")
- boot_state="not_started";legacy_known=False
+ boot_state="not_started";legacy_known=False;leaders={};tracked=set()
  def spawn(label,argv):
   f=(root/(label+".log")).open("xb");logs.append(f)
-  p=subprocess.Popen(argv,env=e,stdin=subprocess.DEVNULL,stdout=f,stderr=f,start_new_session=True);processes.append(p);return p
+  p=subprocess.Popen(argv,env=e,stdin=subprocess.DEVNULL,stdout=f,stderr=f,start_new_session=True);processes.append(p)
+  ident=proc_identity(p.pid)
+  if p.poll() is None and ident is not None and ident[0]==os.getpid() and ident[1]==p.pid and ident[2]!="Z" and ident[3]>0:
+   leaders[p.pid]=ident[3]
+   if live_leader(p,leaders) is None:leaders.pop(p.pid,None)
+  return p
  try:
   stage("adb_spawn");owner=spawn("adb",adb_server_args(adb,legacy_bind))
   stage("adb_listener");until=time.monotonic()+10
@@ -493,9 +515,11 @@ def execute(root,stage,probe_only=False,legacy_bind=False):
    need(owner.poll() is None,"ADB exited");time.sleep(.2)
   validate_ports(rows(),owner.pid)
   stage("adb_probe");probe_transport();need(owner.poll() is None,"ADB exited");validate_ports(rows(),owner.pid)
+  tracked.update(tracked_descendants(processes,leaders))
   if probe_only:result=True
   else:
    stage("emulator_spawn");em=spawn("emulator",[emu,"-avd",name,"-port",str(CONSOLE),"-accel","on","-no-snapshot","-no-window","-no-audio","-gpu","swiftshader_indirect","-wifi-user-mode-options","restrict=on","-network-user-mode-options","restrict=on","-feature","-WiFiPacketStream"])
+   tracked.update(tracked_descendants(processes,leaders))
    def verify():
     need(owner.poll() is None and em.poll() is None,"owner exited")
     validate_ports(rows(),owner.pid,em.pid,True);budget()
@@ -516,6 +540,7 @@ def execute(root,stage,probe_only=False,legacy_bind=False):
       if boot.returncode==0 and boot.stdout.strip()=="1":boot_state="boot_complete";break
     time.sleep(1)
    else:raise OwnerError("boot deadline")
+   tracked.update(tracked_descendants(processes,leaders))
    stage("guest_identity");
    for prop,value in [("ro.kernel.qemu","1"),("ro.build.version.sdk","35"),("ro.product.cpu.abi","x86_64")]:
     r=command(["shell","getprop",prop]);need(r.returncode==0 and r.stdout.strip()==value,"guest identity")
@@ -545,18 +570,17 @@ def execute(root,stage,probe_only=False,legacy_bind=False):
   stage("teardown",previous_ok=result)
   # Capture actual old leader ancestry before shutdown, then send only
   # exact owned console kill (if verified), never a default/shared ADB.
-  try:tracked=tracked_descendants(processes)
-  except OSError:
-   tracked=set();receipt("teardown","OBSERVE",ancestry="unavailable")
-  graceful_emulator_stop(adb,e,processes)
+  try:tracked.update(tracked_descendants(processes,leaders))
+  except OSError:receipt("teardown","OBSERVE",ancestry="unavailable")
+  graceful_emulator_stop(adb,e,processes,leaders)
   for p in reversed(processes):
-   signal_owned_group(p,signal.SIGTERM,tracked)
+   signal_owned_group(p,signal.SIGTERM,tracked,leaders)
   forced=0
   for p in reversed(processes):
    try:p.wait(timeout=10)
    except subprocess.TimeoutExpired:
     forced+=1
-    signal_owned_group(p,signal.SIGKILL,tracked)
+    signal_owned_group(p,signal.SIGKILL,tracked,leaders)
     p.wait(timeout=5)
   for f in logs:f.close()
   for label in ("adb","emulator"):

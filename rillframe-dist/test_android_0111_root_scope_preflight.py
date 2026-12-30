@@ -62,6 +62,30 @@ class PreflightGateTests(unittest.TestCase):
         with patch.dict(os.environ,{},clear=True),patch.object(preflight.subprocess,"run") as run:
             with self.assertRaisesRegex(ValueError,"PREFLIGHT_HOSTED_GATE"):preflight.main()
             run.assert_not_called()
+    def test_actual_proxy_environment_driver_string_reaches_sentinel_receipt(self):
+        with tempfile.TemporaryDirectory() as folder:
+            runner=Path(folder).resolve()
+            source=runner/"nsh-root-scope-preflight-fixture"
+            audit=runner/"nsh-root-scope-preflight-audit"
+            out=witness.expected_outdir(source,preflight.TARGET)
+            out.mkdir(parents=True);audit.mkdir()
+            driver=runner/"aarch64-linux-android28-clang";driver.write_bytes(b"fixture")
+            m=audit/(preflight.TARGET+".map")
+            argv=["-Wl,-Map,"+str(m),"-o",str(out/"libnsh.so"),
+                  str(out/"nsh.nsh.2f78ad6ce9faaf22-cgu.0.rcgu.o")]
+            env={"RUNNER_TEMP":str(runner),"NSH_ROOT_SCOPE_PREFLIGHT":"1","NSH_ROOT_SCOPE_PREFLIGHT_ONLY":"true",
+                 "GITHUB_EVENT_NAME":"workflow_dispatch","GITHUB_REF":"refs/heads/dot/android-0111-release-graph",
+                 "GITHUB_RUN_ATTEMPT":"1","NSH_WITNESS_DRIVER":str(driver)}
+            pin=sdk.PINS[preflight.TARGET]
+            with patch.object(witness,"Held") as held,patch.object(witness,"actual_driver_pin",return_value=pin) as identity,patch.object(witness,"flatten",return_value=(argv,[])):
+                receipt=witness.preflight_scope(argv,source,out,audit,preflight.TARGET,m,env["NSH_WITNESS_DRIVER"],pin,env)
+                self.assertEqual(held.call_args.args[1],driver.resolve(strict=True))
+                self.assertEqual(identity.call_args.args[0],driver)
+                held.return_value.recheck.assert_called_once()
+            self.assertEqual(receipt["sentinelExit"],86)
+            self.assertFalse(receipt["realLinkerInvoked"])
+            self.assertEqual(receipt["objectObservations"][0]["parentRelation"],"EXPECTED_DEPS_DIRECT")
+            self.assertEqual(preflight.validate_receipt(receipt,pin),receipt)
     def test_proxy_not_usable_on_actual_source(self):
         with tempfile.TemporaryDirectory() as folder:
             runner=Path(folder).resolve();source=runner/"upstream";source.mkdir()

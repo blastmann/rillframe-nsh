@@ -234,6 +234,7 @@ def preflight_scope(argv,source,outdir,audit,target,mapfile,driver,pin,env):
          exactpath(source)==runner/"nsh-root-scope-preflight-fixture" and
          exactpath(audit)==runner/"nsh-root-scope-preflight-audit","PREFLIGHT_SCOPE")
     need(exactpath(outdir)==expected_outdir(exactpath(source),target) and mapfile==audit/(target+".map"),"PREFLIGHT_OUTDIR")
+    driver=lexical_driver(driver)
     with contextlib.ExitStack() as stack:
         held=Held(stack,driver.resolve(strict=True),256<<20)
         need(actual_driver_pin(driver,held)==pin,"PREFLIGHT_DRIVER_PIN")

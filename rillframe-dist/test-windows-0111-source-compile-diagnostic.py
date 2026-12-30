@@ -1,5 +1,5 @@
 from pathlib import Path
-import ast,contextlib,hashlib,inspect,json,runpy,tempfile,unittest,copy
+import ast,contextlib,hashlib,inspect,json,runpy,struct,tempfile,unittest,copy
 from unittest.mock import patch
 H=Path(__file__).resolve().parent
 D=runpy.run_path(str(H/"windows-0111-source-compile-diagnostic.py"))
@@ -23,6 +23,7 @@ class Tests(unittest.TestCase):
         self.assertEqual((p["coldOwnedJobSeconds"],p["cargoChildSeconds"]),(3600,3500))
         self.assertEqual(set(p["toolPins"]),{"cargoActual","cargoProxy","python","rustc","cl.exe","dumpbin.exe","link.exe"})
         self.assertTrue(all(p[k] is False for k in ("productBuildAuthorized","nativeLoadAuthorized","testExecutionAuthorized","releaseAuthorized")))
+        self.assertEqual(p["peDescriptorDiagnostic"],{"schema":1,"maxDescriptors":512,"maxNameBytes":250,"knownVocabularySha256":D["sha"](D["canonical"](D["N"]["native_policy"]()["sourceExeAllowedImports"])),"invalidCandidateDuplicateRemainNonpass":True,"rawUnknownNamesExported":False})
     def test_message_redaction(self):
         secret=r"C:\Users\Secret\private-token"
         raw=D["canonical"]({"reason":"compiler-message","message":{"level":"error","code":{"code":"E0599"},"message":secret,"rendered":secret}})+D["canonical"]({"reason":"build-finished","success":False})+b"bad\n"
@@ -87,7 +88,7 @@ class Tests(unittest.TestCase):
                 self.assertEqual(scope,{"recipeHead":"a"*40,"recipeTree":"b"*40,"runId":123});self.assertEqual(current,env)
                 return raw,step
             native_value=D["N"]["native_policy"]();native=dict(D["N"],native_policy=lambda:native_value,require_admission=lambda current: self.assertEqual(current,env))
-            with patch.dict(g,{"N":native}),patch.object(runpy,"run_path",return_value={"layout_step":layout}):
+            with patch.dict(g,{"N":native,"SOURCE_FIRST_POLICY_SHA256":D["sha"](D["canonical"](p))}),patch.object(runpy,"run_path",return_value={"layout_step":layout}):
                 accepted,identity,actual,external=D["require_source_first_admission"](env)
                 self.assertEqual(accepted,p);self.assertEqual(actual,raw);self.assertEqual(external,step);self.assertEqual(identity["runId"],123)
                 for name in D["OTHERS"]:
@@ -115,7 +116,7 @@ class Tests(unittest.TestCase):
                     if key=="hold":fail()
                     yield {"meta":child["actualTestExe"],"identity":(1,2,3,500,4,5)}
                     if key=="release":fail()
-                pm=dict(M,parse_cargo_test_artifact=lambda *a: fail() if key=="artifact" else exe,source_exe_imports=lambda *a:fail() if key=="pe" else ["kernel32.dll"],file_meta=lambda *a:fail() if key=="rehash" else child["actualTestExe"])
+                pm=dict(M,parse_cargo_test_artifact=lambda *a: fail() if key=="artifact" else exe,source_exe_imports=lambda *a,**kw:fail() if key=="pe" else ["kernel32.dll"],file_meta=lambda *a:fail() if key=="rehash" else child["actualTestExe"])
                 row={"compile":child,"postCompileProgress":D["progress_template"](),"status":"NONPASS","failedStage":None}
                 with patch.dict(g,{"M":pm,"file_summary":stream,"O":dict(O,attest_source_paths=lambda:fail() if key=="lineage" else None)}):
                     with self.assertRaises(ValueError) as caught:D["final_source_postflight"](row,root,root,root,None,{"held_identity":held},allowed_imports=[] if key=="allow" else ["kernel32.dll"])
@@ -126,10 +127,11 @@ class Tests(unittest.TestCase):
         # synthetic successful postflight below is a pure validator exercise.
         row=M["strict_json"]((H/"windows-0111-source-compile-actual-nonpass-52837969183.json").read_bytes())
         pin=D["sha"](D["canonical"](D["source_first_policy"]()));progress=D["progress_template"]()
-        progress={k:True for k in progress}|{"peImports":{"count":1,"canonicalSha256":D["sha"](D["canonical"](["kernel32.dll"]))}}
-        row.update(scope="STANDARD_NATIVE_SOURCE_FIRST_ONLY",status="ACTUAL_SOURCE_COMPILE_ONLY_REVIEW_REQUIRED",failedStage=None,failureReason=None,sourceFirstPolicySha256=pin,layoutReceiptSha256="c"*64,layoutStepSha256="d"*64,postCompileProgress=progress,liveHoldEstablishedForProduct=True)
+        progress={k:True for k in progress}|{"peImports":{"count":1,"canonicalSha256":D["sha"](D["canonical"](["kernel32.dll"]))},"peDescriptorDiagnostic":{"rows":[{"descriptorIndex":0,"nameBytes":12,"nameSha256":D["sha"](b"kernel32.dll"),"knownAllowedName":"kernel32.dll","classification":"KNOWN_ALLOWED","duplicateOf":None,"lookupRva":4096,"timeDateStamp":0,"forwarderChain":0,"nameRva":4352,"addressRva":4128}],"terminated":True,"firstFailure":None}}
+        compile_pin=D["sha"](D["canonical"](D["policy"]()))
+        row.update(scope="STANDARD_NATIVE_SOURCE_FIRST_ONLY",status="ACTUAL_SOURCE_COMPILE_ONLY_REVIEW_REQUIRED",failedStage=None,failureReason=None,policySha256=compile_pin,sourceFirstPolicySha256=pin,layoutReceiptSha256="c"*64,layoutStepSha256="d"*64,postCompileProgress=progress,liveHoldEstablishedForProduct=True)
         plan={"currentSameRun":{"exactGraphSha256":row["graphSha256"],"currentLayoutReceiptSha256":row["layoutReceiptSha256"],"currentLayoutExternalStepSha256":row["layoutStepSha256"],"candidatePlan":{"recipeHead":row["recipeHeadSha"],"recipeTree":row["recipeTree"],"runId":row["runId"],"source":M["SOURCE"],"tree":M["TREE"],"lockSha256":M["LOCK"]}}}
-        with patch.dict(D["validate_source_first_receipt"].__globals__,{"SOURCE_FIRST_POLICY_SHA256":pin}):
+        with patch.dict(D["validate_source_first_receipt"].__globals__,{"SOURCE_FIRST_POLICY_SHA256":pin,"POLICY_SHA256":compile_pin}):
             self.assertEqual(D["validate_source_first_receipt"](row,plan),row)
             for change in ({"graphSha256":"e"*64},{"layoutReceiptSha256":"e"*64},{"liveHoldEstablishedForProduct":False},{"nativeLoadAuthorized":True},{"postCompileProgress":progress|{"executableReleased":False}},{"postJobReadback":row["postJobReadback"]|{"childStreamMatch":False}}):
                 with self.assertRaises(ValueError):D["validate_source_first_receipt"](row|change,plan)
@@ -167,6 +169,32 @@ class Tests(unittest.TestCase):
         t=ast.parse(inspect.getsource(M["_source_capture_commands"]));branch=next(n for n in ast.walk(t) if isinstance(n,ast.If) and ast.unparse(n.test)=="standard" and n.orelse)
         self.assertIn("precompiled.verify",ast.unparse(branch));self.assertNotIn("--compile-source",ast.unparse(ast.Module(body=branch.body,type_ignores=[])));self.assertIn("--compile-source",ast.unparse(ast.Module(body=branch.orelse,type_ignores=[])))
         w=(H.parent/".github/workflows/rillframe-windows-desktop-release-r2.yml").read_text();self.assertIn("inputs.observe_0111_standard_user_native && 150 || 90",w);self.assertEqual(w.count("/standard-source-first.json"),1)
+    def test_descriptor_diagnostic_strict_three_cases(self):
+        def pe(names):
+            raw=bytearray(1536);raw[:2]=b"MZ";struct.pack_into("<I",raw,0x3c,0x80);raw[0x80:0x84]=b"PE\0\0"
+            struct.pack_into("<HHIIIHH",raw,0x84,0x8664,1,0,0,0,240,2)
+            opt=0x98;struct.pack_into("<H",raw,opt,0x20b);struct.pack_into("<I",raw,opt+108,16);struct.pack_into("<II",raw,opt+120,0x1000,(len(names)+1)*20)
+            struct.pack_into("<IIII",raw,opt+240+8,0x400,0x1000,0x400,0x200)
+            for i,n in enumerate(names):
+                nrva=0x1100+i*64;struct.pack_into("<IIIII",raw,0x200+i*20,0x1180+i*8,0,0,nrva,0x1200+i*8)
+                off=0x200+nrva-0x1000;raw[off:off+len(n)+1]=n+b"\0"
+            return bytes(raw)
+        allowed=["kernel32.dll"];cases=[([b"kernel32.dll",b"Kernel32.DLL"],"DUPLICATE_NAME",1,0),([b"nsh_platform_windows.dll"],"CANDIDATE_IMPORT",0,None),([b"C:\\Users\\private\\evil.dll"],"INVALID_NAME",0,None)]
+        for names,classification,index,prior in cases:
+            diagnostic={}
+            with self.assertRaises(ValueError) as caught:M["source_exe_imports"](pe(names),diagnostic=diagnostic,allowed_imports=allowed)
+            self.assertEqual(diagnostic["firstFailure"],{"descriptorIndex":index,"classification":classification});self.assertTrue(diagnostic["terminated"])
+            row=diagnostic["rows"][index];self.assertEqual((row["nameBytes"],row["nameSha256"],row["duplicateOf"]),(len(names[index]),D["sha"](names[index]),prior))
+            self.assertNotIn(b"private",D["canonical"](diagnostic));self.assertNotIn(b"nsh_platform_windows.dll",D["canonical"](diagnostic))
+            self.assertIn(D["finite_failure"](caught.exception),("PE_DUPLICATE_NAME","PE_CANDIDATE_IMPORT","PE_INVALID_NAME"))
+            with self.assertRaises(ValueError):M["source_exe_imports"](pe(names))
+        diag={};self.assertEqual(M["source_exe_imports"](pe([b"kernel32.dll",b"unreviewed-secret.dll"]),diagnostic=diag,allowed_imports=allowed),["kernel32.dll","unreviewed-secret.dll"])
+        self.assertEqual(diag["rows"][1]["classification"],"UNREVIEWED_NAME");self.assertIsNone(diag["rows"][1]["knownAllowedName"]);self.assertNotIn(b"unreviewed-secret.dll",D["canonical"](diag))
+    def test_source_first_historical_pe_nonpass(self):
+        raw=(H/"windows-0111-source-first-actual-nonpass-52848542609.json").read_bytes();self.assertEqual(D["sha"](raw),"6b36c0fcf13f3d94f98bf69bec28c408576f09ebdfd97bcdda0c3ade4e40af28")
+        row=M["strict_json"](raw);self.assertEqual((row["status"],row["failedStage"],row["failureReason"]),("NONPASS","source-compile-executable-pe","PE_DUPLICATE_OR_CANDIDATE_IMPORT"))
+        D["qualify_compile"](D["validate_capture"](row["capture"],D["canonical"](row["compile"])),D["validate_child"](row["compile"]))
+        self.assertTrue(row["postCompileProgress"]["executableHeld"]);self.assertFalse(row["liveHoldEstablishedForProduct"])
     def test_workflow(self):
         w=(H.parent/".github/workflows/rillframe-windows-desktop-release-r2.yml").read_text()
         self.assertIn("observe_0111_source_compile_diagnostic:",w);self.assertIn("!inputs.observe_0111_source_compile_diagnostic",w)

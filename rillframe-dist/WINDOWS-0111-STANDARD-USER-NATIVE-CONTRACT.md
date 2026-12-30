@@ -559,3 +559,23 @@ No native or product test runs before the existing native grants; no raw
 binaries, rights, release, retention or product UI authority. The prospective
 full standard-native job has 150 minutes total (all other modes remain 90)
 and the source compile retains its own 3600-second Job/3500-second child cap.
+
+
+Actual source-first standard-native run 52848542609/job 163600114358 at
+recipe 1c68c240/tree ca328725 retained real compact pkgid, Cargo exit0,
+build-finished true, no compiler errors, test executable 56,250,880B,
+natural owned Job845/0, EOFs and matching independent drained streams.
+Held input release, retained stream recheck, artifact reparse and actual
+EXE hold passed. Overall NONPASS at source-compile-executable-pe under
+the old combined invalid-name/candidate-import/duplicate-name predicate.
+No product CLI/DLL, source execution or foreign test ran; no raw PE was
+retained. The historical receipt remains byte-exact.
+
+Microsoft's PE/COFF format describes one import directory entry per referenced
+DLL (https://learn.microsoft.com/en-us/windows/win32/debug/pe-format). There is
+no unconditional duplicate-descriptor exception in that documented contract.
+The prospective diagnostic retains existing strict rejection of malformed or
+candidate names and duplicates, reports descriptor index, bounded name size
+and SHA-256, numeric descriptor fields, and only exact existing reviewed
+system-name vocabulary (unknown names are never exported raw). It does not
+claim an IAT or descriptor-overlap proof or infer which old predicate fired.

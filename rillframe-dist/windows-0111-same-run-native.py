@@ -212,7 +212,7 @@ def compile_source_child(plan_path,policy_path,root,target,cargo,work,*,standard
     exe=parse_cargo_test_artifact(raw,root,target);meta=file_meta(exe)
     return {"relativeExe":exe.relative_to(target).as_posix(),"testExe":meta,"cargoJsonSha256":sha(raw),"cargoStderrSha256":file_meta(stderr,4<<20)["sha256"] if stderr.stat().st_size else sha(b""),"actualSourceCompileExit":0}
 
-def source_exe_imports(raw):
+def source_exe_imports(raw,*,diagnostic=None,allowed_imports=None):
     # Narrow PE32+ executable import inspection. Source-test executable is
     # built from pinned source, not the candidate DLL; never use DLL approval.
     def rd(fmt,off):
@@ -232,7 +232,11 @@ def source_exe_imports(raw):
         return hits[0]
     rva,size=rd("<II",opt+112+8);delay=rd("<II",opt+112+13*8)
     need(delay==(0,0) and 20<=size<=20*512,"test PE delay/import inventory bound")
-    names=[];ended=False
+    names=[];seen={};ended=False;first_failure=None
+    if diagnostic is not None:
+        need(type(diagnostic) is dict and not diagnostic,"test PE diagnostic fresh")
+        need(type(allowed_imports) is list and allowed_imports==sorted(set(allowed_imports)) and all(re.fullmatch(r"[a-z0-9_.-]+\.dll",x) for x in allowed_imports),"test PE diagnostic vocabulary")
+        diagnostic.update(rows=[],terminated=False,firstFailure=None)
     for i in range(size//20):
         item=rd("<IIIII",maprva(rva+i*20,20))
         if not any(item):ended=True;break
@@ -242,10 +246,30 @@ def source_exe_imports(raw):
             if b==0:break
             name.append(b)
         else:raise ValueError("test PE import name cap")
-        text=bytes(name).decode("ascii").lower()
-        need(re.fullmatch(r"[a-z0-9_.-]+\.dll",text) and text not in names and text!="nsh_platform_windows.dll","test PE duplicate or candidate DLL import")
-        names.append(text)
-    need(ended and bool(names),"test PE import termination")
+        rawname=bytes(name)
+        if diagnostic is None:
+            text=rawname.decode("ascii").lower()
+            need(re.fullmatch(r"[a-z0-9_.-]+\.dll",text) and text not in names and text!="nsh_platform_windows.dll","test PE duplicate or candidate DLL import")
+            names.append(text);continue
+        try:text=rawname.decode("ascii").lower()
+        except UnicodeDecodeError:text=None
+        valid=text is not None and re.fullmatch(r"[a-z0-9_.-]+\.dll",text) is not None
+        duplicate=seen.get(text) if valid else None
+        candidate=valid and text=="nsh_platform_windows.dll"
+        classification=("INVALID_NAME" if not valid else "CANDIDATE_IMPORT" if candidate else "DUPLICATE_NAME" if duplicate is not None else "KNOWN_ALLOWED" if text in allowed_imports else "UNREVIEWED_NAME")
+        row={"descriptorIndex":i,"nameBytes":len(rawname),"nameSha256":sha(rawname),"knownAllowedName":text if valid and text in allowed_imports else None,"classification":classification,"duplicateOf":duplicate,"lookupRva":item[0],"timeDateStamp":item[1],"forwarderChain":item[2],"nameRva":item[3],"addressRva":item[4]}
+        diagnostic["rows"].append(row)
+        if valid and duplicate is None:seen[text]=i
+        if classification in ("INVALID_NAME","CANDIDATE_IMPORT","DUPLICATE_NAME") and first_failure is None:
+            first_failure=classification;diagnostic["firstFailure"]={"descriptorIndex":i,"classification":classification}
+        if valid and not candidate and duplicate is None:names.append(text)
+    if diagnostic is not None:diagnostic["terminated"]=ended
+    # The diagnostic enumerates structurally reachable descriptors, but
+    # never relaxes invalid/candidate/duplicate rejection. A missing
+    # terminal entry is still hard NONPASS; no thunk/IAT validation claim.
+    need(ended,"test PE import termination")
+    if first_failure is not None:raise ValueError({"INVALID_NAME":"test PE invalid DLL import name","CANDIDATE_IMPORT":"test PE candidate DLL import","DUPLICATE_NAME":"test PE duplicate DLL import name"}[first_failure])
+    need(bool(names),"test PE import termination")
     return sorted(names)
 
 def validate_owned_capture(obs,*,single):

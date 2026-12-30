@@ -1,5 +1,5 @@
 """Synthetic structure/negative tests; never execute an AAR, CLI or release."""
-import copy,io,json,tempfile,types,unittest,zipfile
+import copy,io,json,sys,tempfile,types,unittest,zipfile
 from pathlib import Path
 import android_0111_cross_run_promotion as P
 
@@ -32,7 +32,10 @@ class CrossRunTests(unittest.TestCase):
     def test_actual_origin_exact_subjects_and_invocation(self):
         p=P.LINUX;subjects={'out/cli/nsh':p['productSha256'],'evidence/material-observation.json':p['reportSha256']};stmt={'predicateType':'https://slsa.dev/provenance/v1','subject':[{'name':n,'digest':{'sha256':h}} for n,h in subjects.items()],'predicate':{'runDetails':{'metadata':{'invocationId':f'https://github.com/{P.REPO}/actions/runs/{p["run"]}/attempts/1'}},'buildDefinition':{'externalParameters':{'workflow':{'path':P.WORKFLOW,'ref':P.REF,'repository':'https://github.com/'+P.REPO}}}}};calls=[]
         def check(ctx,code=0):
-            def r(args,**kw):calls.append(args);return types.SimpleNamespace(returncode=code,stdout=raw(ctx))
+            def r(args,**kw):
+                calls.append(args)
+                if code:raise ValueError('synthetic nonpass')
+                return raw(ctx)
             return P.verify_attestation(Path('fixture'),p,subjects,r)
         good=[{'verificationResult':{'statement':stmt}}];self.assertEqual(check(good),raw(good));self.assertIn('--deny-self-hosted-runners',calls[0]);self.assertEqual(calls[0][calls[0].index('--source-digest')+1],p['recipe']);self.assertEqual(calls[0][calls[0].index('--signer-digest')+1],p['recipe'])
         for change in (lambda s:s['subject'].pop(),lambda s:s['subject'][0]['digest'].update(sha256=H),lambda s:s['predicate']['runDetails']['metadata'].update(invocationId='wrong')):
@@ -43,10 +46,16 @@ class CrossRunTests(unittest.TestCase):
     def test_actual_paired_fixture_proof_required(self):
         p=pair();a=p['producers']['android'];l=p['producers']['linux'];f=p['fixture'];ps=P.sha(raw(P.pair_producers(p)))
         receipt={'schema':1,'scope':'cross-run-neutral-generic-native-fixture-only','producerPairSha256':ps,'fixture':{**receipt_pair(p),'attempt':1,'result':'PASS'},'androidAarSha256':a['productSha256'],'linuxCliSha256':l['productSha256'],'hostGuestApkSha256':E,'observedOrderedCases':P.CASES,'instrumentationReturnCode':0,'instrumentationCodes':[-1],'unknownCaseCount':0,'retiredAStaleTerms':[],'sdk':{'emulator':'37.3.10','image':'android-35;google_apis;x86_64 rev9','licenseSha1':'efa68a6b3c661d18699d5c026771d5911cdc2f83','restored':True},'teardown':{'forcedKillCount':0,'groups':2,'ownerExit':[-15,0],'portsEmpty':True}}
-        markers=[('PAIR_INPUTS_OBSERVED ',{'producerPairSha256':ps,'androidAarSha256':a['productSha256'],'linuxCliSha256':l['productSha256'],'androidArtifactId':a['artifactId'],'linuxArtifactId':l['artifactId']}),('OWNER ',{'stage':'apk_installed_identity','base_apk_only':True,'sha256':E,'package_exact':True,'user0_uid':True}),('OWNER ',{'stage':'instrumentation','fixture_kind':'PASS','known_observed_cases':P.CASES,'returncode':0,'instrumentation_codes':[-1],'unknown_case_count':0,'retired_a_stale_terms':[]})]
-        log=b''.join(n.encode()+raw(v) for n,v in markers)+b'EXACT_SDK_LICENSE_RESTORED\n'+('Native nested fixture exact markers observed (pre-drain): '+', '.join(P.CASES)+'\n').encode()+b'OWNER '+raw({'stage':'teardown','state':'PASS','forced_kill_count':0,'groups':2,'ports_empty':True,'owner_exit':[-15,0]})
+        prefix=lambda step,body:b'neutral\t'+step.encode()+b'\t2026-12-30T03:42:12.1633035Z '+body.rstrip(b'\n')+b'\n'
+        owner=lambda stage,state,**kw:prefix(P.NATIVE_STEP,b'OWNER '+raw({'stage':stage,'state':state,**kw}))
+        io_ok={'returncode':0,'stdout':{'bytes':100,'sample_sha256':H},'stderr':{'bytes':0,'sample_sha256':P.sha(b'')}}
+        pair_marker={'producerPairSha256':ps,'androidAarSha256':a['productSha256'],'linuxCliSha256':l['productSha256'],'androidArtifactId':a['artifactId'],'linuxArtifactId':l['artifactId']}
+        log=prefix(P.PAIR_STEP,b'PAIR_INPUTS_OBSERVED '+raw(pair_marker))+prefix(P.SDK_STEP,b'EXACT_SDK_LICENSE_RESTORED')
+        stage='apk_installed_identity';log+=owner(stage,'START')+b''.join(owner(stage,'OBSERVE',check=c,**io_ok) for c in ('package_uid','base_apk_path','guest_sha256'))+owner(stage,'OBSERVE',base_apk_only=True,sha256=E,package_exact=True,user0_uid=True)+owner(stage,'PASS')
+        stage='instrumentation';log+=owner(stage,'START')+owner(stage,'OBSERVE',fixture_kind='PASS',known_observed_cases=P.CASES,instrumentation_codes=[-1],unknown_case_count=0,retired_a_stale_terms=[],content_denial_terms={},failure_code='UNKNOWN_OR_ABSENT',instrumentation_code_count=1,known_labels=[],ordered_prefix=True,raw_result_stream_count=1,status_line_count=0,**io_ok)+prefix(P.NATIVE_STEP,P.PRE_DRAIN.encode())+owner(stage,'PASS')
+        stage='teardown';log+=owner(stage,'START')+owner(stage,'OBSERVE',console_stop='sent',**io_ok)+owner(stage,'OBSERVE',console_stop='leader_exited',returncode=0)+b''.join(owner(stage,'OBSERVE',log=kind,summary={'bytes':100,'labels':[],'sample_sha256':H}) for kind in ('adb','emulator'))+owner(stage,'OBSERVE',adopted_exit_codes=[0],adopted_previously_tracked=0,forced_kill_count=0,group_kinds=[{},{}],group_members=[{},{}],own_children_absent=True,owner_exit=[-15,0],ports={},process_groups=['absent','absent'],reaped_direct_adopted=1,reaped_exit_codes=[0,0],reaped_owned_descendants=2,unscoped_adopted={},unscoped_kinds={})+owner(stage,'PASS',forced_kill_count=0,groups=2,ports_empty=True,owner_exit=[-15,0])+prefix(P.NATIVE_STEP,P.FINAL_DRAIN.encode())
         f.update(receiptSha256=P.sha(raw(receipt)),logSha256=P.sha(log),logBytes=len(log))
-        data={f'actions/runs/{f["run"]}':{'id':f['run'],'head_sha':f['recipe'],'head_branch':P.FIXTURE_REF.removeprefix('refs/heads/'),'workflow_id':P.FIXTURE_WORKFLOW_ID,'path':P.FIXTURE_WORKFLOW,'event':'workflow_dispatch','run_attempt':1,'status':'completed','conclusion':'success'},f'actions/jobs/{f["job"]}':{'id':f['job'],'run_id':f['run'],'name':'neutral','status':'completed','conclusion':'success','steps':[{'name':'Execute exact neutral APK native acceptance','status':'completed','conclusion':'success'}]},f'commits/{f["recipe"]}':{'sha':f['recipe'],'commit':{'tree':{'sha':f['tree']}}}}
+        data={f'actions/runs/{f["run"]}':{'id':f['run'],'head_sha':f['recipe'],'head_branch':P.FIXTURE_REF.removeprefix('refs/heads/'),'workflow_id':P.FIXTURE_WORKFLOW_ID,'path':P.FIXTURE_WORKFLOW,'event':'workflow_dispatch','run_attempt':1,'status':'completed','conclusion':'success'},f'actions/jobs/{f["job"]}':{'id':f['job'],'run_id':f['run'],'name':'neutral','status':'completed','conclusion':'success','steps':[{'name':step,'status':'completed','conclusion':'success'} for step in (P.PAIR_STEP,P.SDK_STEP,P.NATIVE_STEP)]},f'commits/{f["recipe"]}':{'sha':f['recipe'],'commit':{'tree':{'sha':f['tree']}}}}
         self.assertEqual(P.verify_fixture(p,raw(receipt),log,data.__getitem__,lambda _:log),receipt)
         for mut in (lambda r:r.update(linuxCliSha256=P.G.PINS['cli/nsh']),lambda r:r['teardown'].update(forcedKillCount=1),lambda r:r.update(observedOrderedCases=P.CASES[:-1])):
             bad=copy.deepcopy(receipt);mut(bad);q=copy.deepcopy(p);q['fixture']['receiptSha256']=P.sha(raw(bad))
@@ -54,6 +63,21 @@ class CrossRunTests(unittest.TestCase):
         with self.assertRaises(ValueError):P.verify_fixture(p,raw(receipt),log,data.__getitem__,lambda _:b'not actual')
         badlog=log.replace(b'"forced_kill_count":0',b'"forced_kill_count":1');q=copy.deepcopy(p);q['fixture'].update(logSha256=P.sha(badlog),logBytes=len(badlog))
         with self.assertRaises(ValueError):P.verify_fixture(q,raw(receipt),badlog,data.__getitem__,lambda _:badlog)
+        # Reseal into exact live log mock, including contradictory late FAIL,
+        # repeated PASS, late pre-drain, duplicate installed/SDK rows and reordering.
+        for badlog in (log+owner('teardown','FAIL',forced_kill_count=1),log+owner('instrumentation','FAIL'),log+owner('apk_installed_identity','FAIL'),log+owner('teardown','PASS',forced_kill_count=0,groups=2,ports_empty=True,owner_exit=[-15,0]),log+prefix(P.NATIVE_STEP,P.PRE_DRAIN.encode()),log+owner('apk_installed_identity','OBSERVE',base_apk_only=False),log+prefix(P.SDK_STEP,b'EXACT_SDK_LICENSE_RESTORED'),log.replace(prefix(P.NATIVE_STEP,P.PRE_DRAIN.encode()),b'')+prefix(P.NATIVE_STEP,P.PRE_DRAIN.encode()),log.replace(b'"own_children_absent":true',b'"own_children_absent":false'),log.replace(b'"ordered_prefix":true',b'"ordered_prefix":false')):
+            q=copy.deepcopy(p);q['fixture'].update(logSha256=P.sha(badlog),logBytes=len(badlog))
+            with self.assertRaises(ValueError):P.verify_fixture(q,raw(receipt),badlog,data.__getitem__,lambda _:badlog)
+        # Actual step stdout only: source test and command text cannot count as
+        # real markers, and do not contradict actual native terminal rows.
+        safe=prefix('Gate exact reviewed identity and source tests',b'OWNER {"stage":"teardown","state":"FAIL"}')+prefix(P.NATIVE_STEP,b'\x1b[36mprint("OWNER {}")\x1b[0m')+log
+        q=copy.deepcopy(p);q['fixture'].update(logSha256=P.sha(safe),logBytes=len(safe))
+        self.assertEqual(P.verify_fixture(q,raw(receipt),safe,data.__getitem__,lambda _:safe),receipt)
+    def test_live_output_bounded_at_retrieval(self):
+        self.assertEqual(P.bounded_output([sys.executable,'-B','-c','print("ok")'],limit=16,timeout=2).strip(),b'ok')
+        for code,limit,timeout in [('print("x"*1000)',16,2),('import time;time.sleep(2)',16,0.05),('raise SystemExit(3)',16,2)]:
+            with self.assertRaises(ValueError):P.bounded_output([sys.executable,'-B','-c',code],limit=limit,timeout=timeout)
+
     def review_fixture(self):
         p=pair();mid='crate:synthetic@1';src=[{'id':mid,'sourceSha256':H}];files={'source-inventory.json':raw(src),'graph.json':raw({target:[mid] for target in P.G.TARGETS}),'bom.json':raw([{'id':mid,'sourceSha256':H,'licenseId':'MIT'}]),'notice-manifest.json':raw([{'id':mid,'noticeSha256':B}]),'redistribution-review.json':raw([{'id':mid,'licenseId':'MIT','redistributionAllowed':True,'proofSha256':C}]),'rebuild.md':b'Synthetic fixture instructions '*10}
         artifacts={};link={};relink={}

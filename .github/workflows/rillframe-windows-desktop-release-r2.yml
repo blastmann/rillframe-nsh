@@ -7,6 +7,11 @@ on:
         type: boolean
         default: false
         required: true
+      run_0111_dom_parser_regression:
+        description: Run exact old/new nsh-base parser library regression (no product build/release)
+        type: boolean
+        default: false
+        required: true
       expected_recipe_sha:
         description: Exact independently reviewed producer recipe commit
         type: string
@@ -22,7 +27,7 @@ concurrency:
   cancel-in-progress: false
 jobs:
   observe-windows-0111-producer:
-    if: github.event_name == 'workflow_dispatch' && inputs.observe_0111_producer
+    if: github.event_name == 'workflow_dispatch' && inputs.observe_0111_producer && !inputs.run_0111_dom_parser_regression
     runs-on: windows-2025
     timeout-minutes: 90
     permissions:
@@ -77,5 +82,54 @@ jobs:
             ${{ runner.temp }}/nsh-0111-producer-${{ github.run_id }}/evidence/cargo-review.json
             ${{ runner.temp }}/nsh-0111-producer-${{ github.run_id }}/evidence/workspace-asset-candidates.json
             ${{ runner.temp }}/nsh-0111-producer-${{ github.run_id }}/evidence/SHA256SUMS
+          if-no-files-found: error
+          retention-days: 7
+
+  run-0111-dom-parser-regression:
+    if: github.event_name == 'workflow_dispatch' && inputs.run_0111_dom_parser_regression && !inputs.observe_0111_producer
+    runs-on: windows-2025
+    timeout-minutes: 75
+    permissions:
+      contents: read
+    env:
+      RUSTUP_TOOLCHAIN: 1.99.1-x86_64-pc-windows-msvc
+      LIBCLANG_PATH: C:\Program Files\LLVM\bin
+      RF_EXPECTED_RECIPE_SHA: ${{ inputs.expected_recipe_sha }}
+      RF_EXPECTED_RECIPE_TREE: ${{ inputs.expected_recipe_tree }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 4
+          persist-credentials: false
+      - name: Require exact independently reviewed DOM regression recipe
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          if ($env:GITHUB_REPOSITORY -ne 'blastmann/rillframe-nsh' -or $env:RUNNER_ENVIRONMENT -ne 'github-hosted' -or $env:GITHUB_RUN_ATTEMPT -ne '1' -or $env:GITHUB_REF -ne 'refs/heads/dot/windows-0111-dom-parser-regression-followup') { throw 'Expected fresh hosted parser regression branch' }
+          if ($env:RF_EXPECTED_RECIPE_SHA -cnotmatch '^[0-9a-f]{40}$' -or $env:RF_EXPECTED_RECIPE_TREE -cnotmatch '^[0-9a-f]{40}$') { throw 'Exact reviewed recipe required' }
+          $head = git rev-parse HEAD
+          if ($LASTEXITCODE -ne 0 -or $head -cne $env:GITHUB_SHA -or $head -cne $env:RF_EXPECTED_RECIPE_SHA) { throw 'Recipe head differs' }
+          $tree = git rev-parse 'HEAD^{tree}'
+          if ($LASTEXITCODE -ne 0 -or $tree -cne $env:RF_EXPECTED_RECIPE_TREE) { throw 'Recipe tree differs' }
+          python -B rillframe-dist/test-windows-0111-dom-parser-regression.py
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - uses: actions-rust-lang/setup-rust-toolchain@a188e68d0fd2bd36ad51dccb2b07ba6e75105f30
+        with:
+          toolchain: 1.99.1-x86_64-pc-windows-msvc
+          cache: false
+          override: false
+          build-warnings: ''
+      - name: Run exact old/new nsh-base parser library cases
+        id: regression
+        run: python -B rillframe-dist/run-windows-0111-dom-parser-regression.py
+      - name: Upload only sanitized parser regression receipt and checksum
+        if: always() && steps.regression.outputs.evidence_ready == 'true' && steps.regression.outputs.run_id == github.run_id
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+        with:
+          name: nsh-windows-0111-dom-parser-regression-only
+          path: |
+            ${{ runner.temp }}/nsh-0111-dom-parser-regression-${{ github.run_id }}/evidence/parser-regression-evidence.json
+            ${{ runner.temp }}/nsh-0111-dom-parser-regression-${{ github.run_id }}/evidence/SHA256SUMS
           if-no-files-found: error
           retention-days: 7

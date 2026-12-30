@@ -50,6 +50,7 @@ jobs:
           python3 -B test_fetch_inputs.py
           python3 -B test_preflight_hosted.py
           python3 -B test_prepare_sdk.py
+          python3 -B test_verify_bundle_output.py
       - name: Fetch exact public candidate inputs
         env:
           GH_TOKEN: ${{ github.token }}
@@ -66,6 +67,13 @@ jobs:
           set -Eeuo pipefail
           cd rillframe-dist/neutral-nested-fixture
           python3 -B preflight_hosted.py
+      - name: Assemble and verify the neutral fixture APK before SDK preparation
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+          source="$GITHUB_WORKSPACE/rillframe-dist/neutral-nested-fixture"
+          root="$RUNNER_TEMP/neutral-fixture"
+          timeout 100 bash "$source/assemble_fixture.sh" "$root" "$source"
       - name: Prepare only reviewed missing official emulator and API35 image
         if: inputs.prepare_sdk == true
         env:
@@ -82,11 +90,11 @@ jobs:
           python3 -B preflight_hosted.py
           sha256sum "$ANDROID_HOME/emulator/emulator" "$ANDROID_HOME/platform-tools/adb" "$ANDROID_HOME/system-images/android-35/google_apis/x86_64/package.xml"
           test -f "$RUNNER_TEMP/neutral-fixture/inputs/nsh"
-      - name: Assemble neutral unsigned-to-test APK and native acceptance
+      - name: Execute exact neutral APK native acceptance
         shell: bash
         run: |
           set -Eeuo pipefail
           source="$GITHUB_WORKSPACE/rillframe-dist/neutral-nested-fixture"
           root="$RUNNER_TEMP/neutral-fixture"
-          timeout 100 bash "$source/assemble_fixture.sh" "$root" "$source"
+          sha256sum -c "$root/fixture.apk.sha256"
           timeout 610 python3 -B "$source/run_hosted_fixture.py" "$root"

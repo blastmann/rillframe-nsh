@@ -2,17 +2,21 @@
 set -Eeuo pipefail
 umask 077
 root="$1"; source="$2"; sdk="${ANDROID_HOME:?}"; bt="$sdk/build-tools/35.0.1"
-[[ "${GITHUB_ACTIONS:-}" == true && "${GITHUB_REPOSITORY:-}" == blastmann/rillframe-nsh && -z "${GH_TOKEN:-}" ]]
+[[ "${GITHUB_ACTIONS:-}" == true && "${RUNNER_ENVIRONMENT:-}" == github-hosted && "${GITHUB_REPOSITORY:-}" == blastmann/rillframe-nsh && -z "${GH_TOKEN:-}" ]]
 for p in "$bt/aapt2" "$bt/d8" "$bt/zipalign" "$bt/apksigner" "$sdk/platforms/android-35/android.jar"; do [[ -f "$p" ]]; done
 mkdir "$root/assets" "$root/classes" "$root/dex" "$root/build"
+printf '%s  %s\n' '7d0d050c448547e28d809be49bdca1ea127d5f1d92b1795683b43205ba2ac5a3' "$root/inputs/nsh" | sha256sum -c -
 "$root/inputs/nsh" --version | grep -Fx 'nsh 0.11.1 (9b9260c)'
 for b in parent child; do
- cp -r "$source/$b" "$root/build/$b"
- (cd "$root/build/$b" && timeout 45 "$root/inputs/nsh" build . --release --offline)
- mkdir "$root/assets/$b"
- cp "$root/build/$b/out/bundle.js" "$root/build/$b/out/app.json" "$root/assets/$b/"
+ mkdir "$root/build/$b"
+ cp "$source/$b/App.tsx" "$source/$b/nsh.json" "$root/build/$b/"
+ out="$root/build/$b/out"
+ [[ ! -e "$out" && ! -L "$out" ]]
+ # Exact 0.11.1 --out option overrides the real .nsh/out default.
+ (cd "$root/build/$b" && timeout 45 "$root/inputs/nsh" build . --release --offline --out "$out")
+ python3 -B "$source/verify_bundle_output.py" "$out" "$b" "$root/assets/$b"
 done
-"$root/inputs/ffmpeg" -version | head -n 2
+"$root/inputs/ffmpeg" -version | sed -n '1,2p'
 "$root/inputs/ffmpeg" -buildconf
 timeout 30 "$root/inputs/ffmpeg" -hide_banner -loglevel error -f lavfi -i color=c=black:s=320x180:r=25 -t 3 -an -c:v libx264 -pix_fmt yuv420p -movflags +faststart -map_metadata -1 -threads 1 "$root/assets/silent.mp4"
 [[ $(stat -c %s "$root/assets/silent.mp4") -lt 1048576 ]]
@@ -45,3 +49,5 @@ keytool -genkeypair -keystore "$root/debug.p12" -storetype PKCS12 -storepass tes
 "$bt/aapt2" dump badging "$root/fixture.apk" | grep -F "package: name='org.example.nsh.nestedvideo.fixture'"
 [[ $(stat -c %s "$root/fixture.apk") -lt 134217728 ]]
 sha256sum "$root/fixture.apk" "$android" "$bt/aapt2" "$bt/zipalign" "$bt/d8" "$bt/apksigner" "$bt/lib/d8.jar" "$bt/lib/apksigner.jar"
+sha256sum "$root/fixture.apk" > "$root/fixture.apk.sha256"
+echo "EXACT_FIXTURE_APK_ASSEMBLY_PASS"

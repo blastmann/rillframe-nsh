@@ -40,6 +40,26 @@ class Tests(unittest.TestCase):
             with self.assertRaises(ValueError):child["main"]()
             with self.assertRaises(ValueError):obs["dispatch_options"](e)
             w.assert_not_called()
+    @unittest.skipUnless(os.name=="nt","exact Windows isolated source layout fixture")
+    def test_exact_staged_admission_transitive_source_closure(self):
+        import sys,subprocess,tempfile
+        runtime=runpy.run_path(str(HERE/"windows-0111-standard-user-runtime.py"))
+        names=runtime["source_inventory_names"]();helper="windows-0111-toolchain-observation.py"
+        self.assertIn(helper,names);self.assertEqual(P["sha"]((HERE/helper).read_bytes()),"556164bd1f8a67ab925ed4f0ad30c5c522d607aff9b00f75cd6d554b48530b4e")
+        host={"RF_STANDARD_USER_PREFLIGHT_0111":"false","RF_STANDARD_USER_CPWL_0111":"true","RF_NATIVE_BASELINE_0111":"false","RF_NATIVE_0111":"false","RF_NATIVE_HOST_0111":"false","GITHUB_ACTIONS":"true","RUNNER_ENVIRONMENT":"github-hosted","RUNNER_OS":"Windows","GITHUB_REPOSITORY":G["REPO"],"GITHUB_EVENT_NAME":"workflow_dispatch","GITHUB_RUN_ATTEMPT":"1","GITHUB_REF":G["REF"],"GITHUB_WORKFLOW_REF":G["WORKFLOW"],"RF_EXPECTED_RECIPE_SHA":"d"*40,"GITHUB_SHA":"d"*40,"RF_EXPECTED_RECIPE_TREE":"e"*40,"GITHUB_RUN_ID":"123"}
+        probe='import runpy,os,sys,ctypes,subprocess; from unittest.mock import patch; from contextlib import ExitStack; stack=ExitStack(); w=stack.enter_context(patch.object(ctypes,"WinDLL",side_effect=AssertionError("no Win32"),create=True)); s=stack.enter_context(patch.object(subprocess,"Popen",side_effect=AssertionError("no subprocess"))); p=runpy.run_path(sys.argv[1]); out=p["require_admission"](); assert len(out["modulePins"])==79 and not out["cargoAuthorized"] and not out["nativeLoadAuthorized"] and not out["releaseAuthorized"]; w.assert_not_called(); s.assert_not_called(); stack.close()'
+        with tempfile.TemporaryDirectory(prefix="rf-cpwl-source-only-test-") as tmp:
+            root=Path(tmp).resolve(strict=True);source=root/"runtime"/"source";source.mkdir(parents=True)
+            for name in names:
+                if name==helper:continue
+                path=source/name;path.parent.mkdir(parents=True,exist_ok=True);path.write_bytes((HERE/name).read_bytes())
+            env=P["J"]["child_environment"](host,Path(os.environ["SystemRoot"]),root/"profile",root/"temp")
+            cmd=[sys.executable,"-I","-S","-B","-c",probe,str(source/"windows-0111-standard-user-cpwl.py")]
+            bad=subprocess.run(cmd,cwd=root,env=env,capture_output=True,timeout=60)
+            self.assertNotEqual(bad.returncode,0);self.assertIn(b"FileNotFoundError",bad.stderr);self.assertIn(helper.encode("ascii"),bad.stderr)
+            (source/helper).write_bytes((HERE/helper).read_bytes())
+            good=subprocess.run(cmd,cwd=root,env=env,capture_output=True,timeout=60)
+            self.assertEqual(good.returncode,0);self.assertEqual(good.stdout,b"");self.assertEqual(good.stderr,b"")
     def test_failure_receipt_closed_authority_privacy(self):
         expected={"recipeHead":"a"*40,"recipeTree":"b"*40,"runId":52746097448,"nonce":"c"*32,"policySha256":"d"*64}
         t=P["Trace"]();t.begin("process-create");t.error(1314);t.capture(ValueError("private logon password"))

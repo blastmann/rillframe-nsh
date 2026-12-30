@@ -1,7 +1,7 @@
 name: NSH 0.11.1 clean candidate
 on:
   push:
-    branches: [codex/nsh-0.11.1-clean-candidate]
+    branches: [codex/nsh-0.11.1-clean-candidate, codex/nsh-0.11.1-windows-input-8974]
     paths:
       - 'candidate/**'
       - 'rillframe-dist/compat-0111/**'
@@ -24,12 +24,12 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        include:
-          - {part: windows-cli, runner: windows-2025}
-          - {part: linux-cli, runner: ubuntu-24.04}
-          - {part: android, runner: ubuntu-24.04}
-          - {part: windows-input, runner: windows-2025}
-    runs-on: ${{ matrix.runner }}
+        # An isolated review push tests only the Windows source overlay.
+        part: >-
+          ${{ fromJSON(github.ref_name == 'codex/nsh-0.11.1-clean-candidate'
+              && '["windows-cli","linux-cli","android","windows-input"]'
+              || '["windows-input"]') }}
+    runs-on: ${{ startsWith(matrix.part, 'windows-') && 'windows-2025' || 'ubuntu-24.04' }}
     timeout-minutes: 150
     steps:
       - name: Keep tracked bytes on the disposable Windows runner
@@ -68,15 +68,29 @@ jobs:
         run: sudo apt-get update && sudo apt-get install -y libgtk-4-dev libasound2-dev libwayland-dev pkg-config clang libclang-dev
       - if: endsWith(matrix.part, '-cli')
         run: python -B candidate/cli.py upstream out/cli
-      - name: Test Windows release, focus loss, modal and popup handling
+      - name: Test Windows creation, release, focus loss, modal and popup handling
         if: matrix.part == 'windows-input'
         working-directory: upstream
         shell: bash
         run: |
           git apply --check --whitespace=error-all ../candidate/windows-keyup.patch
           git apply ../candidate/windows-keyup.patch
+          set -euo pipefail
+          git apply --check --whitespace=error-all ../candidate/windows-window-data.patch
+          git apply ../candidate/windows-window-data.patch
           git diff --check
-          cargo test --locked -p nsh-platform-windows --lib -- keyboard::tests:: popup --test-threads=1
+          test "$(git hash-object crates/nsh-platform-windows/src/window.rs)" = c0ede696d33e42a0a2cb2acaa8a010d9962f9f71
+          results="$RUNNER_TEMP/windows-input.log"
+          cargo test --locked -p nsh-platform-windows --lib -- keyboard::tests:: popup \
+            a_later_creation_message_keeps_the_windows_data data_of_a_window_that_was_not_made_is_released \
+            a_foreign_dispatch_message_is_harmless --test-threads=1 --format=pretty | tee "$results"
+          for name in a_later_creation_message_keeps_the_windows_data data_of_a_window_that_was_not_made_is_released \
+                      a_foreign_dispatch_message_is_harmless return_and_space_press_the_focused_control; do
+            grep -Fq "::${name} ... ok" "$results"
+          done
+          git apply -R ../candidate/windows-window-data.patch
+          git apply -R ../candidate/windows-keyup.patch
+          git diff --exit-code --
       - if: matrix.part == 'android'
         run: python3 -B -m unittest discover -s candidate -p 'test_android*.py' -v
       - if: matrix.part == 'android'

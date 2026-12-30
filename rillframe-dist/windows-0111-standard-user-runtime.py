@@ -87,6 +87,7 @@ def module_subset(api,pyroot,system,pins):
             final=C.create_unicode_buffer(32768);need(0<api.final(held[0],final,len(final),2)<len(final)-1 and final.value.casefold()==nt.value.casefold() and held[2]==r["sha256"] and api.file_identity(held[0],False)[3]==r["size"])
         rows.append(r)
     need(("python","python.exe") in seen and ("python","python312.dll") in seen)
+    if any(r["relative"]=="userenv.dll" for r in pins):need(pins==cpwl_module_pins() and ("system32","userenv.dll") in seen)
     rows.sort(key=lambda r:(r["base"],r["relative"]))
     # For harmless child only, historical app-local VC may exist; no
     # candidate DLL is loaded, so no native basename collision waiver.
@@ -98,6 +99,7 @@ def verify_subset(rows,proof):
     need(sha(G["canonical"](selected))==proof["sha256"])
     if "base" in rows[0]:
         need({("python","python.exe"),("python","python312.dll")}<={(r["base"],r["relative"]) for r in selected})
+        if any(r["relative"]=="userenv.dll" for r in rows):need(rows==cpwl_module_pins() and ("system32","userenv.dll") in {(r["base"],r["relative"]) for r in selected})
     else:need({r.casefold() for r in REQUIRED_STARTUP}<={r["relative"].casefold() for r in selected})
     return proof
 def historical_module_pins():
@@ -105,6 +107,11 @@ def historical_module_pins():
     need(sha(raw)=="39d0e8c4b1df67e4ef11391ea1187233a7d1d8bb1cb51d544a2b63d0cc879a51")
     doc=json.loads(raw);need(raw==G["canonical"](doc) and len(doc["staticModulePins"])==78)
     return [{k:r[k] for k in ("base","relative","sha256","size","signatureSha256")} for r in doc["staticModulePins"]]
+def cpwl_module_pins():
+    # Single separately reviewed CPWL-only extra System32 module.
+    p=runpy.run_path(str(HERE/"windows-0111-standard-user-cpwl-userenv.py"))["REVIEWED_USERENV_PIN"];need(p is not None and p["relative"]=="userenv.dll")
+    pins=historical_module_pins();need(not any(r["relative"]==p["relative"] for r in pins))
+    return sorted(pins+[{"base":"system32",**p}],key=lambda r:(r["base"],r["relative"]))
 def source_inventory_names():
     admission=runpy.run_path(str(HERE/"windows-0111-standard-user-admission.py"))
     caller=runpy.run_path(str(HERE/"windows-0111-standard-user-caller.py"))
@@ -127,15 +134,17 @@ def actual_child_sources(api,rows):
         with api.held(U["canonical"](HERE/row["relative"]),False) as h:
             need(h[2]==row["sha256"] and api.file_identity(h[0],False)[3]==row["size"])
     return sha(G["canonical"](rows))
-def validate_manifest(doc):
-    need(G["exact"](doc,"schema stdlib modules sources provenance") and type(doc["schema"]) is int and doc["schema"]==2 and doc["provenance"]=="CURRENT_HOST_OWNED_READONLY_COPY_ONLY")
+def validate_manifest(doc,cpwl=False):
+    need(type(cpwl) is bool)
+    expected=cpwl_module_pins() if cpwl else historical_module_pins()
+    need(G["exact"](doc,"schema stdlib modules sources provenance") and type(doc["schema"]) is int and doc["schema"]==(3 if cpwl else 2) and doc["provenance"]=="CURRENT_HOST_OWNED_READONLY_COPY_ONLY")
     validate_rows(doc["stdlib"]);validate_source_rows(doc["sources"])
-    pins=doc["modules"];need(type(pins) is list and len(pins)==78)
+    pins=doc["modules"];need(type(pins) is list and len(pins)==len(expected))
     keys=[]
     for r in pins:
         need(G["exact"](r,"base relative sha256 size signatureSha256") and r["base"] in ("python","system32") and G["digest"](r["sha256"]) and G["digest"](r["signatureSha256"]) and G["uint"](r["size"],128<<20) and r["size"]>0)
         keys.append((r["base"],safe_relative(r["relative"]).casefold()))
-    need(keys==sorted(set(keys)) and ("python","python.exe") in keys and ("python","python312.dll") in keys and pins==historical_module_pins())
+    need(keys==sorted(set(keys)) and ("python","python.exe") in keys and ("python","python312.dll") in keys and pins==expected)
     python=[r for r in pins if r["base"]=="python"]
     staged=python+doc["stdlib"]+doc["sources"]
     need(len(python)==11 and len(staged)<=651 and sum(r["size"] for r in staged)<=64<<20)
@@ -155,22 +164,22 @@ MATERIAL_STAGES={
 ACCESS_STAGES={"module-access","stdlib-access","source-access","ancestor-access"}
 PIN_STAGES={"module-hash","module-size","module-signature","module-staged-signature","source-hash"}
 MATERIAL_LIMITS={"module":78,"stdlib":MAX_ROWS,"source":128,"ancestor":256,"held":974}
-def material_trace(stage="path-scope",index=None):
-    return {"schema":2,"stage":stage,"rowKind":MATERIAL_STAGES[stage],"rowIndex":index,"relativeSha256":None,"stdlibHoldStage":None,"expectedSha256":None,"observedSha256":None,"expectedSize":None,"observedSize":None,"access":None,"reportedError":None,"openDenied":False}
+def material_trace(stage="path-scope",index=None,cpwl=False):
+    return {"schema":3 if cpwl else 2,"stage":stage,"rowKind":MATERIAL_STAGES[stage],"rowIndex":index,"relativeSha256":None,"stdlibHoldStage":None,"expectedSha256":None,"observedSha256":None,"expectedSize":None,"observedSize":None,"access":None,"reportedError":None,"openDenied":False}
 def validate_material_diagnostic(row):
-    need(type(row) is dict and type(row.get("schema")) is int and row["schema"] in (1,2) and G["exact"](row,"schema stage rowKind rowIndex expectedSha256 observedSha256 expectedSize observedSize access reportedError openDenied"+(" relativeSha256 stdlibHoldStage" if row["schema"]==2 else "")) and row["stage"] in MATERIAL_STAGES)
-    kind=MATERIAL_STAGES[row["stage"]];need(row["rowKind"]==kind and (row["rowIndex"] is None if kind is None else G["uint"](row["rowIndex"],MATERIAL_LIMITS[kind]-1)))
+    need(type(row) is dict and type(row.get("schema")) is int and row["schema"] in (1,2,3) and G["exact"](row,"schema stage rowKind rowIndex expectedSha256 observedSha256 expectedSize observedSize access reportedError openDenied"+(" relativeSha256 stdlibHoldStage" if row["schema"]>=2 else "")) and row["stage"] in MATERIAL_STAGES)
+    kind=MATERIAL_STAGES[row["stage"]];need(row["rowKind"]==kind and (row["rowIndex"] is None if kind is None else G["uint"](row["rowIndex"],MATERIAL_LIMITS[kind]-1+(1 if row["schema"]==3 and kind in ("module","held") else 0))))
     for k in ("expectedSha256","observedSha256"):need(row[k] is None or row["stage"] in PIN_STAGES and G["digest"](row[k]))
     for k in ("expectedSize","observedSize"):
-        allowed=row["stage"] in ("module-size","stdlib-size") or (row["schema"]==2 and k=="observedSize" and row["stage"]=="stdlib-hold")
+        allowed=row["stage"] in ("module-size","stdlib-size") or (row["schema"]>=2 and k=="observedSize" and row["stage"]=="stdlib-hold")
         need(row[k] is None or allowed and G["uint"](row[k],1<<34))
-    if row["schema"]==2:
+    if row["schema"]>=2:
         need(G["digest"](row["relativeSha256"]) if row["rowKind"]=="stdlib" else row["relativeSha256"] is None)
         need(row["stdlibHoldStage"] is None or row["stage"]=="stdlib-hold" and row["stdlibHoldStage"] in ("path","open","canonical","identity","hash","rehash","close"))
     x=row["access"]
     need(x is None or row["stage"] in ACCESS_STAGES and G["exact"](x,"accessCheckApiSuccess accessStatus maximumAllowedMappedAccess") and type(x["accessCheckApiSuccess"]) is bool and type(x["accessStatus"]) is bool and G["uint"](x["maximumAllowedMappedAccess"]) and (x["accessCheckApiSuccess"] or (not x["accessStatus"] and x["maximumAllowedMappedAccess"]==0)))
     need(row["reportedError"] is None or row["stage"] in ("duplicate-token","impersonation","file-open","file-read","file-identity","restore","normalized","file-close","stdlib-hold") and G["uint"](row["reportedError"]) and row["reportedError"]>0)
-    if row["stage"]=="stdlib-hold" and row["reportedError"] is not None:need(row["schema"]==2 and row["stdlibHoldStage"] in ("open","canonical","close"))
+    if row["stage"]=="stdlib-hold" and row["reportedError"] is not None:need(row["schema"]>=2 and row["stdlibHoldStage"] in ("open","canonical","close"))
     need(type(row["openDenied"]) is bool and (not row["openDenied"] or row["stage"]=="file-open" and row["reportedError"]==5))
     return row
 class MaterialDiagnosticFailure(ValueError):
@@ -180,11 +189,11 @@ class MaterialDiagnosticFailure(ValueError):
 def access_projection(row):
     return {k:row[k] for k in ("accessCheckApiSuccess","accessStatus","maximumAllowedMappedAccess")}
 @contextmanager
-def held_runtime(api,primary,policy,pyroot,system,stage=None):
+def held_runtime(api,primary,policy,pyroot,system,stage=None,cpwl=False):
     G["require_preflight_admission"](os.environ)
-    trace=material_trace();imp=W.HANDLE();stack=ExitStack();entered=False;duplicated=False;stage_owner=stage
+    need(type(cpwl) is bool);trace=material_trace(cpwl=cpwl);imp=W.HANDLE();stack=ExitStack();entered=False;duplicated=False;stage_owner=stage
     def begin(stage,index=None,**fields):
-        trace.clear();trace.update(material_trace(stage,index));trace.update(fields)
+        trace.clear();trace.update(material_trace(stage,index,cpwl));trace.update(fields)
         lifecycle=getattr(stage_owner,"trace",None)
         if lifecycle is not None:lifecycle.begin("material")
     def access(h,directory,strict=True):
@@ -196,7 +205,7 @@ def held_runtime(api,primary,policy,pyroot,system,stage=None):
             trace["reportedError"]=error.error
             trace["openDenied"]=trace["stage"]=="file-open" and error.open_denied is True
     try:
-        path_scope(pyroot,sys.path);begin("python-executable");need(sys.executable==str(pyroot/"python.exe"))
+        path_scope(pyroot,sys.path);need(not cpwl or policy["modulePins"]==cpwl_module_pins());begin("python-executable");need(sys.executable==str(pyroot/"python.exe"))
         begin("api-setup");need(stage is not None)
         R=runpy.run_path(str(HERE/"windows-0111-restricted-access-observation.py"))
         T=runpy.run_path(str(HERE/"windows-0111-held-signature-observation.py"))
@@ -315,7 +324,7 @@ def held_runtime(api,primary,policy,pyroot,system,stage=None):
             stack.close()
             if duplicated:need(api.close(imp))
         except Exception:
-            problem=MaterialDiagnosticFailure(material_trace("runtime-cleanup"))
+            problem=MaterialDiagnosticFailure(material_trace("runtime-cleanup",cpwl=cpwl))
             lifecycle=getattr(stage,"trace",None)
             if lifecycle is not None:
                 lifecycle.begin("material-release");lifecycle.capture(problem,cleanup=True)

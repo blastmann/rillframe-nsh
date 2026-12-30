@@ -1,4 +1,4 @@
-import ctypes as C,hashlib,os,runpy,unittest,copy
+import ctypes as C,hashlib,os,runpy,unittest,copy,json
 from ctypes import wintypes as W
 from pathlib import Path
 from types import SimpleNamespace
@@ -72,7 +72,11 @@ class Tests(unittest.TestCase):
         sig={"status":"OBSERVED","winVerifyTrustStatus":0,"subjectMode":"embedded","wholeChainRevocationRequested":True,"noUI":True,"signer":c,"timestamps":[],"catalog":None}
         row={"schema":1,"relative":"userenv.dll","status":"CANDIDATE_REVIEW_REQUIRED","stage":"complete","size":100,"sha256":H("userenv"),"identitySha256":H("id"),"mappedBackingVerified":True,"amd64":True,"signature":sig,"signatureSha256":P["sha"](G["canonical"](sig)),"signatureCoherent":True,"access":{"accessCheckApiSuccess":True,"accessStatus":True,"maximumAllowedMappedAccess":0x1200a9},"authority":False}
         self.assertEqual(M["validate"](row),row)
-        self.assertIsNone(M["REVIEWED_USERENV_PIN"])
+        actual=json.loads((HERE/"producer-evidence-history/52751914911/standard-user-cpwl-preflight.json").read_bytes())["cleanupDetail"]["userenvObservation"]
+        self.assertEqual(M["REVIEWED_USERENV_PIN"],{k:actual[k] for k in ("relative","sha256","size","signatureSha256")})
+        M["require_reviewed"](actual)
+        for k,v in (("size",actual["size"]+1),("sha256",H("bad")),("access",{"accessCheckApiSuccess":True,"accessStatus":True,"maximumAllowedMappedAccess":0x1301bf})):
+            with self.assertRaises(ValueError):M["require_reviewed"]({**actual,k:v})
         with self.assertRaises(ValueError):M["require_reviewed"](row)
         for k,v in (("relative","other.dll"),("signatureSha256",H("wrong")),("mappedBackingVerified",False),("authority",True),("access",None)):
             with self.assertRaises(ValueError):M["validate"]({**row,k:v})
@@ -135,7 +139,18 @@ class Tests(unittest.TestCase):
         with self.assertRaises(ValueError):P["validate_capture_receipt"](r,b"X"*4097,claim_raw)
     def test_complete_pending_receipt_distinct_from_stdio(self):
         base=runpy.run_path(str(HERE/"test-windows-0111-standard-user-contract.py"))["Contract"]();base.setUp();r=base.row;expected=base.scope
-        r["schema"]=1;r["status"]="STANDARD_USER_CPWL_PENDING_EXTERNAL_CALLER";r["previousCpasNonpass"]={"runId":52746097448,"status":"NOT_PASS","win32Error":1314,"receiptSha256":"1771d3ba6592c088359985a3837c89c2e0be3230b93ced9b2877bda25d38fde6"}
+        rt=runpy.run_path(str(HERE/"windows-0111-standard-user-runtime.py"))
+        mods=rt["cpwl_module_pins"]();self.assertEqual(len(mods),79);self.assertEqual([x for x in mods if x["relative"]!="userenv.dll"],rt["historical_module_pins"]())
+        r["runtimeManifest"].update(schema=3,modules=mods)
+        ix=[i for i,p in enumerate(mods) if p["relative"] in ("python.exe","python312.dll","userenv.dll")]
+        r["childProof"].update(runtimeManifestSha256=P["sha"](G["canonical"](r["runtimeManifest"])),moduleSubset={"indexes":ix,"count":len(ix),"sha256":P["sha"](G["canonical"]([mods[i] for i in ix]))})
+        self.assertEqual(rt["validate_manifest"](r["runtimeManifest"],cpwl=True),r["runtimeManifest"])
+        with self.assertRaises(ValueError):rt["validate_manifest"](r["runtimeManifest"])
+        with self.assertRaises(ValueError):rt["validate_manifest"]({**r["runtimeManifest"],"modules":rt["historical_module_pins"]()},cpwl=True)
+        lesser=[i for i in ix if mods[i]["relative"]!="userenv.dll"]
+        with self.assertRaises(ValueError):rt["verify_subset"](mods,{"indexes":lesser,"count":len(lesser),"sha256":P["sha"](G["canonical"]([mods[i] for i in lesser]))})
+        r["userenvObservation"]=json.loads((HERE/"producer-evidence-history/52751914911/standard-user-cpwl-preflight.json").read_bytes())["cleanupDetail"]["userenvObservation"]
+        r["schema"]=2;r["status"]="STANDARD_USER_CPWL_PENDING_EXTERNAL_CALLER";r["previousCpasNonpass"]={"runId":52746097448,"status":"NOT_PASS","win32Error":1314,"receiptSha256":"1771d3ba6592c088359985a3837c89c2e0be3230b93ced9b2877bda25d38fde6"}
         r["actualChildToken"]["logonSidSha256"]=H("new-logon");r["childProof"]["token"]=copy.deepcopy(r["actualChildToken"])
         for k in ("childStationIdentitySha256","childDesktopIdentitySha256"):del r["ownedUI"][k]
         for k in ("stdoutEof","stderrEof"):del r["job"][k]
@@ -144,7 +159,7 @@ class Tests(unittest.TestCase):
         e={"schema":1,"claim":claim,"claimIdentitySha256":H("claim"),"resultIdentitySha256":H("result")};raw,claimraw=G["canonical"](proof),G["canonical"](e)
         r["fileCapture"]={"schema":1,"mode":"OWNED_FILE_CAPTURE","claimSize":len(claimraw),"claimSha256":P["sha"](claimraw),"resultSize":len(raw),"resultSha256":P["sha"](raw),"claimIdentitySha256":e["claimIdentitySha256"],"resultIdentitySha256":e["resultIdentitySha256"],"noDeleteHold":True,"noWriteFinalHold":True,"naturalDrain":True}
         self.assertEqual(P["validate_pending"](r,expected),r)
-        for path,value in ((("actualChildToken","logonSidSha256"),r["token"]["logonSidSha256"]),(("job","activeProcesses"),1),(("fileCapture","resultSha256"),H("wrong")),(("cleanup","credentialWiped"),False),(("cleanup","captureRemoved"),False),(("releaseAuthorized",),True),(("previousCpasNonpass","status"),"PASS"),(("job","stdoutEof"),True)):
+        for path,value in ((("schema",),1),(("userenvObservation","sha256"),H("wrong")),(("actualChildToken","logonSidSha256"),r["token"]["logonSidSha256"]),(("job","activeProcesses"),1),(("fileCapture","resultSha256"),H("wrong")),(("cleanup","credentialWiped"),False),(("cleanup","captureRemoved"),False),(("releaseAuthorized",),True),(("previousCpasNonpass","status"),"PASS"),(("job","stdoutEof"),True)):
             q=copy.deepcopy(r);parent=q
             for k in path[:-1]:parent=parent[k]
             parent[path[-1]]=value

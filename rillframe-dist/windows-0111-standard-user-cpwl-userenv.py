@@ -1,5 +1,5 @@
 """Read-only exact already-mapped parent System32 userenv candidate observation.
-No extra module is admitted; no candidate DLL or privilege change.
+Only the separately reviewed exact CPWL harmless-user pin is admitted; no candidate DLL or privilege change.
 """
 import ctypes as C,hashlib,runpy,os
 from ctypes import wintypes as W
@@ -11,7 +11,8 @@ R=runpy.run_path(str(HERE/"windows-0111-standard-user-runtime.py"))
 A=runpy.run_path(str(HERE/"windows-0111-restricted-access-observation.py"))
 T=runpy.run_path(str(HERE/"windows-0111-held-signature-observation.py"))
 H=runpy.run_path(str(HERE/"windows-0111-native-host-preflight.py"))
-REVIEWED_USERENV_PIN=None
+REVIEWED_USERENV_PIN={'relative': 'userenv.dll', 'sha256': '278fc09cfb324f37f9c23bfdf98bfe0e040fe8dee40ec0b2acc3689e479b1d3d', 'size': 187496, 'signatureSha256': '9c2e47758738a2fcec97ddefd04f7c7dc7c212afb463b20b66553ff9bb5d2f62'}
+REVIEWED_OBSERVATION_SHA256="2805aaf8fb59fb02efef729ed899508fb060d33d6b0111ff974398ccc4ba2c19"
 STAGES=("path","held","mapped","pe","signature","access","release","complete")
 def need(ok):G["need"](ok,"CPWL_USERENV_REVIEW_REQUIRED")
 def sha(raw):return hashlib.sha256(raw).hexdigest()
@@ -70,6 +71,6 @@ def observe(api,primary):
     return validate(row)
 def require_reviewed(row):
     validate(row)
-    # Even complete observation is not approval. Independent exact pin must
-    # be authorized in a later source successor before any child starts.
+    # Actual complete observation is not authority; exact independently
+    # reviewed stable binary/signature pin and fresh same-host proof required.
     need(REVIEWED_USERENV_PIN is not None and row["status"]=="CANDIDATE_REVIEW_REQUIRED" and REVIEWED_USERENV_PIN=={k:row[k] for k in ("relative","sha256","size","signatureSha256")})

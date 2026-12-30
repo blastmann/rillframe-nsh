@@ -10,7 +10,7 @@ class Policy(unittest.TestCase):
     def test_exact_policy_and_prior_nonpass(self):
         raw=(HERE/"windows-0111-standard-user-policy-proposal.json").read_bytes()
         doc=P["verify"](raw);self.assertEqual(hashlib.sha256(raw).hexdigest(),P["PROPOSAL_SHA256"])
-        self.assertEqual(doc["restrictedBaseline"]["status"],"NOT_PASS");self.assertEqual(len(doc["modulePins"]),78)
+        self.assertEqual(doc["restrictedBaseline"]["status"],"NOT_PASS");self.assertEqual(len(doc["modulePins"]),79)
         self.assertEqual(doc["privilegeRows"],[{"name":"SeChangeNotifyPrivilege","attributes":3},{"name":"SeIncreaseWorkingSetPrivilege","attributes":0}])
         self.assertEqual(doc["previousExactPrivilegeNonpass"]["status"],"NOT_PASS")
         self.assertEqual(doc["membershipProvisioning"],{"scope":"FRESH_OWNED_ACCOUNT_EXACT_BUILTIN_USERS_ADD_REMOVE","groupSid":"S-1-5-32-545","freshAccountOnly":True,"noOtherGroups":True,"requireActualEmpty":True})

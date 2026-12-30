@@ -224,7 +224,12 @@ def _run_cpwl(ledger,api,stage,credential,name,identity,old,privileges,desktop,p
         eh=stack.enter_context(a.held(exe,False));need(eh[2]==policy["pythonSha256"])
         for filename,digest in policy["sourcePins"].items():
             p=U["canonical"](source/filename);need(p.is_relative_to(source));need(stack.enter_context(a.held(p,False))[2]==digest)
-        need(stack.enter_context(a.held(U["canonical"](work/"runtime-manifest.json"),False))[2]==claim["runtimeManifestSha256"])
+        manifest_path=U["canonical"](work/"runtime-manifest.json")
+        mh=stack.enter_context(a.held(manifest_path,False));need(mh[2]==claim["runtimeManifestSha256"])
+        raw=manifest_path.read_bytes();need(0<len(raw)<=128<<10 and sha(raw)==mh[2])
+        runtime=runpy.run_path(str(HERE/"windows-0111-standard-user-runtime.py"));manifest=runtime["validate_manifest"](json.loads(raw),cpwl=True);need(raw==G["canonical"](manifest))
+        pin=next(r for r in manifest["modules"] if r["base"]=="system32" and r["relative"]=="userenv.dll")
+        uh=stack.enter_context(a.held(U["canonical"](a.system_root()/"userenv.dll"),False));need(uh[2]==pin["sha256"] and a.file_identity(uh[0],False)[3]==pin["size"])
         trace.begin("capture-prepare");cap.prepare()
         trace.begin("job-create");job=createjob(None,None);need(bool(job));trace.row["jobCreated"]=True
         trace.begin("job-limits");limits=U["EXT_LIMITS"]();limits.basic.flags=0x2000|8;limits.basic.activeLimit=1;need(setjob(job,9,C.byref(limits),C.sizeof(limits)))
@@ -248,6 +253,7 @@ def _run_cpwl(ledger,api,stage,credential,name,identity,old,privileges,desktop,p
         # No stdout/stderr claim. Actual owned files are the only output.
         trace.begin("result");raw,again=cap.finish();need(again==claim_raw and getpid(proc)==pi.pid and birth(birthp,proc)==pb)
         proof=validate_file_proof(raw,bound)
+        runtime["verify_subset"](manifest["modules"],proof["moduleSubset"]);runtime["verify_subset"](manifest["stdlib"],proof["stdlibSubset"])
         receipt={"schema":1,"mode":"OWNED_FILE_CAPTURE","claimSize":len(claim_raw),"claimSha256":sha(claim_raw),"resultSize":len(raw),"resultSha256":sha(raw),"claimIdentitySha256":physical_digest(cap.rows["claim"][1]),"resultIdentitySha256":physical_digest(cap.rows["result"][1]),"noDeleteHold":True,"noWriteFinalHold":True,"naturalDrain":True}
         validate_capture_receipt(receipt,raw,claim_raw)
         result={"actualChildToken":actual,"childProof":proof,"fileCapture":receipt,"job":{"rootIdentitySha256":sha(G["canonical"]([int(pi.pid),str(pb),eh[1]])),"executableSha256":eh[2],"assignedBeforeResume":True,"rootExit":0,"totalProcesses":1,"activeProcesses":0,"naturalDrain":True,"timeout":False,"forcedTermination":False}}
@@ -274,7 +280,7 @@ def require_credential_completion(credential,capture_removed):
 
 def validate_pending(row,expected):
     need(G["exact"](expected,"recipeHead recipeTree runId nonce policySha256") and G["commit"](expected["recipeHead"]) and G["commit"](expected["recipeTree"]) and G["uint"](expected["runId"],10**19-1) and expected["runId"]>0 and G["nonce"](expected["nonce"]) and G["digest"](expected["policySha256"]))
-    need(G["exact"](row,"schema status recipeHead recipeTree runId nonce policySha256 restrictedBaseline previousCpasNonpass account token actualChildToken membershipProvisioning ownedUI profileIdentitySha256 runtimeManifest job fileCapture childProof cleanup externalCallerVerified cargoInvoked candidateLoaded nativeLoadAuthorized releaseAuthorized retentionAuthorized") and type(row["schema"]) is int and row["schema"]==1 and all(type(row[k]) is type(v) and row[k]==v for k,v in expected.items()))
+    need(G["exact"](row,"schema userenvObservation status recipeHead recipeTree runId nonce policySha256 restrictedBaseline previousCpasNonpass account token actualChildToken membershipProvisioning ownedUI profileIdentitySha256 runtimeManifest job fileCapture childProof cleanup externalCallerVerified cargoInvoked candidateLoaded nativeLoadAuthorized releaseAuthorized retentionAuthorized") and type(row["schema"]) is int and row["schema"]==2 and all(type(row[k]) is type(v) and row[k]==v for k,v in expected.items()))
     need(row["status"]=="STANDARD_USER_CPWL_PENDING_EXTERNAL_CALLER" and all(row[k] is False for k in ("externalCallerVerified","cargoInvoked","candidateLoaded","nativeLoadAuthorized","releaseAuthorized","retentionAuthorized")))
     need(row["restrictedBaseline"]=={"status":"NOT_PASS","runId":G["RESTRICTED_RUN"],"jobId":G["RESTRICTED_JOB"],"artifactId":G["RESTRICTED_ARTIFACT"],"receiptSha256":G["RESTRICTED_RECEIPT"]})
     need(row["previousCpasNonpass"]=={"runId":52746097448,"status":"NOT_PASS","win32Error":1314,"receiptSha256":"1771d3ba6592c088359985a3837c89c2e0be3230b93ced9b2877bda25d38fde6"})
@@ -283,7 +289,8 @@ def validate_pending(row,expected):
     old=G["validate_token"](row["token"],account["userSidSha256"]);actual=child_token(old,row["actualChildToken"])
     ui=row["ownedUI"];need(G["exact"](ui,"stationIdentitySha256 desktopIdentitySha256 stationDescriptorSha256 desktopDescriptorSha256 ownedNonceMatched noninteractive explicitDesktop originalUnchanged") and all(G["digest"](ui[k]) for k in ("stationIdentitySha256","desktopIdentitySha256","stationDescriptorSha256","desktopDescriptorSha256")) and all(ui[k] is True for k in ("ownedNonceMatched","noninteractive","explicitDesktop","originalUnchanged")))
     job=row["job"];need(G["exact"](job,"rootIdentitySha256 executableSha256 assignedBeforeResume rootExit totalProcesses activeProcesses naturalDrain timeout forcedTermination") and all(G["digest"](job[k]) for k in ("rootIdentitySha256","executableSha256")) and all(job[k] is True for k in ("assignedBeforeResume","naturalDrain")) and all(job[k] is False for k in ("timeout","forcedTermination")) and all(type(job[k]) is int and job[k]==v for k,v in (("rootExit",0),("totalProcesses",1),("activeProcesses",0))))
-    runtime=runpy.run_path(str(HERE/"windows-0111-standard-user-runtime.py"));manifest=runtime["validate_manifest"](row["runtimeManifest"])
+    runtime=runpy.run_path(str(HERE/"windows-0111-standard-user-runtime.py"));manifest=runtime["validate_manifest"](row["runtimeManifest"],cpwl=True)
+    runpy.run_path(str(HERE/"windows-0111-standard-user-cpwl-userenv.py"))["require_reviewed"](row["userenvObservation"])
     proof=row["childProof"];need(G["digest"](row["profileIdentitySha256"]))
     claim={"nonce":expected["nonce"],"token":actual,"privilegeNames":list(A["PRIVILEGE_NAMES"]),"profileIdentitySha256":row["profileIdentitySha256"],"runtimeManifestSha256":sha(G["canonical"](manifest)),**{k:ui[k] for k in ("stationIdentitySha256","desktopIdentitySha256","stationDescriptorSha256","desktopDescriptorSha256")}}
     raw=G["canonical"](proof);validate_file_proof(raw,claim)
@@ -325,7 +332,8 @@ def failure_detail(details,problem):
         if trace is not None and (trace.first is not None or trace.rollback is not None):row[key]=trace.report()
     return validate_detail(row)
 def run_preflight(policy,expected):
-    require_admission()
+    reviewed=require_admission()
+    need(policy["modulePins"]==reviewed["modulePins"] and len(policy["modulePins"])==79 and policy["admissionSha256"]==sha(G["canonical"](reviewed)))
     cpwl_trace=Trace();details={}
     try:return _run_preflight(policy,expected,cpwl_trace,details)
     except Exception as problem:
@@ -366,8 +374,8 @@ def _run_preflight(policy,expected,cpwl_trace,details):
             with O["owned_stage"](api.a,scope,resources,parent,identity[0],nonce,trace) as (work,temp):
                 with STAGE["runtime_stage"](api.a,scope.ui,resources,work,parent,identity[0],trace) as stage:
                     trace.begin("material");cpwl_trace.begin("material")
-                    with R["held_runtime"](api.a,token,policy,Path(policy["pythonPath"]).parent,api.a.system_root(),stage) as (stdlib,source_rows):
-                        manifest={"schema":2,"stdlib":stdlib,"modules":policy["modulePins"],"sources":source_rows,"provenance":"CURRENT_HOST_OWNED_READONLY_COPY_ONLY"}
+                    with R["held_runtime"](api.a,token,policy,Path(policy["pythonPath"]).parent,api.a.system_root(),stage,cpwl=True) as (stdlib,source_rows):
+                        manifest={"schema":3,"stdlib":stdlib,"modules":policy["modulePins"],"sources":source_rows,"provenance":"CURRENT_HOST_OWNED_READONLY_COPY_ONLY"}
                         cpwl_trace.begin("userenv-review")
                         userenv["require_reviewed"](details["userenv"])
                         dependent_started=True;trace.begin("profile");cpwl_trace.begin("profile")
@@ -379,7 +387,7 @@ def _run_preflight(policy,expected,cpwl_trace,details):
                                     with S["isolated_ui"](scope,parent,identity[0],nonce,ui_trace,account_ui_sddl) as (desktop,ui):
                                         try:
                                             cpwl_trace.begin("manifest")
-                                            with O["held_manifest"](api.a,resources,work,manifest,trace) as manifest_sha:
+                                            with O["held_manifest"](api.a,resources,work,manifest,trace,cpwl=True) as manifest_sha:
                                                 claim={"nonce":nonce,"token":old,"privilegeNames":list(priv),"runtimeManifestSha256":manifest_sha,"profileIdentitySha256":physical_digest(physical),**{k:ui[role][sub] for k,role,sub in (("stationIdentitySha256","window-station","identitySha256"),("desktopIdentitySha256","desktop","identitySha256"),("stationDescriptorSha256","window-station","descriptorSha256"),("desktopDescriptorSha256","desktop","descriptorSha256"))}}
                                                 trace.begin("job-call");trace.jobCalled=True
                                                 job=run_cpwl(resources._ledger,api,stage,credential,name,identity,old,priv,desktop,profile,temp,work,claim,{"pythonPath":str(stage.root/"python"/"python.exe"),"pythonSha256":policy["pythonSha256"],"sourceRoot":str(stage.root/"source"),"sourcePins":policy["sourcePins"]},parent,cpwl_trace,details["userenv"])
@@ -396,7 +404,7 @@ def _run_preflight(policy,expected,cpwl_trace,details):
             if not dependent_started and not resources._complete and not work_expected.exists() and not work_expected.is_symlink():
                 scope.ui.no_thread_token();trace.begin("resources-complete");resources.complete_resources()
     require_credential_completion(credential,cpwl_trace.row["captureRemoved"])
-    result={"schema":1,"status":"STANDARD_USER_CPWL_PENDING_EXTERNAL_CALLER",**expected,"restrictedBaseline":{"status":"NOT_PASS","runId":G["RESTRICTED_RUN"],"jobId":G["RESTRICTED_JOB"],"artifactId":G["RESTRICTED_ARTIFACT"],"receiptSha256":G["RESTRICTED_RECEIPT"]},"previousCpasNonpass":{"runId":52746097448,"status":"NOT_PASS","win32Error":1314,"receiptSha256":"1771d3ba6592c088359985a3837c89c2e0be3230b93ced9b2877bda25d38fde6"},"account":{"newAccount":True,"createdByOwner":True,"userSidSha256":identity[1],"localAccount":True,"nonexistingBefore":True,"builtinUsersOnly":True,"credentialRedacted":True},"token":old,"membershipProvisioning":api.provisioning_receipt(),"ownedUI":{**{k:claim[k] for k in ("stationIdentitySha256","desktopIdentitySha256","stationDescriptorSha256","desktopDescriptorSha256")},**dict.fromkeys(("ownedNonceMatched","noninteractive","explicitDesktop","originalUnchanged"),True)},"profileIdentitySha256":claim["profileIdentitySha256"],"runtimeManifest":manifest,**job,"cleanup":dict.fromkeys("accountDeletedExactSid accountAbsent profileOwned profileRemoved stageOwned stageRemoved stationClosed desktopClosed originalStationRestored originalDesktopRestored allHandlesClosed captureRemoved credentialWiped".split(),True),**dict.fromkeys("externalCallerVerified cargoInvoked candidateLoaded nativeLoadAuthorized releaseAuthorized retentionAuthorized".split(),False)}
+    result={"schema":2,"userenvObservation":details["userenv"],"status":"STANDARD_USER_CPWL_PENDING_EXTERNAL_CALLER",**expected,"restrictedBaseline":{"status":"NOT_PASS","runId":G["RESTRICTED_RUN"],"jobId":G["RESTRICTED_JOB"],"artifactId":G["RESTRICTED_ARTIFACT"],"receiptSha256":G["RESTRICTED_RECEIPT"]},"previousCpasNonpass":{"runId":52746097448,"status":"NOT_PASS","win32Error":1314,"receiptSha256":"1771d3ba6592c088359985a3837c89c2e0be3230b93ced9b2877bda25d38fde6"},"account":{"newAccount":True,"createdByOwner":True,"userSidSha256":identity[1],"localAccount":True,"nonexistingBefore":True,"builtinUsersOnly":True,"credentialRedacted":True},"token":old,"membershipProvisioning":api.provisioning_receipt(),"ownedUI":{**{k:claim[k] for k in ("stationIdentitySha256","desktopIdentitySha256","stationDescriptorSha256","desktopDescriptorSha256")},**dict.fromkeys(("ownedNonceMatched","noninteractive","explicitDesktop","originalUnchanged"),True)},"profileIdentitySha256":claim["profileIdentitySha256"],"runtimeManifest":manifest,**job,"cleanup":dict.fromkeys("accountDeletedExactSid accountAbsent profileOwned profileRemoved stageOwned stageRemoved stationClosed desktopClosed originalStationRestored originalDesktopRestored allHandlesClosed captureRemoved credentialWiped".split(),True),**dict.fromkeys("externalCallerVerified cargoInvoked candidateLoaded nativeLoadAuthorized releaseAuthorized retentionAuthorized".split(),False)}
     return validate_pending(result,expected)
 def validate_failure(row,expected):
     need(G["exact"](expected,"recipeHead recipeTree runId nonce policySha256") and G["commit"](expected["recipeHead"]) and G["commit"](expected["recipeTree"]) and G["uint"](expected["runId"],10**19-1) and expected["runId"]>0 and G["nonce"](expected["nonce"]) and G["digest"](expected["policySha256"]))

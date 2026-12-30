@@ -38,10 +38,14 @@ def collect_proof(raw,nonce,verify_profile=False):
             # CPWL fresh logon token must see the same independently parent-
             # loaded profile, not merely inherited USERPROFILE text.
             import winreg
-            userenv=C.WinDLL("userenv.dll",winmode=0x800,use_last_error=True)
-            profile_dir=bind(userenv,"GetUserProfileDirectoryW",W.BOOL,[W.HANDLE,W.LPWSTR,C.POINTER(W.DWORD)])
-            text=C.create_unicode_buffer(32768);count=W.DWORD(len(text))
-            G["need"](profile_dir(tok,text,C.byref(count)) and 0<count.value<=len(text) and Path(text.value)==p,"actual child profile directory")
+            module_pins=RUNTIME["cpwl_module_pins"]();pin=next(r for r in module_pins if r["base"]=="system32" and r["relative"]=="userenv.dll")
+            userenv_path=U["canonical"](api.system_root()/"userenv.dll")
+            with api.held(userenv_path,False) as held:
+                G["need"](held[2]==pin["sha256"] and api.file_identity(held[0],False)[3]==pin["size"],"exact held CPWL profile helper")
+                userenv=C.WinDLL(str(userenv_path),winmode=0x800,use_last_error=True)
+                profile_dir=bind(userenv,"GetUserProfileDirectoryW",W.BOOL,[W.HANDLE,W.LPWSTR,C.POINTER(W.DWORD)])
+                text=C.create_unicode_buffer(32768);count=W.DWORD(len(text))
+                G["need"](profile_dir(tok,text,C.byref(count)) and 0<count.value<=len(text) and Path(text.value)==p,"actual child profile directory")
             with winreg.OpenKey(winreg.HKEY_USERS,own[0],0,winreg.KEY_READ):pass
         G["need"](p.is_absolute() and p.resolve(strict=True)==p and p==Path(os.environ["USERPROFILE"]),"exact child profile environment")
         with api.held(p,True) as h:
@@ -59,7 +63,7 @@ def collect_proof(raw,nonce,verify_profile=False):
         raw=runtime_path.read_bytes()
         G["need"](hashlib.sha256(raw).hexdigest()==h[2],"held runtime manifest bytes")
         manifest=json.loads(raw);G["need"](raw==G["canonical"](manifest),"canonical runtime manifest")
-        RUNTIME["validate_manifest"](manifest)
+        RUNTIME["validate_manifest"](manifest,cpwl=verify_profile)
         stdlib=RUNTIME["actual_child_stdlib"](pyroot,api,manifest["stdlib"],sys.modules)
         modules=RUNTIME["module_subset"](api,pyroot,api.system_root(),manifest["modules"])
         source_sha=RUNTIME["actual_child_sources"](api,manifest["sources"])

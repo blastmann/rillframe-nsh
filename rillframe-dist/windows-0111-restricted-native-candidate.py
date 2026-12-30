@@ -165,9 +165,10 @@ PREREQ_OUTCOMES=("PASS","DENIED","UNVERIFIED")
 # No raw path, SID, descriptor, handle or private name is exported.
 def prerequisite_row(role,key,*,identity=None,descriptor=None,mask=None,mandatory=None,outcome="UNVERIFIED",error=None,station_visible=None,phase=None):
     require(role in PREREQ_ROLES and digest(key),"bounded prerequisite role")
-    return {"role":role,"keySha256":key,"identitySha256":identity,"descriptorSha256":descriptor,"requestedMask":mask,"mandatoryLabelSha256":mandatory,"outcome":outcome,"win32Error":error,"stationVisible":station_visible,"phase":phase or ("complete" if outcome=="PASS" else "planned")}
+    file=role not in ("window-station","desktop")
+    return {"role":role,"keySha256":key,"identitySha256":identity,"descriptorSha256":descriptor,"requestedMask":mask,"mandatoryLabelSha256":mandatory,"outcome":outcome,"win32Error":error,"stationVisible":station_visible,"phase":phase or ("complete" if outcome=="PASS" else "planned"),"restrictedOpen":False if file else None,"restrictedRead":None if role=="ancestor" or not file else False,"restrictedNativeIdentity":False if file else None,"normalizedAfterRestore":False if file else None,"handleClosed":False if file else None}
 def validate_prerequisites(report,*,complete=False,module_pins=None):
-    require(type(report) is dict and set(report)=={"schema","rows","tokenIntegritySha256","tokenMandatoryPolicy","tokenIdentitySha256","tokenEffectiveStateSha256","restoredThreadToken","status","tokenInitial","tokenAccess","ownedUI"} and type(report["schema"]) is int and report["schema"]==2,"startup prerequisite report")
+    require(type(report) is dict and set(report)=={"schema","rows","tokenIntegritySha256","tokenMandatoryPolicy","tokenIdentitySha256","tokenEffectiveStateSha256","restoredThreadToken","status","tokenInitial","tokenAccess","ownedUI"} and type(report["schema"]) is int and report["schema"]==3,"startup prerequisite report")
     require(report["status"] in ("PASS","NONPASS") and type(report["restoredThreadToken"]) is bool and all(report[k] is None or digest(report[k]) for k in ("tokenIntegritySha256","tokenIdentitySha256","tokenEffectiveStateSha256")),"startup prerequisite token")
     require(report["tokenMandatoryPolicy"] is None or type(report["tokenMandatoryPolicy"]) is int and 0<=report["tokenMandatoryPolicy"]<=3,"startup mandatory policy")
     validate_token_trace(report["tokenInitial"]);validate_token_trace(report["tokenAccess"]);validate_owned_ui(report["ownedUI"])
@@ -177,13 +178,23 @@ def validate_prerequisites(report,*,complete=False,module_pins=None):
         require(type(row) is dict and set(row)==set(prerequisite_row("ancestor","a"*64)) and row["role"] in PREREQ_ROLES and digest(row["keySha256"]) and row["keySha256"] not in keys and row["outcome"] in PREREQ_OUTCOMES,"startup prerequisite unique row")
         keys.add(row["keySha256"]);counts[row["role"]]+=1
         require(all(row[k] is None or digest(row[k]) for k in ("identitySha256","descriptorSha256","mandatoryLabelSha256")) and (row["requestedMask"] is None or type(row["requestedMask"]) is int and 0<row["requestedMask"]<=0xffffffff) and (row["win32Error"] is None or type(row["win32Error"]) is int and 0<row["win32Error"]<=0xffffffff),"startup prerequisite raw row")
-        require(row["phase"] in ("planned","held","dacl","mandatory-label","object-identity","station-isolation","restricted-open","complete") and (row["stationVisible"] is None or row["role"]=="window-station" and type(row["stationVisible"]) is bool),"finite startup prerequisite phase")
+        require(row["phase"] in ("planned","held","dacl","mandatory-label","object-identity","station-isolation","restricted-open","restricted-read","restricted-native-id","normalized-after-restore","handle-close","complete") and (row["stationVisible"] is None or row["role"]=="window-station" and type(row["stationVisible"]) is bool),"finite startup prerequisite phase")
+        checks=("restrictedOpen","restrictedNativeIdentity","normalizedAfterRestore","handleClosed")
+        if row["role"] in ("window-station","desktop"):
+            require(all(row[k] is None for k in (*checks,"restrictedRead")),"file witness cannot be attached to UI row")
+        else:
+            require(all(type(row[k]) is bool for k in checks) and (row["restrictedRead"] is None if row["role"]=="ancestor" else type(row["restrictedRead"]) is bool),"exact restricted file stages")
+            require(not any(row[k] for k in checks[1:]) or row["restrictedOpen"],"same held file handle relation")
+            require(row["restrictedRead"] is not True or row["restrictedOpen"],"actual restricted read requires open")
+            require(not row["restrictedNativeIdentity"] or row["restrictedRead"] is not False,"native identity follows actual read")
+            require(not row["normalizedAfterRestore"] or row["restrictedNativeIdentity"] and report["tokenAccess"]["restoreStage"]=="restored","normalized path only after same token restore and native identity")
+            if row["outcome"]=="PASS":require(all(row[k] is True for k in checks) and row["restrictedRead"] is not False,"all actual same-handle proofs")
         if row["outcome"]=="PASS":
             require(row["phase"]=="complete" and (row["stationVisible"] is False if row["role"]=="window-station" else row["stationVisible"] is None),"startup exact noninteractive station")
-            masks={"module-image":0xa0000000,"startup-file":0x80000000,"helper-source":0x80000000,"ancestor":0x1000a0,"window-station":0x0002037f,"desktop":0x000201ff}
+            masks={"module-image":0xa0000000,"startup-file":0x80000000,"helper-source":0x80000000,"ancestor":0x1000a0,**UI_MASKS}
             require(row["requestedMask"]==masks[row["role"]],"exact startup access mask")
             require(digest(row["identitySha256"]) and digest(row["descriptorSha256"]) and type(row["requestedMask"]) is int and row["win32Error"] is None and (row["role"] in ("window-station","desktop") or digest(row["mandatoryLabelSha256"])),"startup prerequisite positive witness")
-        if row["outcome"]=="DENIED":require(row["win32Error"]==5 and row["phase"]=="restricted-open","exact Win32 same-token open denial")
+        if row["outcome"]=="DENIED":require(row["win32Error"]==5 and row["phase"]=="restricted-open" and row["restrictedOpen"] in (False,None),"exact Win32 same-token open denial")
         require(row["outcome"]=="PASS" or row["phase"]!="complete","positive startup phase cannot overclaim")
     station_rows=[r for r in rows if r["role"]=="window-station"];desk_rows=[r for r in rows if r["role"]=="desktop"]
     require(len(station_rows)<=1 and len(desk_rows)<=1 and (not desk_rows or desk_rows[0]["phase"] not in ("restricted-open","complete") or len(station_rows)==1 and station_rows[0]["stationVisible"] is False),"desktop only with noninteractive inherited station")
@@ -297,18 +308,29 @@ class StartupAPIs:
             n=self.a.sdlen(sd);startup_need(self.a.validsd(sd) and 0<n<=65536)
             return sha(C.string_at(sd,n))
         finally:startup_need(self.a.free(sd) is None)
-    def file_open(self,path,held,directory,mask):
+    def restricted_file_open(self,path,directory,mask):
         C.set_last_error(0);h=self.a.open(str(path),mask,1,None,3,0x200000|(0x2000000 if directory else 0),None)
         startup_need(h not in (None,C.c_void_p(-1).value),startup_error(),open_denied=True)
-        try:
-            buf=C.create_unicode_buffer(32768);C.set_last_error(0)
-            startup_need(0<self.a.final(h,buf,len(buf),0)<len(buf) and buf.value.casefold()==(chr(92)*2+"?"+chr(92)+str(path)).casefold(),startup_error())
-            actual=self.ns["canonical_hash"](self.a.file_identity(h,directory))
-            startup_need(actual==held[1])
-            if not directory:
-                b=C.create_string_buffer(1);got=W.DWORD();C.set_last_error(0)
-                startup_need(self.a.read(h,b,1,C.byref(got),None) and got.value==1,startup_error())
-        finally:startup_need(self.a.close(h))
+        return h
+    def restricted_file_read(self,h):
+        b=C.create_string_buffer(1);got=W.DWORD();C.set_last_error(0)
+        startup_need(self.a.read(h,b,1,C.byref(got),None) and got.value==1,startup_error())
+    def restricted_file_identity(self,h,held,directory):
+        # Same real opened handle, actual physical native identity. No extra
+        # normalized DOS path resolution while restricted.
+        C.set_last_error(0)
+        try:actual=self.ns["canonical_hash"](self.a.file_identity(h,directory))
+        except self.ns["Stop"]:raise StartupProbeFailure(startup_error()) from None
+        startup_need(actual==held[1])
+    def normalized_file_after_restore(self,h,path,held,directory):
+        # This is the SAME restricted-open handle, not a reopened path.
+        # Parent canonical ancestors/bytes remain held and rechecked.
+        self.no_thread_token()
+        buf=C.create_unicode_buffer(32768);C.set_last_error(0)
+        startup_need(0<self.a.final(h,buf,len(buf),0)<len(buf) and buf.value.casefold()==(chr(92)*2+"?"+chr(92)+str(path)).casefold(),startup_error())
+        self.restricted_file_identity(h,held,directory)
+    def close_restricted_file(self,h):
+        C.set_last_error(0);startup_need(self.a.close(h),startup_error())
     def ui_name(self,h,kind):
         n=W.DWORD();buf=C.create_unicode_buffer(256);C.set_last_error(0)
         startup_need(self.ui_info(h,kind,buf,C.sizeof(buf),C.byref(n)) and 0<n.value<=C.sizeof(buf) and 0<len(buf.value)<256,startup_error())
@@ -345,7 +367,11 @@ class StartupAPIs:
 # Only the existing dedicated GitHub-hosted owner can create these two new
 # noninteractive objects. No owner/group/DACL/mandatory-label edits on any
 # existing object, no interactive desktop open or switch outside this process.
-UI_MASKS={"window-station":0x2037f,"desktop":0x201ff}
+# Microsoft noninteractive GENERIC_ALL *specific* station rights:
+# ENUMDESKTOPS | READATTRIBUTES | ACCESSCLIPBOARD | CREATEDESKTOP |
+# ACCESSGLOBALATOMS | EXITWINDOWS | ENUMERATE. READ_CONTROL is for this
+# held descriptor proof; no READSCREEN, WRITEATTRIBUTES, WRITE_DAC/OWNER.
+UI_MASKS={"window-station":0x20000|0x1|0x2|0x4|0x8|0x20|0x40|0x100,"desktop":0x201ff}
 class UI_SECURITY_ATTRIBUTES(C.Structure):
     _fields_=[("length",W.DWORD),("descriptor",C.c_void_p),("inherit",W.BOOL)]
 def station_names(nonce):
@@ -567,7 +593,7 @@ def probe_startup_prerequisites(a,ns,primary,imp,impstate,groups,held_paths,stac
         except Exception as e:
             if type(e) is StartupProbeFailure:row["win32Error"]=e.error
     ui=[];station_noninteractive=False
-    for role,mask in (("window-station",0x0002037f),("desktop",0x000201ff)):
+    for role,mask in UI_MASKS.items():
         row=prerequisite_row(role,sha(role.encode("ascii")),mask=mask);report["rows"].append(row)
         try:
             row["phase"]="object-identity";snap=probe.ui_snapshot(role);row["identitySha256"]=sha(canonical_json(list(snap[1:])))
@@ -580,23 +606,46 @@ def probe_startup_prerequisites(a,ns,primary,imp,impstate,groups,held_paths,stac
             ui.append((row,snap))
         except Exception as e:
             if type(e) is StartupProbeFailure:row["win32Error"]=e.error
-    with probe.same_impersonation(imp,impstate,report["tokenAccess"]):
-        for row,path,held,directory in prepared:
+    acquired=[]
+    try:
+        with probe.same_impersonation(imp,impstate,report["tokenAccess"]):
+            for row,path,held,directory in prepared:
+                try:
+                    row["phase"]="restricted-open";startup_need(time.monotonic()<deadline)
+                    h=probe.restricted_file_open(path,directory,row["requestedMask"])
+                    startup_need(all(h!=old[4] for old in acquired))
+                    acquired.append((row,path,held,directory,h));row["restrictedOpen"]=True
+                    if not directory:
+                        row["phase"]="restricted-read";probe.restricted_file_read(h);row["restrictedRead"]=True
+                    row["phase"]="restricted-native-id";probe.restricted_file_identity(h,held,directory);row["restrictedNativeIdentity"]=True
+                except StartupProbeFailure as e:
+                    row["win32Error"]=e.error;row["outcome"]="DENIED" if e.open_denied else "UNVERIFIED"
+            for row,snapshot in ui:
+                try:
+                    row["phase"]="restricted-open";startup_need(time.monotonic()<deadline);probe.ui_open(row["role"],snapshot,row["requestedMask"],row["descriptorSha256"]);row["outcome"]="PASS";row["phase"]="complete"
+                except StartupProbeFailure as e:
+                    row["win32Error"]=e.error;row["outcome"]="DENIED" if e.open_denied else "UNVERIFIED"
+        report["restoredThreadToken"]=True
+        for row,path,held,directory,h in acquired:
+            if not row["restrictedNativeIdentity"]:continue
             try:
-                row["phase"]="restricted-open";startup_need(time.monotonic()<deadline);probe.file_open(path,held,directory,row["requestedMask"]);row["outcome"]="PASS";row["phase"]="complete"
-            except StartupProbeFailure as e:
-                row["win32Error"]=e.error;row["outcome"]="DENIED" if e.open_denied else "UNVERIFIED"
-        for row,snapshot in ui:
+                row["phase"]="normalized-after-restore";startup_need(time.monotonic()<deadline)
+                probe.normalized_file_after_restore(h,path,held,directory);row["normalizedAfterRestore"]=True
+            except StartupProbeFailure as e:row["win32Error"]=e.error
+    finally:
+        # Close only retained exact restricted-open handles, even if the token
+        # restoration failed; do not normalize without verified restoration.
+        for row,path,held,directory,h in acquired:
             try:
-                row["phase"]="restricted-open";startup_need(time.monotonic()<deadline);probe.ui_open(row["role"],snapshot,row["requestedMask"],row["descriptorSha256"]);row["outcome"]="PASS";row["phase"]="complete"
+                probe.close_restricted_file(h);row["handleClosed"]=True
+                if row["normalizedAfterRestore"]:row["phase"]="complete";row["outcome"]="PASS"
             except StartupProbeFailure as e:
-                row["win32Error"]=e.error;row["outcome"]="DENIED" if e.open_denied else "UNVERIFIED"
-    report["restoredThreadToken"]=True
+                row["phase"]="handle-close";row["win32Error"]=e.error;row["outcome"]="UNVERIFIED"
     report["status"]="PASS" if all(r["outcome"]=="PASS" for r in report["rows"]) else "NONPASS"
     validate_prerequisites(report,complete=True,module_pins=pins)
     return report
 def empty_startup_prerequisites():
-    return {"schema":2,"rows":[],"tokenIntegritySha256":None,"tokenMandatoryPolicy":None,"tokenIdentitySha256":None,"tokenEffectiveStateSha256":None,"restoredThreadToken":False,"status":"NONPASS","tokenInitial":empty_token_trace(),"tokenAccess":empty_token_trace(),"ownedUI":empty_owned_ui()}
+    return {"schema":3,"rows":[],"tokenIntegritySha256":None,"tokenMandatoryPolicy":None,"tokenIdentitySha256":None,"tokenEffectiveStateSha256":None,"restoredThreadToken":False,"status":"NONPASS","tokenInitial":empty_token_trace(),"tokenAccess":empty_token_trace(),"ownedUI":empty_owned_ui()}
 
 CHILD_BASELINE_STAGES=("owner-admission","inherited-stdio","control-claim","owner-claim-proof","pin-inventory","access-bootstrap","anticipated-imports","control-parent","child-creation","current-token","owned-ui-binding","held-source","held-policy","held-module","loader-search","loader-actctx","candidate-absence","module-enumeration","mapped-path","mapped-backing","child-context-drain","result-output")
 CAPTURE_STAGES=("entry","lease-validation","pre-resume-recheck","single-resume","capture-bindings","control-writer-start","capture-deadline","stdout-peek","stderr-peek","stdout-read","stderr-read","job-accounting","root-wait","root-exit-code","control-write-drain","natural-drain-deadline","root-nonzero-exit","receipt-validation")
@@ -1791,7 +1840,7 @@ def _run_pre_cargo_baseline(work,identity,policy,progress):
             progress["stage"]="owned-context-drain"
         # Only after all token/held file/Job contexts successfully closed.
         validate_owned_ui(prerequisites["ownedUI"],complete=True)
-        result={"schema":3,"startupPrerequisites":prerequisites,"mode":"pre-cargo-restricted-helper-baseline","status":"OWNED_BASELINE_COLLISION" if verdict["collisions"] else "OWNED_BASELINE_COMPATIBLE_PENDING_EXTERNAL_CALLER","recipeHead":identity["recipeHeadSha"],"recipeTree":identity["recipeTree"],"runId":identity["runId"],"runAttempt":1,"proposalSha256":sha(proposal_raw),"ownerAdmissionSha256":owner_sha,"claim":verified,"capture":receipt,"collisionVerdict":verdict,"toolchainObservation":toolchain,"heldToolRows":toolrows,"ownerScope":policy["scope"],"setupActionProbeScope":hmod["SETUP_PROBE_SCOPE"],"actualRestrictedChildCaptured":True,"cargoInvokedBeforeBaseline":False,"nativeLoadAuthorized":False,"candidateLoaded":False,"releaseAuthorized":False,"retentionAuthorized":False}
+        result={"schema":4,"startupPrerequisites":prerequisites,"mode":"pre-cargo-restricted-helper-baseline","status":"OWNED_BASELINE_COLLISION" if verdict["collisions"] else "OWNED_BASELINE_COMPATIBLE_PENDING_EXTERNAL_CALLER","recipeHead":identity["recipeHeadSha"],"recipeTree":identity["recipeTree"],"runId":identity["runId"],"runAttempt":1,"proposalSha256":sha(proposal_raw),"ownerAdmissionSha256":owner_sha,"claim":verified,"capture":receipt,"collisionVerdict":verdict,"toolchainObservation":toolchain,"heldToolRows":toolrows,"ownerScope":policy["scope"],"setupActionProbeScope":hmod["SETUP_PROBE_SCOPE"],"actualRestrictedChildCaptured":True,"cargoInvokedBeforeBaseline":False,"nativeLoadAuthorized":False,"candidateLoaded":False,"releaseAuthorized":False,"retentionAuthorized":False}
     finally:
         if _writer_transferred(scope):handles.discard(cw)
         capture_trace=progress["captureTrace"]

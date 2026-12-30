@@ -53,12 +53,14 @@ class Tests(unittest.TestCase):
         prereq_rows.extend(mk("startup-file",sh(n.encode("ascii")),identity="c"*64,descriptor="d"*64,mask=0x80000000,mandatory="e"*64,outcome="PASS") for n in R["STARTUP_FILES"])
         prereq_rows.extend(mk("helper-source",sh(n.encode("ascii")),identity="c"*64,descriptor="d"*64,mask=0x80000000,mandatory="e"*64,outcome="PASS") for n in R["SOURCE_NAMES"]|{"windows-0111-native-owner-policy-proposal.json","windows-0111-baseline-owner-policy-proposal.json"})
         prereq_rows.append(mk("ancestor","f"*64,identity="c"*64,descriptor="d"*64,mask=0x1000a0,mandatory="e"*64,outcome="PASS"))
-        for role,mask in (("window-station",0x2037f),("desktop",0x201ff)):
+        for role,mask in (("window-station",0x2016f),("desktop",0x201ff)):
             prereq_rows.append(mk(role,sh(role.encode("ascii")),identity="c"*64,descriptor="d"*64,mask=mask,outcome="PASS",station_visible=False if role=="window-station" else None))
+        for row in prereq_rows:
+            if row["role"] not in R["UI_MASKS"]:row.update(restrictedOpen=True,restrictedRead=None if row["role"]=="ancestor" else True,restrictedNativeIdentity=True,normalizedAfterRestore=True,handleClosed=True)
         token=dict(R["empty_token_trace"](),stage="verified",assigned=True,verified=True,restoreStage="restored")
         owned=dict(R["empty_owned_ui"](),stage="complete",originalStationIdentitySha256="a"*64,originalDesktopIdentitySha256="b"*64,originalStationDescriptorSha256="a"*64,originalDesktopDescriptorSha256="b"*64,originalStationVisible=True,stationDaclVerified=True,desktopDaclVerified=True,originalRestored=True,stationClosed=True,desktopClosed=True,childStarted=True,childDrained=True,binding=binding)
         prereq=dict(R["empty_startup_prerequisites"](),rows=prereq_rows,tokenIntegritySha256="f"*64,tokenMandatoryPolicy=1,tokenIdentitySha256="1"*64,tokenEffectiveStateSha256=claim["childEffectiveStateSha256"],restoredThreadToken=True,status="PASS",tokenInitial=dict(token),tokenAccess=dict(token),ownedUI=owned)
-        result={"schema":3,"startupPrerequisites":prereq,"mode":"pre-cargo-restricted-helper-baseline","status":"OWNED_BASELINE_COLLISION","recipeHead":claim["recipeHead"],"recipeTree":claim["recipeTree"],"runId":4,"runAttempt":1,"proposalSha256":claim["proposalSha256"],"ownerAdmissionSha256":claim["ownerAdmissionSha256"],"claim":claim,"capture":capture,"collisionVerdict":verdict,"toolchainObservation":tc,"heldToolRows":tools,"ownerScope":"windows-0111-hosted-synthetic-native-only","setupActionProbeScope":P["H"]["SETUP_PROBE_SCOPE"],"actualRestrictedChildCaptured":True,"cargoInvokedBeforeBaseline":False,"nativeLoadAuthorized":False,"candidateLoaded":False,"releaseAuthorized":False,"retentionAuthorized":False}
+        result={"schema":4,"startupPrerequisites":prereq,"mode":"pre-cargo-restricted-helper-baseline","status":"OWNED_BASELINE_COLLISION","recipeHead":claim["recipeHead"],"recipeTree":claim["recipeTree"],"runId":4,"runAttempt":1,"proposalSha256":claim["proposalSha256"],"ownerAdmissionSha256":claim["ownerAdmissionSha256"],"claim":claim,"capture":capture,"collisionVerdict":verdict,"toolchainObservation":tc,"heldToolRows":tools,"ownerScope":"windows-0111-hosted-synthetic-native-only","setupActionProbeScope":P["H"]["SETUP_PROBE_SCOPE"],"actualRestrictedChildCaptured":True,"cargoInvokedBeforeBaseline":False,"nativeLoadAuthorized":False,"candidateLoaded":False,"releaseAuthorized":False,"retentionAuthorized":False}
         return result,{"recipeHeadSha":"2"*40,"recipeTree":"3"*40,"runId":4},{"restrictedSourcePins":sources,"scope":"windows-0111-hosted-synthetic-native-only"}
     def test_owned_receipt_resealed_negatives(self):
         result,identity,policy=self.mock_owned()
@@ -157,7 +159,7 @@ class Tests(unittest.TestCase):
         R=P["N"]["RESTRICT"]
         with patch.dict(os.environ,env,clear=True),patch.object(R["C"],"WinDLL",side_effect=AssertionError("pure baseline preflight cannot call Win32"),create=True) as api:
             owner_sha,policy,_=R["require_baseline_owner"]()
-            self.assertEqual(owner_sha,"fb4e2c50145b1432b1927e601832793c700d184e5b60b1a7222e0259c84a64da")
+            self.assertEqual(owner_sha,"e916584254a0eca86e75fc174429de8bd97058abb5161e8c03ff403e68cdfde9")
             self.assertIs(policy["cargoAuthorized"],False);self.assertIs(policy["nativeLoadAuthorized"],False)
             self.assertEqual(P["require_pre_cargo_baseline"](policy),self.proposal)
             self.assertFalse(self.proposal["restrictedHelperBaselineExecuted"])

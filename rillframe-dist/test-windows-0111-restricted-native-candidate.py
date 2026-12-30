@@ -125,7 +125,7 @@ class CandidateSource(unittest.TestCase):
         O=runpy.run_path(str(HERE/"observe-windows-0111-producer.py"))
         failure=M["BaselineNonpass"]("restricted-child-capture",None,d)
         rec=O["baseline_failure_record"]({"recipeHeadSha":"a"*40,"recipeTree":"b"*40,"runId":123},{"scope":"windows-0111-hosted-restricted-helper-baseline-only"},M,failure,"HOST_PROBE_EXCLUDES_PINNED_SETUP_ACTION_VERSION_PROBES")
-        self.assertEqual(rec["schema"],5);self.assertEqual(rec["captureDiagnostic"],d);self.assertIsNone(rec["launchDiagnostic"])
+        self.assertEqual(rec["schema"],6);self.assertEqual(rec["captureDiagnostic"],d);self.assertIsNone(rec["launchDiagnostic"])
         for key in ("candidateLoaded","cargoInvoked","nativeLoadAuthorized","releaseAuthorized","retentionAuthorized"):self.assertIs(rec[key],False)
         for bad in (dict(d,childStage="private"),dict(d,stderrEof=False),dict(d,stderrBytes=1),dict(d,rootExitCode=True),dict(d,stdoutBytes=(64<<10)+2),dict(d,api="CreateProcessAsUserW",errorCode=5,errorSource="ctypes-last-error"),dict(d,resumeResult=0xffffffff),dict(d,controlWriteState="PENDING"),dict(d,raw="private")):
             with self.assertRaises(ValueError):M["validate_capture_diagnostic"](bad)
@@ -169,14 +169,16 @@ class CandidateSource(unittest.TestCase):
         rows.extend(mk("startup-file",sh(n.encode("ascii")),identity="c"*64,descriptor="d"*64,mask=0x80000000,mandatory="e"*64,outcome="PASS") for n in R["STARTUP_FILES"])
         rows.extend(mk("helper-source",sh(n.encode("ascii")),identity="c"*64,descriptor="d"*64,mask=0x80000000,mandatory="e"*64,outcome="PASS") for n in R["SOURCE_NAMES"]|{"windows-0111-native-owner-policy-proposal.json","windows-0111-baseline-owner-policy-proposal.json"})
         rows.append(mk("ancestor","a"*64,identity="c"*64,descriptor="d"*64,mask=0x1000a0,mandatory="e"*64,outcome="PASS"))
-        for role,mask in (("window-station",0x2037f),("desktop",0x201ff)):
+        for role,mask in (("window-station",0x2016f),("desktop",0x201ff)):
             rows.append(mk(role,sh(role.encode("ascii")),identity="c"*64,descriptor="d"*64,mask=mask,outcome="PASS",station_visible=False if role=="window-station" else None))
+        for row in rows:
+            if row["role"] not in R["UI_MASKS"]:row.update(restrictedOpen=True,restrictedRead=None if row["role"]=="ancestor" else True,restrictedNativeIdentity=True,normalizedAfterRestore=True,handleClosed=True)
         token=dict(R["empty_token_trace"](),stage="verified",assigned=True,verified=True,restoreStage="restored")
         owned=dict(R["empty_owned_ui"](),stage="owned-active",stationDaclVerified=True,desktopDaclVerified=True,binding=R["ui_binding"](rows))
         report=dict(R["empty_startup_prerequisites"](),rows=rows,tokenIntegritySha256="f"*64,tokenMandatoryPolicy=1,tokenIdentitySha256="1"*64,tokenEffectiveStateSha256="2"*64,restoredThreadToken=True,status="PASS",tokenInitial=dict(token),tokenAccess=dict(token),ownedUI=owned)
         verify=lambda r:R["validate_prerequisites"](r,complete=True,module_pins=pins)
         self.assertEqual(verify(report),report)
-        for mutate in (lambda x:x.update(restoredThreadToken=False),lambda x:x["rows"].pop(),lambda x:x["rows"][0].update(identitySha256="f"*64),lambda x:x["rows"][0].update(mandatoryLabelSha256=None),lambda x:x["rows"][0].update(requestedMask=1),lambda x:x["rows"][0].update(outcome="DENIED",win32Error=5,phase="restricted-open"),lambda x:x["rows"][0].update(keySha256=x["rows"][1]["keySha256"]),lambda x:x["rows"][-1].update(role="window-station"),lambda x:x["rows"][-1].update(rawPath="private")):
+        for mutate in (lambda x:x["rows"][0].update(restrictedOpen=False),lambda x:x["rows"][0].update(normalizedAfterRestore=False),lambda x:x["rows"][0].update(handleClosed=False),lambda x:x.update(restoredThreadToken=False),lambda x:x["rows"].pop(),lambda x:x["rows"][0].update(identitySha256="f"*64),lambda x:x["rows"][0].update(mandatoryLabelSha256=None),lambda x:x["rows"][0].update(requestedMask=1),lambda x:x["rows"][0].update(outcome="DENIED",win32Error=5,phase="restricted-open"),lambda x:x["rows"][0].update(keySha256=x["rows"][1]["keySha256"]),lambda x:x["rows"][-1].update(role="window-station"),lambda x:x["rows"][-1].update(rawPath="private")):
             bad=copy.deepcopy(report);mutate(bad)
             with self.assertRaises(ValueError):verify(bad)
         bad=copy.deepcopy(report);bad["rows"][-1].update(outcome="DENIED",win32Error=5,phase="restricted-open");bad["status"]="NONPASS"
@@ -185,7 +187,7 @@ class CandidateSource(unittest.TestCase):
         failure=R["BaselineNonpass"]("startup-prerequisites",prerequisites=bad)
         O=runpy.run_path(str(HERE/"observe-windows-0111-producer.py"))
         rec=O["baseline_failure_record"]({"recipeHeadSha":"a"*40,"recipeTree":"b"*40,"runId":123},{"scope":"windows-0111-hosted-restricted-helper-baseline-only"},R,failure,"HOST_PROBE_EXCLUDES_PINNED_SETUP_ACTION_VERSION_PROBES")
-        self.assertEqual(rec["schema"],5);self.assertEqual(rec["startupPrerequisites"],bad);self.assertFalse(rec["candidateLoaded"]);self.assertFalse(rec["cargoInvoked"])
+        self.assertEqual(rec["schema"],6);self.assertEqual(rec["startupPrerequisites"],bad);self.assertFalse(rec["candidateLoaded"]);self.assertFalse(rec["cargoInvoked"])
         with self.assertRaises(ValueError):R["BaselineNonpass"]("restricted-child-launch",prerequisites=bad)
     def test_startup_prerequisite_actual_owner_flow_mock_denial_and_visible_station(self):
         R=M; P=runpy.run_path(str(HERE/"windows-0111-native-host-policy-candidate.py"))
@@ -218,28 +220,63 @@ class CandidateSource(unittest.TestCase):
             def same_impersonation(self,imp,expected,trace):
                 self.assert_token=(imp,expected);self.active=True;trace.update(stage="verified",assigned=True,verified=True)
                 try:yield
-                finally:self.active=False;trace.update(restoreStage="restored")
-            def file_open(self,path,held,directory,mask):
+                finally:
+                    if self.denial=="restore":
+                        trace.update(restoreStage="revert",restoreErrorCode=5)
+                        raise R["StartupProbeFailure"](5)
+                    self.active=False;trace.update(restoreStage="restored")
+            def restricted_file_open(self,path,directory,mask):
                 if not self.active:raise AssertionError("unrestricted open")
                 self.opened.append(("file",path,mask))
-                if self.denial and path.name=="python.exe":raise R["StartupProbeFailure"](5,True)
+                if self.denial=="open" and path.name=="python.exe":raise R["StartupProbeFailure"](5,True)
+                return (path,directory,mask)
+            def restricted_file_read(self,h):
+                self.assert_active(h,True,"read")
+                if self.denial=="read" and h[0].name=="python.exe":raise R["StartupProbeFailure"](5)
+            def restricted_file_identity(self,h,held,directory):
+                self.assert_active(h,True,"native-id")
+                if self.denial=="native-id" and h[0].name=="python.exe":raise R["StartupProbeFailure"](5)
+            def normalized_file_after_restore(self,h,path,held,directory):
+                self.assert_active(h,False,"normalized")
+                if h[0]!=path or h[1]!=directory:raise AssertionError("not exact same handle")
+                if self.denial=="normalized" and h[0].name=="python.exe":raise R["StartupProbeFailure"](5)
+            def close_restricted_file(self,h):
+                self.assert_active(h,self.denial=="restore","close")
+                if self.denial=="close" and h[0].name=="python.exe":raise R["StartupProbeFailure"](5)
+            def assert_active(self,h,expected,phase):
+                if self.active!=expected:raise AssertionError("wrong token phase")
+                self.opened.append((phase,h[0],h[2]))
+
             def ui_open(self,role,snapshot,mask,descriptor):
                 if not self.active:raise AssertionError("unrestricted UI open")
                 self.opened.append(("ui",role,mask))
         from contextlib import ExitStack
-        for visible,denial in ((False,False),(False,True),(True,False)):
+        for visible,denial in ((False,None),(False,"open"),(False,"read"),(False,"native-id"),(False,"normalized"),(False,"close"),(False,"restore"),(True,None)):
             report=R["empty_startup_prerequisites"]();probe=Probe(visible,denial);fn=R["probe_startup_prerequisites"]
             report["tokenInitial"].update(stage="verified",assigned=True,verified=True,restoreStage="restored")
             if not visible:
                 report["ownedUI"].update(stage="owned-active",stationDaclVerified=True,desktopDaclVerified=True,binding={role:{"identitySha256":R["sha"](R["canonical_json"](list(probe.ui_snapshot(role)[1:]))),"descriptorSha256":R["sha"](b"descriptor")} for role in R["UI_MASKS"]})
             with patch.dict(fn.__globals__,{"StartupAPIs":lambda a,ns:probe,"canonical":lambda p:p}),ExitStack() as stack:
                 if visible or denial:
-                    with self.assertRaises(ValueError):fn(API(),{},1,2,state,groups,{},stack,report,pins)
+                    with self.assertRaises((ValueError,R["StartupProbeFailure"])):fn(API(),{},1,2,state,groups,{},stack,report,pins)
                 else:self.assertEqual(fn(API(),{},1,2,state,groups,{},stack,report,pins)["status"],"PASS")
-            self.assertFalse(probe.active);self.assertTrue(report["restoredThreadToken"]);self.assertEqual(probe.assert_token,(2,state))
-            if denial:
-                self.assertEqual(sum(r["outcome"]=="DENIED" for r in report["rows"]),1)
-                d=next(r for r in report["rows"] if r["outcome"]=="DENIED");self.assertEqual(d["win32Error"],5);self.assertEqual(d["phase"],"restricted-open")
+            self.assertEqual(probe.active,denial=="restore");self.assertEqual(report["restoredThreadToken"],denial!="restore");self.assertEqual(probe.assert_token,(2,state))
+            if denial=="restore":
+                self.assertFalse(any(x[0]=="normalized" for x in probe.opened))
+                self.assertEqual(sum(x[0]=="file" for x in probe.opened),sum(x[0]=="close" for x in probe.opened))
+                self.assertEqual(report["tokenAccess"]["restoreStage"],"revert")
+                self.assertTrue(all(r["handleClosed"] for r in report["rows"] if r["role"] not in R["UI_MASKS"]))
+            elif denial:
+                d=next(r for r in report["rows"] if r["outcome"]!="PASS")
+                self.assertEqual(d["win32Error"],5)
+                phases={"open":"restricted-open","read":"restricted-read","native-id":"restricted-native-id","normalized":"normalized-after-restore","close":"handle-close"}
+                self.assertEqual(d["phase"],phases[denial])
+                self.assertEqual(d["outcome"],"DENIED" if denial=="open" else "UNVERIFIED")
+                self.assertEqual(d["restrictedOpen"],denial!="open");self.assertEqual(d["handleClosed"],denial not in ("open","close"))
+                # Exactly the same path/handle lifecycle: no retry or reopen.
+                relevant=[x[0] for x in probe.opened if x[1]==py]
+                expected={"open":["file"],"read":["file","read","close"],"native-id":["file","read","native-id","close"],"normalized":["file","read","native-id","normalized","close"],"close":["file","read","native-id","normalized","close"]}
+                self.assertEqual(relevant,expected[denial])
             if visible:
                 self.assertFalse(any(x[0]=="ui" for x in probe.opened));self.assertTrue(next(r for r in report["rows"] if r["role"]=="window-station")["stationVisible"])
             self.assertEqual(report["status"],"NONPASS" if visible or denial else "PASS")
@@ -248,7 +285,9 @@ class CandidateSource(unittest.TestCase):
         from contextlib import contextmanager
         R=M;nonce="1"*32;names=R["station_names"](nonce)
         user="S-1-5-21-1-2-3-1001"
-        self.assertEqual(R["exact_ui_sddl"](user,"window-station"),"D:P(A;;0x0002037f;;;"+user+")(A;;0x0002037f;;;BU)")
+        self.assertEqual(R["UI_MASKS"]["window-station"],0x2016f);self.assertEqual(0x2037f^R["UI_MASKS"]["window-station"],0x210)
+        self.assertEqual(R["UI_MASKS"]["window-station"]&0xc0000,0)
+        self.assertEqual(R["exact_ui_sddl"](user,"window-station"),"D:P(A;;0x0002016f;;;"+user+")(A;;0x0002016f;;;BU)")
         self.assertEqual(R["exact_ui_sddl"](user,"desktop"),"D:P(A;;0x000201ff;;;"+user+")(A;;0x000201ff;;;BU)")
         for invalid in ("S-1-5-32-545","BU","S-1-5-21-1)(A;;GA;;;WD)"):
             with self.assertRaises(ValueError):R["exact_ui_sddl"](invalid,"desktop")
@@ -367,7 +406,7 @@ class CandidateSource(unittest.TestCase):
         identity={"recipeHeadSha":"a"*40,"recipeTree":"b"*40,"runId":123}
         policy={"scope":"windows-0111-hosted-restricted-helper-baseline-only"}
         receipt=O["baseline_failure_record"](identity,policy,M,failure,"HOST_PROBE_EXCLUDES_PINNED_SETUP_ACTION_VERSION_PROBES")
-        self.assertEqual(receipt["schema"],5);self.assertEqual(receipt["launchDiagnostic"],trace.receipt());self.assertIsNone(receipt["captureDiagnostic"])
+        self.assertEqual(receipt["schema"],6);self.assertEqual(receipt["launchDiagnostic"],trace.receipt());self.assertIsNone(receipt["captureDiagnostic"])
         for key in ("candidateLoaded","cargoInvoked","nativeLoadAuthorized","releaseAuthorized","retentionAuthorized"):self.assertIs(receipt[key],False)
         other=O["baseline_failure_record"](identity,policy,M,ValueError("private error"),"HOST_PROBE_EXCLUDES_PINNED_SETUP_ACTION_VERSION_PROBES")
         self.assertIsNone(other["launchDiagnostic"]);self.assertEqual(other["failureBoundary"],"receipt-verification");self.assertNotIn("private",str(other))

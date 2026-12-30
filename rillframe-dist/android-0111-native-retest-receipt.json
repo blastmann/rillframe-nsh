@@ -1,0 +1,84 @@
+{
+  "fixture": {
+    "attempt": 1,
+    "case6Boundary": "host-only admission, not decoder rejection",
+    "hostGuestApkSha256": "d6c136aecaebc39266cb4e34e25d04bdd4ed18585ce0abee386096619686f551",
+    "instrumentationCodes": [
+      -1
+    ],
+    "instrumentationReturnCode": 0,
+    "job": 163026015282,
+    "jobLogBytes": 783964,
+    "jobLogSha256": "f2a3e32db1596cce904240877110015a1daf27e7c4e8b78f0f788b22d0a657e8",
+    "jobsJsonBytes": 3236,
+    "jobsJsonSha256": "9f3cfc811899c10882d4a3b0adde70eb9131ed06e29769b368bd99927dbe8497",
+    "observedOrderedCases": [
+      "progressive_load_progress",
+      "nested_resize_parent_focus_back_key_window_local_session",
+      "retire_A_fresh_B",
+      "intersection_empty_ceiling_old_path",
+      "pending_prepare_replaced",
+      "progressive_gate_refuses_4_modes",
+      "component_destroy_parent_survives"
+    ],
+    "recipe": "6b277e6fa5aa98af3a04ab59334d50a322b7d0da",
+    "result": "PASS",
+    "retiredAStaleTerms": [],
+    "run": 52678325049,
+    "sdk": {
+      "emulator": "37.3.10",
+      "image": "android-35;google_apis;x86_64 rev9",
+      "licenseSha1": "efa68a6b3c661d18699d5c026771d5911cdc2f83",
+      "restored": true
+    },
+    "teardown": {
+      "forcedKillCount": 0,
+      "groups": 2,
+      "ownerExit": [
+        -15,
+        0
+      ],
+      "portsEmpty": true
+    },
+    "tree": "c50057f7588f41c287e97f36c85a69d1b291482d",
+    "unknownCaseCount": 0
+  },
+  "notRunOrApproved": [
+    "private product native acceptance",
+    "physical Android phone or TV",
+    "redistribution rights",
+    "formal release promotion",
+    "consumer default switch"
+  ],
+  "prior": {
+    "failureAttribution": "UNDETERMINED",
+    "olderGenericApkSha256": "a59838a7d710b7e332078206be8ab566e2e7eed006c0867283f431512c2c6aa5",
+    "olderGenericPassJob": 163007760727,
+    "olderGenericPassRun": 52672761266,
+    "olderProducerRun": 52573706370,
+    "retiredAFailureRun": 52668590024
+  },
+  "producer": {
+    "androidArtifact": {
+      "aarBytes": 75720874,
+      "aarSha256": "5313d6f41330bb9a7ab06ae71739fec860602ae07a2941bc72b9123846803b7e",
+      "bytes": 75583236,
+      "id": 18210143284,
+      "receiptSha256": "161dc709e4aa880d045965722a4428a01cd4d400cf6867dab18ad06e1fd607b4",
+      "zipSha256": "98b6239ed348fb2bf6c53c525c554018aeb1be9b8fbb465afdc2ef621f8b5f40"
+    },
+    "linuxCliArtifact": {
+      "bytes": 44686287,
+      "exeSha256": "2dbee6b6378af849f93d63262dfb25f8bde29fbdb7dc17dc98ca21991b7a50cd",
+      "id": 18209062158,
+      "receiptSha256": "9821aeeba9651c44b269d137bb4f19c564937234aa1c99facdc1b53dd65477a4",
+      "zipSha256": "ea0485f6730905ee108796c9dc5d8a5722ffbc0d70c6567e3dca1369981ba9d3"
+    },
+    "recipe": "8fc0559353ab37abfd9d658bf4da084c2a85138a",
+    "result": "PASS",
+    "run": 52673869493,
+    "tree": "f427b7ee8bd4d70e7eb3d163406b3885cdc78423"
+  },
+  "schema": 1,
+  "scope": "public neutral patched Android generic nested view fixture only; no product/physical device/release approval"
+}

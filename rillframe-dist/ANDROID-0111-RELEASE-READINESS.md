@@ -101,3 +101,66 @@ this frozen Android AAR. The formal same-lock Linux CLI has not been built
 paired native test has not run. Existing historical intake and cross-run
 promotion validators/pins remain unchanged by this checkpoint. No candidate
 package, formal release, consumer default or rights approval is implied.
+
+## Frozen Android no-build source and notice supplement (not rights approval)
+
+The exact [source/notice candidate manifest](android-0111-frozen-source-notice-closure-candidates.json)
+SHA256 68f8232f31c208b44a75c83fd152b016e4251be09fc718012449f0d41a12f865
+binds the previous actual material checkpoint, 35 original missing-root rows,
+and a separate [31-object text-only archive](android-0111-frozen-source-notice-objects.zip)
+SHA256 c1fa3a145f8d5849b2ee268aef97f96ff99f9d8a217006690ba16d1ba939a5ba.
+It does not contain the AAR, compiled objects, toolchain binaries, or raw maps.
+
+* All ten workspace package manifests at the exact upstream source declare
+  workspace-inherited Apache-2.0. The exact root LICENSE-APACHE text is
+  10,297 bytes and is also present byte-identically in the producer recipe.
+* All 25 registry archives were rehashed against the actual lock/graph,
+  including 48 historical publisher-source sample pins. Twenty-four have
+  exact historical publisher source/notice correspondence candidates, 17
+  distinct root notice objects, and ten additional QuickJS and RaTeX objects.
+* The remaining registry package, mac 0.1.1, now has full source correspondence:
+  all 12 published archive file bytes match the exact upstream immutable
+  reem/rust-mac revision 66afc663b68a65633ea165c742b5a9c6734581c2.
+  Original Cargo.toml and README are retained as exact grant/attribution
+  evidence; no bundled root license text is present and common publisher
+  license paths were not returned. Its dual MIT/Apache declaration is not a
+  fabricated copyright or rights approval. Apache-2.0 is a possible independent
+  disposition; the official https://www.apache.org/licenses/LICENSE-2.0.txt
+  was read as 11,358 bytes SHA256 cfc7749b96f63bd31c3c42b5c471bf756814053e847c10f3eb003417bc523d30.
+  Preserve original author/grant and any actual applicable attribution.
+  Section 4 requires furnishing the license, marking modified source files,
+  retaining applicable source notices, and carrying relevant NOTICE contents
+  when the work includes a NOTICE. Do not invent a holder/year or imply the
+  license election or its obligations have been independently approved.
+
+Observed linked archive basename candidates are present for 17/18/18 of the
+35 missing-root rows across the three ABIs. JNI has multiple declared versions
+and multiple matching archives; matching by basename alone cannot prove which
+version contributed bytes. mac has no direct matching basename, which does not
+prove absence of macro-expanded, generated or LTO material. Root-only notices
+do not close QuickJS native/WASI/stdlib, borrowed Sonic-rs SIMD, RaTeX mhchem,
+fonts, generated browser data, Rust/NDK static runtime, or remaining redacted
+link-map input/member identity. Independent review must resolve actual origin
+and distribution obligations of all shipped material, not just metadata.
+
+To satisfy the existing engineering relink gate, use exact frozen source lock
+and reviewed toolchain/driver, preserve sufficient real link inputs and command
+identity to independently reproduce/relink the actual root; compare bytes or
+record a new actual producer receipt and validate a genuinely new artifact.
+The existing root witness retained hashes but not object bytes; this no-build
+checkpoint cannot manufacture an actual relink or authorize another compile.
+The Apache license option does not itself assert a relink obligation; this is
+the existing engineering release policy. Linux same-lock candidate and new
+paired native acceptance are separate and remain NOT_RUN for this checkpoint.
+
+Read-only exact integrity verification:
+
+```sh
+python3 -B rillframe-dist/android_0111_frozen_source_notice_candidates.py \
+  --checkpoint rillframe-dist/android-0111-frozen-android-material-observation.json \
+  --manifest rillframe-dist/android-0111-frozen-source-notice-closure-candidates.json \
+  --objects rillframe-dist/android-0111-frozen-source-notice-objects.zip
+```
+
+This verifies source/notice candidates only. Rights, linked closure, actual
+relink, formal packaging, release, and consumer default remain blocked.

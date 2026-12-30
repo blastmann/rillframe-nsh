@@ -550,7 +550,15 @@ Details and examples: "Commits and pull requests" in `CONTRIBUTING.md`.
   carry out is `core`); then an imperative sentence starting with a capital letter, no trailing period, about 72 characters in all. Say what it does for NSH's users, not which
   files changed. Never conventional prefixes (`fix:`, `feat:`); check `git log` and match it.
 - The body explains why (wrapped at 72 columns); hot path changes include their before / after `nsh test --trace` numbers.
-- One commit / PR does one thing; no unrelated refactors, cleanup or formatting.
+- Use **one PR per independently reviewable and mergeable change** in this fork. Before opening a PR, check
+  open and draft PRs and their branches for the same goal. Continue the existing branch and PR when one exists.
+- Keep implementation, dependency resolution, lock updates, CI fixes, tests, retries and verification for that
+  goal together. Use focused commits on the same branch. Update the PR description with the tested commit,
+  run links, results and remaining blockers. Keep logs and build outputs in Actions. Do not open a PR for each
+  step or a separate PR just to record a result. Parallel agents coordinate through the same PR.
+- Split work only when it can land independently or needs an isolated release, rollback or incompatible
+  dependency graph. Explain the split and cross-link the related PRs. Keep unrelated changes out of each PR.
+  Preserve reviewed source and release references. These rules grant no merge or release permission.
 - A PR that adds, changes or removes public API (Rust items, JS exports, elements, props, style keys, Tailwind
   utilities, `nsh.json` keys, CLI flags, SDK APIs) lists every item under `## Public API` with its signature and one
   line on its purpose; changes to existing items also go under `## Breaking Changes` with `diff` blocks

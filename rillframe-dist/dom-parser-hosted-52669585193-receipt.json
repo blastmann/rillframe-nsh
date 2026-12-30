@@ -1,0 +1,12 @@
+{
+  "claim": "actual nsh-base parser library regression only; not product binary/native/license/release approval",
+  "runId": "52669585193",
+  "recipe": "a0c4854ac4908bbad0eaa8874ebadd824dc5f467",
+  "tree": "28b2bf66ee4e6b22ce8e1d007543bd77727ac946",
+  "baselineLockSha256": "aeb71cf9a224e27cbeefed5c1c8782996916a4b5c858f0b925011596fcf95187",
+  "candidateLockSha256": "022d1d465766132263c6bbe54d7b9f107d2c9539109c4607e73964ac08874335",
+  "inventorySha256": "b95f58ff6a4757b17f99bfc0e4c5065d000a04ca4e15fa038352416eb49af0bd",
+  "result": "NON_PASS",
+  "groups": [],
+  "failureStage": "identity"
+}

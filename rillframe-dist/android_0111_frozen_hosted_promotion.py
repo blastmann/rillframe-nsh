@@ -1,0 +1,151 @@
+"""Exact hosted frozen candidate assembly and separate immutable publication."""
+import argparse, io, os, re, stat, subprocess, tempfile, zipfile
+from pathlib import Path
+import android_0111_frozen_promotion as FP
+P=FP.P
+need=P.need
+REF="refs/heads/codex/nsh-0.11.1-clean-candidate"
+ARTIFACT="frozen-schema2-android-cli-candidate"
+ADMITTED_STAGING=None
+ADMITTED_PUBLICATION=None
+CAP=512<<20
+
+def gh(path,raw=False,limit=2<<20):
+    b=P.bounded_output(["gh","api",*(["-H","Accept: application/octet-stream"] if raw else []),f"repos/{P.REPO}"+("/"+path if path else "")],limit=limit,timeout=180)
+    return b if raw else P.parse(b)
+
+def scope(mode,env):
+    need(env["GITHUB_REPOSITORY"]==P.REPO and env["GITHUB_EVENT_NAME"]=="workflow_dispatch" and env["GITHUB_RUN_ATTEMPT"]=="1" and env["GITHUB_WORKFLOW_REF"]==P.REPO+"/"+P.WORKFLOW+"@"+env["GITHUB_REF"],"exact hosted workflow")
+    need(env["GITHUB_REF"]==(REF if mode=="candidate" else "refs/heads/main") and env["RUNNER_ENVIRONMENT"]=="github-hosted","exact hosted role/ref")
+    need(tuple(env[k] for k in ("FROZEN_CANDIDATE","FROZEN_PUBLISH","LEGACY_PUBLISH","RELEASE_ANDROID_EMBED"))==(("true","false","false","false") if mode=="candidate" else ("false","true","false","false")),"exclusive dispatch role")
+    head=subprocess.check_output(["git","rev-parse","HEAD"],text=True).strip();tree=subprocess.check_output(["git","rev-parse","HEAD^{tree}"],text=True).strip()
+    need(P.hex40(head) and P.hex40(tree) and head==env["GITHUB_SHA"]==env["RELEASE_RECIPE"] and tree==env["RELEASE_TREE"] and env["RELEASE_ATTEMPT"]=="1","exact checkout head/tree")
+
+def member_cap(n):
+    if n in {"claim.json","native-fixture.json","review/review.json"}:return 1<<20
+    if n=="pair-inputs.json":return 65536
+    if n=="native.log":return 8<<20
+    if n in {"review/"+x for x in P.REVIEW_FILES}:return 32<<20
+    return 256<<20 if re.fullmatch(r"review/materials/[a-f0-9]{64}",n) else 0
+
+def unpack(raw,directory,allowed,*,count,total_cap=CAP):
+    need(len(raw)<=CAP,"bounded ZIP")
+    with zipfile.ZipFile(io.BytesIO(raw)) as z:
+        rows=z.infolist();names=[x.filename for x in rows]
+        need(type(count) is int and len(rows)==count==len(set(names)) and 0<count<=40020,"exact ZIP member count")
+        total=0
+        for row in rows:
+            n=row.filename;cap=allowed(n);total+=row.file_size
+            need(cap and n==row.orig_filename and not row.is_dir() and not row.flag_bits&1 and row.compress_type in (zipfile.ZIP_STORED,zipfile.ZIP_DEFLATED) and stat.S_IFMT(row.external_attr>>16) in (0,stat.S_IFREG) and 0<row.file_size<=cap and total<=total_cap,"unapproved ZIP member")
+            path=directory/n;path.parent.mkdir(parents=True,exist_ok=True)
+            with z.open(row) as src,path.open("xb") as dst:
+                size=0
+                while chunk:=src.read(1<<20):
+                    size+=len(chunk);need(size<=row.file_size,"member overflow");dst.write(chunk)
+                need(size==row.file_size,"member truncation")
+            if n.startswith("review/materials/"):need(P.sha_file(path)==path.name,"source object digest mismatch")
+    return set(names)
+
+def blob(route,pin,api=gh):
+    P.shape(pin,"bytes sha256")
+    need(P.positive(pin["bytes"]) and pin["bytes"]<=CAP and P.hex64(pin["sha256"]),"bounded exact transport pin")
+    raw=api(route,raw=True,limit=pin["bytes"])
+    need(len(raw)==pin["bytes"] and P.sha(raw)==pin["sha256"],"transport identity mismatch")
+    return raw
+
+def staging(root,pin,api=gh):
+    P.shape(pin,"releaseId assetId stagingTag name bytes sha256 members claimSha256")
+    need(P.positive(pin["assetId"]) and P.positive(pin["releaseId"]) and re.fullmatch(r"nsh-0111-source-intake-[a-f0-9]{16}",pin["stagingTag"]) and pin["name"]=="review-source-only.zip" and pin["claimSha256"]==FP.APPROVED_FINAL_CLAIM_SHA and P.hex64(pin["claimSha256"]),"exact admitted review bundle")
+    repo=api("");need(repo["full_name"]==P.REPO and repo["private"] is False,"exact public repository")
+    release=api(f'releases/{pin["releaseId"]}');asset=api(f'releases/assets/{pin["assetId"]}')
+    need(release["id"]==pin["releaseId"] and release["draft"] is True and release["tag_name"]==pin["stagingTag"] and {x["id"] for x in release["assets"]}=={pin["assetId"]},"exact isolated draft source intake")
+    need((asset["id"],asset["name"],asset["size"],asset["state"],asset["digest"])==(pin["assetId"],pin["name"],pin["bytes"],"uploaded","sha256:"+pin["sha256"]),"exact staged asset identity")
+    names=unpack(blob(f'releases/assets/{pin["assetId"]}',{k:pin[k] for k in ("bytes","sha256")},api),root,member_cap,count=pin["members"])
+    required={"claim.json","pair-inputs.json","native-fixture.json","native.log","review/review.json"}|{"review/"+n for n in P.REVIEW_FILES}
+    need(required<=names and all(n in required or n.startswith("review/materials/") for n in names),"exact source-only intake scope")
+    c,_=FP.admit_claim(root/"claim.json")
+    pair_raw=P.G.read_file(root/"pair-inputs.json",65536,c["pairInputSha256"])
+    pair,_=FP.bind_pair(c,pair_raw)
+    return c,pair
+
+def candidate(output,env,api=gh):
+    need(type(ADMITTED_STAGING) is dict and P.hex64(FP.APPROVED_FINAL_CLAIM_SHA),"candidate not admitted")
+    scope("candidate",env)
+    with tempfile.TemporaryDirectory(prefix="nsh-source-intake-") as td:
+        root=Path(td);c,p=staging(root,ADMITTED_STAGING,api)
+        need(p["upstream"]==FP.F.QUICKJS_UPSTREAM and set(c["rebuildProducers"])=={"linux"},"exact deterministic three producer wrapper scope")
+        need(env["RELEASE_RUN"]==str(ADMITTED_STAGING["assetId"]) and env["RELEASE_SOURCE"]==p["upstream"]["commit"] and env["RELEASE_TAG"]==c["releaseIdentity"]["tagProposal"],"exact candidate dispatch identity")
+        args=["--claim",str(root/"claim.json"),"--pair",str(root/"pair-inputs.json"),"--native-receipt",str(root/"native-fixture.json"),"--native-log",str(root/"native.log"),"--review-directory",str(root/"review"),"--candidate-output",str(output)]
+        for role,kind,producer in [("android","android",p["producers"]["android"]),("linux","linux",p["producers"]["linux"])]+[(k+"-rebuild",k,v) for k,v in c["rebuildProducers"].items()]:
+            FP.F.online_identity(kind,producer,api)
+            path=root/(role+".zip");path.write_bytes(blob(f'actions/artifacts/{producer["artifactId"]}/zip',{"bytes":producer["zipBytes"],"sha256":producer["zipSha256"]},api))
+            args+=["--"+role+"-artifact",str(path)]
+        FP.main(args)
+        verify_files(output,c["releaseIdentity"],FP.APPROVED_FINAL_CLAIM_SHA)
+    return 0
+
+def verify_files(root,identity,claim_sha):
+    FP.promotion_identity(identity);names=identity["assets"]
+    need({x.name for x in root.iterdir()}==set(names.values()) and all(x.is_file() and not x.is_symlink() for x in root.iterdir()),"exact five candidate files")
+    rows={x.name:{"bytes":x.stat().st_size,"sha256":P.sha_file(x)} for x in root.iterdir()};need(all(0<x["bytes"]<=CAP for x in rows.values()),"candidate asset bounds")
+    raw=P.G.read_file(root/names["manifest"],1<<20);m=P.parse(raw)
+    need(P.pack(m)==raw and m["schema"]==2 and m["scope"]=="frozen-android-cli-promotion-candidate-only" and m["tagProposal"]==identity["tagProposal"] and m["promotionClaimSha256"]==claim_sha and all(m[k] is False for k in ("formalReleaseAuthorized","publishAuthorized","consumerDefaultAuthorized")) and m["assets"]=={names[k]:rows[names[k]] for k in ("androidAar","linuxCli","evidence")},"candidate manifest preserved")
+    need((root/names["checksums"]).read_bytes()=="".join(v["sha256"]+"  "+n+"\n" for n,v in sorted(rows.items()) if n!=names["checksums"]).encode("ascii"),"exact candidate checksum manifest")
+    return rows
+
+def candidate_online(pin,api=gh):
+    run=api(f'actions/runs/{pin["run"]}');job=api(f'actions/jobs/{pin["job"]}');art=api(f'actions/artifacts/{pin["artifactId"]}');commit=api(f'commits/{pin["recipe"]}')
+    need((run["id"],run["head_sha"],run["head_branch"],run["workflow_id"],run["path"],run["event"],run["run_attempt"],run["status"],run["conclusion"])==(pin["run"],pin["recipe"],REF.removeprefix("refs/heads/"),P.WORKFLOW_ID,P.WORKFLOW,"workflow_dispatch",1,"completed","success"),"exact completed candidate run")
+    need((job["id"],job["run_id"],job["name"],job["status"],job["conclusion"])==(pin["job"],pin["run"],"frozen-candidate","completed","success"),"exact candidate job")
+    jobs=api(f'actions/runs/{pin["run"]}/attempts/1/jobs?per_page=100');others={"invalid-frozen-mode","validate","publish","frozen-publication"}
+    need(jobs["total_count"]==len(jobs["jobs"]) and 1<=jobs["total_count"]<=5 and len({j["name"] for j in jobs["jobs"]})==jobs["total_count"] and sum(j["id"]==pin["job"] and j["name"]=="frozen-candidate" for j in jobs["jobs"])==1 and all(j["id"]==pin["job"] or (j["name"] in others and j["status"]=="completed" and j["conclusion"]=="skipped") for j in jobs["jobs"]),"candidate only exact actual job scope")
+    for n in ("Assemble exact reviewed frozen candidate","Attest five candidate assets","Retain exact five candidate assets"):P.job_step(job,n)
+    need((art["id"],art["name"],art["size_in_bytes"],art["digest"],art["expired"],art["workflow_run"]["id"],art["workflow_run"]["head_sha"])==(pin["artifactId"],ARTIFACT,pin["zipBytes"],"sha256:"+pin["zipSha256"],False,pin["run"],pin["recipe"]),"exact candidate wrapper")
+    need(commit["sha"]==pin["recipe"] and commit["commit"]["tree"]["sha"]==pin["tree"],"exact candidate tree")
+
+def verify_crypto(path,pin,runner=P.bounded_output):
+    raw=runner(["gh","attestation","verify",str(path),"--repo",P.REPO,"--signer-workflow",P.REPO+"/"+P.WORKFLOW,"--signer-digest",pin["recipe"],"--source-digest",pin["recipe"],"--source-ref",REF,"--deny-self-hosted-runners","--predicate-type","https://slsa.dev/provenance/v1","--format","json"],limit=2<<20,timeout=90)
+    rows=P.parse(raw);need(type(rows) is list and 0<len(rows)<=16,"bounded verified attestations")
+    invocation=f'https://github.com/{P.REPO}/actions/runs/{pin["run"]}/attempts/1'
+    matches=[x["verificationResult"]["statement"] for x in rows if x["verificationResult"]["statement"]["predicate"]["runDetails"]["metadata"]["invocationId"]==invocation]
+    need(len(matches)==1,"exact candidate invocation attestation")
+    s=matches[0];d=s["predicate"]["buildDefinition"]
+    need(s["predicateType"]=="https://slsa.dev/provenance/v1" and len(s["subject"])==5 and len({x["name"] for x in s["subject"]})==5 and {x["name"]:x["digest"] for x in s["subject"]}=={n:{"sha256":v["sha256"]} for n,v in pin["assets"].items()} and d["externalParameters"]["workflow"]=={"path":P.WORKFLOW,"ref":REF,"repository":"https://github.com/"+P.REPO} and d["resolvedDependencies"]==[{"uri":"git+https://github.com/"+P.REPO+"@"+REF,"digest":{"gitCommit":pin["recipe"]}}] and d["internalParameters"]["github"]["runner_environment"]=="github-hosted","exact five candidate signed subjects")
+
+def mutation(args):
+    return P.bounded_output(["gh",*args],limit=2<<20,timeout=300)
+
+def publish(env,api=gh,mutate=mutation):
+    need(type(ADMITTED_PUBLICATION) is dict and type(ADMITTED_STAGING) is dict,"publication not admitted")
+    scope("publication",env);pin=ADMITTED_PUBLICATION
+    P.shape(pin,"run job artifactId recipe tree zipBytes zipSha256 claimSha256 releaseIdentity assets")
+    need(pin["claimSha256"]==FP.APPROVED_FINAL_CLAIM_SHA==ADMITTED_STAGING["claimSha256"] and P.hex64(pin["claimSha256"]) and env["RELEASE_RUN"]==str(pin["run"]) and env["RELEASE_SOURCE"]==pin["recipe"] and env["RELEASE_TAG"]==pin["releaseIdentity"]["tagProposal"] and all(P.positive(pin[k]) for k in ("run","job","artifactId")),"exact reviewed publication identity")
+    candidate_online(pin,api)
+    with tempfile.TemporaryDirectory(prefix="nsh-publish-exact-") as td:
+        root=Path(td);fp=FP.promotion_identity(pin["releaseIdentity"]);names=fp["assets"]
+        extracted=unpack(blob(f'actions/artifacts/{pin["artifactId"]}/zip',{"bytes":pin["zipBytes"],"sha256":pin["zipSha256"]},api),root,lambda n:pin["assets"].get(n,{}).get("bytes",0) if n in names.values() else 0,count=5,total_cap=CAP)
+        need(extracted==set(names.values()) and verify_files(root,fp,pin["claimSha256"])==pin["assets"],"exact reviewed five candidate files")
+        for n in sorted(extracted):verify_crypto(root/n,pin)
+        tag=fp["tagProposal"];need(tag!=ADMITTED_STAGING["stagingTag"],"never publish source intake")
+        need(api(f"git/matching-refs/tags/{tag}")==[],"version tag already exists")
+        for page in range(1,11):
+            releases=api(f"releases?per_page=100&page={page}");need(type(releases) is list and len(releases)<=100 and all(r["tag_name"]!=tag for r in releases),"version release already exists")
+            if len(releases)<100:break
+        else:raise ValueError("version releases not fully enumerable")
+        mutate(["api","--method","POST",f"repos/{P.REPO}/git/refs","-f","ref=refs/tags/"+tag,"-f","sha="+pin["recipe"]])
+        mutate(["release","create",tag,"--repo",P.REPO,"--verify-tag","--draft","--title",tag,"--notes","Exact independently verified NSH Android/Linux candidate assets. Windows remains separate."])
+        mutate(["release","upload",tag,*[str(root/n) for n in sorted(extracted)],"--repo",P.REPO])
+        release=api("releases/tags/"+tag);ref=api("git/ref/tags/"+tag)
+        need(release["draft"] is True and release["tag_name"]==tag and ref["object"]["type"]=="commit" and ref["object"]["sha"]==pin["recipe"],"exact draft release and tag")
+        def assets(r):
+            need(len(r["assets"])==5,"exact five release assets")
+            return {a["name"]:{"bytes":a["size"],"sha256":a["digest"].removeprefix("sha256:")} for a in r["assets"] if a["state"]=="uploaded" and a["digest"].startswith("sha256:")}
+        need(assets(release)==pin["assets"],"exact immutable draft asset digests")
+        mutate(["release","edit",tag,"--repo",P.REPO,"--draft=false","--latest=false"])
+        final=api("releases/tags/"+tag);need(final["id"]==release["id"] and final["draft"] is False and assets(final)==pin["assets"] and {a["id"] for a in final["assets"]}=={a["id"] for a in release["assets"]},"exact official release identity")
+    return 0
+
+if __name__=="__main__":
+    parser=argparse.ArgumentParser();parser.add_argument("mode",choices=("candidate","publication"));parser.add_argument("--output",type=Path);a=parser.parse_args()
+    if a.mode=="candidate":need(a.output is not None,"candidate output required");candidate(a.output,os.environ)
+    else:need(a.output is None,"publication output forbidden");publish(os.environ)

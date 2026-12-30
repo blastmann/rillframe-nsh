@@ -412,6 +412,19 @@ class PreflightFailure(Exception):
         self.diagnostic=validate_trace(diagnostic)
         self.detail=validate_detail(detail if detail is not None else dict.fromkeys(("ownerDiagnostic","materialDiagnostic","profileDiagnostic","uiDiagnostic","membershipProvisioning","userenvObservation"),None))
         super().__init__("STANDARD_USER_CPWL_NONPASS")
+def defer_exact_failed_root(problem,cpwl_trace,resources,owner_trace,credential):
+    """Defer only a witnessed nonzero root with fully closed exact owned Job.
+    No suppression of enclosing manifest/UI/profile/runtime/account cleanup.
+    """
+    row=cpwl_trace.report()
+    need(row["schema"]==4 and row["firstFailure"] is not None and row["firstFailure"]["phase"]=="capture" and row["rollbackFailure"] is None)
+    need(row["processCreated"] and row["assigned"] and row["resumed"] and row["rootSignaled"] and G["uint"](row["rootExit"]) and row["rootExit"]!=0 and row["totalProcesses"]==2 and row["activeProcesses"]==0 and row["cleanupDrainVerified"] and row["ledgerClosed"] and row["captureRemoved"])
+    need(type(resources._ledger) is J["JobLedger"] and not resources._complete and type(credential) is OneShotCredential and credential.accepted and credential.wiped and owner_trace.jobCalled)
+    runpy.run_path(str(HERE/"windows-0111-standard-user-cpwl-diagnostic.py"))["exact_two_drained"](row["memberDiagnostic"],row["rootExit"])
+    resources.child_closed()
+    owner_trace.capture(problem)
+    need(owner_trace.first is not None and owner_trace.first["phase"]=="job-call" and owner_trace.cleanup is None)
+    return problem
 def _run_preflight(policy,expected,cpwl_trace,details):
     # Deliberately separate owner/mint; reusable existing stage/profile
     # operations, never an automatic CPAS fallback.
@@ -428,7 +441,7 @@ def _run_preflight(policy,expected,cpwl_trace,details):
     nonce=expected["nonce"];priv=tuple(policy["privilegeNames"]);need(priv==tuple(A["PRIVILEGE_NAMES"]) and policy["admissionSha256"]==expected["policySha256"])
     with api.a.current_token(query_only=True) as h:
         parent=U["token_user"](scope.ui,h)[0];need(re.fullmatch(r"S-1-5-21-(?:[0-9]+-){3}[0-9]+",parent))
-    cpwl_trace.begin("account")
+    cpwl_trace.begin("account");deferred_failure=None
     with owned_account(api,nonce,priv) as (name,identity,token,old,credential):
         trace.accountReady=True;trace.begin("account-ready")
         dependent_started=False;work_expected=U["canonical"](Path(os.environ["RUNNER_TEMP"]))/("rf-standard-preflight-"+nonce)
@@ -456,7 +469,13 @@ def _run_preflight(policy,expected,cpwl_trace,details):
                                             with O["held_manifest"](api.a,resources,work,manifest,trace,cpwl=True) as manifest_sha:
                                                 claim={"nonce":nonce,"token":old,"privilegeNames":list(priv),"runtimeManifestSha256":manifest_sha,"profileIdentitySha256":physical_digest(physical),**{k:ui[role][sub] for k,role,sub in (("stationIdentitySha256","window-station","identitySha256"),("desktopIdentitySha256","desktop","identitySha256"),("stationDescriptorSha256","window-station","descriptorSha256"),("desktopDescriptorSha256","desktop","descriptorSha256"))}}
                                                 trace.begin("job-call");trace.jobCalled=True
-                                                job=run_cpwl(resources._ledger,api,stage,credential,name,identity,old,priv,desktop,profile,temp,work,claim,{"pythonPath":str(stage.root/"python"/"python.exe"),"pythonSha256":policy["pythonSha256"],"sourceRoot":str(stage.root/"source"),"sourcePins":policy["sourcePins"]},parent,cpwl_trace,details["userenv"])
+                                                try:
+                                                    job=run_cpwl(resources._ledger,api,stage,credential,name,identity,old,priv,desktop,profile,temp,work,claim,{"pythonPath":str(stage.root/"python"/"python.exe"),"pythonSha256":policy["pythonSha256"],"sourceRoot":str(stage.root/"source"),"sourcePins":policy["sourcePins"]},parent,cpwl_trace,details["userenv"])
+                                                except Exception as problem:
+                                                    # A failed root can still have a genuinely complete exact owned drain.
+                                                    # Holding this primary in memory permits normal dependent unwind only.
+                                                    try:deferred_failure=defer_exact_failed_root(problem,cpwl_trace,resources,trace,credential)
+                                                    except Exception:raise problem from None
                                         finally:resources.no_launch_if_fresh()
                             finally:resources.no_launch_if_fresh()
             cpwl_trace.begin("resources");resources.complete_resources();cpwl_trace.begin("account-cleanup")
@@ -469,6 +488,11 @@ def _run_preflight(policy,expected,cpwl_trace,details):
             # Does not authorize cleanup after any unknown child/profile.
             if not dependent_started and not resources._complete and not work_expected.exists() and not work_expected.is_symlink():
                 scope.ui.no_thread_token();trace.begin("resources-complete");resources.complete_resources()
+    if deferred_failure is not None:
+        # All enclosing scope managers and exact account deletion returned
+        # normally. Preserve the original NONPASS, never enter success path.
+        need(resources._complete and api.provisioning_receipt()["accountDeletedAbsent"] is True)
+        raise deferred_failure
     require_credential_completion(credential,cpwl_trace.row["captureRemoved"])
     result={"schema":3,"userenvObservation":details["userenv"],"status":"STANDARD_USER_CPWL_PENDING_EXTERNAL_CALLER",**expected,"restrictedBaseline":{"status":"NOT_PASS","runId":G["RESTRICTED_RUN"],"jobId":G["RESTRICTED_JOB"],"artifactId":G["RESTRICTED_ARTIFACT"],"receiptSha256":G["RESTRICTED_RECEIPT"]},"previousCpasNonpass":{"runId":52746097448,"status":"NOT_PASS","win32Error":1314,"receiptSha256":"1771d3ba6592c088359985a3837c89c2e0be3230b93ced9b2877bda25d38fde6"},"account":{"newAccount":True,"createdByOwner":True,"userSidSha256":identity[1],"localAccount":True,"nonexistingBefore":True,"builtinUsersOnly":True,"credentialRedacted":True},"token":old,"membershipProvisioning":api.provisioning_receipt(),"ownedUI":{**{k:claim[k] for k in ("stationIdentitySha256","desktopIdentitySha256","stationDescriptorSha256","desktopDescriptorSha256")},**dict.fromkeys(("ownedNonceMatched","noninteractive","explicitDesktop","originalUnchanged"),True)},"profileIdentitySha256":claim["profileIdentitySha256"],"runtimeManifest":manifest,**job,"cleanup":dict.fromkeys("accountDeletedExactSid accountAbsent profileOwned profileRemoved stageOwned stageRemoved stationClosed desktopClosed originalStationRestored originalDesktopRestored allHandlesClosed captureRemoved credentialWiped".split(),True),**dict.fromkeys("externalCallerVerified cargoInvoked candidateLoaded nativeLoadAuthorized releaseAuthorized retentionAuthorized".split(),False)}
     return validate_pending(result,expected)

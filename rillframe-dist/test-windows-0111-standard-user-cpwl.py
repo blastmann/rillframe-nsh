@@ -156,6 +156,98 @@ class Tests(unittest.TestCase):
         fake["cleanupDetail"]["membershipProvisioning"]=contract.row["membershipProvisioning"]
         expected={k:raw[k] for k in ("recipeHead","recipeTree","runId","nonce","policySha256")}
         with self.assertRaises(ValueError):P["validate_failure"](fake,expected)
+    def test_deferred_failed_root_requires_exact_closed_cap_and_normal_outer_unwind(self):
+        from contextlib import contextmanager
+        O=runpy.run_path(str(HERE/"windows-0111-standard-user-owner.py"));stage=O["STAGE"]
+        actual=json.loads((HERE/"producer-evidence-history/52755226390/standard-user-cpwl-preflight.json").read_bytes())["jobDiagnostic"]
+        def inputs():
+            t=P["Trace"]();t.row.update({k:actual[k] for k in P["FLAGS"]});t.row.update(rootExit=2,totalProcesses=2,activeProcesses=0,cleanupDrainVerified=True,ledgerClosed=True,captureRemoved=True);t.memberDiagnostic=copy.deepcopy(actual["memberDiagnostic"])
+            t.begin("capture");err=ValueError("private original root failure");t.capture(err)
+            class Resources:
+                def __init__(self):self._ledger=P["J"]["JobLedger"](P["J"]["_MINT"]);self._ledger._start();self._ledger._close();self._complete=False
+                def child_closed(self):self._ledger.require_closed()
+                def complete_resources(self):self.child_closed();self._complete=True
+            resources=Resources();life=stage["LifecycleTrace"]();life.accountReady=True;life.jobCalled=True;life.begin("job-call")
+            buf=C.create_unicode_buffer("a"*48);credential=P["OneShotCredential"]("rfstd"+"a"*15,buf);credential._used=True;credential._accepted=True;credential.wipe()
+            return t,err,resources,life,credential
+        for fail in (None,"profile"):
+            t,err,resources,life,credential=inputs();events=[]
+            @contextmanager
+            def enclosing(name):
+                events.append(("enter",name))
+                try:yield
+                finally:
+                    events.append(("close",name));resources.child_closed()
+                    if name==fail:raise ValueError("dependent cleanup refusal")
+            def run():
+                deferred=None
+                with enclosing("account"):
+                    with enclosing("stage"),enclosing("runtime"),enclosing("profile"),enclosing("ui"),enclosing("manifest"):
+                        try:raise err
+                        except Exception as problem:deferred=P["defer_exact_failed_root"](problem,t,resources,life,credential)
+                    resources.complete_resources();events.append(("complete","resources"))
+                if deferred is not None:raise deferred
+            with self.assertRaises(ValueError) as got:run()
+            if fail is None:
+                self.assertIs(got.exception,err);self.assertTrue(resources._complete);self.assertEqual(events[-2:],[("complete","resources"),("close","account")]);self.assertEqual(life.first["phase"],"job-call")
+            else:self.assertIsNot(got.exception,err);self.assertFalse(resources._complete)
+        for key in ("cleanupDrainVerified","ledgerClosed","captureRemoved","resumed","rootSignaled"):
+            t,err,resources,life,credential=inputs();t.row[key]=False
+            with self.assertRaises(ValueError):P["defer_exact_failed_root"](err,t,resources,life,credential)
+        t,err,resources,life,credential=inputs();t.rollback={"phase":"cleanup","errorCode":None,"ctypesArgumentError":False}
+        with self.assertRaises(ValueError):P["defer_exact_failed_root"](err,t,resources,life,credential)
+    def test_actual_owner_structure_defers_root_until_all_dependencies_and_account(self):
+        from contextlib import contextmanager
+        O=runpy.run_path(str(HERE/"windows-0111-standard-user-owner.py"))
+        prior=json.loads((HERE/"producer-evidence-history/52755226390/standard-user-cpwl-preflight.json").read_bytes())["jobDiagnostic"]
+        scopes=P["S"];owner_sid="S-1-5-21-1-2-3-4";user_sid="S-1-5-21-1-2-3-5";work=Path("C:/owned-proof")
+        for fail in (None,"profile"):
+            calls=[];t=P["Trace"]();details={};err=ValueError("private retained root")
+            @contextmanager
+            def cm(name,value,check=lambda:None):
+                calls.append("enter-"+name)
+                try:yield value
+                finally:
+                    calls.append("close-"+name);check()
+                    if name==fail:raise ValueError("dependent failure")
+            class Account:
+                def __init__(self):self.a=SimpleNamespace(current_token=lambda **_:cm("parent-token",1),system_root=lambda:Path("C:/Windows/System32"));self.deleted=False
+                def provisioning_receipt(self):return {"accountDeletedAbsent":self.deleted}
+            class Scope:
+                def __init__(self,api):self.ui=SimpleNamespace(no_thread_token=lambda:None)
+            class Resources:
+                def child_closed(self):self._ledger.require_closed()
+                def no_launch_if_fresh(self):
+                    if self._ledger._state=="fresh":self._ledger._no_launch()
+                def complete_resources(self):self.child_closed();self._complete=True;calls.append("resources-complete")
+                def account_closed_ready(self):self.child_closed();P["need"](self._complete)
+            @contextmanager
+            def account(api,nonce,priv):
+                buf=C.create_unicode_buffer("a"*48);credential=P["OneShotCredential"]("rfstd"+"a"*15,buf);credential._used=True;credential._accepted=True;credential.wipe()
+                try:yield credential.name,(user_sid,H("account")),1,self.token,credential
+                finally:api.require_dependents_closed();api.deleted=True;calls.append("account-deleted")
+            stage={**O["STAGE"],"runtime_stage":lambda a,ui,res,*args:cm("runtime",SimpleNamespace(root=work/"runtime"),res.child_closed)}
+            runtime={"held_runtime":lambda *args,**kw:cm("material",([],[]))}
+            fake_o={**O,"OwnerResources":Resources,"STAGE":stage,"RUNTIME":runtime,"owned_stage":lambda a,scope,res,*args:cm("stage",(work,work/"temp"),res.child_closed),"hold_dir":lambda *args:cm("profile-hold",(1,2,3)),"held_manifest":lambda a,res,*args,**kw:cm("manifest",H("manifest"),res.child_closed)}
+            ui={k:{"identitySha256":H(k),"descriptorSha256":H(k+"d")} for k in ("window-station","desktop")}
+            fake_s={**scopes,"ScopeAPIs":Scope,"isolated_profile":lambda scope,*args:cm("profile",(work/"profile",(1,2,3)),scope.require_dependents_closed),"isolated_ui":lambda scope,*args:cm("ui",("desk",ui),scope.require_dependents_closed)}
+            def launch(ledger,*args):
+                ledger._start();ledger._close();t.row.update({k:prior[k] for k in P["FLAGS"]});t.row.update(rootExit=2,totalProcesses=2,activeProcesses=0,cleanupDrainVerified=True,ledgerClosed=True,captureRemoved=True);t.memberDiagnostic=copy.deepcopy(prior["memberDiagnostic"]);t.begin("capture");t.capture(err);raise err
+            def fake_run(path):return fake_o if Path(path).name=="windows-0111-standard-user-owner.py" else {"observe":lambda *args:None,"require_reviewed":lambda row:None}
+            p={"privilegeNames":list(P["A"]["PRIVILEGE_NAMES"]),"admissionSha256":H("policy"),"pythonPath":str(work/"python.exe"),"modulePins":[],"pythonSha256":H("exe"),"sourcePins":{}}
+            expected={"nonce":"a"*32,"policySha256":H("policy")}
+            glob=P["_run_preflight"].__globals__
+            with patch.dict(glob,{"A":{**P["A"],"AccountAPIs":Account},"S":fake_s,"U":{**P["U"],"canonical":lambda x:x,"token_user":lambda *args:(owner_sid,)},"runpy":SimpleNamespace(run_path=fake_run),"owned_account":account,"run_cpwl":launch}),patch.dict(os.environ,{"RUNNER_TEMP":str(work)}):
+                # defer helper itself needs its exact diagnostic verifier, not fake module.
+                orig=P["defer_exact_failed_root"]
+                def defer(*args):
+                    with patch.dict(glob,{"runpy":runpy}):return orig(*args)
+                with patch.dict(glob,{"defer_exact_failed_root":defer}):
+                    with self.assertRaises(ValueError) as got:P["_run_preflight"](p,expected,t,details)
+            if fail is None:
+                self.assertIs(got.exception,err);self.assertTrue(details["account"].deleted);self.assertTrue(details["resources"]._complete)
+                self.assertEqual(calls[-2:],["resources-complete","account-deleted"]);self.assertEqual(details["lifecycle"].first["phase"],"job-call")
+            else:self.assertIsNot(got.exception,err);self.assertFalse(details["account"].deleted);self.assertFalse(details["resources"]._complete)
     def test_job_unknown_member_no_coverage(self):
         M=runpy.run_path(str(HERE/"windows-0111-standard-user-cpwl-diagnostic.py"));o=object.__new__(M["Observer"])
         o.root=None;o.entries={};o.new=set();o.exits=set();o.reasons=set();o.count=0;o.port=1

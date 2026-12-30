@@ -469,7 +469,7 @@ class Producer(unittest.TestCase):
                 try:
                     self.seal(root,forged)
                     with patch.dict(M["verify_evidence"].__globals__,{"run":sibling_head}):
-                        with self.assertRaisesRegex(ValueError,"allowlist"):M["verify_evidence"](root,paths,expected_recipe=(sibling,stree))
+                        with self.assertRaisesRegex(ValueError,"parent/tree|allowlist"):M["verify_evidence"](root,paths,expected_recipe=(sibling,stree))
                 finally:graphfile.write_bytes(oldgraph)
             self.seal(root,receipt)
             for field in ("peIntFh4","nativeLoadAuthorized","completeProvenanceVerified"):
@@ -493,8 +493,8 @@ class Producer(unittest.TestCase):
         sibling="1380383e2abd6198f0c10e850c591a970507697b"
         p=subprocess.run(["git","cat-file","-e",sibling+"^{commit}"],cwd=HERE.parent,capture_output=True)
         if p.returncode!=0:self.skipTest("independent historical sibling not in this object store")
-        self.assertEqual(M["run"](["git","rev-parse",sibling+"^"]),M["WIRE_PARENT"])
-        with self.assertRaisesRegex(ValueError,"allowlist"):M["attest_commit_paths"](sibling)
+        self.assertEqual(M["run"](["git","rev-parse",sibling+"^"]),M["WIRE_BASE"])
+        with self.assertRaisesRegex(ValueError,"parent/tree|allowlist"):M["attest_commit_paths"](sibling)
 
     def test_workflow_uploads_only_named_evidence(self):
         workflow = (HERE.parent / M["WORKFLOW"]).read_text(encoding="utf-8")

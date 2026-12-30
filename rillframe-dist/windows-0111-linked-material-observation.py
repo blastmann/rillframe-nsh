@@ -15,8 +15,18 @@ MAP_TOKEN=re.compile(rb"(?<![A-Za-z0-9_.-])([A-Za-z0-9_.-]{1,180}\.(?:lib|rlib|a
 def sha(raw):return hashlib.sha256(raw).hexdigest()
 def need(x,msg):
     if not x:raise ValueError(msg)
+ROOT_STATES={"ORDINARY","NOT_ABSOLUTE","REPARSE_ANCESTOR","NONCANONICAL","PATH_UNAVAILABLE","NOT_DIRECTORY"}
+def ordinary_status(path):
+    # Exactly the original ordinary-path predicate, with finite diagnostics.
+    if not path.is_absolute():return "NOT_ABSOLUTE"
+    try:
+        for p in (path,*path.parents):
+            if getattr(p.lstat(),"st_file_attributes",0)&0x400 or p.is_symlink():return "REPARSE_ANCESTOR"
+        if path.resolve(strict=True)!=path:return "NONCANONICAL"
+    except OSError:return "PATH_UNAVAILABLE"
+    return "ORDINARY"
 def ordinary(path):
-    return path.is_absolute() and all(not getattr(p.lstat(),"st_file_attributes",0)&0x400 and not p.is_symlink() for p in (path,*path.parents)) and path.resolve(strict=True)==path
+    return ordinary_status(path)=="ORDINARY"
 def identity(s):return (s.st_dev,s.st_ino,s.st_size,s.st_mtime_ns)
 def archive_hash(path,limit):
     before=path.stat();need(stat.S_ISREG(before.st_mode) and 0<before.st_size<=limit,"archive-size")
@@ -39,11 +49,15 @@ def observation(log,map_raw,dll_sha,packages,roots,archive_reader=archive_hash):
     need(type(log) is bytes and 0<len(log)<=MAX_LOG and type(map_raw) is bytes and 0<len(map_raw)<=MAX_LOG and type(dll_sha) is str and HEX.fullmatch(dll_sha),"input")
     need(type(roots) is dict and set(roots)<={"build-target","msvc-x64-libraries","rust-target-libraries"} and len(roots)<=3,"roots")
     # Do not follow any user-controlled path or resolve arbitrary selected strings.
-    vetted={}
+    vetted={};root_observations={}
     for role,root in roots.items():
-        try:
-            if ordinary(root) and root.is_dir():vetted[role]=root
-        except OSError:pass
+        status=ordinary_status(root)
+        if status=="ORDINARY":
+            try:
+                if root.is_dir():vetted[role]=root
+                else:status="NOT_DIRECTORY"
+            except OSError:status="PATH_UNAVAILABLE"
+        root_observations[role]=status
     loaded=0;unknown=0;dupes=0;truncated=False;rows=[];seen=set();archive_meta={};archive_ids={};total=0
     for line in log.decode("ascii",errors="replace").splitlines():
         if not LOADED_PREFIX.match(line):continue
@@ -83,17 +97,20 @@ def observation(log,map_raw,dll_sha,packages,roots,archive_reader=archive_hash):
     for m in MAP_TOKEN.finditer(map_raw):
         map_tokens.add(sha(m.group(0).lower()))
         if len(map_tokens)>MAX_UNIQUE:map_truncated=True;break
-    return {"schema":"windows-0111-linked-material-observation-v1","dllSha256":dll_sha,"linkLogSha256":sha(log),"linkLogSize":len(log),"mapSha256":sha(map_raw),"mapSize":len(map_raw),
+    return {"schema":"windows-0111-linked-material-observation-v2","rootObservations":root_observations,"dllSha256":dll_sha,"linkLogSha256":sha(log),"linkLogSize":len(log),"mapSha256":sha(map_raw),"mapSize":len(map_raw),
             "nativeLoadAuthorized":False,"completeLinkedClosureVerified":False,"rightsApproved":False,"loadedRows":loaded,"unparsedLoadedRows":unknown,"duplicateLoadedRows":dupes,
             "truncated":truncated,"hashedArchiveBytes":total,"records":rows,"mapTokenHashes":sorted(map_tokens)[:MAX_UNIQUE],"mapTokensTruncated":map_truncated}
 def h(x):return type(x) is str and HEX.fullmatch(x)
 def n(x,limit):return type(x) is int and 0<=x<=limit
 def validate(doc,dll_sha,packages):
-    need(type(doc) is dict and set(doc)==set("schema dllSha256 linkLogSha256 linkLogSize mapSha256 mapSize nativeLoadAuthorized completeLinkedClosureVerified rightsApproved loadedRows unparsedLoadedRows duplicateLoadedRows truncated hashedArchiveBytes records mapTokenHashes mapTokensTruncated".split()),"receipt-shape")
-    need(doc["schema"]=="windows-0111-linked-material-observation-v1" and doc["dllSha256"]==dll_sha and h(dll_sha)
+    need(type(doc) is dict and set(doc)==set("schema rootObservations dllSha256 linkLogSha256 linkLogSize mapSha256 mapSize nativeLoadAuthorized completeLinkedClosureVerified rightsApproved loadedRows unparsedLoadedRows duplicateLoadedRows truncated hashedArchiveBytes records mapTokenHashes mapTokensTruncated".split()),"receipt-shape")
+    need(doc["schema"]=="windows-0111-linked-material-observation-v2" and doc["dllSha256"]==dll_sha and h(dll_sha)
          and h(doc["linkLogSha256"]) and h(doc["mapSha256"]) and n(doc["linkLogSize"],MAX_LOG) and doc["linkLogSize"]>0 and n(doc["mapSize"],MAX_LOG) and doc["mapSize"]>0
          and all(doc[x] is False for x in ("nativeLoadAuthorized","completeLinkedClosureVerified","rightsApproved"))
          and all(type(doc[x]) is bool for x in ("truncated","mapTokensTruncated")),"receipt-identity")
+    roots=doc["rootObservations"]
+    need(type(roots) is dict and set(roots)<={"build-target","msvc-x64-libraries","rust-target-libraries"}
+         and all(type(v) is str and v in ROOT_STATES for v in roots.values()),"receipt-root-observations")
     rows=doc["records"];tokens=doc["mapTokenHashes"]
     need(type(rows) is list and len(rows)<=MAX_UNIQUE and type(tokens) is list and len(tokens)<=MAX_UNIQUE and tokens==sorted(set(tokens)) and all(h(x) for x in tokens),"receipt-inventory")
     need(all(n(doc[x],MAX_EVENTS+1) for x in ("loadedRows","unparsedLoadedRows","duplicateLoadedRows")) and n(doc["hashedArchiveBytes"],MAX_TOTAL),"receipt-count")
@@ -105,7 +122,7 @@ def validate(doc,dll_sha,packages):
         key=(row["archiveIdentitySha256"],row["memberNameSha256"])
         need(all(h(x) for x in key) and key not in seen and row["status"] in ("UNRESOLVED_PATH","UNRESOLVED_ARCHIVE","ARCHIVE_BYTES_OBSERVED"),"receipt-row");seen.add(key)
         role=row["rootRole"];candidates=row["packageCandidates"];a=row["archive"]
-        need(role in (None,"build-target","msvc-x64-libraries","rust-target-libraries") and type(candidates) is list and len(candidates)<=64,"receipt-root")
+        need((role is None or roots.get(role)=="ORDINARY") and type(candidates) is list and len(candidates)<=64,"receipt-root")
         for c in candidates:
             need(type(c) is dict and set(c)=={"name","version","scope"} and (c["name"],c["version"],c["scope"]) in selected,"receipt-package")
         need(candidates==sorted(candidates,key=lambda x:(x["name"],x["version"],x["scope"])) and len({(c["name"],c["version"],c["scope"]) for c in candidates})==len(candidates),"receipt-package")

@@ -64,6 +64,21 @@ def build_plan(receipt_raw,graph_raw,harmless_raw,witness_raw):
             "fixtureContract":fixture_contract(),"requiredCurrentProofs":["CURRENT_OWNED_HARMLESS_CPWL_PENDING_AND_EXTERNAL_STEP_SUCCESS","EXACT_CURRENT_V6_CARGO_PE_FH4_LINK_SIGNATURE_AND_GRAPH","OWNED_SOURCE_TEST_EXECUTABLE_27_AND_WARP_D3D_FIXTURE","CURRENT_STANDARD_TOKEN_HELD_STAGE_ACCESS_AND_ALL_RUNTIME_MODULES","THREE_FRESH_CPWL_TYPED_FOREIGN_CASES_AND_EXACT_CAPTURE","ACTUAL_FINAL_EXTERNAL_CALLER_AND_COMPLETE_OWNED_CLEANUP"],
             "restrictedBaseline":{"status":"NOT_PASS","receiptSha256":G["RESTRICTED_RECEIPT"]},
             "nativePolicySha256":POLICY_SHA256,"cargoAuthorized":False,"nativeLoadAuthorized":False,"actualSourceTests":False,"actualD3dFixture":False,"actualForeignAbi":False,"hardwareAcceptance":False,"actualProductUiAcceptance":False,"linkedMaterialComplete":False,"rightsApproved":False,"relinkVerified":False,"packageApproved":False,"releaseAuthorized":False,"retentionAuthorized":False}
+def bind_current_layout(plan,raw,step):
+    """Pure future same-job gate record; workflow ownership must be reviewed.
+    This does not create native approval or claim this current run occurred.
+    """
+    need(type(plan) is dict and plan["status"]=="NOT_ADMITTED" and plan["nativePolicySha256"] is None and plan["nativeLoadAuthorized"] is False and plan["cargoAuthorized"] is False,"dormant native plan")
+    c=plan["currentSameRun"];p=c["candidatePlan"]
+    need(type(raw) is bytes and 0<len(raw)<=128<<10,"bounded current layout receipt")
+    row=M["strict_json"](raw);need(raw==G["canonical"](row),"current layout canonical")
+    scope={"recipeHead":p["recipeHead"],"recipeTree":p["recipeTree"],"runId":p["runId"],"nonce":row["nonce"],"policySha256":row["policySha256"]}
+    P["validate_pending"](row,scope,native_layout=True)
+    need(G["exact"](step,"recipeHead recipeTree runId runAttempt jobName stepName outcome receiptSha256") and all(step[k]==scope[k] for k in ("recipeHead","recipeTree","runId")) and type(step["runAttempt"]) is int and step["runAttempt"]==1 and step["jobName"]=="observe-windows-0111-producer" and step["stepName"]=="Separate current CPWL native-layout preflight" and step["outcome"]=="success" and step["receiptSha256"]==sha(raw),"separate exact same-job external step evidence")
+    need(not row["externalCallerVerified"] and not row["candidateLoaded"] and not row["cargoInvoked"] and not row["nativeLoadAuthorized"],"layout proof harmless-only")
+    # Immutable structural binding; the future actual workflow independently
+    # proves step ownership and checks this before build and native execution.
+    return {**plan,"currentSameRun":{**c,"preflightReceiptVerified":True,"currentLayoutReceiptSha256":sha(raw),"currentLayoutExternalStepSha256":sha(G["canonical"](step)),"currentLayoutProofNonce":row["nonce"],"currentLayoutExternalStepVerified":False}}
 def require_native_admission(*_args,**_kwargs):
     # No environment flag, historical pass, caller boolean or plan can activate.
     raise ValueError("STANDARD_USER_NATIVE_BACKEND_NOT_ADMITTED")

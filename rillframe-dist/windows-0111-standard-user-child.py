@@ -6,7 +6,8 @@ HERE=Path(__file__).resolve().parent
 G=runpy.run_path(str(HERE/"windows-0111-standard-user-contract.py"))
 A=runpy.run_path(str(HERE/"windows-0111-standard-user-account.py"))
 RUNTIME=runpy.run_path(str(HERE/"windows-0111-standard-user-runtime.py"))
-def collect_proof(raw,nonce,verify_profile=False,diagnostic=None):
+def collect_proof(raw,nonce,verify_profile=False,diagnostic=None,*,native_layout=False):
+    if native_layout:runpy.run_path(str(HERE/"windows-0111-standard-user-native-runtime.py"))["require_admission"]()
     mark=diagnostic if diagnostic is not None else lambda phase:None
     mark("claim")
     G["require_preflight_admission"](os.environ)
@@ -42,7 +43,7 @@ def collect_proof(raw,nonce,verify_profile=False,diagnostic=None):
             # loaded profile, not merely inherited USERPROFILE text.
             mark("profile-api")
             import winreg
-            module_pins=RUNTIME["cpwl_module_pins"]();pin=next(r for r in module_pins if r["base"]=="system32" and r["relative"]=="userenv.dll")
+            module_pins=runpy.run_path(str(HERE/"windows-0111-standard-user-native-runtime.py"))["layout_pins"]() if native_layout else RUNTIME["cpwl_module_pins"]();pin=next(r for r in module_pins if r["base"]=="system32" and r["relative"]=="userenv.dll")
             userenv_path=U["canonical"](api.system_root()/"userenv.dll")
             with api.held(userenv_path,False) as held:
                 G["need"](held[2]==pin["sha256"] and api.file_identity(held[0],False)[3]==pin["size"],"exact held CPWL profile helper")
@@ -71,13 +72,13 @@ def collect_proof(raw,nonce,verify_profile=False,diagnostic=None):
         raw=runtime_path.read_bytes()
         G["need"](hashlib.sha256(raw).hexdigest()==h[2],"held runtime manifest bytes")
         manifest=json.loads(raw);G["need"](raw==G["canonical"](manifest),"canonical runtime manifest")
-        RUNTIME["validate_manifest"](manifest,cpwl=verify_profile)
+        RUNTIME["validate_manifest"](manifest,cpwl=verify_profile,native_layout=native_layout)
         mark("stdlib")
-        stdlib=RUNTIME["actual_child_stdlib"](pyroot,api,manifest["stdlib"],sys.modules)
+        stdlib=RUNTIME["actual_child_stdlib"](pyroot,api,manifest["stdlib"],sys.modules,native_layout=native_layout)
         mark("modules")
-        modules=RUNTIME["module_subset"](api,pyroot,api.system_root(),manifest["modules"])
+        modules=RUNTIME["module_subset"](api,pyroot,api.system_root(),manifest["modules"],native_layout=native_layout)
         mark("sources")
-        source_sha=RUNTIME["actual_child_sources"](api,manifest["sources"])
+        source_sha=RUNTIME["actual_child_sources"](api,manifest["sources"],native_layout=native_layout)
     mark("proof")
     proof={"runtimeManifestSha256":claim["runtimeManifestSha256"],"sourceMaterialSha256":source_sha,"stdlibSubset":stdlib,"moduleSubset":modules,"marker":"STANDARD_USER_PREFLIGHT_CHILD","nonce":claim["nonce"],"token":actual,"stationIdentitySha256":ui["window-station"]["identitySha256"],"desktopIdentitySha256":ui["desktop"]["identitySha256"],"stationDescriptorSha256":ui["window-station"]["descriptorSha256"],"desktopDescriptorSha256":ui["desktop"]["descriptorSha256"],"profileIdentitySha256":identity,"profileEnvironmentMatched":True}
     for k in ("stationIdentitySha256","desktopIdentitySha256","stationDescriptorSha256","desktopDescriptorSha256"):

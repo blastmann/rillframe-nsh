@@ -33,6 +33,20 @@ def collect_bound(env,nonce,collect):
         raw=G["canonical"](diagnostic["child_failure"](nonce,phase[0],problem));failed=True
     need(0<len(raw)<=CAP)
     return raw,failed
+def write_owned_result(api,result,raw,env,mark=lambda phase:None):
+    need(type(raw) is bytes and 0<len(raw)<=CAP)
+    mark("result-open");h=api.open(str(result),P["RESULT_MASK"],3,None,3,0x200000,None);need(h not in (None,C.c_void_p(-1).value))
+    try:
+        mark("result-identity");before=held_identity(api,h,result);need(before[3]==0 and P["physical_digest"](before)==env["resultIdentitySha256"])
+        mark("result-write");k=C.WinDLL("kernel32.dll",winmode=0x800,use_last_error=True)
+        write=A["bind"](k,"WriteFile",W.BOOL,[W.HANDLE,C.c_void_p,W.DWORD,C.POINTER(W.DWORD),C.c_void_p])
+        b=C.create_string_buffer(raw);n=W.DWORD();need(write(h,b,len(raw),C.byref(n),None) and n.value==len(raw))
+        mark("result-recheck");after=held_identity(api,h,result);need(after[:3]==before[:3] and after[3]==len(raw))
+    finally:
+        # Keep primary stage if a failure propagates; close itself is a distinct stage only on normal body.
+        failed_body=sys.exc_info()[0] is not None
+        if not failed_body:mark("result-close")
+        need(api.close(h))
 def main(mark=lambda phase:None):
     mark('admission');P["require_admission"]()
     mark("userenv-pin");need(runpy.run_path(str(HERE/"windows-0111-standard-user-cpwl-userenv.py"))["REVIEWED_USERENV_PIN"] is not None)
@@ -45,18 +59,7 @@ def main(mark=lambda phase:None):
     from contextlib import contextmanager
     with contextmanager(read_claim)(api,claim,mark) as env:
         mark("collect");raw,failed=collect_bound(env,sys.argv[1],c["collect_proof"])
-        mark("result-open");h=api.open(str(result),P["RESULT_MASK"],3,None,3,0x200000,None);need(h not in (None,C.c_void_p(-1).value))
-        try:
-            mark("result-identity");before=held_identity(api,h,result);need(before[3]==0 and P["physical_digest"](before)==env["resultIdentitySha256"])
-            mark("result-write");k=C.WinDLL("kernel32.dll",winmode=0x800,use_last_error=True)
-            write=A["bind"](k,"WriteFile",W.BOOL,[W.HANDLE,C.c_void_p,W.DWORD,C.POINTER(W.DWORD),C.c_void_p])
-            b=C.create_string_buffer(raw);n=W.DWORD();need(write(h,b,len(raw),C.byref(n),None) and n.value==len(raw))
-            mark("result-recheck");after=held_identity(api,h,result);need(after[:3]==before[:3] and after[3]==len(raw))
-        finally:
-            # Keep primary stage if a failure propagates; close itself is a distinct stage only on normal body.
-            failed_body=sys.exc_info()[0] is not None
-            if not failed_body:mark("result-close")
-            need(api.close(h))
+        write_owned_result(api,result,raw,env,mark)
         mark("claim-release")
     if failed:raise SystemExit(2)
 if __name__=="__main__":

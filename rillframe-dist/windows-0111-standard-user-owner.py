@@ -129,9 +129,9 @@ def owned_stage(api,scope,resources,parent_sid,user_sid,nonce,trace=None):
 
 
 @contextmanager
-def held_manifest(api,resources,work,manifest,trace=None,cpwl=False):
+def held_manifest(api,resources,work,manifest,trace=None,cpwl=False,*,native_layout=False):
     trace=trace if trace is not None else STAGE["LifecycleTrace"]();trace.begin("manifest-validate")
-    raw=G["canonical"](RUNTIME["validate_manifest"](manifest,cpwl=cpwl));need(0<len(raw)<=128<<10)
+    raw=G["canonical"](RUNTIME["validate_manifest"](manifest,cpwl=cpwl,native_layout=native_layout));need(0<len(raw)<=128<<10)
     path=work/"runtime-manifest.json"
     trace.begin("manifest-create");need(not path.exists() and not path.is_symlink())
     with path.open("xb") as f:f.write(raw);f.flush();os.fsync(f.fileno())

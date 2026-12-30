@@ -23,7 +23,7 @@ def path_scope(pyroot,paths):
     expected=[pyroot/"python312.zip",pyroot/"DLLs",pyroot/"Lib",pyroot]
     need([Path(x) for x in paths]==expected and sys.flags.isolated==1 and sys.flags.no_site==1 and sys.flags.dont_write_bytecode==1 and sys.version_info[:2]==(3,12))
     need(not any((pyroot/name).exists() or (pyroot/name).is_symlink() for name in OPTIONAL_STARTUP))
-def imported_stdlib(pyroot,modules):
+def imported_stdlib(pyroot,modules,*,native_layout=False):
     # Current actual Python modules, not a guessed transitive import list.
     files=set(REQUIRED_STARTUP)
     for module_name,module in list(modules.items()):
@@ -33,8 +33,10 @@ def imported_stdlib(pyroot,modules):
         # Only the exact admitted entry is owned source rather than stdlib.
         # Other modules, even ones claiming the same path, are not excluded.
         # The entry remains independently pinned/copied/held in source rows.
-        if module_name=="__main__" and p in (HERE/"windows-0111-standard-user-child.py",HERE/"windows-0111-standard-user-caller.py",HERE/"windows-0111-standard-user-cpwl-caller.py",HERE/"windows-0111-standard-user-cpwl-child.py"):
-            need(U["canonical"](p)==HERE/p.name and p.name in source_inventory_names());continue
+        entry_names=("windows-0111-standard-user-child.py","windows-0111-standard-user-caller.py","windows-0111-standard-user-cpwl-caller.py","windows-0111-standard-user-cpwl-child.py")+(("windows-0111-standard-user-native-child.py",) if native_layout else ())
+        if module_name=="__main__" and p in tuple(HERE/n for n in entry_names):
+            names=runpy.run_path(str(HERE/"windows-0111-standard-user-native-runtime.py"))["layout_source_names"]() if native_layout else source_inventory_names()
+            need(U["canonical"](p)==HERE/p.name and p.name in names);continue
         need(p.is_absolute())
         if p.suffix.casefold()==".pyd":
             need(p.is_relative_to(pyroot/"DLLs"));continue
@@ -54,10 +56,10 @@ def validate_rows(rows):
         keys.append(key.casefold());total+=r["size"]
     need(keys==sorted(set(keys)) and total<=MAX_BYTES and {x.casefold() for x in REQUIRED_STARTUP}<=set(keys))
     return rows
-def actual_child_stdlib(pyroot,api,rows,modules):
+def actual_child_stdlib(pyroot,api,rows,modules,*,native_layout=False):
     expected={r["relative"].casefold():r for r in validate_rows(rows)}
     actual=[]
-    for rel in imported_stdlib(pyroot,modules):
+    for rel in (imported_stdlib(pyroot,modules,native_layout=True) if native_layout else imported_stdlib(pyroot,modules)):
         r=expected.get(rel.casefold());need(r is not None)
         p=U["canonical"](pyroot/Path(rel))
         with STAGE["held_stdlib"](api,p,pyroot,rel) as h:
@@ -65,7 +67,10 @@ def actual_child_stdlib(pyroot,api,rows,modules):
         actual.append(r)
     need(len(actual)>0)
     return {"indexes":[rows.index(r) for r in actual],"count":len(actual),"sha256":sha(G["canonical"](actual))}
-def module_subset(api,pyroot,system,pins):
+def module_subset(api,pyroot,system,pins,*,native_layout=False):
+    need(type(native_layout) is bool)
+    if native_layout:
+        native=runpy.run_path(str(HERE/"windows-0111-standard-user-native-runtime.py"));native["require_admission"]();need(pins==native["layout_pins"]())
     # Read only current-process mapped inventory and exact held backing.
     k=C.WinDLL("kernel32.dll",winmode=0x800,use_last_error=True)
     A=runpy.run_path(str(HERE/"windows-0111-restricted-access-observation.py"));bind=A["api"]
@@ -87,12 +92,17 @@ def module_subset(api,pyroot,system,pins):
             final=C.create_unicode_buffer(32768);need(0<api.final(held[0],final,len(final),2)<len(final)-1 and final.value.casefold()==nt.value.casefold() and held[2]==r["sha256"] and api.file_identity(held[0],False)[3]==r["size"])
         rows.append(r)
     need(("python","python.exe") in seen and ("python","python312.dll") in seen)
-    if any(r["relative"]=="userenv.dll" for r in pins):need(pins==cpwl_module_pins() and ("system32","userenv.dll") in seen)
+    if any(r["relative"]=="userenv.dll" for r in pins):need(pins==(native["layout_pins"]() if native_layout else cpwl_module_pins()) and ("system32","userenv.dll") in seen)
     rows.sort(key=lambda r:(r["base"],r["relative"]))
     # For harmless child only, historical app-local VC may exist; no
     # candidate DLL is loaded, so no native basename collision waiver.
-    return {"indexes":[pins.index(r) for r in rows],"count":len(rows),"sha256":sha(G["canonical"](rows))}
-def verify_subset(rows,proof):
+    proof={"indexes":[pins.index(r) for r in rows],"count":len(rows),"sha256":sha(G["canonical"](rows))}
+    if native_layout:native["validate_collision_free_baseline"](pins,proof)
+    return proof
+def verify_subset(rows,proof,*,native_layout=False):
+    need(type(native_layout) is bool)
+    if native_layout and rows and "base" in rows[0]:
+        runpy.run_path(str(HERE/"windows-0111-standard-user-native-runtime.py"))["validate_collision_free_baseline"](rows,proof);return proof
     need(G["exact"](proof,"indexes count sha256") and type(proof["indexes"]) is list and type(proof["count"]) is int and 0<proof["count"]==len(proof["indexes"]) and G["digest"](proof["sha256"]))
     ix=proof["indexes"];need(all(type(i) is int and 0<=i<len(rows) for i in ix) and ix==sorted(set(ix)))
     selected=[rows[i] for i in ix]
@@ -116,29 +126,32 @@ def source_inventory_names():
     admission=runpy.run_path(str(HERE/"windows-0111-standard-user-admission.py"))
     caller=runpy.run_path(str(HERE/"windows-0111-standard-user-caller.py"))
     return sorted(admission["SOURCE_NAMES"]|set(caller["DYNAMIC_SOURCE_NAMES"]))
-def validate_source_rows(rows):
+def validate_source_rows(rows,*,native_layout=False):
+    need(type(native_layout) is bool)
+    names_expected=runpy.run_path(str(HERE/"windows-0111-standard-user-native-runtime.py"))["layout_source_names"]() if native_layout else source_inventory_names()
     need(type(rows) is list and 0<len(rows)<=128)
     total=0;names=[]
     for row in rows:
         need(G["exact"](row,"relative sha256 size") and G["digest"](row["sha256"]) and G["uint"](row["size"],1<<20) and row["size"]>0)
         names.append(safe_relative(row["relative"]));total+=row["size"]
-    need(names==source_inventory_names() and len({n.casefold() for n in names})==len(names) and total<=32<<20)
+    need(names==names_expected and len({n.casefold() for n in names})==len(names) and total<=32<<20)
     # Bind the retained exact current checkout/staged source, not merely a
     # hash-shaped, self-resealed inventory. Actual child additionally holds it.
     for row in rows:
         path=U["canonical"](HERE/row["relative"]);need(path.stat().st_size==row["size"]);raw=path.read_bytes()
         need(0<len(raw)<=1<<20 and len(raw)==row["size"] and sha(raw)==row["sha256"])
     return rows
-def actual_child_sources(api,rows):
-    for row in validate_source_rows(rows):
+def actual_child_sources(api,rows,*,native_layout=False):
+    if native_layout:runpy.run_path(str(HERE/"windows-0111-standard-user-native-runtime.py"))["require_admission"]()
+    for row in validate_source_rows(rows,native_layout=native_layout):
         with api.held(U["canonical"](HERE/row["relative"]),False) as h:
             need(h[2]==row["sha256"] and api.file_identity(h[0],False)[3]==row["size"])
     return sha(G["canonical"](rows))
-def validate_manifest(doc,cpwl=False):
-    need(type(cpwl) is bool)
-    expected=cpwl_module_pins() if cpwl else historical_module_pins()
-    need(G["exact"](doc,"schema stdlib modules sources provenance") and type(doc["schema"]) is int and doc["schema"]==(3 if cpwl else 2) and doc["provenance"]=="CURRENT_HOST_OWNED_READONLY_COPY_ONLY")
-    validate_rows(doc["stdlib"]);validate_source_rows(doc["sources"])
+def validate_manifest(doc,cpwl=False,*,native_layout=False):
+    need(type(cpwl) is bool and type(native_layout) is bool and (not native_layout or cpwl))
+    expected=runpy.run_path(str(HERE/"windows-0111-standard-user-native-runtime.py"))["layout_pins"]() if native_layout else (cpwl_module_pins() if cpwl else historical_module_pins())
+    need(G["exact"](doc,"schema stdlib modules sources provenance") and type(doc["schema"]) is int and doc["schema"]==(4 if native_layout else (3 if cpwl else 2)) and doc["provenance"]=="CURRENT_HOST_OWNED_READONLY_COPY_ONLY")
+    validate_rows(doc["stdlib"]);validate_source_rows(doc["sources"],native_layout=native_layout)
     pins=doc["modules"];need(type(pins) is list and len(pins)==len(expected))
     keys=[]
     for r in pins:
@@ -147,7 +160,7 @@ def validate_manifest(doc,cpwl=False):
     need(keys==sorted(set(keys)) and ("python","python.exe") in keys and ("python","python312.dll") in keys and pins==expected)
     python=[r for r in pins if r["base"]=="python"]
     staged=python+doc["stdlib"]+doc["sources"]
-    need(len(python)==11 and len(staged)<=651 and sum(r["size"] for r in staged)<=64<<20)
+    need(len(python)==(10 if native_layout else 11) and len(staged)<=651 and sum(r["size"] for r in staged)<=64<<20)
     return doc
 def read_only_mask(row,directory):
     minimum=0x120089|(0x20 if directory else 0)
@@ -189,7 +202,13 @@ class MaterialDiagnosticFailure(ValueError):
 def access_projection(row):
     return {k:row[k] for k in ("accessCheckApiSuccess","accessStatus","maximumAllowedMappedAccess")}
 @contextmanager
-def held_runtime(api,primary,policy,pyroot,system,stage=None,cpwl=False):
+def held_runtime(api,primary,policy,pyroot,system,stage=None,cpwl=False,*,native_layout=False):
+    need(type(native_layout) is bool and (not native_layout or cpwl is True))
+    if native_layout:
+        # Separate future candidate-layout owner; existing harmless CPWL
+        # must never infer native admission from ordinary mode.
+        native=runpy.run_path(str(HERE/"windows-0111-standard-user-native-runtime.py"));native["require_admission"]()
+        need(policy["modulePins"]==native["layout_pins"]() and sorted(policy["sourcePins"])==native["layout_source_names"]())
     G["require_preflight_admission"](os.environ)
     need(type(cpwl) is bool);trace=material_trace(cpwl=cpwl);imp=W.HANDLE();stack=ExitStack();entered=False;duplicated=False;stage_owner=stage
     def begin(stage,index=None,**fields):
@@ -205,7 +224,7 @@ def held_runtime(api,primary,policy,pyroot,system,stage=None,cpwl=False):
             trace["reportedError"]=error.error
             trace["openDenied"]=trace["stage"]=="file-open" and error.open_denied is True
     try:
-        path_scope(pyroot,sys.path);need(not cpwl or policy["modulePins"]==cpwl_module_pins());begin("python-executable");need(sys.executable==str(pyroot/"python.exe"))
+        path_scope(pyroot,sys.path);need(not cpwl or policy["modulePins"]==(native["layout_pins"]() if native_layout else cpwl_module_pins()));begin("python-executable");need(sys.executable==str(pyroot/"python.exe"))
         begin("api-setup");need(stage is not None)
         R=runpy.run_path(str(HERE/"windows-0111-restricted-access-observation.py"))
         T=runpy.run_path(str(HERE/"windows-0111-held-signature-observation.py"))
@@ -247,8 +266,13 @@ def held_runtime(api,primary,policy,pyroot,system,stage=None,cpwl=False):
             begin("module-access",i);access(h[0],False)
         # Capture the finite actual stdlib source/bytecode closure present
         # in the parent, not entire installation or future release provenance.
+        if native_layout:
+            # Only the app-local VC file is absent. Never stage/copy a
+            # replacement System32 runtime or waive an existing collision.
+            for p in (stage.root/"python"/"vcruntime140.dll",stage.root/"python"/"vcruntime140_1.dll"):
+                need(not p.exists() and not p.is_symlink())
         begin("stdlib-inventory")
-        for i,rel in enumerate(imported_stdlib(pyroot,sys.modules)):
+        for i,rel in enumerate(imported_stdlib(pyroot,sys.modules,native_layout=native_layout)):
             key=sha(rel.encode("ascii"));begin("stdlib-path",i,relativeSha256=key);need(time.monotonic()<deadline)
             p=U["canonical"](pyroot/Path(rel));hold_original_ancestors(p);begin("stdlib-hold",i,relativeSha256=key)
             def observe_hold(part,size,error):

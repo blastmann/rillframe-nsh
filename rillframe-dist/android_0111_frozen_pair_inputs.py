@@ -21,6 +21,13 @@ JOB_NAMES={"android":"observe (android)","linux":"linux_frozen_cli"}
 STEPS={"android":("Gate exact reviewed identity and observer tests","Observe exact preinstalled Android SDK and prepare pinned Kotlin","Fetch exact selected workspace lock then prove three target graphs offline","Build existing exact producer with actual root-link observation","Attest actual candidate products and material report (not release)","Retain exact candidate and bounded public material observations"),"linux":("Gate exact reviewed Linux-only mode, image, sources and preinstalled tracer","Re-observe exact tools and harmless trace after dependency setup, before Cargo","Verify exact frozen lock and one selected Linux graph (no resolution)","Build one frozen Linux CLI and observe actual root effective linker","Attest exact frozen Linux candidate and sanitized proofs (not release)","Retain exact Linux candidate and bounded public material observations")}
 need=P.need
 
+# Same exact reviewed producer identity and multi-attestation selection contract as formal profile.
+from android_0111_quickjs_native_pair_profile import ARTIFACT_NAMES as QUICKJS_ARTIFACT_NAMES, RECIPE as QUICKJS_RECIPE, TREE as QUICKJS_TREE
+def quickjs_profile(kind,p):
+    if p["artifactName"]!=QUICKJS_ARTIFACT_NAMES[kind]:return False
+    need((p["recipe"],p["tree"])==(QUICKJS_RECIPE,QUICKJS_TREE),"exact deterministic QuickJS producer recipe/tree")
+    return True
+
 def names(kind):
     part="android" if kind=="android" else "linux"
     return f"out/{part}/"+("nsh.aar" if kind=="android" else "nsh"),f"out/{part}/"+("candidate.json" if kind=="android" else "receipt.json"),f"out/{part}/LICENSE-APACHE"
@@ -33,6 +40,7 @@ def validate_producer(kind,x,*,quickjs_path=False):
     if quickjs_path:
         import android_0111_quickjs_native_pair_profile as Q
         allowed_name=Q.ARTIFACT_NAMES[kind];allowed=core|ANDROID_RELINK_SIDECARS if kind=="android" else core
+        need(quickjs_profile(kind,x),"exact deterministic attestation profile")
     else:
         allowed_name=ANDROID_RELINK_ARTIFACT_NAME if kind=="android" and x["artifactName"]==ANDROID_RELINK_ARTIFACT_NAME else ARTIFACT_NAMES[kind]
         allowed=core|ANDROID_RELINK_SIDECARS if allowed_name==ANDROID_RELINK_ARTIFACT_NAME else core

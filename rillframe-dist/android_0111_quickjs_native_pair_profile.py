@@ -8,6 +8,8 @@ REVIEWED_REPRODUCTION_SHA=None
 REPRODUCTION_FILE=Path(__file__).resolve().parent/"android-0111-quickjs-native-reproduction-review.json"
 PAIR_FILE=Path(__file__).resolve().parent/"android-0111-quickjs-native-pair-review.json"
 SCOPE="frozen-quickjs-path-android-cli-pair-inputs-not-native-or-release"
+RECIPE="cc4188154fd85b197c5d6bc0685c2fd7953710c6"
+TREE="c346d86ea68bed6815566c00c6f6abb2f0d7ce63"
 UPSTREAM={"repository":"longbridge/nsh","version":"0.11.1","commit":"9b9260cd8ce04e797729e424c6188f79715bce85","tree":"e496987694122c944f96afd6172b954a14aa07db","lockSha256":"007c1a65de43cde2634ab63f41ff65c982f508db332534f3d0543c5345ec5252","resolverReceiptSha256":"40561703ecbcf28d30efc0af37bd76d07637d6af48d258c35f70c19627fdd2d5"}
 PROOF={"mode":"FROZEN_QUICKJS_PATH_CANDIDATE_ONLY","lockSha256":UPSTREAM["lockSha256"],"receiptSha256":UPSTREAM["resolverReceiptSha256"],"resolverRun":"52777478993","resolverJob":"163357602010","resolverArtifact":"18252421734","resolverArtifactSha256":"f7907eb074f400231b656e2e9838dcc9caaff73df653784dba178fea879be561","sourceProjectionSha256":"1fd9a61ff39d4c547f1e9b8c93f7dd3aea62a3eff207dd358984543e875171d7","productionPatchSha256":"59b47a9b915e922e8bb46968dd627cdf85f0df9b3a7729507165e064b144d3ad","rootManifestPatchSha256":"d4b9a4771b4d0189f693dd9fa5290e2661d13dd27b07c95c332cb710aac50825","originalArchiveSha256":"aa1c2cbf41c04874d54796c7bbc0d3128dc4e41d9035c8ef40659287d6a99939","producerActivated":False,"build":"NOT_RUN","native":"NOT_RUN","relink":"NOT_RUN","rightsApproved":False,"releaseAuthorized":False}
 UPSTREAM.update({k:PROOF[k] for k in ("sourceProjectionSha256","productionPatchSha256","rootManifestPatchSha256","originalArchiveSha256")})

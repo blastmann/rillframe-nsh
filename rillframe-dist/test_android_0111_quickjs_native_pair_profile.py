@@ -9,7 +9,7 @@ class DeterministicProfile(unittest.TestCase):
         old=F.read_pair(F.PAIR_FILE.read_bytes(),F.REVIEWED_PAIR_SHA)
         p=copy.deepcopy(old);p["upstream"]=dict(Q.UPSTREAM);p["scope"]=Q.SCOPE
         a,l=(p["producers"][k] for k in ("android","linux"))
-        l["recipe"]=a["recipe"];l["tree"]=a["tree"]
+        a["recipe"]=l["recipe"]=Q.RECIPE;a["tree"]=l["tree"]=Q.TREE
         a["artifactName"]=Q.ARTIFACT_NAMES["android"];l["artifactName"]=Q.ARTIFACT_NAMES["linux"]
         for n in F.ANDROID_RELINK_SIDECARS:a["subjects"][n]={"bytes":1,"sha256":"1"*64}
         return p
@@ -60,4 +60,16 @@ class DeterministicProfile(unittest.TestCase):
             with self.assertRaises(ValueError):verify(bad)
         for k,v in (("sourceStatus","PINNED_WORKSPACE_SOURCE"),("noticeCandidates",[{"name":"invented"}])):
             with self.assertRaises(ValueError):verify({**row,k:v})
+    def test_same_byte_multi_attestation_exact_invocation(self):
+        from pathlib import Path
+        pin=self.pair()["producers"]["linux"];subjects={"out/linux/nsh":"a"*64}
+        def entry(run):
+            return {"verificationResult":{"statement":{"predicateType":"https://slsa.dev/provenance/v1","subject":[{"name":n,"digest":{"sha256":h}} for n,h in subjects.items()],"predicate":{"runDetails":{"metadata":{"invocationId":f"https://github.com/{P.REPO}/actions/runs/{run}/attempts/1"}},"buildDefinition":{"externalParameters":{"workflow":{"path":P.WORKFLOW,"ref":P.REF,"repository":"https://github.com/"+P.REPO}},"resolvedDependencies":[{"uri":"git+https://github.com/"+P.REPO+"@"+P.REF,"digest":{"gitCommit":pin["recipe"]}}],"internalParameters":{"github":{"runner_environment":"github-hosted"}}}}}}}
+        a=entry(pin["run"]);b=entry(pin["run"]+1)
+        result=P.verify_attestation(Path("not-read"),pin,subjects,runner=lambda *x,**k:P.pack([b,a]))
+        self.assertEqual(P.parse(result),[a])
+        for rows in ([b],[a,a]):
+            with self.assertRaises(ValueError):P.verify_attestation(Path("not-read"),pin,subjects,runner=lambda *x,**k:P.pack(rows))
+        bad=copy.deepcopy(a);bad["verificationResult"]["statement"]["predicate"]["buildDefinition"]["resolvedDependencies"][0]["digest"]["gitCommit"]="9"*40
+        with self.assertRaises(ValueError):P.verify_attestation(Path("not-read"),pin,subjects,runner=lambda *x,**k:P.pack([bad,b]))
 if __name__=="__main__":unittest.main()

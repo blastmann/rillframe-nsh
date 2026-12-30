@@ -141,8 +141,23 @@ def bounded_output(cmd,*,limit,timeout):
 def verify_attestation(path,p,subjects,runner=bounded_output):
     cmd=['gh','attestation','verify',str(path),'--repo',REPO,'--signer-workflow',REPO+'/'+WORKFLOW,'--signer-digest',p['recipe'],'--source-digest',p['recipe'],'--source-ref',REF,'--deny-self-hosted-runners','--predicate-type','https://slsa.dev/provenance/v1','--format','json']
     result=runner(cmd,limit=2<<20,timeout=60);need(0<len(result)<=2<<20,'actual producer attestation missing');v=parse(result)
-    need(type(v) is list and len(v)==1,'exact producer attestation count');statement=v[0]['verificationResult']['statement'];actual=statement['subject'];need(type(actual) is list and len(actual)==len(subjects) and {x['name']:x['digest']['sha256'] for x in actual}==subjects and all(set(x['digest'])=={'sha256'} for x in actual),'actual attestation subject set differs')
+    from android_0111_frozen_pair_inputs import QUICKJS_ARTIFACT_NAMES,quickjs_profile
+    quick=p.get('artifactName') in QUICKJS_ARTIFACT_NAMES.values()
+    if quick:
+        kind=next(k for k,n in QUICKJS_ARTIFACT_NAMES.items() if n==p['artifactName']);need(quickjs_profile(kind,p),'exact deterministic attestation profile')
+        # Two actual independent byte-identical Linux builds can sign the
+        # same CLI. Select exactly the reviewed invocation among cryptographically
+        # verified gh results, never accept an unrelated or duplicate statement.
+        need(type(v) is list and 0<len(v)<=16,'bounded deterministic attestation results')
+        expected_invocation=f'https://github.com/{REPO}/actions/runs/{p["run"]}/attempts/1'
+        matches=[x for x in v if x['verificationResult']['statement']['predicate']['runDetails']['metadata']['invocationId']==expected_invocation]
+        need(len(matches)==1,'exact deterministic producer invocation attestation count');v=matches
+    else:need(type(v) is list and len(v)==1,'exact producer attestation count')
+    statement=v[0]['verificationResult']['statement'];actual=statement['subject'];need(type(actual) is list and len(actual)==len(subjects) and {x['name']:x['digest']['sha256'] for x in actual}==subjects and all(set(x['digest'])=={'sha256'} for x in actual),'actual attestation subject set differs')
     predicate=statement['predicate'];need(statement.get('predicateType')=='https://slsa.dev/provenance/v1' and predicate['runDetails']['metadata']['invocationId']==f'https://github.com/{REPO}/actions/runs/{p["run"]}/attempts/1' and predicate['buildDefinition']['externalParameters']['workflow']=={'path':WORKFLOW,'ref':REF,'repository':'https://github.com/'+REPO},'attestation actual invocation differs')
+    if quick:
+        definition=predicate['buildDefinition'];need(definition['resolvedDependencies']==[{'uri':'git+https://github.com/'+REPO+'@'+REF,'digest':{'gitCommit':p['recipe']}}] and definition['internalParameters']['github']['runner_environment']=='github-hosted','exact deterministic attested source and hosted runner')
+        return pack(v)
     return result
 
 

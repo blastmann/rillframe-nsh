@@ -205,7 +205,7 @@ class Tests(unittest.TestCase):
         def make(ns,*,overlap=False,differ=False,bad_ordinal=False,named=False):
             raw=bytearray(4608);raw[:2]=b"MZ";struct.pack_into("<I",raw,0x3c,0x80);raw[0x80:0x84]=b"PE\0\0"
             struct.pack_into("<HHIIIHH",raw,0x84,0x8664,1,0,0,0,240,2)
-            opt=0x98;struct.pack_into("<H",raw,opt,0x20b);struct.pack_into("<I",raw,opt+108,16);struct.pack_into("<II",raw,opt+120,0x1000,(len(ns)+1)*20)
+            opt=0x98;struct.pack_into("<H",raw,opt,0x20b);struct.pack_into("<I",raw,opt+108,16);struct.pack_into("<II",raw,opt+120,0x1000,(len(ns)+1)*20);struct.pack_into("<II",raw,opt+112+12*8,0x1500,(len(ns)-1)*32+16)
             struct.pack_into("<IIII",raw,opt+240+8,0x1000,0x1000,0x1000,0x200)
             for i,n in enumerate(ns):
                 nrva=0x1100+i*64;lrva=0x1300+i*32;arva=0x1500+(0 if overlap and i==1 else i)*32
@@ -223,6 +223,11 @@ class Tests(unittest.TestCase):
             return P["observe"](raw,diag)
         row=proof(make(names,named=True));self.assertEqual(row["status"],"STATIC_EXACT_CASE_ALIAS_THUNKS_REVIEW_REQUIRED");self.assertEqual(row["totalThunks"],4);self.assertTrue(row["tablesDisjoint"] and row["namesDisjointFromTables"]);self.assertFalse(row["duplicateAcceptanceAuthorized"])
         self.assertEqual(row["rows"][0]["namedCount"],1);self.assertEqual(len(row["aliasGroups"]),2)
+        self.assertTrue(row["iatDirectory"]["completeZeroOnlyGaps"])
+        altered=bytearray(make(names));struct.pack_into("<II",altered,0x98+112+12*8,0,0);self.assertEqual(proof(bytes(altered))["failureReason"],"IAT_DIRECTORY")
+        altered=bytearray(make(names));struct.pack_into("<II",altered,0x98+112+12*8,0x1500,16);self.assertEqual(proof(bytes(altered))["failureReason"],"IAT_DIRECTORY")
+        altered=bytearray(make(names));altered[0x710]=1;self.assertEqual(proof(bytes(altered))["failureReason"],"IAT_PADDING")
+
         for kw,reason in (({"overlap":True},"TABLE_OVERLAP"),({"differ":True},"THUNK_DIFFER"),({"bad_ordinal":True},"THUNK_ORDINAL")):
             bad=proof(make(names,**kw));self.assertEqual((bad["status"],bad["failureReason"]),("NONPASS",reason))
         bad=proof(make([b"KERNEL32.DLL",*names[1:]]));self.assertEqual(bad["failureReason"],"ALIAS_GROUP")

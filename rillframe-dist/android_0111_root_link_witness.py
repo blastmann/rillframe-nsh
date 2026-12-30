@@ -4,7 +4,7 @@ import contextlib, hashlib, json, os, re, shlex, stat, struct, subprocess, sys
 from pathlib import Path
 
 ROOTS={"aarch64-linux-android":(2,183,2),"armv7-linux-androideabi":(1,40,2),"x86_64-linux-android":(2,62,2),"x86_64-unknown-linux-gnu":(2,62,17)}
-RNAME=re.compile(r"nsh(?:-[0-9a-f]{16})?\.(?:nsh\.[0-9a-f]{16}-cgu\.[0-9]{1,3}|[0-9a-z]{10,80})\.rcgu\.o")
+RNAME=re.compile(r"nsh(?:-[0-9a-f]{16})?\.(?:nsh\.(?:[0-9a-f]{8}|[1-9a-f][0-9a-f]{8,15})-cgu\.[0-9]{1,3}|[0-9a-z]{10,80})\.rcgu\.o")
 TOK=re.compile(r"(?P<path>/[^\s()<>]+?\.(?:rlib|a|o|so(?:\.[0-9]+)*))(?=\(|[\s:]|$)(?:\((?P<member>[^\r\n()]{1,4096})\))?")
 def need(ok,label):
     if not ok:raise ValueError(label)

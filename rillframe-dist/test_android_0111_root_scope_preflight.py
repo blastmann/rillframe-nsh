@@ -21,6 +21,31 @@ class DiagnosticTests(unittest.TestCase):
             self.assertEqual(x["parentRelation"],"EXPECTED_DEPS_DIRECT")
             self.assertTrue(x["parentMatches"]);self.assertTrue(x["nameGrammarMatches"])
             self.assertEqual(x["basename"],n)
+    def test_exact_pinned_rust_cgu_hash_minimum_width(self):
+        # Pinned rustc 58cf8f9c3 CodegenUnitNameBuilder uses {:08x} of u64:
+        # min width 8, no leading zero for larger widths. Actual diagnostic
+        # run52729312232 captured the 15-hex-digit case.
+        for token in ("00000000","00000001","12345678","100000000",
+                      "7608eb93fdf002d","2f78ad6ce9faaf22","ffffffffffffffff"):
+            name="nsh.nsh."+token+"-cgu.0.rcgu.o"
+            with self.subTest(name=name):
+                self.assertIsNotNone(witness.RNAME.fullmatch(name))
+                row=self.row(self.out/name)
+                self.assertTrue(row["parentMatches"]);self.assertTrue(row["nameGrammarMatches"])
+        for token in ("1234567","012345678","07608eb93fdf002d","10000000000000000",
+                      "7608EB93FDF002D","7608gb93fdf002d"):
+            self.assertIsNone(witness.RNAME.fullmatch("nsh.nsh."+token+"-cgu.0.rcgu.o"))
+        for name in ("foreign.nsh.7608eb93fdf002d-cgu.0.rcgu.o",
+                     "../nsh.nsh.7608eb93fdf002d-cgu.0.rcgu.o",
+                     "nsh.nsh.7608eb93fdf002d-cgu.0.rcgu.o.extra",
+                     "nsh-1234567890abcde.nsh.7608eb93fdf002d-cgu.0.rcgu.o"):
+            self.assertIsNone(witness.RNAME.fullmatch(name))
+        # Outer Cargo filename suffix and separate rustc base36 name unchanged.
+        self.assertIsNotNone(witness.RNAME.fullmatch("nsh-0123456789abcdef.nsh.7608eb93fdf002d-cgu.0.rcgu.o"))
+        self.assertIsNotNone(witness.RNAME.fullmatch("nsh.0qvebi35yymqbpqeq4v9cio9d.rcgu.o"))
+        actual="nsh.nsh.7608eb93fdf002d-cgu.0.rcgu.o"
+        self.assertEqual(witness.sha(actual.encode()),"9ad0183b649a862041e1fd80b435586018f11e3a215a1c95f0152521278a91b6")
+        self.assertEqual(witness.sha(("/home/runner/work/rillframe-nsh/rillframe-nsh/upstream/target/aarch64-linux-android/release/deps/"+actual).encode()),"9c24ab3498538b4a543a7878c46c394a41299d8756055530d6d59a34a17f31de")
     def test_new_name_distinguished_without_accepting(self):
         x=self.row(self.out/"unexpected-name.rcgu.o")
         self.assertTrue(x["parentMatches"]);self.assertFalse(x["nameGrammarMatches"])

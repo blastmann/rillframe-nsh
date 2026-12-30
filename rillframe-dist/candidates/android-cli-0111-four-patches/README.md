@@ -130,5 +130,45 @@ No raw object bytes, arbitrary filenames, actual producer build, native
 execution, SDK/license change, relink or release. Strict product root scope
 acceptance remains unchanged. A synthetic observation may explain current
 rustc path/name grammar but does not prove the actual full producer's omitted
-objects. Actual preflight not yet run; do not widen scope or retry product
-solely by guess.
+objects. Actual synthetic preflight run 52728975811/job 163193362363, recipe
+495af8e6d85a780014e0ce0b0fc4ada867cf29ed/tree 2d57b5876d67c53228fbc8c9333cc293703c553c,
+attempt 1 SUCCESS in 33s; artifact 18231302611, ZIP 1219 bytes SHA256
+04c29a5bea24aba40129d638416271940a46c077c3ec469b47092fbd2bf6e88a, receipt
+2083 bytes SHA256 9917cf463ac01e66040a755b879b3ba28cb1e92f910e9bec77173240c578c6f5.
+Both actual synthetic objects had the expected direct deps parent and then-current
+sixteen-hex grammar; sentinel exit 86/Cargo exit 101, real linker not invoked.
+Synthetic observation did not prove the previous full product's omitted names.
+
+## Actual diagnostic full root failure and pinned compiler grammar correction
+
+Manual diagnostic run 52729312232/job 163194510331, exact same recipe 495af8e6
+and tree 2d57b587, attempt 1. Steps 1–13 passed again; first arm64 root linker
+stopped at ROOT_OBJECT_SCOPE, step 14 NONPASS after 12m8s. Actual bounded
+diagnostic reported parentMatches=true, parentRelation=EXPECTED_DEPS_DIRECT,
+nameGrammarMatches=false for ordinal 1 basename
+nsh.nsh.7608eb93fdf002d-cgu.0.rcgu.o. Basename SHA256
+9ad0183b649a862041e1fd80b435586018f11e3a215a1c95f0152521278a91b6,
+pathTokenSha256 9c24ab3498538b4a543a7878c46c394a41299d8756055530d6d59a34a17f31de
+matches the exact public hosted deps path plus captured name. Actual log
+365741 bytes SHA256 0a906f8665af553ac4a86d6b09c0c025c566256722d7a8ee4b2e58ac249b6cee.
+No AAR, real first root link, attestation or artifact. The failure is the
+fifteen-digit stable CGU hash, not its parent directory.
+
+The actual hosted rustc 1.99.1 verbose commit is
+58cf8f9c35b355199727627d07ae34a4e2846d67 (2026-10-13). Exact primary source:
+- [CodegenUnitNameBuilder](https://github.com/rust-lang/rust/blob/58cf8f9c35b355199727627d07ae34a4e2846d67/compiler/rustc_middle/src/mono.rs#L660-L690),
+  Git blob dc9a94f79aa0f9b5da16f1d1e647150cd6ca0f16: lower hex minimum width 8.
+- [StableCrateId](https://github.com/rust-lang/rust/blob/58cf8f9c35b355199727627d07ae34a4e2846d67/compiler/rustc_span/src/def_id.rs#L144-L216),
+  blob 43a0d18cde4357f0375dd7ae486e868bc0798507: 64-bit hash with formatter forwarding.
+- [Hash64](https://github.com/rust-lang/rust/blob/58cf8f9c35b355199727627d07ae34a4e2846d67/compiler/rustc_hashes/src/lib.rs#L23-L72),
+  blob c8f3057dac5fc26da8c243f95d8a978ee8cc00b7: u64, lower-hex formatting.
+- [Non-incremental CGU naming](https://github.com/rust-lang/rust/blob/58cf8f9c35b355199727627d07ae34a4e2846d67/compiler/rustc_monomorphize/src/partitioning.rs#L475-L501),
+  blob 1b3e411312ca6b227994a2288ed0aac99686aa78: numbered CGU suffix.
+
+The stable CGU hash subpattern alone admits canonical minimum eight lowercase
+hex digits: exactly eight may be zero-padded; nine through sixteen must start
+nonzero. The outer Cargo extra-filename, separate base36 object name,
+direct parent, held file/ELF/count/map and receipt gates remain unchanged.
+No path broadening, arbitrary name pattern, real production retry or
+release follows solely from this correction; actual next candidate approval
+and independent verification remain required.

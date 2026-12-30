@@ -1,0 +1,11 @@
+<manifest xmlns:android="http://schemas.android.com/apk/res/android" package="org.example.nsh.nestedvideo.fixture">
+ <uses-sdk android:minSdkVersion="28" android:targetSdkVersion="35"/>
+ <permission android:name="org.example.nsh.nestedvideo.fixture.DYNAMIC_RECEIVER_NOT_EXPORTED_PERMISSION" android:protectionLevel="signature"/>
+ <uses-permission android:name="org.example.nsh.nestedvideo.fixture.DYNAMIC_RECEIVER_NOT_EXPORTED_PERMISSION"/>
+ <uses-permission android:name="android.permission.INTERNET"/>
+ <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE"/>
+ <application android:label="Nested video fixture" android:allowBackup="false" android:usesCleartextTraffic="true">
+  <activity android:name="org.example.nsh.nestedvideo.HostActivity" android:exported="false" android:enableOnBackInvokedCallback="true"/>
+ </application>
+ <instrumentation android:name="org.example.nsh.nestedvideo.NestedFixture" android:targetPackage="org.example.nsh.nestedvideo.fixture" android:functionalTest="true"/>
+</manifest>

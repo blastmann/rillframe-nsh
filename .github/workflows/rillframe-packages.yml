@@ -1,27 +1,73 @@
-name: Rillframe standalone NSH packages
+name: Neutral NSH nested video diagnostic
 on:
-  # Register manual dispatch on the default branch. The actual independent
-  # build recipe lives only on the rillframe-nsh-0.9-services branch.
   workflow_dispatch:
     inputs:
-      android_embed:
-        description: Also build the standalone Android embedding AAR
+      candidate:
+        description: Run exact neutral hosted diagnostic (no release)
         type: boolean
         default: false
-permissions: {}
+      expected_head:
+        description: Independently reviewed branch commit
+        required: true
+        type: string
+      expected_tree:
+        description: Independently reviewed branch tree
+        required: true
+        type: string
+permissions:
+  contents: read
+  actions: read
 jobs:
-  choose-services-ref:
+  neutral:
+    if: github.repository == 'blastmann/rillframe-nsh' && github.ref == 'refs/heads/codex/nsh-0111-generic-nested-view' && github.run_attempt == '1' && inputs.candidate == true
     runs-on: ubuntu-24.04
-    timeout-minutes: 2
+    timeout-minutes: 15
     steps:
-      - name: Explain which ref has the standalone builder
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          sparse-checkout: rillframe-dist/neutral-nested-fixture
+          persist-credentials: false
+      - name: Gate exact reviewed identity and source tests
+        env:
+          CANDIDATE: ${{ inputs.candidate }}
+          EXPECTED_HEAD: ${{ inputs.expected_head }}
+          EXPECTED_TREE: ${{ inputs.expected_tree }}
+        run: |
+          cd rillframe-dist/neutral-nested-fixture
+          python3 -B workflow_gate.py
+          sha256sum -c SOURCE-SHA256SUMS.txt
+          python3 -B test_source_oracle.py
+          python3 -B test_workflow_gate.py
+          python3 -B test_hosted_runner.py
+          python3 -B test_fetch_inputs.py
+      - name: Preflight preinstalled KVM and official Android tools
         shell: bash
         run: |
-          {
-            printf '%s\n' 'This ref only registers the manual workflow; no build or release takes place.'
-            printf '%s\n' 'In Actions, choose the branch rillframe-nsh-0.9-services instead of main.'
-            printf '%s\n' 'To include the AAR, check "Also build the standalone Android embedding AAR".'
-            printf '%s\n' 'CLI: gh workflow run rillframe-packages.yml --repo blastmann/rillframe-nsh --ref rillframe-nsh-0.9-services -f android_embed=true'
-          } | tee -a "$GITHUB_STEP_SUMMARY"
-          echo '::error::Select the rillframe-nsh-0.9-services ref to run the standalone producer.'
-          exit 1
+          set -Eeuo pipefail
+          test -e /dev/kvm
+          # Ephemeral hosted runner only; do not touch any developer machine.
+          sudo chmod 660 /dev/kvm
+          sudo chown "$(id -u):$(id -g)" /dev/kvm
+          test -r /dev/kvm && test -w /dev/kvm
+          test -f "$ANDROID_HOME/platforms/android-35/android.jar"
+          test -x "$ANDROID_HOME/build-tools/35.0.1/aapt2"
+          test -x "$ANDROID_HOME/emulator/emulator"
+          test -f "$ANDROID_HOME/system-images/android-35/google_apis/x86_64/system.img"
+          "$ANDROID_HOME/emulator/emulator" -accel-check
+          sha256sum "$ANDROID_HOME/emulator/emulator" "$ANDROID_HOME/platform-tools/adb" "$ANDROID_HOME/system-images/android-35/google_apis/x86_64/package.xml"
+          test "$(df --output=avail -B1 "$RUNNER_TEMP" | tail -1)" -ge 12884901888
+          mkdir "$RUNNER_TEMP/neutral-fixture"
+      - name: Fetch exact public candidate inputs
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          cd rillframe-dist/neutral-nested-fixture
+          python3 -B fetch_exact_inputs.py "$RUNNER_TEMP/neutral-fixture/inputs"
+      - name: Assemble neutral unsigned-to-test APK and native acceptance
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+          source="$GITHUB_WORKSPACE/rillframe-dist/neutral-nested-fixture"
+          root="$RUNNER_TEMP/neutral-fixture"
+          timeout 100 bash "$source/assemble_fixture.sh" "$root" "$source"
+          timeout 610 python3 -B "$source/run_hosted_fixture.py" "$root"

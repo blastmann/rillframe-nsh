@@ -61,18 +61,30 @@ class TraceFixtureTests(unittest.TestCase):
         self.assertIn("type: boolean\n        default: false",wf.split("build_linux_frozen_cli_only:",1)[1].split("expected_head:",1)[0])
         guards=dict(re.findall(r"^  ([a-z_]+):\n    if: (github\.repository[^\n]+)$",wf,re.M))
         self.assertEqual(len(guards),6)
-        fields={name:dict(re.findall(r"inputs\.([a-z_]+) == (true|false)",guard)) for name,guard in guards.items()}
-        names=sorted(set().union(*(x.keys() for x in fields.values())))
-        self.assertEqual(len(names),10)
-        admitted=[]
+        # Resolve only the exact boolean guard grammar, with every actual
+        # input combination; do not flatten an OR into contradictory flags.
+        suffixes={name:guard.split(" && inputs.",1)[1] for name,guard in guards.items()}
+        suffixes={name:"inputs."+tail for name,tail in suffixes.items()}
+        names=sorted(set().union(*(set(re.findall(r"inputs\.([a-z_]+)",s)) for s in suffixes.values())))
+        self.assertEqual(len(names),11)
+        admitted=[];android_relink=[]
         for combination in itertools.product(("true","false"),repeat=len(names)):
-            values=dict(zip(names,combination));matched=[name for name,requires in fields.items() if all(values[k]==v for k,v in requires.items())]
+            values=dict(zip(names,combination));matched=[]
+            for name,s in suffixes.items():
+                expr=re.sub(r"inputs\.([a-z_]+) == (true|false)",lambda m:str(values[m[1]]==m[2]),s).replace("&&"," and ").replace("||"," or ")
+                self.assertRegex(expr,r"^(?:(?:True|False|and|or)|[() ])+$")
+                if eval(expr,{"__builtins__":{}},{}):matched.append(name)
             self.assertLessEqual(len(matched),1)
             if values["build_linux_frozen_cli_only"]=="true":
                 self.assertTrue(not matched or matched==["linux_frozen_cli"])
                 if matched:admitted.append(values)
             else:self.assertNotIn("linux_frozen_cli",matched)
+            if values["observe_android_relink"]=="true":
+                self.assertTrue(not matched or matched==["observe"])
+                if matched:android_relink.append(values)
         self.assertEqual(len(admitted),2) # only optional pinned Rust setup differs
+        self.assertEqual(len(android_relink),1)
+        self.assertEqual({k for k,v in android_relink[0].items() if v=="true"},{"candidate","android_only","root_codegen_witness","use_frozen_four_patch_lock","observe_android_relink"})
         section=wf.split("\n  linux_frozen_cli:\n",1)[1]
         self.assertEqual(section.count("python3 -B candidate/cli.py upstream out/linux --frozen-four-patch-lock"),1)
         self.assertNotIn("candidate/android.py",section);self.assertNotIn("sdkmanager",section);self.assertNotIn("--licenses",section)
@@ -82,11 +94,29 @@ class TraceFixtureTests(unittest.TestCase):
         self.assertNotIn("contents: write",section);self.assertNotIn("path: out/",section)
         self.assertNotIn("linux-effective-exec-raw",section)
 
+    def test_android_relink_workflow_is_exact_opt_in(self):
+        root=T.Path(T.__file__).resolve().parents[1]
+        wf=(root/".github/workflows/rillframe-promote.yml").read_text()
+        self.assertIn("type: boolean\n        default: false",wf.split("observe_android_relink:",1)[1].split("expected_head:",1)[0])
+        observe=wf.split("\n  observe:\n",1)[1].split("\n  resolve_reviewed_candidate_locks:\n",1)[0]
+        self.assertEqual(observe.count("python3 -B candidate/android.py upstream out/android"),1)
+        self.assertEqual(observe.count("python3 -B rillframe-dist/android_0111_actual_relink_capture.py --preflight"),1)
+        self.assertLess(observe.index("python3 -B rillframe-dist/android_0111_actual_relink_capture.py --preflight"),observe.index("timeout 600s cargo fetch --locked"))
+        self.assertLess(observe.index("read_preflight(os.environ)"),observe.index("python3 -B candidate/android.py"))
+        self.assertIn("unset NSH_AUDIT_ROOT_WITNESS NSH_AUDIT_ROOT_DRIVER_PINS NSH_AUDIT_ROOT_RELINK NSH_RELINK_RUST_SYSROOT",observe)
+        self.assertIn("export CARGO_NET_OFFLINE=true",observe)
+        self.assertIn("inputs.observe_android_relink == false",observe);self.assertIn("inputs.observe_android_relink == true",observe)
+        new=observe.split("Retain exact Android final candidate and sanitized relink evidence",1)[1]
+        for name in ("android-relink-preflight.json","aarch64-linux-android.relink-observation.json","armv7-linux-androideabi.relink-observation.json","x86_64-linux-android.relink-observation.json"):
+            self.assertIn("evidence/"+name,new)
+        self.assertNotIn("path: out/",new);self.assertNotIn("relink-private",new);self.assertNotIn("RUNNER_TEMP",new);self.assertNotIn("contents: write",observe)
+
     @unittest.skipUnless(sys.platform=="linux","requires POSIX executable/symlink semantics")
     def test_setup_guard_real_harmless_synthetic_paths(self):
         root=T.Path(T.__file__).resolve().parents[1]
         wf=(root/".github/workflows/rillframe-promote.yml").read_text()
-        block=wf.split("          rust_root=",1)[1].split("      - if: steps.trace_gate.outputs.rust_missing",1)[0]
+        trace_job=wf.split("  linux_effective_audit_preflight:\n",1)[1]
+        block=trace_job.split("          rust_root=",1)[1].split("      - if: steps.trace_gate.outputs.rust_missing",1)[0]
         block="rust_root="+block
         block="\n".join(line[10:] if line.startswith("          ") else line for line in block.splitlines())
         with tempfile.TemporaryDirectory() as tmp:

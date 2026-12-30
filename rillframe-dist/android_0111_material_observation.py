@@ -371,19 +371,20 @@ def bind_binary(part,target,receipt,source,product):
     return {"rawLinkedSha256":receipt["linkedSha256"],"packagedElfSha256":packaged_sha,"rawLinkElf":raw,"packagedElf":packaged,"relation":"CLI_BYTE_IDENTICAL" if part=="linux-cli" else "AAR_MEMBER_BYTE_IDENTICAL"}
 
 
-def verify_map_receipt(receipt,target,part,mapfile,root_witness=False):
+def verify_map_receipt(receipt,target,part,mapfile,root_witness=False,relink=False):
     fields={"target","package","version","mapSha256","mapBytes","rootExit","linkedOutput","linkedBytes","linkedSha256"}
     if root_witness:fields.update(("rootCodegenWitnessSha256","rootDriverPin"))
     if part=="linux-cli" and os.environ.get("NSH_LINUX_EFFECTIVE_AUDIT")=="1":fields.add("effectiveLinkerAuditSha256")
+    if relink:need(root_witness and part=="android","relink observation scope");fields.add("relinkObservationSha256")
     need(target in TARGETS[part] and set(receipt)==fields and receipt["target"]==target and receipt["package"]==ROOT_PACKAGES[part] and receipt["version"]=="0.11.1" and type(receipt["rootExit"]) is int and receipt["rootExit"]==0 and receipt["mapSha256"]==sha(mapfile,256<<20) and receipt["mapBytes"]==mapfile.stat().st_size,"actual map receipt mismatch")
 
 
-def bind_all_targets(part,maps,src,product,root_witness=False):
+def bind_all_targets(part,maps,src,product,root_witness=False,relink=False):
     binaries={};receipts={};failed=[]
     for target in TARGETS[part]:
         try:
             receipt=json.loads((maps/(target+".json")).read_text(encoding="utf8"));m=maps/(target+".map")
-            verify_map_receipt(receipt,target,part,m,root_witness);receipts[target]=receipt
+            verify_map_receipt(receipt,target,part,m,root_witness,relink);receipts[target]=receipt
             binaries[target]=bind_binary(part,target,receipt,src,product)
         except (OSError,ValueError,KeyError,TypeError,subprocess.SubprocessError,zipfile.BadZipFile):
             failed.append(target)
@@ -407,6 +408,36 @@ def verify_root_observation(receipt,target,src,maps,linked):
     # Keep the original unresolved inventory unchanged. This supplies inputs
     # to an independent source/LTO/relink review, not an automatic disposition.
     return {"actualDirectDriverWitness":direct,"matchedUnresolvedRootTokenSha256":sorted(tokens&unresolved),"otherUnresolvedTokenSha256":sorted(unresolved-tokens),"rootObjectSourceClosure":"NOT_REVIEWED","relinkStatus":"NOT_RUN","releaseAuthorized":False}
+
+def verify_relink_observation(receipt,target,maps,out,direct,preflight,preflight_sha):
+    from android_0111_actual_relink_capture import validate_relink_observation
+    p=maps/(target+".relink-observation.json");need(p.is_file() and not p.is_symlink() and 0<p.stat().st_size<=8<<20,"missing bounded relink observation")
+    raw=p.read_bytes();digest=hashlib.sha256(raw).hexdigest();need(digest==receipt["relinkObservationSha256"],"relink observation digest differs")
+    row=validate_relink_observation(raw,receipt,direct,preflight,preflight_sha,target)
+    dest=out/(target+".relink-observation.json")
+    with dest.open("xb") as fp:fp.write(raw)
+    return {"name":dest.name,"bytes":len(raw),"sha256":digest,"actualRelink":row["actualRelink"],"status":row["status"],"rightsApproved":False,"releaseAuthorized":False}
+
+def correlate_compiler_outputs(maps,target,metadata,graph,linked,src,cargo_home):
+    root=maps/"compiler-output-candidates"
+    if not root.is_dir():return {"matched":[],"scope":"NO_OUTPUT_CANDIDATES_NOT_LINKED_CLOSURE"}
+    need(not root.is_symlink(),"compiler output candidate root");actual={q["identity"]:q for q in linked["files"]};declared={(q["package"],q["version"]):q for q in graph};packages={}
+    for p in metadata["packages"]:
+        manifest=Path(p["manifest_path"]).resolve();ident=scope_id(manifest,[("workspace",src),("cargo",cargo_home)])
+        if ident is not None:packages.setdefault((p["name"],p["version"],ident),[]).append(p)
+    rows=[];seen=set();count=0;total=0
+    for p in root.iterdir():
+        count+=1;need(count<=20000 and p.is_file() and not p.is_symlink() and re.fullmatch(r"[0-9a-f]{64}\.json",p.name) and 0<p.stat().st_size<=16384,"compiler output candidate bounds")
+        raw=p.read_bytes();total+=len(raw);need(total<=32<<20 and hashlib.sha256(raw).hexdigest()+".json"==p.name,"compiler output candidate digest")
+        q=json.loads(raw);need(set(q)=={"target","package","version","manifestIdentity","manifestSha256","outputIdentity","outputBytes","outputSha256","scope"} and q["scope"]=="ACTUAL_SUCCESSFUL_RUSTC_RLIB_CANDIDATE_NOT_LINKED_CLOSURE","compiler candidate shape")
+        if q["target"]!=target:continue
+        a=actual.get(q["outputIdentity"]);d=declared.get((q["package"],q["version"]));mp=packages.get((q["package"],q["version"],q["manifestIdentity"]),[])
+        if a is None or d is None or len(mp)!=1:continue
+        if (a["bytes"],a["sha256"])!=(q["outputBytes"],q["outputSha256"]):continue
+        manifest=Path(mp[0]["manifest_path"]);need(manifest.is_file() and 0<manifest.stat().st_size<=2<<20 and sha(manifest,2<<20)==q["manifestSha256"],"compiler manifest identity")
+        need(q["outputIdentity"] not in seen,"compiler output ambiguous package");seen.add(q["outputIdentity"])
+        rows.append({**q,"packageIdSha256":hashlib.sha256(mp[0]["id"].encode()).hexdigest(),"archiveSha256":d.get("archiveSha256"),"sourceStatus":d["sourceStatus"]})
+    return {"matched":sorted(rows,key=lambda q:q["outputIdentity"]),"scope":"ACTUAL_RLIB_HASH_AND_LOCKED_MANIFEST_CANDIDATES_NOT_LINKED_CLOSURE"}
 
 def main():
     parser=argparse.ArgumentParser(description=__doc__);parser.add_argument("--part",choices=TARGETS,required=True);parser.add_argument("--source",type=Path,required=True);parser.add_argument("--map-dir",type=Path,required=True);parser.add_argument("--product",type=Path,required=True);parser.add_argument("--out",type=Path,required=True);parser.add_argument("--frozen-four-patch-lock",action="store_true");args=parser.parse_args()
@@ -436,7 +467,15 @@ def main():
     lock=tomllib.loads((src/"Cargo.lock").read_text(encoding="utf8"));result={"scope":"ACTUAL_MAP_AND_DECLARED_GRAPH_OBSERVATION_NOT_LINKED_BOM","part":args.part,"source":SOURCE,"tree":TREE,"cargoLockSha256":selected_lock,"productSha256":sha(args.product),"releaseAuthorized":False,"rightsStatus":"NOT_REVIEWED","targets":{}}
     if lock_proof is not None:result.update(lockSelection=lock_proof,candidateReceiptSha256=candidate_receipt_sha)
     root_witness=os.environ.get("NSH_AUDIT_ROOT_WITNESS")=="1"
-    receipts,binaries=bind_all_targets(args.part,maps,src,args.product.resolve(),root_witness)
+    relink=os.environ.get("NSH_AUDIT_ROOT_RELINK")=="1"
+    if relink:
+        need(root_witness and args.part=="android" and args.frozen_four_patch_lock,"relink material scope")
+        from android_0111_actual_relink_capture import read_preflight
+        from android_0111_root_link_witness import pack
+        pf,digest=read_preflight(os.environ);raw=pack(pf);name="android-relink-preflight.json"
+        with (args.out.parent/name).open("xb") as fp:fp.write(raw)
+        result["relinkPreflight"]={"name":name,"bytes":len(raw),"sha256":digest,"releaseAuthorized":False}
+    receipts,binaries=bind_all_targets(args.part,maps,src,args.product.resolve(),root_witness,relink)
     for target in TARGETS[args.part]:
         receipt=receipts[target];m=maps/(target+".map")
         metadata=json.loads(call(["cargo","metadata","--locked","--offline","--format-version","1","--filter-platform",target],src))
@@ -457,6 +496,9 @@ def main():
             need(ep.is_file() and not ep.is_symlink() and 0<ep.stat().st_size<=1<<20,"effective linker receipt absent")
             er=ep.read_bytes();need(hashlib.sha256(er).hexdigest()==receipt["effectiveLinkerAuditSha256"],"effective linker receipt digest")
             result["targets"][target]["rootEffectiveLinkerAudit"]=validate_effective(json.loads(er),direct,Path(__file__).resolve().parent/"candidates/android-cli-0111-four-patches/linux-trace-preflight.json")
+        if relink:
+            result["targets"][target]["relinkObservation"]=verify_relink_observation(receipt,target,maps,args.out.parent,result["targets"][target]["rootCodegenWitness"]["actualDirectDriverWitness"],pf,digest)
+            result["targets"][target]["compilerOutputCandidates"]=correlate_compiler_outputs(maps,target,metadata,rows,linked,src,cargo_home)
     args.out.parent.mkdir(parents=True,exist_ok=True)
     with args.out.open("x",encoding="utf8") as f:json.dump(result,f,sort_keys=True,separators=(",",":"));f.write("\n")
     need(args.out.stat().st_size<=48<<20 and sum(p.stat().st_size for p in notice_dir.iterdir())<=24<<20 and sum(p.stat().st_size for p in args.out.parent.glob("*.map.gz"))<=48<<20,"evidence byte cap")

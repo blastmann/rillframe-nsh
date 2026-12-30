@@ -24,9 +24,15 @@ class Tests(unittest.TestCase):
         self.assertEqual(actual,template);s=actual.decode()
         self.assertIn("root_codegen_witness:\n",s)
         self.assertIn("description: Observe exact root driver and temporary object hashes (no relink or release)\n        type: boolean\n        default: false",s)
-        self.assertIn("inputs.candidate == true && inputs.android_only == true",s);self.assertIn("part: [android]",s);self.assertNotIn("candidate/cli.py",s)
-        self.assertLess(s.index("ROOT_DRIVER_PINS_PREFLIGHT_PASS"),s.index("timeout 600s cargo fetch --locked"))
-        self.assertLess(s.index("unset NSH_AUDIT_ROOT_WITNESS NSH_AUDIT_ROOT_DRIVER_PINS"),s.index("export NSH_AUDIT_ROOT_WITNESS=1"))
+        observe=s.split("\n  observe:\n",1)[1].split("\n  resolve_reviewed_candidate_locks:\n",1)[0]
+        self.assertIn("inputs.candidate == true && inputs.android_only == true",observe);self.assertIn("part: [android]",observe);self.assertNotIn("candidate/cli.py",observe)
+        # The existing separately reviewed Linux-only producer is intentionally
+        # present in the same workflow; it is not part of the Android lane.
+        if "\n  linux_frozen_cli:\n" in s:
+            linux=s.split("\n  linux_frozen_cli:\n",1)[1];self.assertIn("candidate/cli.py",linux);self.assertIn("inputs.android_only == false",linux)
+        self.assertLess(observe.index("ROOT_DRIVER_PINS_PREFLIGHT_PASS"),observe.index("timeout 600s cargo fetch --locked"))
+        build=observe.split("name: Build existing exact producer with actual root-link observation",1)[1]
+        self.assertLess(build.index("unset NSH_AUDIT_ROOT_WITNESS NSH_AUDIT_ROOT_DRIVER_PINS"),build.index("export NSH_AUDIT_ROOT_WITNESS=1"))
         self.assertIn("test_android_0111_root_driver_pins",s);self.assertIn("test_android_0111_root_link_witness",s)
         self.assertNotIn("publish_release",s)
 if __name__=="__main__":unittest.main()

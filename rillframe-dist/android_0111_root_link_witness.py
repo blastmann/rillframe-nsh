@@ -140,7 +140,7 @@ def lexical_driver(value):
 def actual_driver_pin(driver,held):
     return {"name":driver.name,"bytes":held.size,"sha256":held.digest,"pathTokenSha256":sha(str(driver).encode()),"resolvedPathTokenSha256":sha(str(held.path).encode())}
 
-def witness(argv,source,outdir,audit,target,mapfile,real_driver,expected_driver,run):
+def witness(argv,source,outdir,audit,target,mapfile,real_driver,expected_driver,run,relink=None):
     # The real argv is unchanged. In particular no save-temps or LTO flags.
     source=exactpath(source);outdir=exactpath(outdir);audit=exactpath(audit)
     driver=lexical_driver(str(real_driver))
@@ -149,7 +149,8 @@ def witness(argv,source,outdir,audit,target,mapfile,real_driver,expected_driver,
         held_driver=Held(stack,driver_target,256<<20)
         need(actual_driver_pin(driver,held_driver)==validate_driver_pin(expected_driver),"DRIVER_PIN_MISMATCH")
         objects,responses,output=binding(argv,stack,source,outdir,audit,target,mapfile)
-        rc=run([str(driver),*argv])
+        if relink is not None:relink.before(stack,argv,source,outdir,audit,target,mapfile,driver,held_driver,objects,responses,output)
+        rc=(relink.run_first if relink is not None else run)([str(driver),*argv])
         if rc:return rc,None
         need(driver.resolve(strict=True)==driver_target,"DRIVER_CHANGED");held_driver.recheck()
         for q in objects+responses:q.recheck()
@@ -162,6 +163,7 @@ def witness(argv,source,outdir,audit,target,mapfile,real_driver,expected_driver,
                  "responseFiles":[{"pathTokenSha256":sha(str(q.path).encode()),"bytes":q.size,"sha256":q.digest} for q in responses],
                  "map":m,"linkedOutput":{"identity":"workspace/"+output.relative_to(source).as_posix(),"bytes":linked.size,"sha256":linked.digest},
                  "rootExit":0,"objectBytesRetained":False,"linkedClosureApproved":False,"rightsApproved":False,"relinkStatus":"NOT_RUN","releaseAuthorized":False}
+        if relink is not None:relink.after(receipt,linked)
         return 0,receipt
 def validate_root_receipt(receipt,target,source,linked,expected_driver):
     # Bind the separately collected direct-driver observation to exact final
@@ -229,6 +231,13 @@ def prepare(args,part,target,source,outdir,audit,mapfile,env):
         helper_bytes=helper.read_bytes();need(sha(helper_bytes)=="dbbd580624c615fe094e1d7c1ac3659785e4b4ac3708765f8a9c2d15e379a920","ACTUAL_TRACE_HELPER_SHA")
         for name,data in (("android_0111_root_link_witness.py",original.read_bytes()),("linux_0111_actual_link_trace.py",helper_bytes),("linux-trace-preflight.json",raw)):
             with (root/name).open("xb") as f:f.write(data)
+    if env.get("NSH_AUDIT_ROOT_RELINK")=="1":
+        need(part=="android" and target in ROOTS and target!="x86_64-unknown-linux-gnu","RELINK_PROXY_SCOPE")
+        # Exact reviewed recipe source modules in this owned fresh proxy dir.
+        for name in ("android_0111_root_link_witness.py","android_0111_root_driver_pins.py","android_0111_relink_witness_plan.py","android_0111_relink_trusted_caller.py","android_0111_lld_dependency_capture.py","android_0111_actual_relink_capture.py","android_0111_material_observation.py"):
+            module=exactpath(original.parent/name);need(module.is_file() and 0<module.stat().st_size<=256<<10,"RELINK_PROXY_MODULE")
+            raw=module.read_bytes()
+            with (root/name).open("xb") as f:f.write(raw)
     argv=list(args)
     i,prefix=loc[0];argv[i]=prefix+str(proxy)
     env=dict(env);env.update(NSH_WITNESS_TARGET=target,NSH_WITNESS_SOURCE=str(source),NSH_WITNESS_OUTDIR=str(outdir),NSH_WITNESS_AUDIT=str(audit),NSH_WITNESS_MAP=str(mapfile),NSH_WITNESS_DRIVER=str(driver),NSH_WITNESS_PROXY=str(proxy))
@@ -280,7 +289,13 @@ def main():
         def run(argv):
             effective.update(run_actual(argv,audit,Path(sys.argv[0]).resolve(strict=True).parent/"linux-trace-preflight.json"))
             return effective["tracerExit"]
-    rc,receipt=witness(sys.argv[1:],source,outdir,audit,target,m,driver,expected_driver_pin(os.environ,target),run)
+    if os.environ.get("NSH_AUDIT_ROOT_RELINK")=="1":
+        need(target!="x86_64-unknown-linux-gnu" and os.environ.get("NSH_LINUX_EFFECTIVE_AUDIT")!="1","RELINK_PROXY_SCOPE")
+        from android_0111_actual_relink_capture import RootCapture
+        relink=RootCapture(os.environ)
+        rc,receipt=witness(sys.argv[1:],source,outdir,audit,target,m,driver,expected_driver_pin(os.environ,target),run,relink=relink)
+    else:
+        rc,receipt=witness(sys.argv[1:],source,outdir,audit,target,m,driver,expected_driver_pin(os.environ,target),run)
     if rc:return rc
     if target=="x86_64-unknown-linux-gnu" and os.environ.get("NSH_LINUX_EFFECTIVE_AUDIT")=="1":
         effective.update(rootWitnessSha256=sha(pack(receipt)),linkedOutput=receipt["linkedOutput"])

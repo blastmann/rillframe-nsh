@@ -5,7 +5,7 @@ root="$1"; source="$2"; sdk="${ANDROID_HOME:?}"; bt="$sdk/build-tools/35.0.1"
 [[ "${GITHUB_ACTIONS:-}" == true && "${RUNNER_ENVIRONMENT:-}" == github-hosted && "${GITHUB_REPOSITORY:-}" == blastmann/rillframe-nsh && -z "${GH_TOKEN:-}" ]]
 for p in "$bt/aapt2" "$bt/d8" "$bt/zipalign" "$bt/apksigner" "$sdk/platforms/android-35/android.jar"; do [[ -f "$p" ]]; done
 mkdir "$root/assets" "$root/classes" "$root/dex" "$root/build"
-printf '%s  %s\n' '2dbee6b6378af849f93d63262dfb25f8bde29fbdb7dc17dc98ca21991b7a50cd' "$root/inputs/nsh" | sha256sum -c -
+printf '%s  %s\n' '4b5c9bdda72f86cabb871f3286adf5a297509d4fad04df37e4a6c3f4b610e94b' "$root/inputs/nsh" | sha256sum -c -
 "$root/inputs/nsh" --version | grep -Fx 'nsh 0.11.1 (9b9260c)'
 for b in parent child; do
  mkdir "$root/build/$b"

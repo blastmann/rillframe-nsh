@@ -29,6 +29,7 @@ on:
 permissions:
   contents: read
   actions: read
+  attestations: read
 jobs:
   neutral:
     if: github.repository == 'blastmann/rillframe-nsh' && github.ref == 'refs/heads/codex/nsh-0111-generic-nested-view' && github.run_attempt == '1' && inputs.candidate == true
@@ -37,7 +38,9 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
-          sparse-checkout: rillframe-dist/neutral-nested-fixture
+          sparse-checkout: |
+            rillframe-dist
+            candidate
           persist-credentials: false
       - name: Gate exact reviewed identity and source tests
         env:
@@ -52,6 +55,7 @@ jobs:
           python3 -B test_workflow_gate.py
           python3 -B test_hosted_runner.py
           python3 -B test_fetch_inputs.py
+          (cd .. && python3 -B -m unittest test_android_0111_cross_run_promotion test_android_0111_release_gate -q)
           python3 -B test_preflight_hosted.py
           python3 -B test_prepare_sdk.py
           python3 -B test_verify_bundle_output.py
@@ -71,7 +75,7 @@ jobs:
           mode=--corrected-probe-only
           if [[ "$PROBE_ONLY" == true ]]; then mode=--probe-only; fi
           timeout 120 python3 -B "$GITHUB_WORKSPACE/rillframe-dist/neutral-nested-fixture/run_hosted_fixture.py" "$root" "$mode"
-      - name: Fetch exact public candidate inputs
+      - name: Verify exact cross-run producer artifacts
         if: inputs.adb_probe_only == false
         env:
           GH_TOKEN: ${{ github.token }}

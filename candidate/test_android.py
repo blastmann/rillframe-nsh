@@ -38,6 +38,7 @@ class Contract(unittest.TestCase):
         self.classes = {name: b"\xca\xfe\xba\xbe\x00\x00\x00\x3dtest" for name in BRIDGE}
         self.classes["META-INF/nsh_focus.kotlin_module"] = b"module"
         self.classes["com/longbridge/nsh/VideoBox.class"] += b"com/longbridge/nsh/VideoAudioFocus"
+        self.classes["com/longbridge/nsh/NshView.class"] += b"com/longbridge/nsh/ViewLifetime"
         self.files = {**METADATA, "classes.jar": archive(self.classes).getvalue(),
                       **{f"jni/{abi}/libnsh.so": elf(abi) for abi in ELF}}
 
@@ -73,6 +74,14 @@ class Contract(unittest.TestCase):
                 jar = archive({**self.classes, extra: self.classes["com/longbridge/nsh/Native.class"]})
                 verify_aar(archive({**self.files, "classes.jar": jar.getvalue()}))
         self.classes["com/longbridge/nsh/VideoBox.class"] = self.classes["com/longbridge/nsh/Native.class"]
+        with self.assertRaisesRegex(ValueError, "Disconnected"):
+            verify_aar(archive({**self.files, "classes.jar": archive(self.classes).getvalue()}))
+
+    def test_packaged_lifetime(self):
+        missing = {k: v for k, v in self.classes.items() if k != "com/longbridge/nsh/ViewLifetime.class"}
+        with self.assertRaises(ValueError):
+            verify_aar(archive({**self.files, "classes.jar": archive(missing).getvalue()}))
+        self.classes["com/longbridge/nsh/NshView.class"] = self.classes["com/longbridge/nsh/Native.class"]
         with self.assertRaisesRegex(ValueError, "Disconnected"):
             verify_aar(archive({**self.files, "classes.jar": archive(self.classes).getvalue()}))
 

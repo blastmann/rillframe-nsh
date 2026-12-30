@@ -68,7 +68,7 @@ def main(source, out):
          and digest(focus) == "097b9acb6fc3fa77a4fda3d4db41d537bb50ad44045c5d1d6e9afdb060366f78",
          "Wrong Kotlin helper")
     patches = [compat / name for name in ("video.patch", "mixed.patch")]
-    need(digest(patches[0]) == "1c778017fd4fdc13dd1431c42810c626d2c8a6ad6f891dc212529a6f90b3aab3",
+    need(digest(patches[0]) == "c009625c99aa50c580d33c34b00e2d74e81c243e32f55a5d93d0f82ec1f639c0",
          "Review changed video patch")
     stdlib = Path(os.environ["KOTLIN_HOME"]) / "lib/kotlin-stdlib.jar"
     aar = source / "dist/nsh/embed/android/nsh.aar"
@@ -80,6 +80,7 @@ def main(source, out):
             subprocess.run(["git", "apply", "--whitespace=error-all", *flags, patch], cwd=source, check=True)
             applied.append((patch, flags))
         need(digest(task) == AFTER, "Unexpected xtask patch")
+        subprocess.run([sys.executable, "-B", compat / "lifecycle_source.py", source], check=True)
         subprocess.run(["cargo", "run", "--locked", "-p", "xtask", "--", "android-embed", "--no-dev",
                         *(arg for abi in ABIS for arg in ("--abi", abi))], cwd=source, check=True,
                        env=dict(os.environ, NSH_VIDEO_FOCUS=str(focus)))
@@ -102,6 +103,9 @@ def main(source, out):
                         f"-Xfriend-paths={jar}", "-classpath", cp, "-d", temp, compat / "FocusTest.kt"],
                        check=True)
         subprocess.run(["java", "-cp", temp + os.pathsep + cp, "com.longbridge.nsh.FocusTestKt"], check=True)
+        subprocess.run(["javac", "--release", "17", "-encoding", "UTF-8", "-classpath", cp,
+                        "-d", temp, compat / "LifecycleTest.java"], check=True)
+        subprocess.run(["java", "-cp", temp + os.pathsep + cp, "com.longbridge.nsh.LifecycleTest"], check=True)
     out.mkdir(parents=True)
     shutil.copyfile(aar, out / "nsh.aar")
     shutil.copyfile(source / "LICENSE-APACHE", out / "LICENSE-APACHE")
@@ -114,7 +118,7 @@ def main(source, out):
         "focus": {"revision": revision, "sha256": digest(focus), "path": focus.relative_to(previous).as_posix()},
         "externalKotlinStdlib": {"version": "2.1.20", "sha256": digest(stdlib)},
         "classes": inventory,
-        "checks": ["release-aar", "java-kotlin-consumer-compile", "media-session-71-source", "packaged-focus-jvm"],
+        "checks": ["release-aar", "java-kotlin-consumer-compile", "media-session-71-source", "packaged-focus-jvm", "packaged-lifecycle-jvm"],
     })
     data = json.dumps(receipt, indent=2, sort_keys=True)
     (out / "candidate.json").write_text(data + "\n", encoding="utf-8")

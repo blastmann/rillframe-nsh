@@ -84,6 +84,24 @@ class EvidenceSource(unittest.TestCase):
         for p in ("test-windows-r4-hidden-input.py","windows-r4-input-census.py"):ast.parse((HERE/p).read_bytes())
 
 
+    def test_windows_x64_msg_abi_and_full_width_handle(self):
+        import ctypes as c
+        from ctypes import wintypes as w
+        msg=M["Msg"]();msg.hwnd=0x12345678F1234567;msg.message=0x113
+        self.assertTrue(M["valid_msg_layout"]())
+        self.assertEqual(c.sizeof(msg),48)
+        self.assertEqual(msg.hwnd,0x12345678F1234567)
+        self.assertEqual(M["Msg"].lPrivate.offset,44)
+        self.assertEqual(w.MSG.hWnd.offset,0)
+        self.assertFalse(hasattr(w.MSG(),"hwnd"))
+        source=(HERE/"test-windows-r4-hidden-input.py").read_text()
+        self.assertIn('peek=sig(user,"PeekMessageW",[c.POINTER(Msg),w.HWND,U32,U32,U32],w.BOOL)',source)
+        self.assertIn('dispatch=sig(user,"DispatchMessageW",[c.POINTER(Msg)],c.c_ssize_t)',source)
+        self.assertIn('owner=sig(user,"GetWindowThreadProcessId",[w.HWND,c.POINTER(U32)],U32)',source)
+        self.assertIn('actual.value==pid()',source)
+        self.assertIn('owner(msg.hwnd,c.byref(actual))==thread()',source)
+        self.assertNotIn('msg=w.MSG()',source)
+
     def test_bounded_parent_seal_success_failure_and_no_data_forwarding(self):
         image={"basename":"python.exe","role":"runner-python","size":2,"sha256":"a"*64}
         engine={"basename":"nsh_platform_windows.dll","role":"package","size":46072832,"sha256":M["DLL_SHA"]}

@@ -71,8 +71,22 @@ class GraphicsV2(c.Structure):
     _fields_=[("common",GraphicsV1),*((n,c.c_void_p) for n in ("acquire","begin_retire","finish_retire"))]
 
 
+class Msg(c.Structure):
+    # Win32 MSG, including lPrivate at the last dword. Python's wintypes.MSG
+    # spells the HWND hWnd, not hwnd; a wrong attribute previously aborted the
+    # host message pump before the ownership query.
+    _fields_=[("hwnd",w.HWND),("message",U32),("wParam",w.WPARAM),("lParam",w.LPARAM),
+              ("time",U32),("pt",w.POINT),("lPrivate",U32)]
+
+
+def valid_msg_layout():
+    return (c.sizeof(Msg)==48 and c.alignment(Msg)==8 and c.sizeof(w.HWND)==8 and
+            c.sizeof(w.WPARAM)==c.sizeof(w.LPARAM)==8 and c.sizeof(U32)==4 and c.sizeof(w.POINT)==8 and
+            tuple(getattr(Msg,n).offset for n,_ in Msg._fields_)==(0,8,16,24,32,36,44))
+
+
 def smoke(dll,bundle,data):
-    require(os.name=="nt" and c.sizeof(c.c_void_p)==8,"Hosted Windows x64 required")
+    require(os.name=="nt" and c.sizeof(c.c_void_p)==8 and valid_msg_layout(),"Hosted Windows x64 MSG ABI required")
     system=Path(os.environ["SystemRoot"])/"System32"
     kernel=c.WinDLL(str(system/"kernel32.dll"),winmode=0x800,use_last_error=True)
     user=c.WinDLL(str(system/"user32.dll"),winmode=0x800,use_last_error=True)
@@ -89,8 +103,8 @@ def smoke(dll,bundle,data):
     ancestor=sig(user,"GetAncestor",[w.HWND,U32],w.HWND)
     visible=sig(user,"IsWindowVisible",[w.HWND],w.BOOL)
     window=sig(user,"IsWindow",[w.HWND],w.BOOL)
-    peek=sig(user,"PeekMessageW",[c.POINTER(w.MSG),w.HWND,U32,U32,U32],w.BOOL)
-    dispatch=sig(user,"DispatchMessageW",[c.POINTER(w.MSG)],c.c_ssize_t)
+    peek=sig(user,"PeekMessageW",[c.POINTER(Msg),w.HWND,U32,U32,U32],w.BOOL)
+    dispatch=sig(user,"DispatchMessageW",[c.POINTER(Msg)],c.c_ssize_t)
     client_rect=sig(user,"GetClientRect",[w.HWND,c.POINTER(w.RECT)],w.BOOL)
     post=sig(user,"PostMessageW",[w.HWND,U32,c.c_size_t,c.c_ssize_t],w.BOOL)
     census=Census(kernel,dll)
@@ -141,7 +155,7 @@ def smoke(dll,bundle,data):
         census.snapshot()
         def pump(*,mount=False):
             nonlocal phase
-            msg=w.MSG()
+            msg=Msg()
             for _ in range(128):
                 if not peek(c.byref(msg),None,0,0,1):break
                 actual=U32()

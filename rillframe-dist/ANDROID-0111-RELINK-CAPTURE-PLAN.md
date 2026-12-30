@@ -344,3 +344,42 @@ runner text was not captured, so the source explains a plausible
 formatting defect, not verified actual NDK help or an actual linker
 feature result. Actual held-binary help and all other pre-Cargo,
 dependency, access, and relink checks remain required.
+
+### Actual subsequent LLD version corroboration
+
+Hosted run 52748254126 / Android job 163258377788 (recipe
+065c4a1c92474627b50d8235df7d7eddf975d87b) passed steps 1--12 and the
+held LLD help feature gate. Step 13 reached the final version grammar
+after successful held LLD version command, strace version command and
+tool recheck, then failed at `RELINK_LLD_VERSION_GRAMMAR`. The raw
+version string was not retained publicly. Fetch/build/attestation/upload
+were skipped, artifact count zero, no actual product link. Historical
+log SHA-256 `f250ca33cc639555ce440cfffcaa94b5498274e153ed39909ff4b3054b009359`
+(case-insensitive hex, 193,072 bytes).
+
+The exact official NDK package's
+[AndroidVersion.txt](https://android.googlesource.com/toolchain/prebuilts/ndk/r30/+/92537cd408ece74f1a3d0fe608932c14221e796e/toolchains/llvm/prebuilt/linux-x86_64/AndroidVersion.txt)
+specifies 21.0.0 / r574158c;
+[BUILD_INFO](https://android.googlesource.com/toolchain/prebuilts/ndk/r30/+/92537cd408ece74f1a3d0fe608932c14221e796e/toolchains/llvm/prebuilt/linux-x86_64/BUILD_INFO)
+identifies the publisher build ID 16134705 and its source checkout;
+[manifest_16134705.xml](https://android.googlesource.com/toolchain/prebuilts/ndk/r30/+/92537cd408ece74f1a3d0fe608932c14221e796e/toolchains/llvm/prebuilt/linux-x86_64/manifest_16134705.xml)
+pins the exact Android LLVM fork revision
+`9f872551d3c681d06fd303b36f16ed5c274735eb`. The fork's
+[Version.cpp](https://android.googlesource.com/toolchain/llvm-project/+/9f872551d3c681d06fd303b36f16ed5c274735eb/lld/Common/Version.cpp)
+conditionally inserts the repository and revision; its
+[ELF Driver.cpp](https://android.googlesource.com/toolchain/llvm-project/+/9f872551d3c681d06fd303b36f16ed5c274735eb/lld/ELF/Driver.cpp)
+appends the GNU compatibility suffix. The publisher's
+[paths.py](https://android.googlesource.com/toolchain/llvm_android/+/9e20ac0b949feedcfe3da791189310f6ebcbc7a8/src/llvm_android/paths.py)
+and
+[base_builders.py](https://android.googlesource.com/toolchain/llvm_android/+/9e20ac0b949feedcfe3da791189310f6ebcbc7a8/src/llvm_android/base_builders.py)
+define the derived source directory. The reader and writer now require
+one of the three exact source-supported forms (no displayed VCS,
+exact public repository/revision, exact publisher path/revision),
+each with the canonical version and GNU compatibility suffix. The
+receipt retains a finite shape name, raw size and raw SHA-256, not a
+path or arbitrary version text; the reader reconstructs the exact
+known bytes and validates both digest and length. The pinned binary
+hash remains the primary identity. Unknown output is NONPASS with
+only finite known-shape flags, size and digest; this is not a claim
+that the prior unknown line matched any form, nor that actual
+relink or release succeeded.

@@ -60,6 +60,28 @@ def tool_holds(stack,preflight=None):
 def check_tools(holds):
     for p,q in holds.values():q.recheck();require_alias(p,q.path)
 
+# Exact public NDK r30 BUILD_INFO, AndroidVersion.txt and manifest_16134705.xml
+# identify this vendor release revision, version and source checkout.
+LLD_REVISION="9f872551d3c681d06fd303b36f16ed5c274735eb"
+LLD_PUBLISHER_SOURCE="/mnt/disks/build-disk/src/googleplex-android/llvm-r574158-release/out/llvm-project/llvm"
+LLD_OFFICIAL_SOURCE="https://android.googlesource.com/toolchain/llvm-project"
+LLD_VERSION_PREFIX="LLD 21.0.0"
+LLD_COMPAT_SUFFIX=" (compatible with GNU linkers)\n"
+def lld_version_forms():
+    return {
+        "LLD 21.0.0 (NO_VCS_DISPLAY)":(LLD_VERSION_PREFIX+LLD_COMPAT_SUFFIX).encode("ascii"),
+        "LLD 21.0.0 (NDK_R30_PUBLISHER_BUILD)":(LLD_VERSION_PREFIX+" ("+LLD_PUBLISHER_SOURCE+" "+LLD_REVISION+")"+LLD_COMPAT_SUFFIX).encode("ascii"),
+        "LLD 21.0.0 (NDK_R30_OFFICIAL_REPOSITORY)":(LLD_VERSION_PREFIX+" ("+LLD_OFFICIAL_SOURCE+" "+LLD_REVISION+")"+LLD_COMPAT_SUFFIX).encode("ascii"),
+    }
+def lld_version_candidate(raw):
+    need(type(raw) is bytes and 0<len(raw)<=4096,"RELINK_LLD_VERSION_BOUND")
+    matches=[name for name,value in lld_version_forms().items() if raw==value]
+    need(len(matches)==1,"RELINK_LLD_VERSION_GRAMMAR")
+    return matches[0]
+def lld_version_diagnostic(raw):
+    need(type(raw) is bytes and 0<len(raw)<=4096,"RELINK_LLD_VERSION_BOUND")
+    return {"versionSha256":sha(raw),"versionBytes":len(raw),"lineFeedCount":raw.count(b"\n"),"expectedPrefix":raw.startswith(LLD_VERSION_PREFIX.encode("ascii")+b" "),"expectedCompatibilitySuffix":raw.endswith(LLD_COMPAT_SUFFIX.encode("ascii")),"expectedPublisherSource":LLD_PUBLISHER_SOURCE.encode("ascii") in raw,"expectedOfficialRepository":LLD_OFFICIAL_SOURCE.encode("ascii") in raw,"expectedRevision":LLD_REVISION.encode("ascii") in raw}
+
 def preflight(env):
     runner=gate(env);receipt=runner/"nsh-0111-android-relink-preflight.json";root=runner/"nsh-0111-android-relink-preflight-raw";root.mkdir(mode=0o700,exist_ok=False)
     controlled={"PATH":"/usr/bin","LANG":"C","LC_ALL":"C","HOME":str(root),"TMPDIR":str(root)}
@@ -74,15 +96,19 @@ def preflight(env):
         rc,version,err=bounded_run([str(lld),"--version"],controlled,root/"version");need(rc==0 and version.startswith(b"LLD ") and len(version+err)<=4096,"RELINK_LLD_VERSION")
         rc,tracer,err=bounded_run([str(tools["tracer"][0]),"--version"],controlled,root/"tracer");need(rc==0 and tracer.startswith(b"strace -- version") and len(tracer+err)<=65536,"RELINK_TRACE_VERSION")
         check_tools(tools)
-    version_line=version.decode("ascii",errors="strict").strip();need(re.fullmatch(r"LLD [A-Za-z0-9 .()_+-]{1,250}",version_line) is not None,"RELINK_LLD_VERSION_GRAMMAR")
-    row={"schema":1,"scope":"ACTUAL_HELD_NDK_LLD_HELP_AND_TRACE_TOOL_PREFLIGHT_NOT_LINK","recipe":env["GITHUB_SHA"],"tree":env["EXPECTED_TREE"],"run":env.get("GITHUB_RUN_ID"),"attempt":"1","utilities":utility,"toolchain":TOOLCHAIN,"help":help_result,"lldVersion":version_line,"versionSha256":sha(version),"tracerVersionSha256":sha(tracer),"productLinkerInvoked":False,"releaseAuthorized":False}
+    try:version_line=lld_version_candidate(version)
+    except ValueError as exc:
+        if str(exc)=="RELINK_LLD_VERSION_GRAMMAR":
+            print("ANDROID_RELINK_LLD_VERSION_NONPASS "+json.dumps(lld_version_diagnostic(version),sort_keys=True,separators=(",",":")),flush=True)
+        raise
+    row={"schema":1,"scope":"ACTUAL_HELD_NDK_LLD_HELP_AND_TRACE_TOOL_PREFLIGHT_NOT_LINK","recipe":env["GITHUB_SHA"],"tree":env["EXPECTED_TREE"],"run":env.get("GITHUB_RUN_ID"),"attempt":"1","utilities":utility,"toolchain":TOOLCHAIN,"help":help_result,"lldVersion":version_line,"versionBytes":len(version),"versionSha256":sha(version),"tracerVersionSha256":sha(tracer),"productLinkerInvoked":False,"releaseAuthorized":False}
     with receipt.open("xb") as f:f.write(pack(row))
     return row
 
 def read_preflight(env):
     root=gate(env);p=exactpath(root/"nsh-0111-android-relink-preflight.json");need(p.is_file() and 0<p.stat().st_size<=65536,"RELINK_PREFLIGHT_SIZE")
-    raw=p.read_bytes();row=json.loads(raw);need(type(row) is dict and set(row)=={"schema","scope","recipe","tree","run","attempt","utilities","toolchain","help","lldVersion","versionSha256","tracerVersionSha256","productLinkerInvoked","releaseAuthorized"} and type(row["schema"]) is int and row["schema"]==1 and row["scope"]=="ACTUAL_HELD_NDK_LLD_HELP_AND_TRACE_TOOL_PREFLIGHT_NOT_LINK" and row["recipe"]==env["GITHUB_SHA"] and row["tree"]==env["EXPECTED_TREE"] and row["run"]==env.get("GITHUB_RUN_ID") and row["attempt"]=="1" and row["toolchain"]==TOOLCHAIN and set(row["utilities"])==set(UTILITIES) and row["help"]["status"]=="HELP_FEATURE_OBSERVED_NOT_ACTUAL_LINK" and row["productLinkerInvoked"] is False and row["releaseAuthorized"] is False and pack(row)==raw,"RELINK_PREFLIGHT_BINDING")
-    need(set(row["help"])=={"helpSha256","status"} and all(type(v) is str and re.fullmatch(r"[0-9a-f]{64}",v) for v in (row["help"]["helpSha256"],row["versionSha256"],row["tracerVersionSha256"])) and re.fullmatch(r"LLD [A-Za-z0-9 .()_+-]{1,250}",row["lldVersion"]),"RELINK_PREFLIGHT_PINS")
+    raw=p.read_bytes();row=json.loads(raw);need(type(row) is dict and set(row)=={"schema","scope","recipe","tree","run","attempt","utilities","toolchain","help","lldVersion","versionBytes","versionSha256","tracerVersionSha256","productLinkerInvoked","releaseAuthorized"} and type(row["schema"]) is int and row["schema"]==1 and row["scope"]=="ACTUAL_HELD_NDK_LLD_HELP_AND_TRACE_TOOL_PREFLIGHT_NOT_LINK" and row["recipe"]==env["GITHUB_SHA"] and row["tree"]==env["EXPECTED_TREE"] and row["run"]==env.get("GITHUB_RUN_ID") and row["attempt"]=="1" and row["toolchain"]==TOOLCHAIN and set(row["utilities"])==set(UTILITIES) and row["help"]["status"]=="HELP_FEATURE_OBSERVED_NOT_ACTUAL_LINK" and row["productLinkerInvoked"] is False and row["releaseAuthorized"] is False and pack(row)==raw,"RELINK_PREFLIGHT_BINDING")
+    need(set(row["help"])=={"helpSha256","status"} and all(type(v) is str and re.fullmatch(r"[0-9a-f]{64}",v) for v in (row["help"]["helpSha256"],row["versionSha256"],row["tracerVersionSha256"])) and type(row["lldVersion"]) is str and row["lldVersion"] in lld_version_forms() and type(row["versionBytes"]) is int and len(lld_version_forms()[row["lldVersion"]])==row["versionBytes"] and sha(lld_version_forms()[row["lldVersion"]])==row["versionSha256"],"RELINK_PREFLIGHT_PINS")
     for pin in row["utilities"].values():validate_driver_pin(pin)
     return row,sha(raw)
 

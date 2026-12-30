@@ -22,6 +22,43 @@ def complete_receipt_fixture():
     return row,receipt,direct,pf,pfsha
 
 class Tests(unittest.TestCase):
+    def test_exact_ndk_publisher_version_forms_and_unknown_rejected(self):
+        for name,raw in C.lld_version_forms().items():
+            with self.subTest(name=name):
+                self.assertEqual(C.lld_version_candidate(raw),name)
+                self.assertNotIn("/mnt",name);self.assertNotIn("https://",name)
+        actual_shape=C.lld_version_forms()["LLD 21.0.0 (NDK_R30_PUBLISHER_BUILD)"]
+        for raw in (actual_shape.replace(b"21.0.0",b"21.0.1"),actual_shape.replace(C.LLD_REVISION.encode(),b"0"*40),actual_shape.replace(b"/mnt/disks",b"/private"),actual_shape+b"extra\n",actual_shape.rstrip(),actual_shape.replace(b"compatible",b"other"),b"LLD unknown\n"):
+            with self.subTest(raw_digest=sha(raw)),self.assertRaisesRegex(ValueError,"RELINK_LLD_VERSION_GRAMMAR"):C.lld_version_candidate(raw)
+        diagnostic=C.lld_version_diagnostic(actual_shape.replace(b"/mnt/disks",b"/SECRET"))
+        self.assertFalse(diagnostic["expectedPublisherSource"]);self.assertTrue(diagnostic["expectedRevision"]);self.assertNotIn("SECRET",str(diagnostic))
+    def test_preflight_unknown_version_finite_and_no_receipt(self):
+        unknown=b"LLD 21.0.0 (/SECRET unexpected) (compatible with GNU linkers)\n"
+        help_text=b"  --dependency-file=<file>\n                          Write a dependency file\n"
+        with tempfile.TemporaryDirectory() as td:
+            runner=Path(td).resolve();output=io.StringIO();tools={"lld":(LLD,Mock()),"tracer":("/usr/bin/strace",Mock())}
+            with patch.object(C,"gate",return_value=runner),patch.object(C,"tool_holds",return_value=({},tools)),patch.object(C,"check_tools"),patch.object(C,"bounded_run",side_effect=[(0,help_text,b""),(0,unknown,b""),(0,b"strace -- version 6.8\n",b"")]) as run,contextlib.redirect_stdout(output):
+                with self.assertRaisesRegex(ValueError,"RELINK_LLD_VERSION_GRAMMAR"):C.preflight({})
+            self.assertEqual(run.call_count,3)
+            prefix="ANDROID_RELINK_LLD_VERSION_NONPASS ";line=output.getvalue().strip()
+            self.assertTrue(line.startswith(prefix));self.assertNotIn("SECRET",line)
+            self.assertEqual(json.loads(line[len(prefix):]),C.lld_version_diagnostic(unknown))
+            self.assertFalse((runner/"nsh-0111-android-relink-preflight.json").exists())
+    def test_preflight_version_shape_digest_bound_in_reader(self):
+        def pin(role,p):
+            return {"name":Path(p).name,"bytes":1,"sha256":"a"*64,"pathTokenSha256":"b"*64,"resolvedPathTokenSha256":"c"*64}
+        env={"GITHUB_SHA":"a"*40,"EXPECTED_TREE":"b"*40,"GITHUB_RUN_ID":"123"}
+        name="LLD 21.0.0 (NDK_R30_PUBLISHER_BUILD)"
+        row={"schema":1,"scope":"ACTUAL_HELD_NDK_LLD_HELP_AND_TRACE_TOOL_PREFLIGHT_NOT_LINK","recipe":env["GITHUB_SHA"],"tree":env["EXPECTED_TREE"],"run":"123","attempt":"1","utilities":{role:pin(role,p) for role,p in C.UTILITIES.items()},"toolchain":TOOLCHAIN,"help":{"helpSha256":"a"*64,"status":"HELP_FEATURE_OBSERVED_NOT_ACTUAL_LINK"},"lldVersion":name,"versionBytes":len(C.lld_version_forms()[name]),"versionSha256":sha(C.lld_version_forms()[name]),"tracerVersionSha256":"b"*64,"productLinkerInvoked":False,"releaseAuthorized":False}
+        with tempfile.TemporaryDirectory() as td:
+            runner=Path(td).resolve();p=runner/"nsh-0111-android-relink-preflight.json";p.write_bytes(pack(row))
+            with patch.object(C,"gate",return_value=runner),patch.object(C,"validate_driver_pin"):
+                self.assertEqual(C.read_preflight(env)[0],row)
+                row["versionBytes"]+=1;p.write_bytes(pack(row))
+                with self.assertRaisesRegex(ValueError,"RELINK_PREFLIGHT_PINS"):C.read_preflight(env)
+                row["versionBytes"]-=1
+                row["lldVersion"]="LLD 21.0.0 (NDK_R30_OFFICIAL_REPOSITORY)";p.write_bytes(pack(row))
+                with self.assertRaisesRegex(ValueError,"RELINK_PREFLIGHT_PINS"):C.read_preflight(env)
     def test_preflight_unknown_help_logs_only_finite_shape_and_stops(self):
         secret=b"SECRET_UNKNOWN_NDK_OUTPUT\n"
         with tempfile.TemporaryDirectory() as td:

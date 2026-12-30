@@ -116,7 +116,7 @@ def validate_source_rows(rows):
     # Bind the retained exact current checkout/staged source, not merely a
     # hash-shaped, self-resealed inventory. Actual child additionally holds it.
     for row in rows:
-        path=U["canonical"](HERE/row["relative"]);raw=path.read_bytes()
+        path=U["canonical"](HERE/row["relative"]);need(path.stat().st_size==row["size"]);raw=path.read_bytes()
         need(0<len(raw)<=1<<20 and len(raw)==row["size"] and sha(raw)==row["sha256"])
     return rows
 def actual_child_sources(api,rows):
@@ -173,9 +173,11 @@ def access_projection(row):
 @contextmanager
 def held_runtime(api,primary,policy,pyroot,system,stage=None):
     G["require_preflight_admission"](os.environ)
-    trace=material_trace();imp=W.HANDLE();stack=ExitStack();entered=False;duplicated=False
+    trace=material_trace();imp=W.HANDLE();stack=ExitStack();entered=False;duplicated=False;stage_owner=stage
     def begin(stage,index=None,**fields):
         trace.clear();trace.update(material_trace(stage,index));trace.update(fields)
+        lifecycle=getattr(stage_owner,"trace",None)
+        if lifecycle is not None:lifecycle.begin("material")
     def access(h,directory,strict=True):
         row=api.effective_access(h,imp);trace["access"]=access_projection(row)
         if directory and not strict:need(row["accessCheckApiSuccess"] is True and row["accessStatus"] is True and row["maximumAllowedMappedAccess"]&0x20)
@@ -286,11 +288,18 @@ def held_runtime(api,primary,policy,pyroot,system,stage=None):
     except Exception as e:
         if entered:raise
         note_error(e)
-        raise MaterialDiagnosticFailure(dict(trace)) from None
+        problem=MaterialDiagnosticFailure(dict(trace))
+        lifecycle=getattr(stage,"trace",None)
+        if lifecycle is not None:lifecycle.capture(problem)
+        raise problem from None
     finally:
         # Cleanup failure must not be presented as original material success.
         try:
             stack.close()
             if duplicated:need(api.close(imp))
         except Exception:
-            raise MaterialDiagnosticFailure(material_trace("runtime-cleanup")) from None
+            problem=MaterialDiagnosticFailure(material_trace("runtime-cleanup"))
+            lifecycle=getattr(stage,"trace",None)
+            if lifecycle is not None:
+                lifecycle.begin("material-release");lifecycle.capture(problem,cleanup=True)
+            raise problem from None

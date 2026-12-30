@@ -8,7 +8,7 @@ def sha(raw):return hashlib.sha256(raw).hexdigest()
 def ordinary(p,directory):
     need(p.is_absolute() and p.resolve(strict=True)==p and (p.is_dir() if directory else p.is_file()) and all(not x.is_symlink() and not getattr(x.lstat(),"st_file_attributes",0)&0x400 for x in (p,*p.parents)))
     return p
-DYNAMIC_SOURCE_NAMES=("windows-0111-standard-user-admission.py","windows-0111-standard-user-policy-proposal.json","producer-evidence-history/52721133852/native-baseline-evidence.json","producer-evidence-history/52727797385/standard-user-preflight.json","producer-evidence-history/52729481921/standard-user-preflight.json","producer-evidence-history/52730726113/standard-user-preflight.json","producer-evidence-history/52731874708/standard-user-preflight.json","producer-evidence-history/52732697299/standard-user-preflight.json","producer-evidence-history/52733792358/standard-user-preflight.json","observe-windows-0111-producer.py")
+DYNAMIC_SOURCE_NAMES=("windows-0111-standard-user-admission.py","windows-0111-standard-user-policy-proposal.json","producer-evidence-history/52721133852/native-baseline-evidence.json","producer-evidence-history/52727797385/standard-user-preflight.json","producer-evidence-history/52729481921/standard-user-preflight.json","producer-evidence-history/52730726113/standard-user-preflight.json","producer-evidence-history/52731874708/standard-user-preflight.json","producer-evidence-history/52732697299/standard-user-preflight.json","producer-evidence-history/52733792358/standard-user-preflight.json","producer-evidence-history/52735640681/standard-user-preflight.json","observe-windows-0111-producer.py")
 def dynamic_pins(head):
     out={}
     for n in DYNAMIC_SOURCE_NAMES:
@@ -29,7 +29,7 @@ def failure_code(problem):
     if type(problem).__name__ in ("Refusal","MembershipFailure","TokenDiagnosticFailure","ProvisioningFailure","MaterialDiagnosticFailure","ScopeError","JobError","ValueError") and len(problem.args)==1 and type(problem.args[0]) is str and problem.args[0] in FAILURE_CODES:return problem.args[0]
     return "UNVERIFIED"
 def failure(expected,problem):
-    diagnostic=None;token_diagnostic=None;material_diagnostic=None;provisioning=None;cleanup=False;cleanup_stage="UNVERIFIED"
+    diagnostic=None;token_diagnostic=None;material_diagnostic=None;owner_diagnostic=None;provisioning=None;cleanup=False;cleanup_stage="UNVERIFIED"
     if type(problem).__name__ in ("MembershipFailure","ProvisioningFailure"):
         account=runpy.run_path(str(HERE/"windows-0111-standard-user-account.py"))
         if problem.diagnostic is not None:
@@ -43,7 +43,9 @@ def failure(expected,problem):
         account=runpy.run_path(str(HERE/"windows-0111-standard-user-account.py"));token_diagnostic=account["validate_token_diagnostic"](problem.tokenDiagnostic)
     if getattr(problem,"materialDiagnostic",None) is not None:
         runtime=runpy.run_path(str(HERE/"windows-0111-standard-user-runtime.py"));material_diagnostic=runtime["validate_material_diagnostic"](problem.materialDiagnostic)
-    return {"schema":5,"status":"STANDARD_USER_PREFLIGHT_NONPASS","failureBoundary":failure_code(problem),"membershipDiagnostic":diagnostic,"tokenDiagnostic":token_diagnostic,"materialDiagnostic":material_diagnostic,"membershipProvisioning":provisioning,"accountCleanupStage":cleanup_stage,**expected,"restrictedBaseline":{"status":"NOT_PASS","runId":G["RESTRICTED_RUN"],"jobId":G["RESTRICTED_JOB"],"artifactId":G["RESTRICTED_ARTIFACT"],"receiptSha256":G["RESTRICTED_RECEIPT"]},"accountCleanupVerified":cleanup,"externalCallerVerified":False,"cargoInvoked":False,"candidateLoaded":False,"nativeLoadAuthorized":False,"releaseAuthorized":False,"retentionAuthorized":False}
+    if getattr(problem,"ownerDiagnostic",None) is not None:
+        stage=runpy.run_path(str(HERE/"windows-0111-standard-user-stage.py"));owner_diagnostic=stage["validate_lifecycle"](problem.ownerDiagnostic)
+    return {"schema":6,"status":"STANDARD_USER_PREFLIGHT_NONPASS","failureBoundary":failure_code(problem),"membershipDiagnostic":diagnostic,"tokenDiagnostic":token_diagnostic,"materialDiagnostic":material_diagnostic,"ownerDiagnostic":owner_diagnostic,"membershipProvisioning":provisioning,"accountCleanupStage":cleanup_stage,**expected,"restrictedBaseline":{"status":"NOT_PASS","runId":G["RESTRICTED_RUN"],"jobId":G["RESTRICTED_JOB"],"artifactId":G["RESTRICTED_ARTIFACT"],"receiptSha256":G["RESTRICTED_RECEIPT"]},"accountCleanupVerified":cleanup,"externalCallerVerified":False,"cargoInvoked":False,"candidateLoaded":False,"nativeLoadAuthorized":False,"releaseAuthorized":False,"retentionAuthorized":False}
 def main():
     # No output/scratch/account/API before exact immutable source admission.
     policy=G["require_preflight_admission"](os.environ)

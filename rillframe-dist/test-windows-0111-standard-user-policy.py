@@ -53,7 +53,7 @@ class Policy(unittest.TestCase):
         error=a["MembershipFailure"](diag)
         expected={"recipeHead":"a"*40,"recipeTree":"b"*40,"runId":123,"nonce":"c"*32,"policySha256":"d"*64}
         row=c["failure"](expected,error)
-        self.assertEqual(row["schema"],5);self.assertEqual(row["failureBoundary"],"account-membership")
+        self.assertEqual(row["schema"],6);self.assertEqual(row["failureBoundary"],"account-membership")
         self.assertIs(row["accountCleanupVerified"],False);self.assertEqual(row["membershipDiagnostic"],diag)
         error.accountCleanupVerified=True;error.cleanupStage="EXACT_SID_DELETED_ABSENT"
         row=c["failure"](expected,error);self.assertTrue(row["accountCleanupVerified"])
@@ -76,7 +76,7 @@ class Policy(unittest.TestCase):
         trace=R["material_trace"]("module-access",4);trace["access"]={"accessCheckApiSuccess":True,"accessStatus":True,"maximumAllowedMappedAccess":0x1f01ff}
         err=a["ProvisioningFailure"](R["MaterialDiagnosticFailure"](trace),old["membershipProvisioning"])
         scope={k:old[k] for k in ("recipeHead","recipeTree","runId","nonce","policySha256")}
-        row=c["failure"](scope,err);self.assertEqual(row["schema"],5);self.assertEqual(row["materialDiagnostic"],trace);self.assertTrue(row["accountCleanupVerified"]);self.assertEqual(row["failureBoundary"],"STANDARD_USER_HOST_MATERIAL_NONPASS")
+        row=c["failure"](scope,err);self.assertEqual(row["schema"],6);self.assertEqual(row["materialDiagnostic"],trace);self.assertTrue(row["accountCleanupVerified"]);self.assertEqual(row["failureBoundary"],"STANDARD_USER_HOST_MATERIAL_NONPASS")
         for k,v in (("stage","private-path"),("rowIndex",78),("reportedError",5),("openDenied",True),("observedSha256","b"*64)):
             q=copy.deepcopy(trace);q[k]=v
             with self.assertRaises(ValueError):R["validate_material_diagnostic"](q)
@@ -156,7 +156,7 @@ class Policy(unittest.TestCase):
                 @contextmanager
                 def held(self,p,directory):events.append("hold");yield (12,None,digest);events.append("unhold")
             self_test=self;obj=object.__new__(st["RuntimeStage"])
-            obj.a=Fake();obj.root=HERE/"not-created";obj.owned=[];obj.names=set();obj.bytes=0;obj.files=0;obj.directories=lambda p:None
+            obj.a=Fake();obj.trace=None;obj.root=HERE/"not-created";obj.owned=[];obj.names=set();obj.bytes=0;obj.files=0;obj.directories=lambda p:None
             @contextmanager
             def descriptor(directory):yield st["S"]["SA"](),b"exact"
             obj.descriptor=descriptor
@@ -185,7 +185,7 @@ class Policy(unittest.TestCase):
                     events.append("drain")
                     if not drained:raise ValueError("unverified")
             class FakeStage:
-                def __init__(self,api,probe,root,parent,user,holds):self.root=root;holds.callback(events.append,"release")
+                def __init__(self,api,probe,root,parent,user,holds,trace):self.root=root;holds.callback(events.append,"release")
                 def directories(self,root):events.append("new-dir")
                 def clean(self):events.append("remove-exact")
             with patch.dict(g,{"RuntimeStage":FakeStage}),patch.dict(g["G"],{"require_preflight_admission":lambda _:None}),patch.dict(g["U"],{"canonical":lambda p:p}),patch.object(C,"WinDLL",side_effect=AssertionError("actual API"),create=True) as api:
@@ -202,6 +202,35 @@ class Policy(unittest.TestCase):
         q=copy.deepcopy(rows);q[0]["sha256"]="a"*64
         for bad in (rows[:-1],q,rows+[rows[0]]):
             with self.assertRaises(ValueError):R["validate_source_rows"](bad)
+    def test_owner_lifecycle_preserves_primary_and_cleanup_refusal(self):
+        from types import SimpleNamespace
+        st=runpy.run_path(str(HERE/"windows-0111-standard-user-stage.py"));caller=runpy.run_path(str(HERE/"windows-0111-standard-user-caller.py"));account=runpy.run_path(str(HERE/"windows-0111-standard-user-account.py"))
+        history=json.loads((HERE/"producer-evidence-history/52735640681/standard-user-preflight.json").read_bytes());self.assertFalse(history["accountCleanupVerified"])
+        trace=st["LifecycleTrace"]();trace.accountReady=True;trace.knownWork=2;trace.knownDirectories=1
+        trace.begin("runtime-file-copy",0);trace.api_error(5)
+        primary=R["MaterialDiagnosticFailure"](R["material_trace"]("module-copy",0));trace.capture(primary)
+        trace.begin("work-remove",0);trace.capture(ValueError("private path"),cleanup=True)
+        trace.begin("account-dependent-close");trace.capture(ValueError("masked"),cleanup=True)
+        report=trace.report(SimpleNamespace(_complete=False,_ledger=SimpleNamespace(_state="closed")))
+        self.assertEqual(report["firstFailure"],{"phase":"runtime-file-copy","role":"file","index":0,"reportedError":5})
+        self.assertEqual(report["cleanupFailure"]["phase"],"work-remove");self.assertEqual(report["materialBeforeCleanup"],primary.materialDiagnostic)
+        err=account["ProvisioningFailure"](ValueError("STANDARD_USER_PREFLIGHT_OWNER_NONPASS"),history["membershipProvisioning"]);err.ownerDiagnostic=report
+        scope={k:history[k] for k in ("recipeHead","recipeTree","runId","nonce","policySha256")}
+        raw=caller["failure"](scope,err);self.assertEqual(raw["ownerDiagnostic"],report);self.assertFalse(raw["accountCleanupVerified"]);self.assertIsNone(raw["materialDiagnostic"])
+        for k,v in (("knownFiles",652),("removedWork",3),("accountReady",False),("ledger","fake")):
+            q=copy.deepcopy(report);q[k]=v
+            with self.assertRaises(ValueError):st["validate_lifecycle"](q)
+        q=copy.deepcopy(report);q["firstFailure"]["phase"]="private/path"
+        with self.assertRaises(ValueError):st["validate_lifecycle"](q)
+    def test_owner_lifecycle_cleanup_only_not_turned_into_primary(self):
+        from types import SimpleNamespace
+        st=runpy.run_path(str(HERE/"windows-0111-standard-user-stage.py"));trace=st["LifecycleTrace"]();trace.accountReady=True
+        trace.begin("runtime-release");trace.capture(ValueError("failed"),cleanup=True)
+        trace.begin("account-dependent-close");trace.capture(ValueError("generic wrapper"))
+        report=trace.report(SimpleNamespace(_complete=False,_ledger=SimpleNamespace(_state="closed")))
+        self.assertIsNone(report["firstFailure"]);self.assertEqual(report["cleanupFailure"]["phase"],"runtime-release")
+        bad=copy.deepcopy(report);bad["firstFailure"]=bad["cleanupFailure"]
+        with self.assertRaises(ValueError):st["validate_lifecycle"](bad)
     def test_workflow_separate_no_compiler_setup(self):
         raw=(HERE.parent/".github/workflows/rillframe-windows-desktop-release-r2.yml").read_text()
         self.assertIn("observe_0111_standard_user_preflight:\n        description:",raw)

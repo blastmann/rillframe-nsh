@@ -62,8 +62,9 @@ def hold_dir(api,p):
     finally:need(api.close(h))
 
 @contextmanager
-def owned_stage(api,scope,resources,parent_sid,user_sid,nonce):
+def owned_stage(api,scope,resources,parent_sid,user_sid,nonce,trace=None):
     G["require_preflight_admission"](os.environ)
+    trace=trace if trace is not None else STAGE["LifecycleTrace"]();trace.begin("work-scope")
     root=U["canonical"](Path(os.environ["RUNNER_TEMP"]));need(root.is_dir() and G["nonce"](nonce))
     work=root/("rf-standard-preflight-"+nonce);temp=work/"temp"
     need(not work.exists() and not work.is_symlink())
@@ -73,65 +74,92 @@ def owned_stage(api,scope,resources,parent_sid,user_sid,nonce):
     probe=scope.ui
     owned=[]
     def create_checked(p,writable):
-        sd=P();n=D()
+        i=int(writable);trace.begin("work-descriptor",i);sd=P();n=D()
         need(probe.sddl(stage_sddl(parent_sid,user_sid,writable),1,C.byref(sd),C.byref(n)) and bool(sd.value) and 0<n.value<=2048)
         try:
             expected=S["dacl_bytes"](probe,sd)
             sa=S["SA"](C.sizeof(S["SA"]),sd,False)
-            need(not p.exists() and not p.is_symlink() and create(str(p),C.byref(sa)))
+            trace.begin("work-create",i);need(not p.exists() and not p.is_symlink());C.set_last_error(0);ok=create(str(p),C.byref(sa))
+            if not ok:trace.api_error(C.get_last_error()&0xffffffff)
+            need(ok)
             # Record only successful newly created ordinary physical dir.
+            trace.begin("work-hold",i)
             with hold_dir(api,p) as identity:
-                h=api.open(str(p),0x20000,3,None,3,0x200000|0x2000000,None)
+                trace.begin("work-dacl",i);h=api.open(str(p),0x20000,3,None,3,0x200000|0x2000000,None)
                 need(h not in (None,P(-1).value));actual=P()
                 try:
-                    need(api.file_identity(h,True)[:3]==identity and api.security(h,1,4,None,None,None,None,C.byref(actual))==0 and bool(actual.value))
+                    need(api.file_identity(h,True)[:3]==identity);code=api.security(h,1,4,None,None,None,None,C.byref(actual))
+                    if code:trace.api_error(code)
+                    need(code==0 and bool(actual.value))
                     need(S["dacl_bytes"](probe,actual)==expected)
                 finally:
                     if actual.value:need(api.free(actual) is None)
                     need(api.close(h))
-                owned.append((p,identity))
+                owned.append((p,identity));trace.knownWork=len(owned)
         finally:need(api.free(sd) is None)
     try:
         create_checked(work,False);create_checked(temp,True)
         with ExitStack() as held:
-            for p,identity in owned:need(held.enter_context(hold_dir(api,p))==identity)
+            for i,(p,identity) in enumerate(owned):
+                trace.begin("work-retain",i);need(held.enter_context(hold_dir(api,p))==identity)
             yield work,temp
+    except Exception as problem:
+        trace.capture(problem);raise
     finally:
-        resources.no_launch_if_fresh();resources.child_closed()
-        # Only exact two owned empty directories, no recursive deletion.
-        for p,identity in reversed(owned):
-            p=U["canonical"](p)
-            h=api.open(str(p),0x10000|0x20000,3,None,3,0x200000|0x2000000,None)
-            need(h not in (None,P(-1).value))
-            try:
-                b=C.create_unicode_buffer(32768)
-                need(0<api.final(h,b,len(b),0)<len(b) and b.value.casefold()==("\\\\?\\"+str(p)).casefold() and api.file_identity(h,True)[:3]==identity and not any(p.iterdir()))
-                remove=C.c_ubyte(1);need(disposition(h,4,C.byref(remove),C.sizeof(remove)))
-            finally:need(api.close(h))
-            need(not p.exists() and not p.is_symlink())
+        try:
+            trace.begin("work-drain");resources.no_launch_if_fresh();resources.child_closed()
+            # Only exact two owned empty directories, no recursive deletion.
+            for i,(p,identity) in reversed(list(enumerate(owned))):
+                trace.begin("work-remove",i);p=U["canonical"](p)
+                C.set_last_error(0);h=api.open(str(p),0x10000|0x20000,3,None,3,0x200000|0x2000000,None)
+                if h in (None,P(-1).value):trace.api_error(C.get_last_error()&0xffffffff)
+                need(h not in (None,P(-1).value))
+                try:
+                    b=C.create_unicode_buffer(32768)
+                    need(0<api.final(h,b,len(b),0)<len(b) and b.value.casefold()==(chr(92)*2+"?"+chr(92)+str(p)).casefold() and api.file_identity(h,True)[:3]==identity and not any(p.iterdir()))
+                    remove=C.c_ubyte(1);C.set_last_error(0);ok=disposition(h,4,C.byref(remove),C.sizeof(remove))
+                    if not ok:trace.api_error(C.get_last_error()&0xffffffff)
+                    need(ok)
+                finally:need(api.close(h))
+                trace.begin("work-absent",i);need(not p.exists() and not p.is_symlink());trace.removedWork+=1
+        except Exception as problem:
+            trace.capture(problem,cleanup=True);raise
+
 
 @contextmanager
-def held_manifest(api,resources,work,manifest):
+def held_manifest(api,resources,work,manifest,trace=None):
+    trace=trace if trace is not None else STAGE["LifecycleTrace"]();trace.begin("manifest-validate")
     raw=G["canonical"](RUNTIME["validate_manifest"](manifest));need(0<len(raw)<=128<<10)
     path=work/"runtime-manifest.json"
-    need(not path.exists() and not path.is_symlink())
+    trace.begin("manifest-create");need(not path.exists() and not path.is_symlink())
     with path.open("xb") as f:f.write(raw);f.flush();os.fsync(f.fileno())
     physical=None
     try:
+        trace.begin("manifest-hold")
         with api.held(U["canonical"](path),False) as h:
             physical=api.file_identity(h[0],False);need(h[2]==hashlib.sha256(raw).hexdigest())
             yield h[2]
+    except Exception as problem:
+        trace.capture(problem);raise
     finally:
-        resources.no_launch_if_fresh();resources.child_closed();need(physical is not None)
-        k=C.WinDLL("kernel32.dll",winmode=0x800,use_last_error=True)
-        disposition=A["bind"](k,"SetFileInformationByHandle",B,[W.HANDLE,C.c_int,P,D])
-        h=api.open(str(U["canonical"](path)),0x10000|0xa0000000|0x20000,1,None,3,0x200000,None)
-        need(h not in (None,P(-1).value))
         try:
-            need(api.file_identity(h,False)==physical and api.file_hash(h,physical[3])==hashlib.sha256(raw).hexdigest())
-            remove=C.c_ubyte(1);need(disposition(h,4,C.byref(remove),C.sizeof(remove)))
-        finally:need(api.close(h))
-        need(not path.exists() and not path.is_symlink())
+            trace.begin("manifest-remove")
+            resources.no_launch_if_fresh();resources.child_closed();need(physical is not None)
+            k=C.WinDLL("kernel32.dll",winmode=0x800,use_last_error=True)
+            disposition=A["bind"](k,"SetFileInformationByHandle",B,[W.HANDLE,C.c_int,P,D])
+            p=U["canonical"](path);C.set_last_error(0);h=api.open(str(p),0x10000|0xa0000000|0x20000,1,None,3,0x200000,None)
+            if h in (None,P(-1).value):trace.api_error(C.get_last_error()&0xffffffff)
+            need(h not in (None,P(-1).value))
+            try:
+                need(api.file_identity(h,False)==physical and api.file_hash(h,physical[3])==hashlib.sha256(raw).hexdigest())
+                remove=C.c_ubyte(1);C.set_last_error(0);ok=disposition(h,4,C.byref(remove),C.sizeof(remove))
+                if not ok:trace.api_error(C.get_last_error()&0xffffffff)
+                need(ok)
+            finally:need(api.close(h))
+            need(not path.exists() and not path.is_symlink())
+        except Exception as problem:
+            trace.capture(problem,cleanup=True);raise
+
 def run_preflight(policy,expected):
     # Actual immutable activation is absent. Future reviewed successor must
     # bind canonical policy bytes, source pins, exact privilege list, hosted
@@ -139,39 +167,62 @@ def run_preflight(policy,expected):
     G["require_preflight_admission"](os.environ)
     need(G["exact"](policy,"pythonPath pythonSha256 sourcePins privilegeNames modulePins admissionSha256") and type(policy["privilegeNames"]) is list)
     need(expected["policySha256"]==policy["admissionSha256"])
-    nonce=expected["nonce"];priv=tuple(policy["privilegeNames"]);resources=OwnerResources()
+    nonce=expected["nonce"];priv=tuple(policy["privilegeNames"]);resources=OwnerResources();trace=STAGE["LifecycleTrace"]()
     api=AccountOwner(resources);scope=ScopeOwner(api,resources)
     with api.a.current_token(query_only=True) as parent:
         parent_sid=U["token_user"](scope.ui,parent)[0]
     try:
         with A["owned_account"](api,nonce,priv) as (name,identity,token,row):
+            trace.accountReady=True;trace.begin("account-ready")
             dependent_started=False;work_expected=U["canonical"](Path(os.environ["RUNNER_TEMP"]))/("rf-standard-preflight-"+nonce)
             try:
-                with owned_stage(api.a,scope,resources,parent_sid,identity[0],nonce) as (work,temp):
-                    with STAGE["runtime_stage"](api.a,scope.ui,resources,work,parent_sid,identity[0]) as stage:
+                with owned_stage(api.a,scope,resources,parent_sid,identity[0],nonce,trace) as (work,temp):
+                    with STAGE["runtime_stage"](api.a,scope.ui,resources,work,parent_sid,identity[0],trace) as stage:
+                        trace.begin("material")
                         with RUNTIME["held_runtime"](api.a,token,policy,Path(policy["pythonPath"]).parent,api.a.system_root(),stage) as (stdlib,source_rows):
                             manifest={"schema":2,"stdlib":stdlib,"modules":policy["modulePins"],"sources":source_rows,"provenance":"CURRENT_HOST_OWNED_READONLY_COPY_ONLY"}
-                            dependent_started=True
+                            dependent_started=True;trace.begin("profile")
                             with S["isolated_profile"](scope,name,identity,token) as (profile,physical):
                                 try:
+                                    trace.begin("profile-hold")
                                     with hold_dir(api.a,profile) as actual:
                                         need(actual==physical)
-                                        logon=api.logon_sid_text(token,row)
+                                        logon=api.logon_sid_text(token,row);trace.begin("ui")
                                         with S["isolated_ui"](scope,parent_sid,logon,nonce) as (desktop,ui):
                                             try:
-                                                with held_manifest(api.a,resources,work,manifest) as manifest_sha:
+                                                with held_manifest(api.a,resources,work,manifest,trace) as manifest_sha:
                                                     claim={"runtimeManifestSha256":manifest_sha,"nonce":nonce,"token":row,"privilegeNames":list(priv),"profileIdentitySha256":hashlib.sha256(G["canonical"](list(physical))).hexdigest(),"stationIdentitySha256":ui["window-station"]["identitySha256"],"desktopIdentitySha256":ui["desktop"]["identitySha256"],"stationDescriptorSha256":ui["window-station"]["descriptorSha256"],"desktopDescriptorSha256":ui["desktop"]["descriptorSha256"]}
+                                                    trace.begin("job-call");trace.jobCalled=True
                                                     job=J["run_harmless"](resources._ledger,api,token,identity,row,priv,desktop,profile,temp,work,claim,{"pythonPath":str(stage.root/"python"/"python.exe"),"pythonSha256":policy["pythonSha256"],"sourceRoot":str(stage.root/"source"),"sourcePins":policy["sourcePins"]})
-                                            finally:resources.no_launch_if_fresh()
-                                finally:resources.no_launch_if_fresh()
+                                            except Exception as problem:
+                                                trace.capture(problem);raise
+                                            finally:
+                                                trace.begin("ui-cleanup");resources.no_launch_if_fresh()
+                                except Exception as problem:
+                                    trace.capture(problem);raise
+                                finally:
+                                    trace.begin("profile-cleanup");resources.no_launch_if_fresh()
                 # Only reached after owned profile, UI, runtime and stage cleanups.
-                resources.complete_resources()
+                trace.begin("resources-complete");resources.complete_resources()
+            except Exception as problem:
+                trace.capture(problem);raise
             finally:
                 resources.no_launch_if_fresh()
                 if not dependent_started and not work_expected.exists() and not work_expected.is_symlink():
-                    scope.ui.no_thread_token();resources.complete_resources()
+                    scope.ui.no_thread_token();trace.begin("resources-complete");resources.complete_resources()
     except Exception as problem:
-        if api._provisioning is not None:raise A["ProvisioningFailure"](problem,api._provisioning) from None
+        if api._provisioning is not None:
+            wrapped=A["ProvisioningFailure"](problem,api._provisioning)
+            if trace.accountReady:
+                if trace.first is None and trace.cleanup is None and resources._complete:
+                    trace.begin("account-cleanup");trace.capture(problem,cleanup=True)
+                elif trace.first is None and trace.cleanup is None:trace.capture(problem)
+                if not resources._complete:
+                    trace.begin("account-dependent-close");trace.capture(problem,cleanup=True)
+                elif not wrapped.accountCleanupVerified:
+                    trace.begin("account-cleanup");trace.capture(problem,cleanup=True)
+                wrapped.ownerDiagnostic=trace.report(resources)
+            raise wrapped from None
         raise
     # Account cleanup already completed: never emit pending receipt earlier.
     proof=job["childProof"]

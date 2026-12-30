@@ -91,18 +91,21 @@ def verify_lock_delta(old_raw,new_raw):
         if k==OLD:need(set(w)=={"name","version","dependencies"},"PATH_ROW_SHAPE")
     return a,b
 
-def verify_graph_delta(old_meta,new_meta,old_rows,new_rows,target,source_root):
-    root,count=R.TARGETS[target]
-    a=R.graph(old_meta,old_rows,root,{})
-    b=R.graph(new_meta,new_rows,root,{NEW:OLD})
-    need(len(a)==len(b)==count and sha(R.canonical(a))==F.GRAPH_SHA[target] and a==b,"EXACT_NORMALIZED_SELECTED_GRAPH")
-    rows=[p for p in new_meta["packages"] if (p["name"],p["version"])==(PKG,VERSION)]
+def verify_path_package(meta,source_root):
+    rows=[p for p in meta["packages"] if (p["name"],p["version"])==(PKG,VERSION)]
     need(len(rows)==1 and rows[0]["source"] is None,"EXACT_PATH_METADATA_PACKAGE")
     p=rows[0];base=source_root.resolve(strict=True)
     expected=base/RELATIVE_PATH/"Cargo.toml"
     need(Path(p["manifest_path"])==expected and expected.resolve(strict=True)==expected and all(not q.is_symlink() for q in (base,expected.parent.parent,expected.parent,expected)),"EXACT_PATH_MANIFEST")
     uri,marker,fragment=p["id"].partition("#")
     need(uri=="path+"+expected.parent.as_uri() and marker=="#" and fragment in (VERSION,PKG+"@"+VERSION),"EXACT_PATH_PACKAGE_ID")
+
+def verify_graph_delta(old_meta,new_meta,old_rows,new_rows,target,source_root):
+    root,count=R.TARGETS[target]
+    a=R.graph(old_meta,old_rows,root,{})
+    b=R.graph(new_meta,new_rows,root,{NEW:OLD})
+    need(len(a)==len(b)==count and sha(R.canonical(a))==F.GRAPH_SHA[target] and a==b,"EXACT_NORMALIZED_SELECTED_GRAPH")
+    verify_path_package(new_meta,source_root)
     return {"root":root,"count":count,"normalizedGraphSha256":sha(R.canonical(a)),"pathGraphSha256":sha(R.canonical(R.graph(new_meta,new_rows,root,{}))),"selectedMacro":any(x[0]==OLD for x in a)}
 
 def verify_receipt_inputs(old_raw,new_raw,metadata,source_root):

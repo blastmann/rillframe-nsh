@@ -88,7 +88,7 @@ class SourceBoundaryTests(unittest.TestCase):
         source=(Path(__file__).resolve().parents[1]/"candidate/cli.py").read_text()
         self.assertLess(source.index("driver = require_reviewed_linux_driver"),source.index('["cargo", "build", "--locked"'))
         self.assertLess(source.index("Frozen Linux lock or driver changed before CLI invocation"),source.index('read(str(exe), "--version")'))
-        self.assertIn('def build(root, out, *, frozen_four_patch=False)',source)
+        self.assertIn('def build(root, out, *, frozen_four_patch=False, quickjs_path=False)',source)
         self.assertIn('flags += ["-C", "linker=" + driver["path"]]',source)
 
 class ReceiptTests(unittest.TestCase):

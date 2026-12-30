@@ -19,10 +19,13 @@ def sha(path):
         return hashlib.file_digest(f, "sha256").hexdigest()
 
 
-def verify_files(root, *, frozen_four_patch=False):
-    if type(frozen_four_patch) is not bool:
+def verify_files(root, *, frozen_four_patch=False, quickjs_path=False):
+    if type(frozen_four_patch) is not bool or type(quickjs_path) is not bool or (quickjs_path and not frozen_four_patch):
         raise ValueError("ambiguous lock mode")
-    if frozen_four_patch:
+    if quickjs_path:
+        from android_0111_frozen_quickjs_path_lock import CANDIDATE_LOCK
+        expected_lock = CANDIDATE_LOCK
+    elif frozen_four_patch:
         from android_0111_frozen_four_patch_lock import CANDIDATE_LOCK
         expected_lock = CANDIDATE_LOCK
     else:
@@ -34,25 +37,32 @@ def verify_files(root, *, frozen_four_patch=False):
         raise ValueError("unexpected dependency lock or license")
 
 
-def verify(root, *, frozen_four_patch=False):
+def verify(root, *, frozen_four_patch=False, quickjs_path=False):
     def git(*args):
         return subprocess.check_output(["git", *args], cwd=root, text=True).strip()
     if git("show", "-s", "--format=%H:%T", "HEAD") != REV + ":" + TREE:
         raise ValueError("wrong source commit/tree")
-    if type(frozen_four_patch) is not bool:
+    if type(frozen_four_patch) is not bool or type(quickjs_path) is not bool or (quickjs_path and not frozen_four_patch):
         raise ValueError("ambiguous lock mode")
     proof = None
     expected_lock = LOCK
     if frozen_four_patch:
         sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "rillframe-dist"))
         from android_0111_producer_lock import verify_lock, hosted_stage_gate
-        from android_0111_frozen_four_patch_lock import CANDIDATE_LOCK
-        hosted_stage_gate(root, CANDIDATE_LOCK, os.environ)
-        proof = verify_lock(root, use_frozen=True)
+        if os.environ.get("NSH_USE_QUICKJS_PATH_LOCK","false") != ("true" if quickjs_path else "false"):
+            raise ValueError("ambiguous QuickJS lock mode")
+        if quickjs_path:
+            from android_0111_frozen_quickjs_path_lock import CANDIDATE_LOCK
+            hosted_stage_gate(root,CANDIDATE_LOCK,os.environ,quickjs_path=True)
+            proof=verify_lock(root,use_frozen=True,quickjs_path=True)
+        else:
+            from android_0111_frozen_four_patch_lock import CANDIDATE_LOCK
+            hosted_stage_gate(root,CANDIDATE_LOCK,os.environ)
+            proof=verify_lock(root,use_frozen=True)
         expected_lock = proof["lockSha256"]
     elif git("status", "--porcelain", "--untracked-files=all"):
         raise ValueError("source checkout changed")
-    verify_files(root, frozen_four_patch=frozen_four_patch)
+    verify_files(root, frozen_four_patch=frozen_four_patch, quickjs_path=quickjs_path)
     receipt = dict(repository="longbridge/nsh", tag="v" + VERSION, commit=REV, tree=TREE,
                    cargoLockSha256=expected_lock, licenseSha256=LICENSE,
                    recipe=os.environ["GITHUB_SHA"], run=os.environ["GITHUB_RUN_ID"],

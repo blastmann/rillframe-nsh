@@ -145,13 +145,23 @@ def workspace_notice_proof(root):
     return proof
 
 
-def inventory(meta,package,upstream,cargo_home,lock,notice_dir):
+def inventory(meta,package,upstream,cargo_home,lock,notice_dir,*,patched_registry=None,target=None):
+    # Default old graph/schema unchanged. The overlay is never ordinary pinned workspace source.
+    patched_row=None
+    if patched_registry is not None:
+        import android_0111_quickjs_material_provenance as P
+        patched_row=P.verified_inventory_row(meta,target,package,upstream,lock,patched_registry)
     packages,nodes,selected=reachable(meta,package)
     locked={(p["name"],p["version"],p.get("source")):p.get("checksum") for p in lock["package"]};out=[]
     for key in sorted(selected):
         p=packages[key];folder=Path(p["manifest_path"]).resolve().parent;source=p.get("source");name=p["name"];version=p["version"]
         row={"package":name,"version":version,"source":source,"declaredLicense":p.get("license"),"features":sorted(nodes[key]["features"]),"noticeCandidates":[],"sourceStatus":"UNRESOLVED"}
-        if source and source.startswith("registry+") and folder.is_relative_to(cargo_home/"registry/src"):
+        if source is None and name=="quickjs-jit-macro" and version=="0.15.3":
+            need(patched_row is not None,"unreviewed QuickJS path overlay")
+            row.update(patched_row)
+        elif folder.is_relative_to(upstream/"candidate-patches") or Path(p["manifest_path"]).is_relative_to(upstream/"candidate-patches"):
+            need(False,"unreviewed candidate overlay workspace path")
+        elif source and source.startswith("registry+") and folder.is_relative_to(cargo_home/"registry/src"):
             relative=folder.relative_to(cargo_home/"registry/src")
             expected=locked.get((name,version,source))
             candidate=cargo_home/"registry/cache"/relative.parts[0]/(name+"-"+version+".crate")
@@ -436,30 +446,58 @@ def correlate_compiler_outputs(maps,target,metadata,graph,linked,src,cargo_home)
         if (a["bytes"],a["sha256"])!=(q["outputBytes"],q["outputSha256"]):continue
         manifest=Path(mp[0]["manifest_path"]);need(manifest.is_file() and 0<manifest.stat().st_size<=2<<20 and sha(manifest,2<<20)==q["manifestSha256"],"compiler manifest identity")
         need(q["outputIdentity"] not in seen,"compiler output ambiguous package");seen.add(q["outputIdentity"])
-        rows.append({**q,"packageIdSha256":hashlib.sha256(mp[0]["id"].encode()).hexdigest(),"archiveSha256":d.get("archiveSha256"),"sourceStatus":d["sourceStatus"]})
+        row={**q,"packageIdSha256":hashlib.sha256(mp[0]["id"].encode()).hexdigest(),"archiveSha256":d.get("archiveSha256"),"sourceStatus":d["sourceStatus"]}
+        if d["sourceStatus"]=="PATCHED_REGISTRY_ARCHIVE":
+            proof=d["patchedRegistryArchive"]
+            need(q["manifestIdentity"]=="workspace/"+proof["relativePath"]+"/Cargo.toml" and q["manifestSha256"]==proof["manifest"]["sha256"] and row["packageIdSha256"]==proof["packageIdSha256"],"patched registry compiler manifest identity")
+            row["patchedRegistryArchive"]=proof
+        rows.append(row)
     return {"matched":sorted(rows,key=lambda q:q["outputIdentity"]),"scope":"ACTUAL_RLIB_HASH_AND_LOCKED_MANIFEST_CANDIDATES_NOT_LINKED_CLOSURE"}
 
-def main():
-    parser=argparse.ArgumentParser(description=__doc__);parser.add_argument("--part",choices=TARGETS,required=True);parser.add_argument("--source",type=Path,required=True);parser.add_argument("--map-dir",type=Path,required=True);parser.add_argument("--product",type=Path,required=True);parser.add_argument("--out",type=Path,required=True);parser.add_argument("--frozen-four-patch-lock",action="store_true");args=parser.parse_args()
-    need(os.environ.get("GITHUB_ACTIONS")=="true" and os.environ.get("RUNNER_ENVIRONMENT")=="github-hosted" and os.environ.get("GITHUB_REPOSITORY")=="blastmann/rillframe-nsh","public hosted only")
-    src=args.source.resolve();cargo_home=Path(os.environ.get("CARGO_HOME",str(Path.home()/".cargo"))).resolve();maps=args.map_dir.resolve();runner=Path(os.environ["RUNNER_TEMP"]).resolve()
-    need(maps.parent==runner and call(["git","rev-parse","HEAD"],src).decode().strip()==SOURCE and call(["git","rev-parse","HEAD^{tree}"],src).decode().strip()==TREE,"source identity")
-    selected_lock=LOCK;lock_proof=None;candidate_receipt_sha=None
-    if args.frozen_four_patch_lock:
-        from android_0111_producer_lock import verify_lock,verify_product_receipt,verify_frozen_metadata,hosted_stage_gate
-        from android_0111_frozen_four_patch_lock import CANDIDATE_LOCK
-        hosted_stage_gate(src,CANDIDATE_LOCK,os.environ)
-        lock_proof=verify_lock(src,use_frozen=True,tracked_only=True)
+def select_material_lock(part,src,product,cargo_home,frozen,quickjs,env):
+    # Explicit independent candidate selector; the old flag alone still uses
+    # the original reviewed four-patch lock and identical material schema.
+    need(type(frozen) is bool and type(quickjs) is bool and (not quickjs or frozen),"explicit QuickJS material mode requires frozen compatibility")
+    need(env.get("NSH_USE_QUICKJS_PATH_LOCK") in (None,"false","true") and quickjs==(env.get("NSH_USE_QUICKJS_PATH_LOCK")=="true"),"exact QuickJS material mode identity")
+    selected_lock=LOCK;lock_proof=None;candidate_receipt_sha=None;patched_registry=None
+    if frozen:
+        from android_0111_producer_lock import verify_lock,verify_product_receipt,hosted_stage_gate
+        if quickjs:
+            import android_0111_frozen_quickjs_path_lock as FQ
+            import android_0111_quickjs_material_provenance as P
+            hosted_stage_gate(src,FQ.CANDIDATE_LOCK,env,quickjs_path=True)
+            lock_proof=verify_lock(src,use_frozen=True,tracked_only=True,quickjs_path=True)
+            need(lock_proof["mode"]=="FROZEN_QUICKJS_PATH_CANDIDATE_ONLY" and lock_proof["lockSha256"]==FQ.CANDIDATE_LOCK and lock_proof["receiptSha256"]==FQ.RECEIPT_SHA and lock_proof["sourceProjectionSha256"]==P.PROJECTION_SHA,"exact QuickJS selected lock proof")
+            files=list((cargo_home/"registry/cache").glob("*/quickjs-jit-macro-0.15.3.crate"))
+            need(len(files)==1 and sha(P.ordinary(files[0]),P.Q.ARCHIVE_BYTES)==P.Q.ARCHIVE_SHA,"exact original QuickJS registry archive retained")
+            raw=P.bounded(FQ.MATERIAL/"resolver-receipt.json",1<<20)
+            reviewed={"receiptSha256":FQ.RECEIPT_SHA,"newLockSha256":FQ.CANDIDATE_LOCK,"recipe":FQ.RECIPE,"recipeTree":FQ.RECIPE_TREE,"run":FQ.RUN}
+            P.verified_receipt(raw,reviewed)
+            patched_registry={"receipt":raw,"reviewed":reviewed,"archive":files[0]}
+        else:
+            from android_0111_frozen_four_patch_lock import CANDIDATE_LOCK
+            hosted_stage_gate(src,CANDIDATE_LOCK,env)
+            lock_proof=verify_lock(src,use_frozen=True,tracked_only=True)
         selected_lock=lock_proof["lockSha256"]
-        if args.part=="android":
-            candidate_receipt_sha=verify_product_receipt(args.product.parent/"candidate.json",sha(args.product),lock_proof,os.environ)
+        if part=="android":
+            if quickjs:candidate_receipt_sha=verify_product_receipt(product.parent/"candidate.json",sha(product),lock_proof,env,quickjs_path=True)
+            else:candidate_receipt_sha=verify_product_receipt(product.parent/"candidate.json",sha(product),lock_proof,env)
         else:
             from linux_0111_frozen_cli import require_reviewed_linux_driver,verify_cli_receipt
-            driver=require_reviewed_linux_driver(src,os.environ)
-            candidate_receipt_sha=verify_cli_receipt(args.product.parent/"receipt.json",sha(args.product),lock_proof,driver,os.environ)
+            driver=require_reviewed_linux_driver(src,env,quickjs_path=True) if quickjs else require_reviewed_linux_driver(src,env)
+            if quickjs:candidate_receipt_sha=verify_cli_receipt(product.parent/"receipt.json",sha(product),lock_proof,driver,env,quickjs_path=True)
+            else:candidate_receipt_sha=verify_cli_receipt(product.parent/"receipt.json",sha(product),lock_proof,driver,env)
     else:
         need(sha(src/"Cargo.lock")==LOCK,"source lock identity")
         need(not call(["git","diff","--exit-code","--quiet","HEAD"],src),"source changes after producer")
+    return selected_lock,lock_proof,candidate_receipt_sha,patched_registry
+
+def main():
+    parser=argparse.ArgumentParser(description=__doc__);parser.add_argument("--part",choices=TARGETS,required=True);parser.add_argument("--source",type=Path,required=True);parser.add_argument("--map-dir",type=Path,required=True);parser.add_argument("--product",type=Path,required=True);parser.add_argument("--out",type=Path,required=True);parser.add_argument("--frozen-four-patch-lock",action="store_true");parser.add_argument("--quickjs-path-lock",action="store_true");args=parser.parse_args()
+    need(os.environ.get("GITHUB_ACTIONS")=="true" and os.environ.get("RUNNER_ENVIRONMENT")=="github-hosted" and os.environ.get("GITHUB_REPOSITORY")=="blastmann/rillframe-nsh","public hosted only")
+    src=args.source.resolve();cargo_home=Path(os.environ.get("CARGO_HOME",str(Path.home()/".cargo"))).resolve();maps=args.map_dir.resolve();runner=Path(os.environ["RUNNER_TEMP"]).resolve()
+    need(maps.parent==runner and call(["git","rev-parse","HEAD"],src).decode().strip()==SOURCE and call(["git","rev-parse","HEAD^{tree}"],src).decode().strip()==TREE,"source identity")
+    selected_lock,lock_proof,candidate_receipt_sha,patched_registry=select_material_lock(args.part,src,args.product,cargo_home,args.frozen_four_patch_lock,args.quickjs_path_lock,os.environ)
     roots=[("workspace",src),("cargo",cargo_home),("rust",Path(call(["rustc","--print","sysroot"],src).decode().strip()).resolve()),("system-usr-lib",Path("/usr/lib").resolve()),("system-lib",Path("/lib").resolve())]
     if args.part=="android":roots.append(("android-ndk",Path(os.environ["ANDROID_NDK_HOME"]).resolve()))
     roots.append(("runner-temp",runner))
@@ -479,8 +517,11 @@ def main():
     for target in TARGETS[args.part]:
         receipt=receipts[target];m=maps/(target+".map")
         metadata=json.loads(call(["cargo","metadata","--locked","--offline","--format-version","1","--filter-platform",target],src))
-        if lock_proof is not None:verify_frozen_metadata(metadata,target,(src/"Cargo.lock").read_bytes())
-        rows=inventory(metadata,ROOT_PACKAGES[args.part],src,cargo_home,lock,notice_dir)
+        if lock_proof is not None:
+            from android_0111_producer_lock import verify_frozen_metadata
+            if args.quickjs_path_lock:verify_frozen_metadata(metadata,target,(src/"Cargo.lock").read_bytes(),quickjs_path=True,source_root=src)
+            else:verify_frozen_metadata(metadata,target,(src/"Cargo.lock").read_bytes())
+        rows=inventory(metadata,ROOT_PACKAGES[args.part],src,cargo_home,lock,notice_dir,patched_registry=patched_registry,target=target)
         tree_bytes=call(["cargo","tree","--locked","--offline","-p",ROOT_PACKAGES[args.part],"--target",target,"-e","normal,build","--prefix","none","--format","{p}|{f}"],src,16<<20)
         need(tree_bytes.strip(),"missing root-scoped cargo tree")
         linked=map_observations(m.read_text(encoding="utf8",errors="strict"),roots)

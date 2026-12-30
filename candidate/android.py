@@ -49,12 +49,13 @@ fun create(context: android.content.Context): NshView = Consumer.newView(context
              "Mixed compile incomplete")
 
 
-def main(source, out, *, frozen_four_patch=False):
+def main(source, out, *, frozen_four_patch=False, quickjs_path=False):
     need(os.environ.get("GITHUB_ACTIONS") == "true" and
          os.environ.get("GITHUB_REPOSITORY") == "blastmann/rillframe-nsh",
          "Only run on the independent candidate workflow")
     need(not out.exists(), "Require a fresh candidate output")
-    receipt = verify(source, frozen_four_patch=frozen_four_patch)
+    need(type(quickjs_path) is bool and (not quickjs_path or frozen_four_patch) and os.environ.get("NSH_USE_QUICKJS_PATH_LOCK","false")==("true" if quickjs_path else "false"),"Ambiguous QuickJS lock mode")
+    receipt = verify(source, frozen_four_patch=frozen_four_patch,quickjs_path=True) if quickjs_path else verify(source,frozen_four_patch=frozen_four_patch)
     verify_wire(source)
     platform = source / "crates/nsh-platform-android"
     need(not any((platform / "java").rglob("*.kt")) and not (platform / "kotlin").exists(),
@@ -90,7 +91,7 @@ def main(source, out, *, frozen_four_patch=False):
             subprocess.run(["git", "apply", "-R", *flags, patch], cwd=source, check=True)
     if frozen_four_patch:
         from android_0111_producer_lock import verify_lock
-        need(verify_lock(source, use_frozen=True, tracked_only=True) == receipt["lockSelection"],
+        need((verify_lock(source,use_frozen=True,tracked_only=True,quickjs_path=True) if quickjs_path else verify_lock(source,use_frozen=True,tracked_only=True)) == receipt["lockSelection"],
              "Frozen lock changed during producer")
     else:
         subprocess.run(["git", "diff", "--exit-code", "--quiet", "HEAD"], cwd=source, check=True)
@@ -136,5 +137,6 @@ if __name__ == "__main__":
     parser.add_argument("source",type=Path)
     parser.add_argument("out",type=Path)
     parser.add_argument("--frozen-four-patch-lock",action="store_true")
+    parser.add_argument("--quickjs-path-lock",action="store_true")
     args=parser.parse_args()
-    main(args.source.resolve(),args.out.resolve(),frozen_four_patch=args.frozen_four_patch_lock)
+    main(args.source.resolve(),args.out.resolve(),frozen_four_patch=args.frozen_four_patch_lock,quickjs_path=args.quickjs_path_lock)

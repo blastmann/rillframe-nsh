@@ -66,7 +66,7 @@ class TraceFixtureTests(unittest.TestCase):
         suffixes={name:guard.split(" && inputs.",1)[1] for name,guard in guards.items()}
         suffixes={name:"inputs."+tail for name,tail in suffixes.items()}
         names=sorted(set().union(*(set(re.findall(r"inputs\.([a-z_]+)",s)) for s in suffixes.values())))
-        self.assertEqual(len(names),14)
+        self.assertEqual(len(names),15)
         admitted=[];android_relink=[];crt=[];fixture=[];quickjs=[]
         for combination in itertools.product(("true","false"),repeat=len(names)):
             values=dict(zip(names,combination));matched=[]
@@ -75,6 +75,9 @@ class TraceFixtureTests(unittest.TestCase):
                 self.assertRegex(expr,r"^(?:(?:True|False|and|or)|[() ])+$")
                 if eval(expr,{"__builtins__":{}},{}):matched.append(name)
             self.assertLessEqual(len(matched),1)
+            if values["use_quickjs_path_lock"]=="true":
+                self.assertTrue(not matched or matched in (["observe"],["linux_frozen_cli"]))
+                if matched==["observe"]:self.assertEqual(values["observe_android_relink"],"true")
             if values["build_linux_frozen_cli_only"]=="true":
                 self.assertTrue(not matched or matched==["linux_frozen_cli"])
                 if matched:admitted.append(values)
@@ -100,9 +103,11 @@ class TraceFixtureTests(unittest.TestCase):
         self.assertEqual({k for k,v in fixture[0].items() if v=="true"},{"candidate","observe_android_relink_fixture_only"})
         self.assertEqual(len(crt),1)
         self.assertEqual({k for k,v in crt[0].items() if v=="true"},{"candidate","observe_linux_crt_only"})
-        self.assertEqual(len(admitted),2) # only optional pinned Rust setup differs
-        self.assertEqual(len(android_relink),1)
-        self.assertEqual({k for k,v in android_relink[0].items() if v=="true"},{"candidate","android_only","root_codegen_witness","use_frozen_four_patch_lock","observe_android_relink"})
+        self.assertEqual(len(admitted),4) # old/new path mode and optional pinned Rust setup
+        self.assertEqual(len(android_relink),2)
+        base={"candidate","android_only","root_codegen_witness","use_frozen_four_patch_lock","observe_android_relink"}
+        self.assertEqual({frozenset(k for k,v in row.items() if v=="true") for row in android_relink},{frozenset(base),frozenset(base|{"use_quickjs_path_lock"})})
+        self.assertTrue(all(not ("use_quickjs_path_lock" in {k for k,v in row.items() if v=="true"}) for row in quickjs+crt+fixture))
         section=wf.split("\n  linux_frozen_cli:\n",1)[1].split("\n  linux_crt_package_provenance:\n",1)[0]
         self.assertEqual(section.count("python3 -B candidate/cli.py upstream out/linux --frozen-four-patch-lock"),1)
         self.assertNotIn("candidate/android.py",section);self.assertNotIn("sdkmanager",section);self.assertNotIn("--licenses",section)

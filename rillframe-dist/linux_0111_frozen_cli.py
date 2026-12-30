@@ -15,7 +15,7 @@ import sys
 
 import android_0111_four_patch_resolver as resolver
 import android_0111_frozen_four_patch_lock as frozen
-from android_0111_producer_lock import hosted_stage_gate
+from android_0111_producer_lock import hosted_stage_gate,selected_profile
 from android_0111_root_link_witness import (
     Held, actual_driver_pin, expected_driver_pin, lexical_driver, validate_driver_pin,
 )
@@ -85,14 +85,18 @@ def require_effective_linker_audit(env):
         mh.recheck()
     return proof
 
-def require_reviewed_linux_driver(root,env):
+def require_reviewed_linux_driver(root,env,*,quickjs_path=False):
     # Source/recipe/run identity and exact opt-in, like Android. No actual
     # compiler invocation here. The missing reviewed pin fails before probing
     # files or running a build, even on a genuine hosted runner.
     spec=reviewed_spec()
     resolver.require(sys.platform=="linux" and platform.machine().lower() in ("x86_64","amd64"),
                      "LINUX_CANDIDATE_PLATFORM")
-    hosted_stage_gate(root,frozen.CANDIDATE_LOCK,env)
+    resolver.require(env.get("NSH_USE_QUICKJS_PATH_LOCK","false")==("true" if quickjs_path else "false"),"LINUX_QUICKJS_MODE")
+    if quickjs_path:
+        hosted_stage_gate(root,selected_profile(True).CANDIDATE_LOCK,env,quickjs_path=True)
+    else:
+        hosted_stage_gate(root,frozen.CANDIDATE_LOCK,env)
     pins=json.loads(env.get("NSH_AUDIT_ROOT_DRIVER_PINS","{}"),object_pairs_hook=resolver.unique)
     resolver.require(env.get("NSH_AUDIT_ROOT_WITNESS")=="1"
                      and type(pins) is dict and set(pins)=={TARGET}
@@ -114,19 +118,20 @@ def require_reviewed_linux_driver(root,env):
     # The source gate above is only a preflight; no native/relink authority.
     return spec
 
-def verify_cli_receipt(path,cli_sha,proof,spec,env):
+def verify_cli_receipt(path,cli_sha,proof,spec,env,*,quickjs_path=False):
     data=resolver.bounded(path,4<<20)
     row=json.loads(data,object_pairs_hook=resolver.unique)
-    resolver.require(proof.get("mode")=="FROZEN_CANDIDATE_ONLY"
-                     and proof.get("lockSha256")==frozen.CANDIDATE_LOCK
-                     and proof.get("receiptSha256")==frozen.RECEIPT_SHA
+    profile=selected_profile(quickjs_path)
+    resolver.require(proof.get("mode")==("FROZEN_QUICKJS_PATH_CANDIDATE_ONLY" if quickjs_path else "FROZEN_CANDIDATE_ONLY")
+                     and proof.get("lockSha256")==profile.CANDIDATE_LOCK
+                     and proof.get("receiptSha256")==profile.RECEIPT_SHA
                      and proof.get("releaseAuthorized") is False
                      and isinstance(cli_sha,str) and bool(re.fullmatch("[0-9a-f]{64}",cli_sha))
                      and bool(re.fullmatch("[0-9a-f]{40}",env.get("GITHUB_SHA","")))
                      and bool(re.fullmatch("[1-9][0-9]{1,19}",env.get("GITHUB_RUN_ID","")))
                      and env.get("GITHUB_RUN_ATTEMPT")=="1"
                      and row.get("commit")==resolver.SOURCE and row.get("tree")==resolver.TREE
-                     and row.get("cargoLockSha256")==frozen.CANDIDATE_LOCK
+                     and row.get("cargoLockSha256")==profile.CANDIDATE_LOCK
                      and row.get("cliSha256")==cli_sha and row.get("lockSelection")==proof
                      and row.get("linuxDriverPin")==spec["pin"]
                      and row.get("linuxDriverObservationReceiptSha256")==spec["observationReceiptSha256"]

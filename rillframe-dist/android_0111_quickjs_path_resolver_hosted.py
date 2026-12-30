@@ -11,7 +11,7 @@ import android_0111_quickjs_path_resolver as Q
 
 R=Q.R;F=Q.F;need=Q.need
 PROJECTION_SHA="1fd9a61ff39d4c547f1e9b8c93f7dd3aea62a3eff207dd358984543e875171d7"
-MODES=("candidate","android_only","root_codegen_witness","resolve_reviewed_candidate_locks_only","use_frozen_four_patch_lock","root_scope_preflight_only","observe_linux_driver_only","observe_linux_effective_audit_only","prepare_linux_trace_rust","build_linux_frozen_cli_only","observe_android_relink","observe_linux_crt_only","observe_android_relink_fixture_only")
+MODES=("candidate","android_only","root_codegen_witness","resolve_reviewed_candidate_locks_only","use_frozen_four_patch_lock","root_scope_preflight_only","observe_linux_driver_only","observe_linux_effective_audit_only","prepare_linux_trace_rust","build_linux_frozen_cli_only","observe_android_relink","observe_linux_crt_only","observe_android_relink_fixture_only","use_quickjs_path_lock")
 def git(root,*args):
     b=subprocess.check_output(["git",*args],cwd=root,timeout=20)
     need(len(b)<=1<<20,"GIT_OUTPUT_BOUND")

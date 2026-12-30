@@ -9,6 +9,12 @@ HIST=json.loads((HERE/"producer-evidence-history/52759534341/standard-user-cpwl-
 def digest(s):return N["sha"](s.encode("ascii"))
 def subset(pins,rows):
     ix=sorted(pins.index(r) for r in rows);return {"indexes":ix,"count":len(ix),"sha256":N["sha"](G["canonical"]([pins[i] for i in ix]))}
+REAL_RUN_PATH=runpy.run_path
+def unadmitted_run_path(path,*args,**kwargs):
+    # Narrow deterministic test-only refusal: only this exact module is
+    # substituted, all other code paths use the actual source reader.
+    if Path(path).resolve()==HERE/"windows-0111-standard-user-native-runtime.py":return N
+    return REAL_RUN_PATH(path,*args,**kwargs)
 class Tests(unittest.TestCase):
     def setUp(self):
         self.pins=N["layout_pins"]();old=HIST["runtimeManifest"]["modules"];self.actual=[old[i] for i in HIST["childProof"]["moduleSubset"]["indexes"]]
@@ -66,13 +72,16 @@ class Tests(unittest.TestCase):
         bad=copy.deepcopy(plan);bad["currentSameRun"]["candidatePlan"]["nativeAdmissionBlockers"]=["DIRECT_FH4_CAUSAL_PROOF"]
         with self.assertRaises(ValueError):N["foreign_intent"](bad,expected,"test-desktop-host-r3.py",HERE,digest("source-observation"))
     def test_native_policy_exclusive_and_gate_before_actual(self):
-        policy_raw=(HERE/"windows-0111-standard-user-native-policy.json").read_bytes();self.assertEqual(policy_raw,G["canonical"](N["native_policy"]()));self.assertIsNone(N["POLICY_SHA256"])
+        policy_raw=(HERE/"windows-0111-standard-user-native-policy.json").read_bytes();self.assertEqual(policy_raw,G["canonical"](N["native_policy"]()));self.assertEqual(N["POLICY_SHA256"],N["sha"](policy_raw))
         base={"RF_NATIVE_HOST_0111":"false","RF_NATIVE_0111":"false","RF_NATIVE_BASELINE_0111":"false","RF_STANDARD_USER_CPWL_0111":"false","RF_STANDARD_USER_PREFLIGHT_0111":"false","RF_STANDARD_USER_NATIVE_0111":"true","GITHUB_ACTIONS":"true","RUNNER_ENVIRONMENT":"github-hosted","RUNNER_OS":"Windows","GITHUB_REPOSITORY":G["REPO"],"GITHUB_EVENT_NAME":"workflow_dispatch","GITHUB_RUN_ATTEMPT":"1","GITHUB_REF":G["REF"],"GITHUB_WORKFLOW_REF":G["WORKFLOW"],"GITHUB_SHA":"a"*40,"RF_EXPECTED_RECIPE_SHA":"a"*40,"RF_EXPECTED_RECIPE_TREE":"b"*40,"GITHUB_RUN_ID":"1"}
         G["require_context"](base)
-        with self.assertRaisesRegex(ValueError,"NOT_ADMITTED"):G["require_native_admission"](base)
+        with patch.object(ctypes,"WinDLL",side_effect=AssertionError("no actual API"),create=True) as api,patch.object(subprocess,"Popen",side_effect=AssertionError("no actual spawn")) as spawn:
+            self.assertEqual(N["require_admission"](base),N["native_policy"]())
+            self.assertEqual(G["require_native_admission"](base)["scope"],"windows-0111-hosted-standard-user-cpwl-harmless-preflight-only")
+            api.assert_not_called();spawn.assert_not_called()
         for k in ("RF_NATIVE_0111","RF_NATIVE_BASELINE_0111","RF_NATIVE_HOST_0111","RF_STANDARD_USER_CPWL_0111","RF_STANDARD_USER_PREFLIGHT_0111"):
             with self.assertRaises(ValueError):G["require_context"]({**base,k:"true"})
-        with patch.dict(os.environ,base,clear=True),patch.object(ctypes,"WinDLL",side_effect=AssertionError("no actual API"),create=True) as api,patch.object(subprocess,"Popen",side_effect=AssertionError("no actual spawn")) as spawn:
+        with patch.dict(os.environ,base,clear=True),patch.dict(N["require_admission"].__globals__,{"POLICY_SHA256":None}),patch.object(runpy,"run_path",side_effect=unadmitted_run_path),patch.object(ctypes,"WinDLL",side_effect=AssertionError("no actual API"),create=True) as api,patch.object(subprocess,"Popen",side_effect=AssertionError("no actual spawn")) as spawn:
             caller=runpy.run_path(str(HERE/"windows-0111-standard-user-native-caller.py"));M=runpy.run_path(str(HERE/"windows-0111-same-run-native.py"))
             for fn,args in ((caller["baseline"],()),(caller["foreign_series"],()),(M["require_standard_source_policy"],(None,None)),(P["run_preflight"],(None,None))):
                 with self.assertRaisesRegex(ValueError,"NOT_ADMITTED"):fn(*args)
@@ -80,7 +89,7 @@ class Tests(unittest.TestCase):
                 with N["held_foreign_stage"](*([None]*9)):self.fail()
             api.assert_not_called();spawn.assert_not_called()
     def test_all_new_actual_entries_hardfalse(self):
-        with patch.object(ctypes,"WinDLL",side_effect=AssertionError("no actual API"),create=True) as api,patch.object(subprocess,"Popen",side_effect=AssertionError("no process")) as spawn:
+        with patch.dict(N["require_admission"].__globals__,{"POLICY_SHA256":None}),patch.object(runpy,"run_path",side_effect=unadmitted_run_path),patch.object(ctypes,"WinDLL",side_effect=AssertionError("no actual API"),create=True) as api,patch.object(subprocess,"Popen",side_effect=AssertionError("no process")) as spawn:
             for fn,args,kw in ((N["actual_foreign_case"],(None,)*7,{}),(N["execute_foreign_fixture"],(None,)*6,{}),(R["held_runtime"],(None,)*5,{"cpwl":True,"native_layout":True}),(R["module_subset"],(None,)*4,{"native_layout":True}),(P["run_preflight"],(None,None),{"native_layout":True}),(P["run_cpwl"],(None,)*16,{"native_layout":True})):
                 with self.assertRaisesRegex(ValueError,"NOT_ADMITTED"):
                     if fn is R["held_runtime"]:

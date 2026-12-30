@@ -37,6 +37,10 @@ HOST_FIX_BASE="ffed655bf51f0c4187d3727678b1e552485bb5b6"
 HOST_FIX_BASE_TREE="7b690458c1fb0b26ec20173600e85b992bcb0ede"
 HOST_FIX_MATERIAL_FILES={'rillframe-dist/windows-0111-native-host-preflight.py': '0f80a65686acb9928d3ed255f490db98fc22827e6ddc9ab2b925fc2d21fc659b', 'rillframe-dist/test-windows-0111-native-host-preflight.py': '7f645f27af4eb7d16d4de333f00bb16596b7663da265e6d526578e32dadf9745', 'rillframe-dist/windows-0111-native-host-preflight.md': 'cbe597144418a19c9746c8bbc7e46f55d5be83e24ffdf3d20e53b5f41bc2cf95'}
 HOST_FIX_PATHS=set(HOST_FIX_MATERIAL_FILES)|{"rillframe-dist/observe-windows-0111-producer.py"}
+BASELINE_CANONICAL_TEST_FIX_BASE="f1a4bd31aeae6e77881fb2ea4c2b7214de89f984"
+BASELINE_CANONICAL_TEST_FIX_BASE_TREE="009461dfb52bca4089b40c4e95a10abcf01d6b28"
+BASELINE_CANONICAL_TEST_FIX_MATERIAL_FILES={'rillframe-dist/test-windows-0111-baseline-owner-admission.py': '1bbe0033fb017fa4b204d575a3d29935dac69621ec515e44f4bea54d39adf49e'}
+BASELINE_CANONICAL_TEST_FIX_PATHS=set(BASELINE_CANONICAL_TEST_FIX_MATERIAL_FILES)|{"rillframe-dist/observe-windows-0111-producer.py"}
 BASELINE_ENV_TEST_FIX_BASE="f1de6c51afc35aa78817c0d0c5f14a40286fb693"
 BASELINE_ENV_TEST_FIX_BASE_TREE="b9ac1a29cad49abf395cea34339e2decdccee1ca"
 BASELINE_ENV_TEST_FIX_MATERIAL_FILES={'rillframe-dist/test-windows-0111-native-host-policy-candidate.py': 'd4745649bc84e7a1eeaef7373e61eec7bd05d021ca09f31d6182b5f5aece1190'}
@@ -204,6 +208,13 @@ def validate_fixture_compiler_version(version, head):
 
 def attest_commit_paths(head):
     need(type(head) is str and COMMIT.fullmatch(head),"Invalid receipt commit identity")
+    if run(["git","rev-parse",head+"^"])==BASELINE_CANONICAL_TEST_FIX_BASE:
+        attest_commit_paths(BASELINE_CANONICAL_TEST_FIX_BASE)
+        need(run(["git","rev-parse",BASELINE_CANONICAL_TEST_FIX_BASE+"^{tree}"])==BASELINE_CANONICAL_TEST_FIX_BASE_TREE,"Exact baseline canonical-test predecessor")
+        need(set(run(["git","diff","--name-only",BASELINE_CANONICAL_TEST_FIX_BASE,head]).splitlines())==BASELINE_CANONICAL_TEST_FIX_PATHS,"Exact baseline canonical-test paths")
+        for path,expected in BASELINE_CANONICAL_TEST_FIX_MATERIAL_FILES.items():
+            need(digest(subprocess.check_output(["git","show",head+":"+path],cwd=ROOT,timeout=30))==expected,"Exact baseline canonical-test material")
+        return
     if run(["git","rev-parse",head+"^"])==BASELINE_ENV_TEST_FIX_BASE:
         attest_commit_paths(BASELINE_ENV_TEST_FIX_BASE)
         need(run(["git","rev-parse",BASELINE_ENV_TEST_FIX_BASE+"^{tree}"])==BASELINE_ENV_TEST_FIX_BASE_TREE,"Exact baseline environment-test predecessor")
@@ -285,7 +296,8 @@ def attest_commit_paths(head):
 def attest_source_paths():
     head=run(["git","rev-parse","HEAD"])
     attest_commit_paths(head)
-    baseline_env_test_fix=(run(["git","rev-parse",head+"^"])==BASELINE_ENV_TEST_FIX_BASE)
+    baseline_canonical_test_fix=(run(["git","rev-parse",head+"^"])==BASELINE_CANONICAL_TEST_FIX_BASE)
+    baseline_env_test_fix=baseline_canonical_test_fix or (run(["git","rev-parse",head+"^"])==BASELINE_ENV_TEST_FIX_BASE)
     baseline_activation=baseline_env_test_fix or (run(["git","rev-parse",head+"^"])==BASELINE_ACTIVATION_BASE)
     baseline_only_recipe=baseline_activation or (run(["git","rev-parse",head+"^"])==BASELINE_ONLY_BASE)
     native_policy_prep=baseline_only_recipe or (run(["git","rev-parse",head+"^"])==NATIVE_POLICY_PREP_BASE)
@@ -294,7 +306,7 @@ def attest_source_paths():
     host=host_fix or (run(["git","rev-parse",head+"^"])==HOST_BASE)
     native=host or (run(["git","rev-parse",head+"^"])==NATIVE_BASE)
     v6=native or (head!=V6_PARENT and run(["git","rev-parse",head+"^"])==V6_RECIPE_PARENT)
-    for path in set(COMBINED_SOURCE_FILES)|set(WIRE_MATERIAL_FILES)|({*V6_PATHS} if v6 else set())|({*NATIVE_PATHS} if native else set())|({*HOST_PATHS} if host else set())|({*HOST_FIX_PATHS} if host_fix else set())|({*HOST_STABLE_PATHS} if host_stable else set())|({*NATIVE_POLICY_PREP_PATHS} if native_policy_prep else set())|({*BASELINE_ONLY_PATHS} if baseline_only_recipe else set())|({*BASELINE_ACTIVATION_PATHS} if baseline_activation else set())|({*BASELINE_ENV_TEST_FIX_PATHS} if baseline_env_test_fix else set())|{"rillframe-dist/observe-windows-0111-producer.py","rillframe-dist/test-windows-0111-producer-observation.py"}:
+    for path in set(COMBINED_SOURCE_FILES)|set(WIRE_MATERIAL_FILES)|({*V6_PATHS} if v6 else set())|({*NATIVE_PATHS} if native else set())|({*HOST_PATHS} if host else set())|({*HOST_FIX_PATHS} if host_fix else set())|({*HOST_STABLE_PATHS} if host_stable else set())|({*NATIVE_POLICY_PREP_PATHS} if native_policy_prep else set())|({*BASELINE_ONLY_PATHS} if baseline_only_recipe else set())|({*BASELINE_ACTIVATION_PATHS} if baseline_activation else set())|({*BASELINE_ENV_TEST_FIX_PATHS} if baseline_env_test_fix else set())|({*BASELINE_CANONICAL_TEST_FIX_PATHS} if baseline_canonical_test_fix else set())|{"rillframe-dist/observe-windows-0111-producer.py","rillframe-dist/test-windows-0111-producer-observation.py"}:
         raw=subprocess.check_output(["git","show",head+":"+path],cwd=ROOT,timeout=30)
         need(digest((ROOT/path).read_bytes().replace(b"\r\n",b"\n"))==digest(raw.replace(b"\r\n",b"\n")),"Combined tracked working source differs")
     need(not run(["git", "status", "--porcelain", "--untracked-files=all"]), "Candidate checkout not clean")

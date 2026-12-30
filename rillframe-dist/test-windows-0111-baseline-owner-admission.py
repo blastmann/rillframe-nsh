@@ -56,8 +56,15 @@ class Scope(unittest.TestCase):
     def test_baseline_only_owned_scratch_never_creates_cargo_home(self):
         fn=O["run_baseline_only"];observe=Mock();attest=Mock()
         with tempfile.TemporaryDirectory() as d:
-            root=Path(d);work=root/"nsh-0111-producer-123";paths={"checked_hosted_paths":Mock()}
-            with patch.dict(os.environ,{**hosted(),"RUNNER_TEMP":d},clear=True),patch.dict(fn.__globals__,{"baseline_only_preflight":Mock(return_value=self.policy),"runpy":Mock(run_path=Mock(return_value=paths)),"observe_owned_baseline":observe,"attest_source_paths":attest}):
+            # Hosted Windows tempfile may return an 8.3 spelling. Compare
+            # the exact canonical target the production gate already uses.
+            root=Path(d).resolve(strict=True);work=root/"nsh-0111-producer-123";paths={"checked_hosted_paths":Mock()}
+            # Deliberate noncanonical lexical spelling, independent of
+            # whether 8.3 short filenames are enabled on this test volume.
+            alias_child=root/"alias-component";alias_child.mkdir()
+            alias=alias_child/".."
+            self.assertNotEqual(alias,root);self.assertEqual(alias.resolve(strict=True),root)
+            with patch.dict(os.environ,{**hosted(),"RUNNER_TEMP":str(alias)},clear=True),patch.dict(fn.__globals__,{"baseline_only_preflight":Mock(return_value=self.policy),"runpy":Mock(run_path=Mock(return_value=paths)),"observe_owned_baseline":observe,"attest_source_paths":attest}):
                 fn({"runId":123},self.policy)
                 self.assertTrue(work.is_dir());self.assertFalse((work/"cargo").exists());self.assertFalse((root/"nsh-desktop-cargo").exists())
                 observe.assert_called_once_with(work,{"runId":123},self.policy,paths)

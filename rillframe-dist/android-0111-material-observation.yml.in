@@ -28,6 +28,10 @@ on:
         description: Tiny synthetic root object grammar probe, stop before real link
         type: boolean
         default: false
+      observe_linux_driver_only:
+        description: Read-only explicit GNU driver identity discovery (no compiler build)
+        type: boolean
+        default: false
       expected_head:
         required: true
         type: string
@@ -39,7 +43,7 @@ permissions:
   actions: read
 jobs:
   observe:
-    if: github.repository == 'blastmann/rillframe-nsh' && github.ref == 'refs/heads/dot/android-0111-release-graph' && github.run_attempt == 1 && inputs.candidate == true && inputs.android_only == true && inputs.resolve_reviewed_candidate_locks_only == false && inputs.root_scope_preflight_only == false
+    if: github.repository == 'blastmann/rillframe-nsh' && github.ref == 'refs/heads/dot/android-0111-release-graph' && github.run_attempt == 1 && inputs.candidate == true && inputs.android_only == true && inputs.resolve_reviewed_candidate_locks_only == false && inputs.root_scope_preflight_only == false && inputs.observe_linux_driver_only == false
     strategy:
       fail-fast: false
       matrix:
@@ -272,7 +276,7 @@ jobs:
           if-no-files-found: error
           retention-days: 7
   resolve_reviewed_candidate_locks:
-    if: github.repository == 'blastmann/rillframe-nsh' && github.ref == 'refs/heads/dot/android-0111-release-graph' && github.run_attempt == 1 && inputs.resolve_reviewed_candidate_locks_only == true && inputs.candidate == false && inputs.android_only == false && inputs.root_codegen_witness == false && inputs.use_frozen_four_patch_lock == false && inputs.root_scope_preflight_only == false
+    if: github.repository == 'blastmann/rillframe-nsh' && github.ref == 'refs/heads/dot/android-0111-release-graph' && github.run_attempt == 1 && inputs.resolve_reviewed_candidate_locks_only == true && inputs.candidate == false && inputs.android_only == false && inputs.root_codegen_witness == false && inputs.use_frozen_four_patch_lock == false && inputs.root_scope_preflight_only == false && inputs.observe_linux_driver_only == false
     runs-on: ubuntu-24.04
     timeout-minutes: 50
     permissions:
@@ -385,7 +389,7 @@ jobs:
           if-no-files-found: error
           retention-days: 7
   root_scope_preflight:
-    if: github.repository == 'blastmann/rillframe-nsh' && github.ref == 'refs/heads/dot/android-0111-release-graph' && github.run_attempt == 1 && inputs.root_scope_preflight_only == true && inputs.candidate == false && inputs.android_only == false && inputs.root_codegen_witness == false && inputs.resolve_reviewed_candidate_locks_only == false && inputs.use_frozen_four_patch_lock == false
+    if: github.repository == 'blastmann/rillframe-nsh' && github.ref == 'refs/heads/dot/android-0111-release-graph' && github.run_attempt == 1 && inputs.root_scope_preflight_only == true && inputs.candidate == false && inputs.android_only == false && inputs.root_codegen_witness == false && inputs.resolve_reviewed_candidate_locks_only == false && inputs.use_frozen_four_patch_lock == false && inputs.observe_linux_driver_only == false
     runs-on: ubuntu-24.04
     timeout-minutes: 12
     permissions:
@@ -440,5 +444,56 @@ jobs:
         with:
           name: android-0111-root-scope-preflight-${{ github.run_attempt }}
           path: evidence/root-scope-preflight.json
+          if-no-files-found: error
+          retention-days: 7
+
+  linux_driver_discovery:
+    if: github.repository == 'blastmann/rillframe-nsh' && github.ref == 'refs/heads/dot/android-0111-release-graph' && github.run_attempt == 1 && inputs.candidate == true && inputs.android_only == false && inputs.root_codegen_witness == false && inputs.resolve_reviewed_candidate_locks_only == false && inputs.use_frozen_four_patch_lock == false && inputs.root_scope_preflight_only == false && inputs.observe_linux_driver_only == true
+    runs-on: ubuntu-24.04
+    timeout-minutes: 2
+    permissions:
+      contents: read
+      actions: read
+    env:
+      EXPECTED_HEAD: ${{ inputs.expected_head }}
+      EXPECTED_TREE: ${{ inputs.expected_tree }}
+      CANDIDATE: ${{ inputs.candidate }}
+      ANDROID_ONLY: ${{ inputs.android_only }}
+      ROOT_CODEGEN: ${{ inputs.root_codegen_witness }}
+      RESOLVER_ONLY: ${{ inputs.resolve_reviewed_candidate_locks_only }}
+      FROZEN_LOCK: ${{ inputs.use_frozen_four_patch_lock }}
+      ROOT_SCOPE: ${{ inputs.root_scope_preflight_only }}
+      LINUX_DRIVER_ONLY: ${{ inputs.observe_linux_driver_only }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+          sparse-checkout-cone-mode: false
+          sparse-checkout: |
+            rillframe-dist/android_0111_root_link_witness.py
+            rillframe-dist/linux_0111_driver_discovery.py
+            rillframe-dist/test_linux_0111_driver_discovery.py
+            rillframe-dist/android-0111-material-observation.yml.in
+            .github/workflows/rillframe-promote.yml
+      - name: Gate exact public hosted read-only driver observation
+        shell: bash
+        run: |
+          set -euo pipefail
+          [[ "$RUNNER_ENVIRONMENT" = github-hosted && "$GITHUB_REPOSITORY" = blastmann/rillframe-nsh && "$GITHUB_EVENT_NAME" = workflow_dispatch && "$GITHUB_REF" = refs/heads/dot/android-0111-release-graph && "$GITHUB_RUN_ATTEMPT" = 1 ]]
+          [[ "$EXPECTED_HEAD" =~ ^[0-9a-f]{40}$ && "$EXPECTED_TREE" =~ ^[0-9a-f]{40}$ ]]
+          [[ "$GITHUB_SHA" = "$EXPECTED_HEAD" && "$(git rev-parse HEAD)" = "$EXPECTED_HEAD" && "$(git rev-parse HEAD^{tree})" = "$EXPECTED_TREE" ]]
+          [[ -z "$(git status --porcelain --untracked-files=no)" ]]
+          cmp rillframe-dist/android-0111-material-observation.yml.in .github/workflows/rillframe-promote.yml
+          (cd rillframe-dist && python3 -B -m unittest test_linux_0111_driver_discovery -q)
+          umask 077
+          mkdir "$GITHUB_WORKSPACE/linux-driver-evidence"
+          timeout 45s python3 -B rillframe-dist/linux_0111_driver_discovery.py > "$GITHUB_WORKSPACE/linux-driver-evidence/driver-observation.json"
+          test -s "$GITHUB_WORKSPACE/linux-driver-evidence/driver-observation.json"
+          test "$(wc -c < "$GITHUB_WORKSPACE/linux-driver-evidence/driver-observation.json")" -le 32768
+      - name: Retain sanitized GNU driver candidate identity only
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+        with:
+          name: linux-0111-driver-discovery-only-${{ github.run_attempt }}
+          path: linux-driver-evidence/driver-observation.json
           if-no-files-found: error
           retention-days: 7

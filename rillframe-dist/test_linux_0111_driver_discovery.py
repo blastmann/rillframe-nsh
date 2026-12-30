@@ -1,0 +1,50 @@
+import unittest
+from unittest.mock import patch
+from pathlib import Path
+import linux_0111_driver_discovery as D
+
+def env():
+    return {"GITHUB_ACTIONS":"true","RUNNER_ENVIRONMENT":"github-hosted","GITHUB_REPOSITORY":"blastmann/rillframe-nsh",
+            "GITHUB_REF":"refs/heads/dot/android-0111-release-graph","GITHUB_EVENT_NAME":"workflow_dispatch",
+            "GITHUB_RUN_ATTEMPT":"1","EXPECTED_HEAD":"1"*40,"GITHUB_SHA":"1"*40,"EXPECTED_TREE":"2"*40,"GITHUB_RUN_ID":"123",
+            "ImageOS":"ubuntu24","ImageVersion":"20261129.29.1","CANDIDATE":"true","ANDROID_ONLY":"false","ROOT_CODEGEN":"false",
+            "RESOLVER_ONLY":"false","FROZEN_LOCK":"false","ROOT_SCOPE":"false","LINUX_DRIVER_ONLY":"true"}
+
+class TestDiscovery(unittest.TestCase):
+    def test_gate(self):D.gate(env(),"x86_64","Linux")
+    def test_exclusivity(self):
+        for k in ("ANDROID_ONLY","ROOT_CODEGEN","RESOLVER_ONLY","FROZEN_LOCK","ROOT_SCOPE"):
+            e=env();e[k]="true"
+            with self.assertRaises(ValueError):D.gate(e,"x86_64","Linux")
+    def test_host_identity(self):
+        for k,v in (("RUNNER_ENVIRONMENT","self-hosted"),("GITHUB_RUN_ATTEMPT","2"),("GITHUB_SHA","3"*40),("ImageOS","ubuntu22"),("GITHUB_REPOSITORY","other/repo")):
+            e=env();e[k]=v
+            with self.assertRaises(ValueError):D.gate(e,"x86_64","Linux")
+    def test_gate_before_probe(self):
+        with patch.object(D,"identity") as probe:
+            with self.assertRaises(ValueError):D.observe({})
+            probe.assert_not_called()
+    def test_single(self):
+        self.assertEqual(D.single(b"x86_64-linux-gnu\n",r"x86_64-linux-gnu","bad"),"x86_64-linux-gnu")
+        for b in (b"x86_64-linux-gnu",b"x86_64-linux-gnu\nother\n",b"aarch64-linux-gnu\n"):
+            with self.assertRaises(ValueError):D.single(b,r"x86_64-linux-gnu","bad")
+    def test_package_provenance(self):
+        calls=[]
+        def q(args):
+            calls.append(args)
+            return ((b"gcc-13: /usr/bin/x86_64-linux-gnu-gcc-13\n" if args[0]=="-S" else b"gcc-13\t13.3.0-1\n"),{"bytes":1,"sha256":"a"*64})
+        r=D.source_package(q,"/usr/bin/x86_64-linux-gnu-gcc-13")
+        self.assertEqual(r["name"],"gcc-13")
+        self.assertEqual(calls[0],["-S","/usr/bin/x86_64-linux-gnu-gcc-13"])
+        with self.assertRaises(ValueError):D.source_package(q,"/usr/bin/clang")
+    def test_bare_linker_is_candidate_only(self):
+        self.assertEqual(D.linker_resolution("ld",Path("unused")),"GNU_DEFAULT_LINKER_CANDIDATE_ONLY")
+        with self.assertRaises(ValueError):D.linker_resolution("lld",Path("unused"))
+    def test_absolute_linker_mismatch(self):
+        with patch.object(D.Path,"resolve",return_value=Path("other")):
+            with self.assertRaises(ValueError):D.linker_resolution("/usr/bin/ld",Path("expected"))
+    def test_version(self):
+        self.assertEqual(D.version(b"cc (Ubuntu 13.3.0-6ubuntu2~24.04) 13.3.0\nCopyright\n",r"[A-Za-z0-9_+.-]+ \([A-Za-z0-9 .+~:()-]+\) [0-9.]+"),"cc (Ubuntu 13.3.0-6ubuntu2~24.04) 13.3.0")
+        with self.assertRaises(ValueError):D.version(b"unexpected\n",r"GNU ld .*")
+
+if __name__=="__main__":unittest.main()

@@ -1,0 +1,161 @@
+"""Read-only explicit GNU driver discovery. Never compiles or authorizes a release."""
+import contextlib
+import json
+import os
+from pathlib import Path
+import platform
+import re
+import selectors
+import stat
+import struct
+import subprocess
+import time
+
+from android_0111_root_link_witness import Held, actual_driver_pin, pack, sha, need
+
+TARGET = "x86_64-unknown-linux-gnu"
+ENV = {"LANG": "C", "LC_ALL": "C", "PATH": "/usr/bin:/bin"}
+CAP = 8192
+RUST = Path("/home/runner/.rustup/toolchains/1.99.1-x86_64-unknown-linux-gnu/bin/rustc")
+FLAGS = ("CANDIDATE", "ANDROID_ONLY", "ROOT_CODEGEN", "RESOLVER_ONLY", "FROZEN_LOCK", "ROOT_SCOPE", "LINUX_DRIVER_ONLY")
+
+def gate(env, machine, sysname):
+    need(sysname == "Linux" and machine == "x86_64" and all(env.get(k)==v for k,v in {
+        "GITHUB_ACTIONS":"true", "RUNNER_ENVIRONMENT":"github-hosted",
+        "GITHUB_REPOSITORY":"blastmann/rillframe-nsh", "GITHUB_REF":"refs/heads/dot/android-0111-release-graph",
+        "GITHUB_EVENT_NAME":"workflow_dispatch", "GITHUB_RUN_ATTEMPT":"1",
+        "EXPECTED_HEAD":env.get("GITHUB_SHA"), "CANDIDATE":"true", "ANDROID_ONLY":"false",
+        "ROOT_CODEGEN":"false","RESOLVER_ONLY":"false","FROZEN_LOCK":"false","ROOT_SCOPE":"false","LINUX_DRIVER_ONLY":"true",
+    }.items()),"LINUX_DRIVER_ADMISSION")
+    need(all(re.fullmatch(r"[0-9a-f]{40}",env.get(k,"")) for k in ("EXPECTED_HEAD","EXPECTED_TREE"))
+         and re.fullmatch(r"[1-9][0-9]{1,19}",env.get("GITHUB_RUN_ID",""))
+         and env.get("ImageOS") == "ubuntu24"
+         and re.fullmatch(r"[0-9]{8}\.[0-9]{1,4}\.[0-9]{1,4}",env.get("ImageVersion","")),
+         "LINUX_DRIVER_RUN_IDENTITY")
+
+def ordinary(path, allowed):
+    need(path.is_absolute() and str(path).startswith("/") and not any(x in ("..",".") for x in path.parts),
+         "LINUX_DRIVER_LEXICAL")
+    real=path.resolve(strict=True)
+    need(any(real.is_relative_to(p) for p in allowed),"LINUX_DRIVER_PATH_SCOPE")
+    return real
+
+def identity(stack,path,allowed):
+    real=ordinary(path,allowed)
+    held=Held(stack,real,256<<20)
+    st=real.stat()
+    need(st.st_mode & 0o111 and not st.st_mode & (stat.S_ISUID|stat.S_ISGID),"LINUX_DRIVER_EXEC_MODE")
+    head=held.file.read(64);held.file.seek(0)
+    need(len(head)>=64 and head[:6]==b"\x7fELF\x02\x01" and struct.unpack_from("<HH",head,16)[0] in (2,3)
+         and struct.unpack_from("<H",head,18)[0]==62,"LINUX_DRIVER_ELF")
+    return {"path":str(path),"resolved":str(real),"pin":actual_driver_pin(path,held)},held
+
+def query(path, args, held, deadline):
+    # Only fixed callsites below; bounded live pipe reads, no shell or file output.
+    held.recheck();need(path.resolve(strict=True)==held.path,"LINUX_DRIVER_CHANGED")
+    limit=min(deadline,time.monotonic()+3)
+    need(limit>time.monotonic(),"LINUX_DRIVER_TIMEOUT")
+    with subprocess.Popen([str(path),*args],stdin=subprocess.DEVNULL,stdout=subprocess.PIPE,stderr=subprocess.PIPE,
+                          cwd="/",env=ENV,shell=False,start_new_session=True) as proc:
+        result={"stdout":bytearray(),"stderr":bytearray()}
+        try:
+            with selectors.DefaultSelector() as s:
+                for key,stream in (("stdout",proc.stdout),("stderr",proc.stderr)):s.register(stream,selectors.EVENT_READ,key)
+                while s.get_map():
+                    remaining=limit-time.monotonic()
+                    need(remaining>0,"LINUX_DRIVER_TIMEOUT")
+                    for key,_ in s.select(remaining):
+                        b=os.read(key.fileobj.fileno(),4096)
+                        if not b:s.unregister(key.fileobj);continue
+                        result[key.data].extend(b)
+                        need(len(result[key.data])<=CAP,"LINUX_DRIVER_STREAM_CAP")
+            need(proc.wait(timeout=max(0.001,limit-time.monotonic()))==0,"LINUX_DRIVER_QUERY_EXIT")
+        finally:
+            if proc.poll() is None:proc.kill();proc.wait(timeout=2)
+    held.recheck();need(path.resolve(strict=True)==held.path and not result["stderr"],"LINUX_DRIVER_QUERY_STDERR")
+    out=bytes(result["stdout"]);need(0<len(out)<=CAP,"LINUX_DRIVER_QUERY_EMPTY")
+    return out,{"bytes":len(out),"sha256":sha(out)}
+
+def single(data, pattern, label):
+    text=data.decode("ascii","strict")
+    need(text.endswith("\n") and "\n" not in text[:-1] and re.fullmatch(pattern,text[:-1]) is not None,label)
+    return text[:-1]
+
+def version(data, pattern):
+    first=data.splitlines()[0].decode("ascii","strict")
+    need(len(first)<=200 and re.fullmatch(pattern,first) is not None,"LINUX_DRIVER_VERSION")
+    return first
+
+def source_package(queryfn, path):
+    s,sp=queryfn(["-S",path])
+    line=single(s,r"[a-z0-9][a-z0-9+.:~-]{0,127}: /[A-Za-z0-9_./+-]+","LINUX_DRIVER_PACKAGE_OWNER")
+    owner,actual=line.split(": ",1);need(actual==path,"LINUX_DRIVER_PACKAGE_PATH")
+    t,tp=queryfn(["-W","-f=${binary:Package}\t${Version}\n",owner])
+    exact=single(t,r"[a-z0-9][a-z0-9+.:~-]{0,127}\t[A-Za-z0-9.+:~_-]{1,128}","LINUX_DRIVER_PACKAGE_VERSION")
+    name,v=exact.split("\t");need(name==owner or name.split(":")[0]==owner.split(":")[0],"LINUX_DRIVER_PACKAGE_ID")
+    return {"name":name,"version":v,"ownerQuery":sp,"versionQuery":tp}
+
+def linker_resolution(raw,ld):
+    if raw=="ld":return "GNU_DEFAULT_LINKER_CANDIDATE_ONLY"
+    need(raw.startswith("/") and Path(raw).resolve(strict=True)==ld,"LINUX_DRIVER_LINKER_MISMATCH")
+    return "GNU_REPORTED_LINKER_CANDIDATE_ONLY"
+
+def observe(env):
+    gate(env,platform.machine(),platform.system())
+    deadline=time.monotonic()+30
+    allowed=(Path("/usr/bin"),Path("/usr/lib/gcc/x86_64-linux-gnu"))
+    with contextlib.ExitStack() as stack:
+        cc,ch=identity(stack,Path("/usr/bin/cc"),allowed)
+        gcc,gh=identity(stack,Path("/usr/bin/gcc"),allowed)
+        need(cc["resolved"]==gcc["resolved"] and ch.key==gh.key and ch.digest==gh.digest,"LINUX_DRIVER_ALIAS_MISMATCH")
+        ld,lh=identity(stack,Path("/usr/bin/ld"),allowed)
+        targetld,tlh=identity(stack,Path("/usr/bin/x86_64-linux-gnu-ld"),allowed)
+        need(ld["resolved"]==targetld["resolved"] and lh.key==tlh.key,"LINUX_DRIVER_LD_ALIAS")
+        dpkg,dh=identity(stack,Path("/usr/bin/dpkg-query"),allowed)
+        def dq(args):return query(Path(dpkg["path"]),args,dh,deadline)
+        rows={}
+        for tool,held in ((cc,ch),(gcc,gh)):
+            p=Path(tool["path"]);raw,r=query(p,["--version"],held,deadline)
+            tool["version"]=version(raw,r"[A-Za-z0-9_+.-]+ \([A-Za-z0-9 .+~:()-]+\) [0-9.]+")
+            tool["versionQuery"]=r
+            raw,r=query(p,["-dumpmachine"],held,deadline)
+            tool["target"]=single(raw,r"x86_64-linux-gnu","LINUX_DRIVER_TARGET");tool["targetQuery"]=r
+            raw,r=query(p,["-dumpfullversion"],held,deadline)
+            tool["fullVersion"]=single(raw,r"[0-9]+\.[0-9]+(?:\.[0-9]+)?","LINUX_DRIVER_FULL_VERSION");tool["fullVersionQuery"]=r
+            rows[tool["path"]]=tool
+        need(cc["fullVersion"]==gcc["fullVersion"],"LINUX_DRIVER_VERSION_MISMATCH")
+        cc["package"]=gcc["package"]=source_package(dq,cc["resolved"])
+        raw,r=query(Path(cc["path"]),["-print-prog-name=collect2"],ch,deadline)
+        collect=single(raw,r"/usr/lib/gcc/x86_64-linux-gnu/[0-9]+/collect2","LINUX_DRIVER_COLLECT2")
+        collector,coh=identity(stack,Path(collect),allowed);collector["query"]=r;collector["package"]=source_package(dq,collector["resolved"])
+        raw,r=query(Path(cc["path"]),["-print-prog-name=ld"],ch,deadline)
+        value=single(raw,r"(?:ld|/usr/[A-Za-z0-9_./+-]+)","LINUX_DRIVER_LD_REPORT")
+        mode=linker_resolution(value,lh.path)
+        raw,lr=query(Path(ld["path"]),["--version"],lh,deadline)
+        ld["version"]=version(raw,r"GNU ld \([A-Za-z0-9 .+~:()-]+\) [0-9.]+")
+        ld["versionQuery"]=lr;ld["package"]=source_package(dq,ld["resolved"])
+        rust={"status":"NOT_OBSERVED"}
+        if RUST.exists():
+            rust,rh=identity(stack,RUST,(RUST.parent,))
+            raw,rr=query(RUST,["-Vv"],rh,deadline)
+            s=raw.decode("ascii","strict")
+            need(s.startswith("rustc 1.99.1 ") and "\nrelease: 1.99.1\n" in s and "\nhost: "+TARGET+"\n" in s,"LINUX_DRIVER_RUSTC_ID")
+            rust.update(status="EXACT_PREINSTALLED_VERSION_OBSERVED_ONLY",versionQuery=rr)
+            rh.recheck()
+        for tool,held in ((cc,ch),(gcc,gh),(ld,lh),(targetld,tlh),(dpkg,dh),(collector,coh)):
+            held.recheck();need(Path(tool["path"]).resolve(strict=True)==held.path,"LINUX_DRIVER_FINAL_IDENTITY")
+    return {"schema":1,"scope":"FROZEN_LINUX_EXPLICIT_DRIVER_DISCOVERY_ONLY","candidateOnly":True,
+            "recipe":env["EXPECTED_HEAD"],"tree":env["EXPECTED_TREE"],"run":env["GITHUB_RUN_ID"],"attempt":1,
+            "image":env["ImageOS"],"imageVersion":env["ImageVersion"],"target":TARGET,
+            "driver":cc,"gcc":gcc,"collect2":collector,"ld":ld,"ldAlias":targetld,
+            "linkerDiscovery":{"status":mode,"reported":value,"query":r,"effectiveLinkerProven":False},
+            "rustcObservation":rust,"packageQuery":dpkg,
+            "driverReadOnlyQueries":True,"compilerBuildInvoked":False,"linkerInvoked":False,"productBuilt":False,"native":False,"relink":False,
+            "rightsApproved":False,"releaseAuthorized":False,"defaultAuthorized":False}
+
+if __name__=="__main__":
+    try:
+        data=pack(observe(os.environ));need(len(data)<=32768,"LINUX_DRIVER_RECEIPT_CAP")
+    except (OSError,ValueError,UnicodeError,subprocess.SubprocessError):
+        raise SystemExit("LINUX_DRIVER_DISCOVERY_NONPASS") from None
+    print(data.decode("ascii"),end="")

@@ -579,3 +579,61 @@ candidate names and duplicates, reports descriptor index, bounded name size
 and SHA-256, numeric descriptor fields, and only exact existing reviewed
 system-name vocabulary (unknown names are never exported raw). It does not
 claim an IAT or descriptor-overlap proof or infer which old predicate fired.
+
+
+Actual isolated descriptor run 52857327226/job 163629817405 at db35e02e/
+7e5b31f3 retained actual Cargo exit0 and build-finished true; root0,
+natural Job847/0, both EOF, held actual test executable 56,251,904B.
+Overall strict PE NONPASS: 49 terminated import descriptors, 44 known
+first occurrences, 2 exact case-alias duplicates and 3 unreviewed names,
+zero invalid names or candidate-library imports. Name-byte SHA comparisons:
+descriptor 0 KERNEL32.dll / 35 kernel32.dll; descriptor 10
+advapi32.dll / 39 ADVAPI32.dll. The three public candidate names match
+exact historical name length and SHA: descriptor 28 oleacc.dll, 33
+propsys.dll, 48 api-ms-win-crt-locale-l1-1-0.dll. They are NOT admitted
+module identities. No raw test PE, runtime test or native load was retained.
+
+Microsoft describes case-independent mapped module lookup
+(https://learn.microsoft.com/windows/win32/api/libloaderapi/nf-libloaderapi-getmodulehandlew)
+and distinct loaded/known DLL search rules
+(https://learn.microsoft.com/windows/win32/dlls/dynamic-link-library-search-order).
+The static PE format still describes one descriptor per referenced DLL.
+No duplicate acceptance is granted by this prospective diagnostic. The full
+bounded all-descriptor static check requires exact unbound AMD64 64-bit INT
+and IAT entries including terminal zero, valid ordinal/name bounds, unique
+nonoverlapping virtual/raw table slots and nonoverlap with name data, exact
+two observed case aliases only, and finite symbol/table digests. Its success
+would be a static observation, not a runtime or module trust result.
+
+Existing exact locked public windows 0.62.2 registry archive
+527fadee13e0c05939a6a05d5bd6eec6cd2e3dbd648b9f8e447c6518133d8580
+contains 17 oleacc.dll link declarations in Win32/UI/Accessibility and 65
+propsys.dll declarations in UI/Shell/PropertiesSystem; windows-sys 0.61.2
+archive ae137229bcbd6cdf0f7b80a31df61766145077ddf49416a728b02cb3921ff3fc
+contains corresponding 17/65 declarations. Exact windows-link 0.2.1 archive
+f0805222e57f7521d6a62e36fa9163bc891acd422f971defe97d64e70d0a4fe5
+src/lib.rs ca9cf5a2a97cf72d855c677c936355b6d29e41682e5abfa505f28b3d216b5333
+contains raw-dylib +verbatim link declarations. These are source
+correspondences, not actual causality. Official accessibility library
+(https://learn.microsoft.com/en-us/windows/win32/winauto/header-and-lib-files),
+property-system DLL (https://learn.microsoft.com/en-us/windows/win32/api/propsys/nf-propsys-psgetpropertysystem),
+and Universal CRT contracts (https://learn.microsoft.com/cpp/windows/universal-crt-deployment)
+establish public roles, not current-host module trust.
+
+The next proposed isolated metadata + source-only diagnostic is dormant.
+Before Cargo, exact same-host canonical held AMD64 kernelbase/ucrtbase bytes
+and coherent signature projections must match existing independently reviewed
+host pins. Direct new oleacc/propsys are read only, held/signed candidate
+observations with same known signer-root SHA, no standard-child access or
+trust grant. Microsoft distinguishes API-set names from physical files; use
+only the documented IsApiSetImplemented/GetApiSetModuleBaseName query
+(https://learn.microsoft.com/en-us/windows/win32/api/apiquery2/nf-apiquery2-getapisetmodulebasename).
+This permits exactly the System32 API-query helper contract
+api-ms-win-core-apiquery-l2-1-1.dll, bound to the known verified already mapped
+kernelbase backing, direct checked export addresses, exact locale contract
+query and checked FreeLibrary. No target DLL load, target export lookup,
+undocumented PEB/schema parsing, fallback, or generic helper. If unsupported,
+ambiguous or noncoherent, fail before Cargo and retain a finite metadata
+receipt. Even a successful host-base-name lookup does not establish target
+loading or exports. Both diagnostic and full native activation slots remain
+hard false until new exact review; only isolated role can be considered next.

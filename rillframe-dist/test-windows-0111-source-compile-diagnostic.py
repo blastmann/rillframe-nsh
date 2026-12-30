@@ -18,7 +18,7 @@ class Tests(unittest.TestCase):
                 with self.assertRaises(ValueError):D["require_admission"](env|{k:"invalid"})
         with self.assertRaises(ValueError):O["dispatch_options"]({D["MODE"]:"true"})
     def test_descriptor_activation_exact_isolated_only(self):
-        self.assertEqual(D["POLICY_SHA256"],D["sha"](D["canonical"](D["policy"]())))
+        self.assertIsNone(D["POLICY_SHA256"])
         self.assertIsNone(D["SOURCE_FIRST_POLICY_SHA256"])
         with self.assertRaises(ValueError):D["require_source_first_admission"]({"RF_STANDARD_USER_NATIVE_0111":"true"})
     def test_command_scope(self):
@@ -91,8 +91,8 @@ class Tests(unittest.TestCase):
             def layout(scope,runner,current):
                 self.assertEqual(scope,{"recipeHead":"a"*40,"recipeTree":"b"*40,"runId":123});self.assertEqual(current,env)
                 return raw,step
-            native_value=D["N"]["native_policy"]();native=dict(D["N"],native_policy=lambda:native_value,require_admission=lambda current: self.assertEqual(current,env))
-            with patch.dict(g,{"N":native,"SOURCE_FIRST_POLICY_SHA256":D["sha"](D["canonical"](p))}),patch.object(runpy,"run_path",return_value={"layout_step":layout}):
+            native_value=D["N"]["native_policy"]();native=dict(D["N"],native_policy=lambda:native_value,require_admission=lambda current: self.assertEqual(current,env));real_run_path=runpy.run_path
+            with patch.dict(g,{"N":native,"SOURCE_FIRST_POLICY_SHA256":D["sha"](D["canonical"](p))}),patch.object(runpy,"run_path",side_effect=lambda path:{"layout_step":layout} if str(path).endswith("windows-0111-standard-user-native-caller.py") else real_run_path(path)):
                 accepted,identity,actual,external=D["require_source_first_admission"](env)
                 self.assertEqual(accepted,p);self.assertEqual(actual,raw);self.assertEqual(external,step);self.assertEqual(identity["runId"],123)
                 for name in D["OTHERS"]:
@@ -105,7 +105,7 @@ class Tests(unittest.TestCase):
     def test_postflight_finite_failure_stages(self):
         raw=D["canonical"]({"reason":"build-finished","success":True})
         def summary(b):return {"present":True,"full":True,"bytes":len(b),"capturedBytes":len(b),"sha256":D["sha"](b)}
-        child={"actualTestExe":{"sha256":"a"*64,"bytes":500},"cargoJson":summary(raw),"cargoStderr":summary(b""),"cargoMessages":D["cargo_messages"](raw,True),"stderrDiagnostic":D["finite_stderr"](b"")}
+        child={"actualTestExe":{"sha256":D["sha"](b"test"),"bytes":4},"cargoJson":summary(raw),"cargoStderr":summary(b""),"cargoMessages":D["cargo_messages"](raw,True),"stderrDiagnostic":D["finite_stderr"](b"")}
         g=D["final_source_postflight"].__globals__
         cases={"stream":"source-compile-retained-stream-recheck","artifact":"source-compile-artifact-reparse","hold":"source-compile-executable-hold","pe":"source-compile-executable-pe","allow":"source-compile-executable-import-policy","rehash":"source-compile-executable-rehash","release":"source-compile-executable-release","lineage":"source-compile-final-lineage"}
         with tempfile.TemporaryDirectory() as td:
@@ -118,7 +118,7 @@ class Tests(unittest.TestCase):
                 @contextlib.contextmanager
                 def held(*a,**k):
                     if key=="hold":fail()
-                    yield {"meta":child["actualTestExe"],"identity":(1,2,3,500,4,5)}
+                    yield {"meta":child["actualTestExe"],"identity":(1,2,3,4,4,5),"chunks":lambda:iter((b"test",))}
                     if key=="release":fail()
                 pm=dict(M,parse_cargo_test_artifact=lambda *a: fail() if key=="artifact" else exe,source_exe_imports=lambda *a,**kw:fail() if key=="pe" else ["kernel32.dll"],file_meta=lambda *a:fail() if key=="rehash" else child["actualTestExe"])
                 row={"compile":child,"postCompileProgress":D["progress_template"](),"status":"NONPASS","failedStage":None}
@@ -199,6 +199,70 @@ class Tests(unittest.TestCase):
         row=M["strict_json"](raw);self.assertEqual((row["status"],row["failedStage"],row["failureReason"]),("NONPASS","source-compile-executable-pe","PE_DUPLICATE_OR_CANDIDATE_IMPORT"))
         D["qualify_compile"](D["validate_capture"](row["capture"],D["canonical"](row["compile"])),D["validate_child"](row["compile"]))
         self.assertTrue(row["postCompileProgress"]["executableHeld"]);self.assertFalse(row["liveHoldEstablishedForProduct"])
+    def test_structural_thunk_exact_alias_pairs(self):
+        P=runpy.run_path(str(H/"windows-0111-source-pe-structural-proof.py"))
+        names=[b"KERNEL32.dll",b"kernel32.dll",b"advapi32.dll",b"ADVAPI32.dll"]
+        def make(ns,*,overlap=False,differ=False,bad_ordinal=False,named=False):
+            raw=bytearray(4608);raw[:2]=b"MZ";struct.pack_into("<I",raw,0x3c,0x80);raw[0x80:0x84]=b"PE\0\0"
+            struct.pack_into("<HHIIIHH",raw,0x84,0x8664,1,0,0,0,240,2)
+            opt=0x98;struct.pack_into("<H",raw,opt,0x20b);struct.pack_into("<I",raw,opt+108,16);struct.pack_into("<II",raw,opt+120,0x1000,(len(ns)+1)*20)
+            struct.pack_into("<IIII",raw,opt+240+8,0x1000,0x1000,0x1000,0x200)
+            for i,n in enumerate(ns):
+                nrva=0x1100+i*64;lrva=0x1300+i*32;arva=0x1500+(0 if overlap and i==1 else i)*32
+                struct.pack_into("<IIIII",raw,0x200+i*20,lrva,0,0,nrva,arva)
+                off=0x200+nrva-0x1000;raw[off:off+len(n)+1]=n+b"\0"
+                val=(1<<63)|1
+                if named and i==0:
+                    val=0x1700;struct.pack_into("<H",raw,0x900,2);raw[0x902:0x907]=b"Func\0"
+                if bad_ordinal and i==0:val=(1<<63)|(1<<16)|1
+                struct.pack_into("<QQ",raw,0x200+lrva-0x1000,val,0);struct.pack_into("<QQ",raw,0x200+arva-0x1000,val+1 if differ and i==0 else val,0)
+            return bytes(raw)
+        def proof(raw):
+            diag={}
+            with self.assertRaises(ValueError):M["source_exe_imports"](raw,diagnostic=diag,allowed_imports=["advapi32.dll","kernel32.dll"])
+            return P["observe"](raw,diag)
+        row=proof(make(names,named=True));self.assertEqual(row["status"],"STATIC_EXACT_CASE_ALIAS_THUNKS_REVIEW_REQUIRED");self.assertEqual(row["totalThunks"],4);self.assertTrue(row["tablesDisjoint"] and row["namesDisjointFromTables"]);self.assertFalse(row["duplicateAcceptanceAuthorized"])
+        self.assertEqual(row["rows"][0]["namedCount"],1);self.assertEqual(len(row["aliasGroups"]),2)
+        for kw,reason in (({"overlap":True},"TABLE_OVERLAP"),({"differ":True},"THUNK_DIFFER"),({"bad_ordinal":True},"THUNK_ORDINAL")):
+            bad=proof(make(names,**kw));self.assertEqual((bad["status"],bad["failureReason"]),("NONPASS",reason))
+        bad=proof(make([b"KERNEL32.DLL",*names[1:]]));self.assertEqual(bad["failureReason"],"ALIAS_GROUP")
+    def test_metadata_direct_export_static_no_forwarder(self):
+        S=runpy.run_path(str(H/"windows-0111-source-system-module-observation.py"))
+        raw=bytearray(1536);raw[:2]=b"MZ";struct.pack_into("<I",raw,0x3c,0x80);raw[0x80:0x84]=b"PE\0\0"
+        struct.pack_into("<HHIIIHH",raw,0x84,0x8664,1,0,0,0,240,2);opt=0x98;struct.pack_into("<H",raw,opt,0x20b);struct.pack_into("<I",raw,opt+108,16);struct.pack_into("<II",raw,opt+112,0x1000,0x100)
+        section=opt+240;struct.pack_into("<IIII",raw,section+8,0x400,0x1000,0x400,0x200);struct.pack_into("<I",raw,section+36,0x20000000)
+        struct.pack_into("<IIHHIIIIIII",raw,0x200,0,0,0,0,0,1,2,2,0x1040,0x1048,0x1050);struct.pack_into("<II",raw,0x240,0x1200,0x1210);struct.pack_into("<II",raw,0x248,0x1060,0x1080);struct.pack_into("<HH",raw,0x250,0,1)
+        a=b"IsApiSetImplemented\0";b=b"GetApiSetModuleBaseName\0";raw[0x260:0x260+len(a)]=a;raw[0x280:0x280+len(b)]=b
+        self.assertEqual(S["direct_export_rva"](bytes(raw),"IsApiSetImplemented"),0x1200);self.assertEqual(S["direct_export_rva"](bytes(raw),"GetApiSetModuleBaseName"),0x1210)
+        for value in (0,0x1070,0x5000):
+            altered=bytearray(raw);struct.pack_into("<I",altered,0x240,value)
+            with self.assertRaises(ValueError):S["direct_export_rva"](bytes(altered),"IsApiSetImplemented")
+        with self.assertRaises(ValueError):S["direct_export_rva"](bytes(raw),"LoadLibraryW")
+    def test_actual_descriptor_rows_unchanged(self):
+        raw=(H/"windows-0111-source-pe-descriptor-actual-nonpass-52857327226.json").read_bytes();self.assertEqual(D["sha"](raw),"38ff8f38ce1803c79f67bc72bb3f6155cbc80a03a8fe8545d2cfee9c5c3fa6d1")
+        r=M["strict_json"](raw);d=r["postCompileProgress"]["peDescriptorDiagnostic"];self.assertTrue(d["terminated"]);self.assertEqual(len(d["rows"]),49)
+        aliases=[(row["descriptorIndex"],row["duplicateOf"],row["knownAllowedName"]) for row in d["rows"] if row["classification"]=="DUPLICATE_NAME"]
+        self.assertEqual(aliases,[(35,0,"kernel32.dll"),(39,10,"advapi32.dll")])
+        names={28:"oleacc.dll",33:"propsys.dll",48:"api-ms-win-crt-locale-l1-1-0.dll"}
+        for i,n in names.items():self.assertEqual(d["rows"][i]["nameSha256"],D["sha"](n.encode("ascii")))
+        self.assertEqual(r["status"],"NONPASS");self.assertEqual(r["failureReason"],"PE_DUPLICATE_NAME")
+    def test_metadata_query_only_exact_helper(self):
+        S=runpy.run_path(str(H/"windows-0111-source-system-module-observation.py"))
+        class Fake:
+            def __init__(self,available=True,mapped=42,host="ucrtbase.dll",release_ok=True):self.available=available;self.mapped=mapped;self.host=host;self.release_ok=release_ok;self.calls=[]
+            def verify_backing(self,*args):self.calls.append("backing")
+            def implemented(self,*args):self.calls.append("implemented");return self.available
+            def load(self,*args):self.calls.append(args);return self.mapped
+            def query(self,*args):self.calls.append("query");return 0,len(self.host)+1,self.host
+            def release(self,h):self.calls.append(("release",h));return self.release_ok
+        with patch.dict(S["query_metadata"].__globals__,{"direct_export_rva":lambda raw,name:123}):
+            f=Fake();r=S["query_metadata"](f,42,Path("kernelbase.dll"),{},b"");self.assertEqual(r["stage"],"complete");self.assertEqual(r["observedHost"],"ucrtbase.dll");self.assertIn(("api-ms-win-core-apiquery-l2-1-1.dll",None,0x800),f.calls);self.assertIn(("release",42),f.calls)
+            f=Fake(available=False);r=S["query_metadata"](f,42,Path("kernelbase.dll"),{},b"");self.assertEqual(r["stage"],"helper-contract-availability");self.assertEqual(f.calls,["backing","implemented"])
+            f=Fake(mapped=43);r=S["query_metadata"](f,42,Path("kernelbase.dll"),{},b"");self.assertFalse(r["helperMappedKnownKernelbase"]);self.assertNotIn("query",f.calls);self.assertIn(("release",43),f.calls)
+            f=Fake(host="private.dll");r=S["query_metadata"](f,42,Path("kernelbase.dll"),{},b"");self.assertIsNone(r["observedHost"]);self.assertNotIn(b"private.dll",D["canonical"](r));self.assertEqual(r["unexpectedHostSha256"],D["sha"](b"private.dll"))
+            f=Fake(release_ok=False);r=S["query_metadata"](f,42,Path("kernelbase.dll"),{},b"");self.assertEqual(r["stage"],"helper-release");self.assertFalse(r["queryHelperReleased"])
+        source=inspect.getsource(D["parent"]);self.assertLess(source.index("source-system-module-observation"),source.index("locked-metadata"))
+        self.assertEqual(D["policy"]()["systemModuleObservationPolicy"],S["policy"]())
     def test_workflow(self):
         w=(H.parent/".github/workflows/rillframe-windows-desktop-release-r2.yml").read_text()
         self.assertIn("observe_0111_source_compile_diagnostic:",w);self.assertIn("!inputs.observe_0111_source_compile_diagnostic",w)

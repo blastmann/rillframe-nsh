@@ -7,7 +7,7 @@ M=runpy.run_path(str(HERE/"windows-0111-same-run-native.py"))
 O=runpy.run_path(str(HERE/"observe-windows-0111-producer.py"))
 N=runpy.run_path(str(HERE/"windows-0111-standard-user-native-runtime.py"))
 T=runpy.run_path(str(HERE/"windows-0111-toolchain-observation.py"))
-POLICY_SHA256="47c84ac9f9e935fc8d7874a6d0bacb66c0a13d85b71b708982c2f1cba821608c" # exact reviewed isolated descriptor diagnostic only
+POLICY_SHA256=None # separate structural/import candidate diagnostic review required
 SOURCE_FIRST_POLICY_SHA256=None # full source-first role retired pending independent later evidence
 MODE="RF_SOURCE_COMPILE_DIAGNOSTIC_0111"
 OTHERS=("RF_NATIVE_0111","RF_NATIVE_HOST_0111","RF_NATIVE_BASELINE_0111","RF_STANDARD_USER_PREFLIGHT_0111","RF_STANDARD_USER_CPWL_0111","RF_STANDARD_USER_NATIVE_0111","RF_LINK_FORMAT_FIXTURE_0111")
@@ -17,7 +17,7 @@ def sha(b):return hashlib.sha256(b).hexdigest()
 def canonical(x):return M["canonical"](x)
 def policy():
     n=N["native_policy"]();tools=n["tools"]
-    return {"schema":1,"scope":"HOSTED_SOURCE_TEST_COMPILE_ONLY","source":M["SOURCE"],"tree":M["TREE"],"lockSha256":M["LOCK"],"features":M["FEATURES"].split(","),"target":M["TARGET"],"rustc":M["RUST"],"coldOwnedJobSeconds":3600,"cargoChildSeconds":3500,"cargoJsonCap":M["MAX_CARGO_JSON"],"cargoStderrCap":CARGO_STDERR_MAX,"pkgidRequired":True,"peDescriptorDiagnostic":{"schema":1,"maxDescriptors":512,"maxNameBytes":250,"knownVocabularySha256":sha(canonical(n["sourceExeAllowedImports"])),"invalidCandidateDuplicateRemainNonpass":True,"rawUnknownNamesExported":False},"toolPins":{k:{"sha256":tools[k]["sha256"],"size":tools[k]["size"]} for k in ("cargoProxy","cargoActual","python","rustc","cl.exe","dumpbin.exe","link.exe")},"stableToolchain":n["stableToolchain"],"command":M["source_commands"]("cargo.exe")[1:],"productBuildAuthorized":False,"nativeLoadAuthorized":False,"testExecutionAuthorized":False,"releaseAuthorized":False}
+    return {"schema":1,"scope":"HOSTED_SOURCE_TEST_COMPILE_ONLY","source":M["SOURCE"],"tree":M["TREE"],"lockSha256":M["LOCK"],"features":M["FEATURES"].split(","),"target":M["TARGET"],"rustc":M["RUST"],"coldOwnedJobSeconds":3600,"cargoChildSeconds":3500,"cargoJsonCap":M["MAX_CARGO_JSON"],"cargoStderrCap":CARGO_STDERR_MAX,"pkgidRequired":True,"peDescriptorDiagnostic":{"schema":1,"maxDescriptors":512,"maxNameBytes":250,"knownVocabularySha256":sha(canonical(n["sourceExeAllowedImports"])),"invalidCandidateDuplicateRemainNonpass":True,"rawUnknownNamesExported":False},"peThunkDiagnostic":{"schema":1,"maxDescriptors":512,"maxThunksPerDescriptor":4096,"maxThunksTotal":32768,"maxSymbolBytes":512,"maxProjectionBytes":48<<10,"exactAliasRawSha256":{"kernel32.dll":[sha(b"KERNEL32.dll"),sha(b"kernel32.dll")],"advapi32.dll":[sha(b"advapi32.dll"),sha(b"ADVAPI32.dll")]},"publicCandidateNameSha256":{n:sha(n.encode("ascii")) for n in ("oleacc.dll","propsys.dll","api-ms-win-crt-locale-l1-1-0.dll")},"duplicateAcceptanceAuthorized":False},"systemModuleObservationPolicy":runpy.run_path(str(HERE/"windows-0111-source-system-module-observation.py"))["policy"](),"toolPins":{k:{"sha256":tools[k]["sha256"],"size":tools[k]["size"]} for k in ("cargoProxy","cargoActual","python","rustc","cl.exe","dumpbin.exe","link.exe")},"stableToolchain":n["stableToolchain"],"command":M["source_commands"]("cargo.exe")[1:],"productBuildAuthorized":False,"nativeLoadAuthorized":False,"testExecutionAuthorized":False,"releaseAuthorized":False}
 def require_admission(env):
     need(POLICY_SHA256 is not None and sha(canonical(policy()))==POLICY_SHA256 and env.get(MODE)=="true" and all(env.get(k,"false")=="false" for k in OTHERS))
     need(env.get("GITHUB_ACTIONS")=="true" and env.get("RUNNER_ENVIRONMENT")=="github-hosted" and env.get("RUNNER_OS")=="Windows" and env.get("GITHUB_REPOSITORY")==O["REPO"] and env.get("GITHUB_REF")==O["COMBINED_REF"] and env.get("GITHUB_WORKFLOW_REF")==O["REPO"]+"/"+O["WORKFLOW"]+"@"+O["COMBINED_REF"] and env.get("GITHUB_EVENT_NAME")=="workflow_dispatch" and env.get("GITHUB_RUN_ATTEMPT")=="1" and env.get("GITHUB_SHA")==env.get("RF_EXPECTED_RECIPE_SHA") and re.fullmatch("[0-9a-f]{40}",env.get("GITHUB_SHA","")) and re.fullmatch("[0-9a-f]{40}",env.get("RF_EXPECTED_RECIPE_TREE","")) and re.fullmatch("[1-9][0-9]{0,18}",env.get("GITHUB_RUN_ID","")))
@@ -194,7 +194,11 @@ def final_source_postflight(receipt,work,source,target,api,F,*,allowed_imports=N
         descriptor_observation={}
         progress["peDescriptorDiagnostic"]=descriptor_observation
         report_vocabulary=allowed_imports if allowed_imports is not None else N["native_policy"]()["sourceExeAllowedImports"]
-        imports=M["source_exe_imports"](exe.read_bytes(),diagnostic=descriptor_observation,allowed_imports=report_vocabulary)
+        raw_pe=b"".join(h["chunks"]());need({"sha256":sha(raw_pe),"bytes":len(raw_pe)}==h["meta"])
+        try:imports=M["source_exe_imports"](raw_pe,diagnostic=descriptor_observation,allowed_imports=report_vocabulary)
+        finally:
+            structure=runpy.run_path(str(HERE/"windows-0111-source-pe-structural-proof.py"))
+            progress["peThunkProof"]=structure["observe"](raw_pe,descriptor_observation)
         progress["peImports"]={"count":len(imports),"canonicalSha256":sha(canonical(imports))}
         if allowed_imports is not None:
             receipt["failedStage"]="source-compile-executable-import-policy"
@@ -207,7 +211,7 @@ def final_source_postflight(receipt,work,source,target,api,F,*,allowed_imports=N
     receipt["failedStage"]=None;receipt["status"]="ACTUAL_SOURCE_COMPILE_ONLY_REVIEW_REQUIRED"
     return exe,physical,imports
 def progress_template():
-    return {"heldInputsReleased":False,"captureQualified":False,"retainedStreamsRechecked":False,"artifactReparsed":False,"executableHeld":False,"peImports":None,"peDescriptorDiagnostic":None,"executableRehashed":False,"executableReleased":False,"finalLineageVerified":False}
+    return {"heldInputsReleased":False,"captureQualified":False,"retainedStreamsRechecked":False,"artifactReparsed":False,"executableHeld":False,"peImports":None,"peDescriptorDiagnostic":None,"peThunkProof":None,"executableRehashed":False,"executableReleased":False,"finalLineageVerified":False}
 def qualify_compile(obs,row):
     need(row is not None and obs["rootExitCode"]==0 and obs["naturalDrain"] is True and obs["forcedTermination"] is False and obs["jobActiveProcesses"]==0 and obs["stdoutEof"] is obs["stderrEof"] is True and obs["stderrBytes"]==0 and row["childBoundary"]=="test-executable-observed" and row["cargoExit"]==0 and M["exact_meta"](row["actualTestExe"]))
 class HeldSourceFirst:
@@ -245,7 +249,7 @@ def validate_source_first_receipt(row,plan):
     need(all(row[k] is False for k in ("productBuildAuthorized","nativeLoadAuthorized","testExecutionAuthorized","releaseAuthorized")) and row["liveHoldEstablishedForProduct"] is True)
     child=validate_child(row["compile"]);validate_capture(row["capture"],canonical(child));qualify_compile(row["capture"],child)
     readback=row["postJobReadback"];need(keys(readback,"drain childResultStatus streams childStreamMatch") and readback["drain"]=="NATURAL" and readback["childResultStatus"]=="VALID" and readback["childStreamMatch"] is True and readback["streams"]=={k:child[k] for k in ("cargoJson","cargoStderr","cargoMessages","stderrDiagnostic")})
-    progress=row["postCompileProgress"];need(set(progress)==set(progress_template()) and all(progress[k] is True for k in progress if k not in ("peImports","peDescriptorDiagnostic")) and keys(progress["peImports"],"count canonicalSha256") and integer(progress["peImports"]["count"],1,512) and digest(progress["peImports"]["canonicalSha256"]))
+    progress=row["postCompileProgress"];need(set(progress)==set(progress_template()) and all(progress[k] is True for k in progress if k not in ("peImports","peDescriptorDiagnostic","peThunkProof")) and keys(progress["peImports"],"count canonicalSha256") and integer(progress["peImports"]["count"],1,512) and digest(progress["peImports"]["canonicalSha256"]))
     diag=progress["peDescriptorDiagnostic"];need(keys(diag,"rows terminated firstFailure") and diag["terminated"] is True and diag["firstFailure"] is None and type(diag["rows"]) is list and len(diag["rows"])==progress["peImports"]["count"])
     allowed=expected["sourceExeAllowedImports"];observed=[]
     for i,r in enumerate(diag["rows"]):
@@ -311,7 +315,7 @@ def parent():
     paths=runpy.run_path(str(HERE/"windows-desktop-source-paths.py"));paths["checked_hosted_paths"](env,ROOT,work)
     rm,cm=paths["mapping_arguments"]([(work,"/build/nsh-win-desktop"),(home,"/build/cargo"),(Path.home(),"/build/host"),(runner,"/build/runner"),(ROOT,"/build/recipe")])
     env["CARGO_ENCODED_RUSTFLAGS"]="\x1f".join(rm+["-C","link-arg=/PDBALTPATH:nsh_platform_windows.pdb","-C","link-arg=/Brepro"]);env["CL"]=" ".join(cm);env["CC_ENABLE_DEBUG_OUTPUT"]="1"
-    receipt={"schema":1,"scope":"HOSTED_SOURCE_TEST_COMPILE_ONLY",**identity,"status":"NONPASS","failedStage":"toolchain","policySha256":POLICY_SHA256,"toolchain":None,"graphSha256":None,"pkgid":None,"capture":None,"postJobReadback":None,"compile":None,"failureReason":None,"postCompileProgress":progress_template(),"productBuildAuthorized":False,"nativeLoadAuthorized":False,"testExecutionAuthorized":False,"releaseAuthorized":False}
+    receipt={"schema":1,"scope":"HOSTED_SOURCE_TEST_COMPILE_ONLY",**identity,"status":"NONPASS","failedStage":"toolchain","policySha256":POLICY_SHA256,"toolchain":None,"graphSha256":None,"pkgid":None,"capture":None,"postJobReadback":None,"compile":None,"failureReason":None,"postCompileProgress":progress_template(),"sourceSystemModuleObservation":None,"productBuildAuthorized":False,"nativeLoadAuthorized":False,"testExecutionAuthorized":False,"releaseAuthorized":False}
     try:
         tools,tc=T["discover"](work,env);H=runpy.run_path(str(HERE/"windows-0111-native-host-preflight.py"));need(H["stable_toolchain_projection"](tc)==p["stableToolchain"]);receipt["toolchain"]=tc
         cargo=M["recipe_file"](Path(shutil.which("cargo",path=env["PATH"])));python=M["recipe_file"](Path(sys.executable));rust=M["recipe_file"](Path(env["RUSTC"]));link=tools["link.exe"]
@@ -326,6 +330,10 @@ def parent():
                 h=held.enter_context(F["held_identity"](api,fp,limit=64<<20));need(h["meta"]=={"sha256":p["toolPins"][role]["sha256"],"bytes":p["toolPins"][role]["size"]})
             for fp in (HERE/"windows-0111-source-compile-diagnostic.py",HERE/"windows-0111-source-compile-diagnostic-capture.py",HERE/"windows-0111-same-run-native.py",ROOT/"Cargo.lock"):
                 h=held.enter_context(F["held_identity"](api,fp,limit=4<<20));need(h["meta"]["sha256"]==sha(fp.read_bytes()))
+            receipt["failedStage"]="source-system-module-observation"
+            S=runpy.run_path(str(HERE/"windows-0111-source-system-module-observation.py"))
+            receipt["sourceSystemModuleObservation"]=S["validate"](S["observe"](env))
+            need(receipt["sourceSystemModuleObservation"]["status"]=="CANDIDATE_REVIEW_REQUIRED")
             receipt["failedStage"]="locked-metadata"
             graph=work/"cargo-review.json";subprocess.run([str(python),"-B",str(HERE/"audit-windows-counted-license-bom.py"),str(ROOT),str(graph),"--prepare-locked"],cwd=ROOT,env=env,check=True,timeout=900)
             raw=O["ordinary"](graph,O["MAX_JSON"]);g=O["exact_json"](raw);need(g["sourceRevision"]==head and g["sourceTree"]==tree and g["cargoLockSha256"]==M["LOCK"])

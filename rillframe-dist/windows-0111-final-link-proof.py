@@ -255,7 +255,20 @@ def invoke(args):
         expanded,again=expand_root_args(args,scratch)
         need(again==responses and sha(OLD["body"](expanded))==expanded_sha,"response-parse-changed")
         observed=bind_all_direct_spellings(expanded,target,observed)
-        with held_inputs(api,observed,[linker,actual,mapped,receipt]) as held:
+        standard_map=e.get("RF_STANDARD_USER_NATIVE_0111","false")=="true"
+        map_module=None;critical={}
+        with held_inputs(api,observed,[linker,actual,mapped,receipt]) as held,ExitStack() as map_holds:
+            # A distinct standard-native-only MAP path; old v6 direct
+            # receipt and generic loaded-only observations remain unchanged.
+            if standard_map:
+                map_module=runpy.run_path(str(HERE/"windows-0111-map-member-proof.py"))
+                need(map_module["historical"]((HERE/"windows-0111-link-format-actual-success-52803889349.json").read_bytes()),"exact tiny historical grammar")
+                selected=map_module["locate_critical"](expanded,e,canonical(Path.cwd()),target,linker,canonical)
+                map_holds.enter_context(held_parents(api,list(selected.values())))
+                for name,path in selected.items():
+                    critical[name]=map_holds.enter_context(held_identity(api,path,limit=map_module["MAX_ARCHIVE"]))
+                need(critical["vcruntime.lib"]["meta"]=={"sha256":map_module["VC_SHA"],"bytes":map_module["VC_SIZE"]},"exact held observed VC archive")
+
             # Rebind parser inputs to exact pinned response digests. This
             # closes a parse-to-hold replacement window; all further actual
             # linker reads use the still-held names and no-delete ancestors.
@@ -265,6 +278,18 @@ def invoke(args):
             deadline=time.monotonic()+180
             output=W["file_hash"](target,canonical(actual),128<<20,deadline)
             map_meta=W["file_hash"](mapped.parent,canonical(mapped),CAP,deadline)
+            if standard_map:
+                need(map_module["locate_critical"](expanded,e,canonical(Path.cwd()),target,linker,canonical)==selected,"critical archive search changed")
+                with held_identity(api,canonical(actual),limit=128<<20) as pe_file,held_identity(api,canonical(mapped),limit=CAP) as map_file:
+                    need(pe_file["meta"]==output and map_file["meta"]==map_meta,"same root held PE/MAP")
+                    proof=map_module["observe"](b"".join(map_file["chunks"]()),b"".join(critical[map_module["GUARD"]+".lib"]["chunks"]()),b"".join(critical["vcruntime.lib"]["chunks"]()),b"".join(pe_file["chunks"]()),log,expanded_sha)
+                    need(proof["rootDll"]==output and proof["map"]==map_meta,"same root MAP proof binding")
+                # Output held and rehashed, critical archives remain held
+                # until enclosing scope exits; sidecar accepted only after
+                # direct receipt appears following all held postchecks.
+                proof_raw=map_module["canonical"](proof);need(0<len(proof_raw)<=64<<10,"bounded MAP proof")
+        if standard_map:
+            with (receipt.parent/"map-member-proof.json").open("xb") as f:f.write(proof_raw)
         result={"schema":"windows-0111-direct-root-link-v1","arguments":arguments,"expandedArgumentSha256":expanded_sha,"linkerExecutable":before,"linkExitCode":0,"linkerDiagnostic":log,"rootDll":output,"map":map_meta,"rawArgumentsIncluded":False,"rawResponseIncluded":False,"rawNativeDiagnosticsIncluded":False,"completeProvenanceVerified":False,"nativeLoadAuthorized":False}
         raw=OLD["body"](result);need(len(raw)<=2<<20,"receipt-bound")
         with receipt.open("xb") as f:f.write(raw)

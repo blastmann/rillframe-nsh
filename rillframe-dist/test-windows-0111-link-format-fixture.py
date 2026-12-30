@@ -409,6 +409,65 @@ class Fixture(unittest.TestCase):
         historical=(HERE/"windows-0111-link-format-actual-nonpass-52797701250.json").read_bytes()
         self.assertEqual(F["reviewed_free_failure"](historical),{"symbol":"free","bytes":4,"sha256":F["sha"](b"free"),"unresolvedCount":1})
         with self.assertRaises(ValueError):F["reviewed_free_failure"](historical+b" ")
+    def test_current_map_actual_grammar_and_ambiguous_critical_members(self):
+        import tempfile
+        M=runpy.run_path(str(HERE/"windows-0111-map-member-proof.py"))
+        raw=(HERE/"windows-0111-link-format-actual-success-52803889349.json").read_bytes()
+        self.assertTrue(M["historical"](raw))
+        with self.assertRaises(ValueError):M["historical"](raw+b" ")
+        hdr=b" Address Publics by Value Rva+Base Lib:Object\r\n"
+        guard=b" 0001:00000010 nsh_cxx_guard 0000000180001010 f nsh_platform_windows_cxx_guard:0123456789abcdef-cxx_guard.o\r\n"
+        fh=b" 0001:00000020 __CxxFrameHandler4 0000000180001020 f vcruntime:VCRUNTIME140_1.dll\r\n"
+        imp=b" 0002:00000030 __imp___CxxFrameHandler4 0000000180001080 vcruntime:VCRUNTIME140_1.dll\r\n"
+        mapped=hdr+guard+fh+imp+b" 0003:00000040 other 0000000180001040 f other:unknown.obj\r\n"
+        row=M["parse_map"](mapped);self.assertEqual(row["archiveOriginRows"],4);self.assertEqual(row["uniqueArchiveMemberOrigins"],3)
+        for bad in (hdr+guard+fh, mapped+fh, mapped.replace(b"vcruntime:",b"fake:"),mapped.replace(b"vcruntime:",b"vcruntime.lib:"),mapped.replace(b"0123456789abcdef-cxx_guard.o",b"evil.obj")):
+            with self.assertRaises(ValueError):M["parse_map"](bad)
+        with tempfile.TemporaryDirectory() as td:
+            root=Path(td).resolve();target=root/"target";target.mkdir();vc=root/"vc";bindir=vc/"bin/Hostx64/x64";bindir.mkdir(parents=True);libs=vc/"lib/x64";libs.mkdir(parents=True)
+            g=target/(M["GUARD"]+".lib");g.write_bytes(b"x");v=libs/"vcruntime.lib";v.write_bytes(b"x")
+            argv=["/LIBPATH:"+str(target),"/LIBPATH:"+str(libs)]
+            self.assertEqual(M["locate_critical"](argv,{},root,target,bindir/"link.exe",lambda p:p.resolve(strict=True)),{g.name:g,v.name:v})
+            other=root/"vcruntime.lib";other.write_bytes(b"x")
+            with self.assertRaises(ValueError):M["locate_critical"](argv,{},root,target,bindir/"link.exe",lambda p:p.resolve(strict=True))
+            other.unlink();v.unlink()
+            with self.assertRaises(ValueError):M["locate_critical"](argv,{},root,target,bindir/"link.exe",lambda p:p.resolve(strict=True))
+    def test_current_map_exact_archive_indexes_and_pe_iat_crossbind(self):
+        import struct,copy
+        M=runpy.run_path(str(HERE/"windows-0111-map-member-proof.py"))
+        def ar(name,body):
+            return name.ljust(16,b" ")+b"0".ljust(12,b" ")+b"0".ljust(6,b" ")+b"0".ljust(6,b" ")+b"0".ljust(8,b" ")+str(len(body)).encode().ljust(10,b" ")+b"`\n"+body+(b"\0" if len(body)%2 else b"")
+        names=b"__CxxFrameHandler4\0__imp___CxxFrameHandler4\0";payload=b"__CxxFrameHandler4\0VCRUNTIME140_1.dll\0"
+        body=struct.pack("<HHHHIIHH",0,65535,0,0x8664,0,len(payload),24,4)+payload
+        a0=struct.pack(">III",2,0,0)+names;b0=struct.pack("<IIIHH",1,0,2,1,1)+names
+        off=8+len(ar(b"/",a0))+len(ar(b"/",b0))
+        vc=b"!<arch>\n"+ar(b"/",struct.pack(">III",2,off,off)+names)+ar(b"/",struct.pack("<IIIHH",1,off,2,1,1)+names)+ar(b"/0",body)
+        # Longname table comes before indexed short import member.
+        table=ar(b"//",b"VCRUNTIME140_1.dll\0");off+=len(table)
+        vc=b"!<arch>\n"+ar(b"/",struct.pack(">III",2,off,off)+names)+ar(b"/",struct.pack("<IIIHH",1,off,2,1,1)+names)+table+ar(b"/0",body)
+        f=M["fh4_member"](vc);self.assertEqual(f["memberOffset"],off);self.assertEqual(f["sha256"],M["sha"](body))
+        for bad in (vc[:-1],vc.replace(b"__imp___CxxFrameHandler4",b"__imp___CxxFrameHandler5",1),vc.replace(b"VCRUNTIME140_1.dll",b"VCRUNTIME140_2.dll"),vc.replace(b"\x64\x86",b"\x4c\x01")):
+            with self.assertRaises(ValueError):M["fh4_member"](bad)
+        n=b"0123456789abcdef-cxx_guard.o";obj=bytearray(60);struct.pack_into("<HH",obj,0,0x8664,1)
+        g=b"!<arch>\n"+ar(b"//",n+b"\0")+ar(b"/0",bytes(obj));self.assertEqual(M["guard_member"](g,n.decode()),M["meta"](bytes(obj)))
+        with self.assertRaises(ValueError):M["guard_member"](g+ar(b"/0",bytes(obj)),n.decode())
+        pe=bytearray(1024);pe[:2]=b"MZ";struct.pack_into("<I",pe,60,64);pe[64:68]=b"PE\0\0";struct.pack_into("<HHIIIHH",pe,68,0x8664,1,0,0,0,240,0x2000)
+        struct.pack_into("<H",pe,88,0x20b);struct.pack_into("<Q",pe,112,0x180000000);struct.pack_into("<III",pe,196,16,0,0);struct.pack_into("<II",pe,208,0x1000,40);struct.pack_into("<IIII",pe,336,512,0x1000,512,512)
+        struct.pack_into("<IIIII",pe,512,0x1040,0,0,0x1060,0x1080);struct.pack_into("<QQ",pe,576,0x10a0,0);pe[608:627]=b"vcruntime140_1.dll\0";pe[674:693]=b"__CxxFrameHandler4\0"
+        self.assertEqual(M["pe_fh4"](bytes(pe)),{"preferredBase":0x180000000,"iatRva":0x1080,"module":M["DLL"],"symbol":M["SYMBOL"]})
+        hdr=b" Address Publics by Value Rva+Base Lib:Object\n"
+        mapped=hdr+b" 0001:00000010 nsh_cxx_guard 0000000180001010 f nsh_platform_windows_cxx_guard:0123456789abcdef-cxx_guard.o\n 0001:00000020 __CxxFrameHandler4 0000000180001020 f vcruntime:VCRUNTIME140_1.dll\n 0002:00000030 __imp___CxxFrameHandler4 0000000180001080 vcruntime:VCRUNTIME140_1.dll\n"
+        with patch.dict(M["observe"].__globals__,{"VC_SHA":M["sha"](vc),"VC_SIZE":len(vc)}):
+            proof=M["observe"](mapped,g,vc,bytes(pe),M["meta"](b"log"),"a"*64)
+            with self.assertRaises(ValueError):M["observe"](mapped.replace(b"180001080",b"180001081"),g,vc,bytes(pe),M["meta"](b"log"),"a"*64)
+            dump=b"    VCRUNTIME140_1.dll\r\n      12 __CxxFrameHandler4\r\n"
+            receipt={"directRootLink":{"map":M["meta"](mapped),"rootDll":M["meta"](bytes(pe)),"linkerDiagnostic":M["meta"](b"log"),"expandedArgumentSha256":"a"*64},"dllSha256":M["sha"](bytes(pe)),"runtimeObservation":{"module":M["DLL"],"symbols":[M["SYMBOL"]]},"toolchainObservation":{"guard":{"archiveMemberName":n.decode(),"archive":{"sha256":M["sha"](g),"size":len(g)},"object":{"sha256":M["sha"](bytes(obj)),"size":len(obj)}},"dumpbinImportsSha256":M["sha"](dump),**dict.fromkeys(("actualLinkerInvocationObserved","archiveMemberObserved","objectUndefinedFh4","archiveUndefinedFh4","finalDumpbinFh4","peIntFh4"),True)}}
+            self.assertEqual(M["bind"](proof,receipt,dump,mapped,bytes(pe))["peIntSymbol"],M["SYMBOL"])
+            for field in ("map","rootDll","guardMember","peInt"):
+                bad=copy.deepcopy(proof);bad[field]={}
+                with self.assertRaises(ValueError):M["bind"](bad,receipt,dump,mapped,bytes(pe))
+            wrong=dump.replace(b"VCRUNTIME140_1.dll",b"VCRUNTIME140_2.dll");bad=copy.deepcopy(receipt);bad["toolchainObservation"]["dumpbinImportsSha256"]=M["sha"](wrong)
+            with self.assertRaises(ValueError):M["bind"](proof,bad,wrong,mapped,bytes(pe))
     def test_hardfalse_no_api_or_process(self):
         self.assertEqual(F["POLICY_SHA256"],F["sha"](F["canonical"](F["policy"]())))
         G=F["G"];env={**dict.fromkeys(F["MODES"],"false"),"RF_LINK_FORMAT_FIXTURE_0111":"true","GITHUB_ACTIONS":"true","RUNNER_ENVIRONMENT":"github-hosted","RUNNER_OS":"Windows","GITHUB_REPOSITORY":G["REPO"],"GITHUB_REF":G["REF"],"GITHUB_WORKFLOW_REF":G["WORKFLOW"],"GITHUB_EVENT_NAME":"workflow_dispatch","GITHUB_RUN_ATTEMPT":"1"}

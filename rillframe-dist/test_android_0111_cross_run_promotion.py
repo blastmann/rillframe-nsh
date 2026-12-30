@@ -6,7 +6,7 @@ import android_0111_cross_run_promotion as P
 H='a'*64;B='b'*64;C='c'*64;D='d'*64;E='e'*64
 
 def pair():
-    a={**P.ANDROID_EXPECTED,'artifactId':999999,'zipBytes':100,'zipSha256':H,'productBytes':80,'productSha256':B,'reportSha256':C,'receiptSha256':D,'sdkSha256':E}
+    a=copy.deepcopy(P.ANDROID_EXPECTED)
     return {'schema':1,'scope':'android-cli-cross-run-candidate-pair','upstream':P.UPSTREAM,'producers':{'android':a,'linux':P.LINUX},'fixture':{'recipe':'f'*40,'tree':'a'*40,'run':P.ANDROID_EXPECTED['run']+1,'job':123456,'receiptSha256':H,'logSha256':B,'logBytes':100}}
 
 def raw(x):return P.pack(x)
@@ -15,7 +15,7 @@ def receipt_pair(p):return {k:p['fixture'][k] for k in ('recipe','tree','run','j
 class CrossRunTests(unittest.TestCase):
     def test_exact_distinct_pair_no_missing_android_or_historical_fixture(self):
         p=pair();self.assertEqual(P.pair_claim(raw(p),P.sha(raw(p))),p)
-        for mut in (lambda q:q['producers'].pop('android'),lambda q:q['producers']['android'].update(run=P.LINUX['run']),lambda q:q['producers']['linux'].update(reportSha256=H),lambda q:q['producers']['android'].update(recipe='a'*40),lambda q:q['fixture'].update(run=52678325049),lambda q:q['producers']['android'].pop('sdkSha256')):
+        for mut in (lambda q:q['producers'].pop('android'),lambda q:q['producers']['android'].update(run=P.LINUX['run']),lambda q:q['producers']['linux'].update(reportSha256=H),lambda q:q['producers']['android'].update(recipe='a'*40),lambda q:q['fixture'].update(run=52678325049),lambda q:q['producers']['android'].pop('sdkSha256'),lambda q:q['producers']['android'].update(artifactId=999999),lambda q:q['producers']['android'].update(productSha256=B),lambda q:q['producers']['android'].update(reportSha256=C),lambda q:q['producers']['android'].update(sdkSha256=E)):
             q=copy.deepcopy(p);mut(q)
             with self.assertRaises((ValueError,KeyError)):P.pair_claim(raw(q),P.sha(raw(q)))
         with self.assertRaises(ValueError):P.pair_claim(raw(p),H)

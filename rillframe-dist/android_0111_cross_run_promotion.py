@@ -10,8 +10,8 @@ REPO=G.REPO;REF='refs/heads/dot/android-0111-release-graph';WORKFLOW='.github/wo
 FIXTURE_REF='refs/heads/codex/nsh-0111-generic-nested-view';FIXTURE_WORKFLOW='.github/workflows/rillframe-packages.yml';FIXTURE_WORKFLOW_ID=454412015
 UPSTREAM={'repository':'longbridge/nsh','version':'0.11.1','commit':G.UPSTREAM,'tree':G.UPSTREAM_TREE,'lockSha256':G.LOCK}
 LINUX={'recipe':'a8708e3f7b80828ce47088cfa4ae22cdd36d7655','tree':'b1e9eb9c55048bba2e047221cee32d71e9038824','run':52683704954,'job':163043677955,'artifactId':18214056730,'zipBytes':59834673,'zipSha256':'b7aea55a629eb02780e42c47692428f1112161246fb10678d99d8839d7f8a05d','productBytes':146509416,'productSha256':'4b5c9bdda72f86cabb871f3286adf5a297509d4fad04df37e4a6c3f4b610e94b','reportSha256':'3c274b2c05df8600eff0d1a4820b9ff068a0488114756b894952006786389d21','receiptSha256':'fb9c497cb35cde508c29d8a620447d24509c787b2f6ea900ea75ea1148060287'}
-# Current independently reviewed candidate producer identity only, NOT a completed Android artifact.
-ANDROID_EXPECTED={'recipe':'bda1c3d9c598d5e05922f0019fd0410a6674417d','tree':'820f61aaf025272ff7f19811523d78f9ccbddffa','run':52686404141,'job':163052467528}
+# Exact actual independently verified candidate; no release authorization.
+ANDROID_EXPECTED={'recipe': 'c82c705014925c179fb7ca4e3e4d74ff9ffbdcb4', 'tree': 'a61475dc5470b32ef222e96a9497c30fccdf663b', 'run': 52696722530, 'job': 163086189250, 'artifactId': 18220410299, 'zipBytes': 93186141, 'zipSha256': 'da6180411a1f91ce95939ecce3a0c0dab97942ca84650a2ab9f6a755544e7e67', 'productBytes': 75720321, 'productSha256': '609f66dfddc033f270c8932b04cdcd69ca7aa11e82350a681db31037084582f8', 'reportSha256': '3fdd88828926b69100b93aad7629716a70cc7c3a590362b96126f4131d059991', 'receiptSha256': '790bb5dab03d520e79b93eb1363581681f7ac489a8e4636178f7bf980b526196', 'sdkSha256': 'dbdbf08feabd062376b377a5545024296238c508ed8a58a0782ed8b68f644ca8'}
 ARCHES={'android':{'aarch64-linux-android':'android:arm64-v8a','armv7-linux-androideabi':'android:armeabi-v7a','x86_64-linux-android':'android:x86_64'},'linux':{'x86_64-unknown-linux-gnu':'linux-cli:x86_64'}}
 CASES=['progressive_load_progress','nested_resize_parent_focus_back_key_window_local_session','retire_A_fresh_B','intersection_empty_ceiling_old_path','pending_prepare_replaced','progressive_gate_refuses_4_modes','component_destroy_parent_survives']
 PATCHES={'mixed.patch':'8f3084d695b7dd37734713b3dfd26f3bbc2f546e5e684155e065850b363c3116','video.patch':'c009625c99aa50c580d33c34b00e2d74e81c243e32f55a5d93d0f82ec1f639c0'}
@@ -33,7 +33,7 @@ def pair_claim(raw,expected):
     shape(p['producers'],'android linux');l=p['producers']['linux'];a=p['producers']['android']
     need(pack(l)==pack(LINUX),'exact successful Linux evidence required')
     shape(a,'recipe tree run job artifactId zipBytes zipSha256 productBytes productSha256 reportSha256 receiptSha256 sdkSha256')
-    need(all(type(a[k]) is type(v) and a[k]==v for k,v in ANDROID_EXPECTED.items()) and all(positive(a[k]) for k in ('artifactId','zipBytes','productBytes')) and a['zipBytes']<=512<<20 and a['productBytes']<=256<<20 and all(hex64(a[k]) for k in ('zipSha256','productSha256','reportSha256','receiptSha256','sdkSha256')),'Android exact candidate artifact approval required')
+    need(pack(a)==pack(ANDROID_EXPECTED) and all(type(a[k]) is type(v) for k,v in ANDROID_EXPECTED.items()) and all(positive(a[k]) for k in ('artifactId','zipBytes','productBytes')) and a['zipBytes']<=512<<20 and a['productBytes']<=256<<20 and all(hex64(a[k]) for k in ('zipSha256','productSha256','reportSha256','receiptSha256','sdkSha256')),'Android exact candidate artifact approval required')
     need(a['run']!=l['run'] and a['recipe']!=l['recipe'] and a['artifactId']!=l['artifactId'],'cross-run identities cannot alias')
     f=p['fixture'];shape(f,'recipe tree run job receiptSha256 logSha256 logBytes')
     need(hex40(f['recipe']) and hex40(f['tree']) and f['recipe'] not in (a['recipe'],l['recipe']) and positive(f['run']) and f['run']>max(a['run'],l['run']) and positive(f['job']) and f['job'] not in (a['job'],l['job']) and hex64(f['receiptSha256']) and hex64(f['logSha256']) and 0<f['logBytes']<=8<<20 and type(f['logBytes']) is int,'new exact paired fixture proof required')
@@ -146,7 +146,7 @@ def verify_attestation(path,p,subjects,runner=bounded_output):
     return result
 
 
-PAIR_STEP='Verify exact cross-run producer artifacts and assemble neutral APK'
+PAIR_STEP='Verify exact cross-run producer artifacts'
 SDK_STEP='Prepare only reviewed missing official emulator and API35 image'
 NATIVE_STEP='Execute exact neutral APK native acceptance'
 LOG_PREFIX=re.compile(r'neutral\t([^\t]+)\t\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?Z (.*)')

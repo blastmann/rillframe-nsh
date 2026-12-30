@@ -13,6 +13,9 @@ PAIR_FILE=Path(__file__).resolve().parent/"android-0111-frozen-pair-inputs-revie
 UPSTREAM={"repository":"longbridge/nsh","version":"0.11.1","commit":"9b9260cd8ce04e797729e424c6188f79715bce85","tree":"e496987694122c944f96afd6172b954a14aa07db","lockSha256":"0b58cd784cf0d8ab668538f6f6a476515331dba3afc38f7dbc514fcbe74d14b4","resolverReceiptSha256":"fdcd6edf875ba4c853f3e8a7fc25d5aa946facac0a1b23a8765b0b9ba9455ab6"}
 ADDITIONAL={"android":{ "evidence/preinstalled-sdk.json" },"linux":{"evidence/linux-effective-linker.json","evidence/linux-trace-preflight.json"}}
 ARTIFACT_NAMES={"android":"android-0111-material-observation-android-frozen-four-patch-1","linux":"linux-0111-material-observation-frozen-four-patch-1"}
+ANDROID_RELINK_ARTIFACT_NAME="android-0111-material-observation-android-frozen-four-patch-relink-1"
+ANDROID_RELINK_UPLOAD_STEP="Retain exact Android final candidate and sanitized relink evidence (not release)"
+ANDROID_RELINK_PREFLIGHT_STEP="Observe held NDK LLD help and owned tracer before Cargo (no product link)"
 ANDROID_RELINK_SIDECARS={"evidence/android-relink-preflight.json"}|{"evidence/"+t+".relink-observation.json" for t in P.ARCHES["android"]}
 JOB_NAMES={"android":"observe (android)","linux":"linux_frozen_cli"}
 STEPS={"android":("Gate exact reviewed identity and observer tests","Observe exact preinstalled Android SDK and prepare pinned Kotlin","Fetch exact selected workspace lock then prove three target graphs offline","Build existing exact producer with actual root-link observation","Attest actual candidate products and material report (not release)","Retain exact candidate and bounded public material observations"),"linux":("Gate exact reviewed Linux-only mode, image, sources and preinstalled tracer","Re-observe exact tools and harmless trace after dependency setup, before Cargo","Verify exact frozen lock and one selected Linux graph (no resolution)","Build one frozen Linux CLI and observe actual root effective linker","Attest exact frozen Linux candidate and sanitized proofs (not release)","Retain exact Linux candidate and bounded public material observations")}
@@ -30,11 +33,12 @@ def read_pair(raw,expected_sha):
     P.shape(p["producers"],"android linux")
     for kind,x in p["producers"].items():
         P.shape(x,"recipe tree run job artifactId artifactName zipBytes zipSha256 productBytes productSha256 receiptSha256 reportSha256 subjects"+(" sdkSha256" if kind=="android" else ""))
-        need(all(P.hex40(x[k]) for k in ("recipe","tree")) and all(P.positive(x[k]) for k in ("run","job","artifactId","zipBytes","productBytes")) and x["zipBytes"]<=512<<20 and x["productBytes"]<=256<<20 and x["artifactName"]==ARTIFACT_NAMES[kind] and all(P.hex64(x[k]) for k in ("zipSha256","productSha256","reportSha256","receiptSha256")),"frozen producer pin shape")
+        need(all(P.hex40(x[k]) for k in ("recipe","tree")) and all(P.positive(x[k]) for k in ("run","job","artifactId","zipBytes","productBytes")) and x["zipBytes"]<=512<<20 and x["productBytes"]<=256<<20 and all(P.hex64(x[k]) for k in ("zipSha256","productSha256","reportSha256","receiptSha256")),"frozen producer pin shape")
         product,receipt,_=names(kind);report="evidence/material-observation.json";subs=x["subjects"]
         core={product,receipt,report}|ADDITIONAL[kind]
-        allowed=(core,core|ANDROID_RELINK_SIDECARS) if kind=="android" else (core,)
-        need(type(subs) is dict and set(subs) in allowed,"frozen attested subjects exact set")
+        allowed_name=ANDROID_RELINK_ARTIFACT_NAME if kind=="android" and x["artifactName"]==ANDROID_RELINK_ARTIFACT_NAME else ARTIFACT_NAMES[kind]
+        allowed=core|ANDROID_RELINK_SIDECARS if allowed_name==ANDROID_RELINK_ARTIFACT_NAME else core
+        need(x["artifactName"]==allowed_name and type(subs) is dict and set(subs)==allowed,"frozen artifact mode and exact attested subject set")
         for n,row in subs.items():P.shape(row,"bytes sha256");need(P.positive(row["bytes"]) and row["bytes"]<=256<<20 and P.hex64(row["sha256"]),"frozen subject pin")
         need(subs[product]=={"bytes":x["productBytes"],"sha256":x["productSha256"]} and subs[receipt]["sha256"]==x["receiptSha256"] and subs[report]["sha256"]==x["reportSha256"],"frozen subject manifest mismatch")
         if kind=="android":need(subs["evidence/preinstalled-sdk.json"]["sha256"]==x["sdkSha256"],"frozen SDK pin")
@@ -58,7 +62,12 @@ def online_identity(kind,p,api):
     need((run.get("id"),run.get("head_sha"),run.get("head_branch"),run.get("workflow_id"),run.get("path"),run.get("event"),run.get("run_attempt"),run.get("status"),run.get("conclusion"))==(p["run"],p["recipe"],P.REF.removeprefix("refs/heads/"),P.WORKFLOW_ID,P.WORKFLOW,"workflow_dispatch",1,"completed","success"),"frozen actual producer run identity")
     need(commit.get("sha")==p["recipe"] and commit.get("commit",{}).get("tree",{}).get("sha")==p["tree"],"frozen actual producer tree")
     need((job.get("id"),job.get("run_id"),job.get("name"),job.get("status"),job.get("conclusion"))==(p["job"],p["run"],JOB_NAMES[kind],"completed","success"),"frozen actual producer job")
-    for step in STEPS[kind]:P.job_step(job,step)
+    if kind=="android" and p["artifactName"]==ANDROID_RELINK_ARTIFACT_NAME:
+        for step in STEPS[kind][:-1]+(ANDROID_RELINK_PREFLIGHT_STEP,ANDROID_RELINK_UPLOAD_STEP):P.job_step(job,step)
+        old=[x for x in job["steps"] if x.get("name")==STEPS[kind][-1]]
+        need(len(old)==1 and old[0].get("status")=="completed" and old[0].get("conclusion")=="skipped","old Android upload must not also run")
+    else:
+        for step in STEPS[kind]:P.job_step(job,step)
     return True
 
 def lock_binding(info,report,p):

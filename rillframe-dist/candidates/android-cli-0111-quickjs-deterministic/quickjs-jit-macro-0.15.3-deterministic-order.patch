@@ -1,0 +1,43 @@
+--- a/src/methods.rs
++++ b/src/methods.rs
+@@ -1,4 +1,4 @@
+-use std::collections::HashMap;
++use indexmap::IndexMap;
+ 
+ use proc_macro2::{Span, TokenStream};
+ use quote::{format_ident, quote};
+@@ -131,7 +131,7 @@
+     let prefix = config.prefix.unwrap_or_else(|| BASE_PREFIX.to_string());
+     let crate_name = format_ident!("{}", config.crate_.map(Ok).unwrap_or_else(crate_ident)?);
+ 
+-    let mut accessors = HashMap::new();
++    let mut accessors = IndexMap::new();
+     let mut functions = Vec::new();
+     let mut props = Vec::new();
+     let mut constructor: Option<Method> = None;
+--- a/src/module/mod.rs
++++ b/src/module/mod.rs
+@@ -1,4 +1,4 @@
+-use std::collections::{hash_map::Entry, HashMap};
++use indexmap::{map::Entry, IndexMap};
+ 
+ use crate::{
+     attrs::{take_attributes, OptionList},
+@@ -17,7 +17,7 @@
+ pub(crate) struct JsModule {
+     pub config: ModuleConfig,
+     pub name: Ident,
+-    pub declaration: HashMap<String, (Span, TokenStream)>,
++    pub declaration: IndexMap<String, (Span, TokenStream)>,
+ }
+ 
+ impl JsModule {
+@@ -25,7 +25,7 @@
+         JsModule {
+             config,
+             name: item.ident.clone(),
+-            declaration: HashMap::new(),
++            declaration: IndexMap::new(),
+         }
+     }
+ 

@@ -1,0 +1,18 @@
+--- a/Cargo.toml
++++ b/Cargo.toml
+@@ -15,7 +15,7 @@
+     "tests/web/set-shader/native",
+ ]
+ # The GPUI backend is a workspace of its own (`crates/gpui/Cargo.toml`).
+-exclude = ["crates/gpui"]
++exclude = ["crates/gpui", "candidate-patches/quickjs-jit-macro-0.15.3"]
+ # `cargo run` runs the gallery (`crates/xtask/src/run.rs`).
+ default-members = ["crates/xtask"]
+ 
+@@ -949,3 +949,6 @@
+ opt-level = "z"
+ [profile.web.package.aho-corasick]
+ opt-level = "z"
++
++[patch.crates-io]
++quickjs-jit-macro = { path = "candidate-patches/quickjs-jit-macro-0.15.3" }

@@ -78,6 +78,10 @@ class Producer(unittest.TestCase):
                           ("processSearch","futureChildLoaderSearchVerified")):
             bad=copy.deepcopy(doc); bad[key][field]=True
             with self.subTest(key=key), self.assertRaises(ValueError): R["validate"](bad,dll)
+        for field,value in (("fileVersion",[]),("fileVersion","x"*257),("fileVersion","C:/private"),
+                            ("productName",{}),("productName","a\nb"),("productName","")):
+            bad=copy.deepcopy(doc); bad["systemRuntime"][field]=value
+            with self.subTest(field=field,value=value),self.assertRaises(ValueError): R["validate"](bad,dll)
         self.assertFalse(R["runtime_delta"](self.observation(set(PE["IMPORTS"]) | {R["RUNTIME"], "other.dll"}, set())))
         with tempfile.TemporaryDirectory() as scratch:
             root=pathlib.Path(scratch); receipt=self.fixture(root,"IMPORT_REVIEW_REQUIRED")
@@ -92,6 +96,10 @@ class Producer(unittest.TestCase):
                 else: bad[key][next(iter(bad[key]))]="PASS"
                 self.seal(root,bad)
                 with self.subTest(key=key),self.assertRaises(ValueError): M["verify_evidence"](root,paths)
+            for field,value in (("fileVersion",["bad"]),("productName","bad\nmetadata")):
+                bad=copy.deepcopy(receipt); bad["runtimeObservation"]["systemRuntime"][field]=value
+                self.seal(root,bad)
+                with self.subTest(field=field),self.assertRaises(ValueError): M["verify_evidence"](root,paths)
 
 
     def test_pe_exact_runtime_int_names_and_malformed_cases(self):

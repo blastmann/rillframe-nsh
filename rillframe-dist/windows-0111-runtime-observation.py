@@ -55,6 +55,10 @@ def validate(record, dll):
          and type(sysr["observedMatchingExports"]) is list
          and sysr["observedMatchingExports"]==sorted(set(sysr["observedMatchingExports"]))
          and set(sysr["observedMatchingExports"])<=set(symbols),"System runtime observation differs")
+    for label in ("fileVersion", "productName"):
+        value=sysr[label]
+        need(value is None or type(value) is str and 1<=len(value)<=256 and value.isprintable()
+             and not any(c in value for c in ("/","\\")), "Invalid system version/product metadata")
     shape(sysr["signature"],"status signatureType subject issuer thumbprint")
     need(all(v is None or type(v) is str and len(v)<=2048 for v in sysr["signature"].values()),"Invalid signature metadata")
     need(type(sysr["acl"]) is list and len(sysr["acl"])==3 and type(sysr["nonTrustedDangerousAllow"]) is list
@@ -213,9 +217,31 @@ def system_observation(symbols):
         actual = ctypes.create_unicode_buffer(32768)
         need(0 < k.GetFinalPathNameByHandleW(handle, actual, len(actual), 0) < len(actual)
              and actual.value.casefold() == ("\\\\?\\" + str(path)).casefold(), "Noncanonical runtime handle")
-        before = path.stat()
-        need(256 <= before.st_size <= 16 << 20, "Unexpected runtime size")
-        raw = path.read_bytes()
+        class FileIdentity(ctypes.Structure):
+            _fields_=[("attributes",wintypes.DWORD),("creation",wintypes.FILETIME),
+                      ("access",wintypes.FILETIME),("write",wintypes.FILETIME),
+                      ("volume",wintypes.DWORD),("sizeHigh",wintypes.DWORD),("sizeLow",wintypes.DWORD),
+                      ("links",wintypes.DWORD),("indexHigh",wintypes.DWORD),("indexLow",wintypes.DWORD)]
+        k.GetFileInformationByHandle.argtypes=[wintypes.HANDLE,ctypes.POINTER(FileIdentity)]
+        k.GetFileInformationByHandle.restype=wintypes.BOOL
+        k.SetFilePointerEx.argtypes=[wintypes.HANDLE,ctypes.c_longlong,ctypes.POINTER(ctypes.c_longlong),wintypes.DWORD]
+        k.SetFilePointerEx.restype=wintypes.BOOL
+        k.ReadFile.argtypes=[wintypes.HANDLE,ctypes.c_void_p,wintypes.DWORD,ctypes.POINTER(wintypes.DWORD),ctypes.c_void_p]
+        k.ReadFile.restype=wintypes.BOOL
+        def identity():
+            info=FileIdentity()
+            need(k.GetFileInformationByHandle(handle,ctypes.byref(info)) and not info.attributes & (0x400|0x10),
+                 "Invalid runtime handle identity")
+            return (info.volume,info.indexHigh,info.indexLow,info.sizeHigh<<32|info.sizeLow,
+                    info.write.dwHighDateTime,info.write.dwLowDateTime)
+        def held_bytes(size):
+            need(256<=size<=16<<20 and k.SetFilePointerEx(handle,0,None,0),"Invalid held runtime size/seek")
+            data=ctypes.create_string_buffer(size); count=wintypes.DWORD()
+            need(k.ReadFile(handle,data,size,ctypes.byref(count),None) and count.value==size,
+                 "Cannot read exact held runtime bytes")
+            return data.raw
+        before=identity()
+        raw=held_bytes(before[3])
         pe, = struct.unpack_from("<I", raw, 0x3c)
         need(raw[:2] == b"MZ" and pe+26 <= len(raw) and raw[pe:pe+4] == b"PE\0\0"
              and struct.unpack_from("<H", raw, pe+4)[0] == 0x8664
@@ -241,9 +267,10 @@ thumbprint=$s.SignerCertificate.Thumbprint;fileVersion=$vi.FileVersion;productNa
         ps = root / "WindowsPowerShell/v1.0/powershell.exe"
         asset = json.loads(subprocess.check_output([str(ps), "-NoProfile", "-NonInteractive", "-Command", script],
                                                   timeout=30, encoding="utf-8"))
-        after = path.stat()
-        need((before.st_ino,before.st_size,before.st_mtime_ns)==(after.st_ino,after.st_size,after.st_mtime_ns)
-             and sha(path.read_bytes()) == sha(raw), "System runtime changed during observation")
+        need(0 < k.GetFinalPathNameByHandleW(handle,actual,len(actual),0)<len(actual)
+             and actual.value.casefold()==("\\\\?\\"+str(path)).casefold()
+             and identity()==before and sha(held_bytes(before[3]))==sha(raw),
+             "Held system runtime changed during observation")
         # Conservative risk flag, not Windows Authz effective-access proof. Include directory create/write/delete rights.
         dangerous = 0x10000 | 0x40000 | 0x80000 | 0x2 | 0x4 | 0x10 | 0x40 | 0x100
         risky = [any(rule["type"] == "Allow" and rule["sid"] not in TRUSTED and rule["rights"] & dangerous

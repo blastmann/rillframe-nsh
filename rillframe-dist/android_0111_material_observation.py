@@ -371,16 +371,18 @@ def bind_binary(part,target,receipt,source,product):
     return {"rawLinkedSha256":receipt["linkedSha256"],"packagedElfSha256":packaged_sha,"rawLinkElf":raw,"packagedElf":packaged,"relation":"CLI_BYTE_IDENTICAL" if part=="linux-cli" else "AAR_MEMBER_BYTE_IDENTICAL"}
 
 
-def verify_map_receipt(receipt,target,part,mapfile):
-    need(target in TARGETS[part] and set(receipt)=={"target","package","version","mapSha256","mapBytes","rootExit","linkedOutput","linkedBytes","linkedSha256"} and receipt["target"]==target and receipt["package"]==ROOT_PACKAGES[part] and receipt["version"]=="0.11.1" and type(receipt["rootExit"]) is int and receipt["rootExit"]==0 and receipt["mapSha256"]==sha(mapfile,256<<20) and receipt["mapBytes"]==mapfile.stat().st_size,"actual map receipt mismatch")
+def verify_map_receipt(receipt,target,part,mapfile,root_witness=False):
+    fields={"target","package","version","mapSha256","mapBytes","rootExit","linkedOutput","linkedBytes","linkedSha256"}
+    if root_witness:fields.update(("rootCodegenWitnessSha256","rootDriverPin"))
+    need(target in TARGETS[part] and set(receipt)==fields and receipt["target"]==target and receipt["package"]==ROOT_PACKAGES[part] and receipt["version"]=="0.11.1" and type(receipt["rootExit"]) is int and receipt["rootExit"]==0 and receipt["mapSha256"]==sha(mapfile,256<<20) and receipt["mapBytes"]==mapfile.stat().st_size,"actual map receipt mismatch")
 
 
-def bind_all_targets(part,maps,src,product):
+def bind_all_targets(part,maps,src,product,root_witness=False):
     binaries={};receipts={};failed=[]
     for target in TARGETS[part]:
         try:
             receipt=json.loads((maps/(target+".json")).read_text(encoding="utf8"));m=maps/(target+".map")
-            verify_map_receipt(receipt,target,part,m);receipts[target]=receipt
+            verify_map_receipt(receipt,target,part,m,root_witness);receipts[target]=receipt
             binaries[target]=bind_binary(part,target,receipt,src,product)
         except (OSError,ValueError,KeyError,TypeError,subprocess.SubprocessError,zipfile.BadZipFile):
             failed.append(target)
@@ -388,6 +390,22 @@ def bind_all_targets(part,maps,src,product):
     need(not failed and set(binaries)==set(TARGETS[part]),"one or more actual per-target ELF bindings failed")
     return receipts,binaries
 
+
+def verify_root_observation(receipt,target,src,maps,linked):
+    from android_0111_root_link_witness import validate_root_receipt,expected_driver_pin
+    path=maps/(target+".root-link.json")
+    need(path.is_file() and not path.is_symlink() and 0<path.stat().st_size<=1<<20,"missing bounded root witness")
+    raw=path.read_bytes();need(hashlib.sha256(raw).hexdigest()==receipt["rootCodegenWitnessSha256"],"root witness digest differs")
+    pin=expected_driver_pin(os.environ,target);need(receipt["rootDriverPin"]==pin,"root driver pin differs")
+    direct=json.loads(raw);tokens=validate_root_receipt(direct,target,src,receipt,pin)
+    unresolved=set(linked["unresolvedTokenSha256"]);observed={q["identity"]:q for q in linked["files"]}
+    for q in direct["rootObjects"]:
+        if q["pathTokenSha256"] not in unresolved:
+            hit=observed.get(q["identity"])
+            need(hit is not None and hit["bytes"]==q["bytes"] and hit["sha256"]==q["sha256"],"root object not present in actual map observations")
+    # Keep the original unresolved inventory unchanged. This supplies inputs
+    # to an independent source/LTO/relink review, not an automatic disposition.
+    return {"actualDirectDriverWitness":direct,"matchedUnresolvedRootTokenSha256":sorted(tokens&unresolved),"otherUnresolvedTokenSha256":sorted(unresolved-tokens),"rootObjectSourceClosure":"NOT_REVIEWED","relinkStatus":"NOT_RUN","releaseAuthorized":False}
 
 def main():
     parser=argparse.ArgumentParser(description=__doc__);parser.add_argument("--part",choices=TARGETS,required=True);parser.add_argument("--source",type=Path,required=True);parser.add_argument("--map-dir",type=Path,required=True);parser.add_argument("--product",type=Path,required=True);parser.add_argument("--out",type=Path,required=True);args=parser.parse_args()
@@ -400,7 +418,8 @@ def main():
     roots.append(("runner-temp",runner))
     notice_dir=args.out.parent/"notice-candidates";notice_dir.mkdir(parents=True,exist_ok=False)
     lock=tomllib.loads((src/"Cargo.lock").read_text(encoding="utf8"));result={"scope":"ACTUAL_MAP_AND_DECLARED_GRAPH_OBSERVATION_NOT_LINKED_BOM","part":args.part,"source":SOURCE,"tree":TREE,"cargoLockSha256":LOCK,"productSha256":sha(args.product),"releaseAuthorized":False,"rightsStatus":"NOT_REVIEWED","targets":{}}
-    receipts,binaries=bind_all_targets(args.part,maps,src,args.product.resolve())
+    root_witness=os.environ.get("NSH_AUDIT_ROOT_WITNESS")=="1"
+    receipts,binaries=bind_all_targets(args.part,maps,src,args.product.resolve(),root_witness)
     for target in TARGETS[args.part]:
         receipt=receipts[target];m=maps/(target+".map")
         metadata=json.loads(call(["cargo","metadata","--locked","--offline","--format-version","1","--filter-platform",target],src))
@@ -411,7 +430,8 @@ def main():
         retained=retain_public_map(m,args.out.parent/(target+".map.gz"),roots)
         need(retained["rawMapSha256"]==receipt["mapSha256"],"retained map digest mismatch")
         binary=binaries[target]
-        result["targets"][target]={"actualMap":receipt,"binaryBinding":binary,"retainedPublicMap":retained,"rootScopedCargoTreeSha256":hashlib.sha256(tree_bytes).hexdigest(),"rootScopedCargoTreeLines":len(tree_bytes.splitlines()),"declaredNormalBuildGraph":rows,"linkedMaterialObservations":linked,"bomStatus":"CANDIDATES_NOT_REVIEWED","sourceUnresolved":sum(r["sourceStatus"]=="UNRESOLVED" for r in rows)}
+        result["targets"][target]={"actualMap":receipt,"binaryBinding":binary,"retainedPublicMap":retained,"rootScopedCargoTreeSha256":hashlib.sha256(tree_bytes).hexdigest(),"rootScopedCargoTreeLines":len(tree_bytes.splitlines()),"declaredNormalBuildGraph":rows,"linkedMaterialObservations":linked,"bomStatus":"CANDIDATES_NOT_REVIEWED", "sourceUnresolved":sum(r["sourceStatus"]=="UNRESOLVED" for r in rows)}
+        if root_witness:result["targets"][target]["rootCodegenWitness"]=verify_root_observation(receipt,target,src,maps,linked)
     args.out.parent.mkdir(parents=True,exist_ok=True)
     with args.out.open("x",encoding="utf8") as f:json.dump(result,f,sort_keys=True,separators=(",",":"));f.write("\n")
     need(args.out.stat().st_size<=48<<20 and sum(p.stat().st_size for p in notice_dir.iterdir())<=24<<20 and sum(p.stat().st_size for p in args.out.parent.glob("*.map.gz"))<=48<<20,"evidence byte cap")

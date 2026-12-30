@@ -54,6 +54,8 @@ def main():
     part=os.environ["NSH_AUDIT_PART"]
     if part not in ("android","linux-cli"):raise RuntimeError("unexpected part")
     compiler,*args=sys.argv[1:];package=os.environ.get("CARGO_PKG_NAME","");version=os.environ.get("CARGO_PKG_VERSION","");target=final_target(part,package,args)
+    root_witness=os.environ.get("NSH_AUDIT_ROOT_WITNESS")=="1"
+    child_env=None
     if target:
         if version!="0.11.1":raise RuntimeError("unexpected observed root package version")
         # Exclusive reservation prevents ambiguous duplicate final links. Map
@@ -61,7 +63,12 @@ def main():
         with (root/(target+".intent")).open("x",encoding="utf8") as f:f.write(package+"\n")
         mapfile=root/(target+".map")
         args=observed_arguments(part,package,args,mapfile)
-    code=subprocess.run([compiler,*args],check=False).returncode
+        if root_witness:
+            from android_0111_root_link_witness import prepare
+            source=Path(os.environ["NSH_AUDIT_SOURCE"]).resolve(strict=True)
+            outdir=Path(option(args,"--out-dir") or "").resolve(strict=True)
+            args,child_env,driver_pin=prepare(args,part,target,source,outdir,root,mapfile,os.environ)
+    code=subprocess.run([compiler,*args],check=False,env=child_env).returncode
     if code:return code
     if target:
         if not mapfile.is_file() or mapfile.is_symlink() or not 0<mapfile.stat().st_size<=256<<20:raise RuntimeError("missing/oversized actual final map")
@@ -69,7 +76,16 @@ def main():
         source=Path(os.environ["NSH_AUDIT_SOURCE"]).resolve()
         linked=linked_output(args,source,target)
         with linked.open("rb") as f:linked_sha=hashlib.file_digest(f,"sha256").hexdigest()
-        with (root/(target+".json")).open("x",encoding="utf8") as f:json.dump(dict(target=target,package=package,version=version,mapSha256=sha,mapBytes=mapfile.stat().st_size,rootExit=0,linkedOutput=linked.relative_to(source).as_posix(),linkedBytes=linked.stat().st_size,linkedSha256=linked_sha),f,sort_keys=True)
+        receipt=dict(target=target,package=package,version=version,mapSha256=sha,mapBytes=mapfile.stat().st_size,rootExit=0,linkedOutput=linked.relative_to(source).as_posix(),linkedBytes=linked.stat().st_size,linkedSha256=linked_sha)
+        if root_witness:
+            from android_0111_root_link_witness import validate_root_receipt
+            direct=root/(target+".root-link.json")
+            if not direct.is_file() or direct.is_symlink() or not 0<direct.stat().st_size<=1<<20:raise RuntimeError("missing exact final root witness")
+            data=json.loads(direct.read_bytes())
+            validate_root_receipt(data,target,source,receipt,driver_pin)
+            receipt["rootDriverPin"]=driver_pin
+            receipt["rootCodegenWitnessSha256"]=hashlib.sha256(direct.read_bytes()).hexdigest()
+        with (root/(target+".json")).open("x",encoding="utf8") as f:json.dump(receipt,f,sort_keys=True)
     # Capture no raw compiler args, environment, or paths.
     return 0
 

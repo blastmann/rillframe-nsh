@@ -50,6 +50,18 @@ class TestV6(unittest.TestCase):
         r["directRootLink"]=synthetic_direct(historical())
         with self.assertRaises(ValueError):M["validate_v6"](r)
         r=synthetic_v6();r.update(status="PRODUCER_OBSERVATION_FAILED",failedStage="static-pe",stagedCandidate=None,dll=None,toolchainObservation=None,runtimeObservationPartial=None,linkedMaterialObservation={"status":"NOT_RUN","receipt":None});M["validate_v6"](r)
+    def test_partial_capture_crossproof_positive_and_resealed_negatives(self):
+        gate=runpy.run_path(str(HERE/"windows-0111-toolchain-observation.py"))
+        for stage,count in (("parse-observed-indicators",6),("tool-identity-after",13),("guard-material-recheck",13)):
+            r=synthetic_v6();completed={k:r["toolchainObservation"][k] for k in gate["CAPTURE_PROGRESS"][:count]}
+            r.update(status="PRODUCER_OBSERVATION_FAILED",failedStage="toolchain-link-observation",toolchainObservation=None,toolchainLinkFailure={"stage":stage,"reason":"VALIDATION_FAILED","completed":completed,"nativeLoadAuthorized":False})
+            gate["validate_capture_failure"](r["toolchainLinkFailure"]);M["validate_v6"](r)
+            for key,value in [("linkLogSha256","0"*64),("linkLogSize",completed["linkLogSize"]+1)]+([("peIntFh4",not completed["peIntFh4"])] if "peIntFh4" in completed else []):
+                bad=copy.deepcopy(r);bad["toolchainLinkFailure"]["completed"][key]=value
+                # The historical standalone shape validator alone accepts
+                # these syntactically valid values; v6 crossbinding refuses.
+                gate["validate_capture_failure"](bad["toolchainLinkFailure"])
+                with self.assertRaises(ValueError):M["validate_v6"](bad)
     def test_staged_helper_scope_only(self):
         helper=runpy.run_path(str(HERE/"windows-0111-trust-observation-helper.py"));r=historical();recipe=r["recipeHeadSha"];runid=str(r["runId"]);digest=r["dllSha256"]
         env={"GITHUB_ACTIONS":"true","RUNNER_OS":"Windows","GITHUB_EVENT_NAME":"workflow_dispatch","RF_EXPECTED_RECIPE_SHA":recipe,"RF_EXPECTED_RECIPE_TREE":r["recipeTree"],"GITHUB_WORKFLOW_REF":"blastmann/rillframe-nsh/.github/workflows/rillframe-windows-desktop-release-r2.yml@refs/heads/dot/windows-0111-notice-candidate-intake","GITHUB_SHA":recipe,"GITHUB_RUN_ID":runid,"GITHUB_REPOSITORY":"blastmann/rillframe-nsh","RUNNER_ENVIRONMENT":"github-hosted","GITHUB_RUN_ATTEMPT":"1","GITHUB_REF":"refs/heads/dot/windows-0111-notice-candidate-intake"}

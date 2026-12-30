@@ -54,6 +54,18 @@ def validate_v6(receipt):
     tool=receipt["toolchainObservation"]
     if tool is not None:
         need(tool["actualLinkerInvocationObserved"] is True and tool["verboseCausalRows"]==direct["verboseProjection"]["fh4AdjacentCausalCandidates"] and tool["linkLogSha256"]==direct["linkerDiagnostic"]["sha256"] and tool["linkLogSize"]==direct["linkerDiagnostic"]["bytes"],"direct/toolchain cross-proof")
+    # A failed capture may contain already-completed observations. Bind
+    # those exact direct-link and PE INT witnesses as strictly as the final
+    # successful capture. Absence is governed by validate_capture_failure;
+    # never let a contradictory completed digest hide behind a failure status.
+    failure=receipt["toolchainLinkFailure"]
+    if failure is not None:
+        done=failure["completed"]
+        if "linkLogSha256" in done or "linkLogSize" in done:
+            need(done.get("linkLogSha256")==direct["linkerDiagnostic"]["sha256"] and type(done.get("linkLogSize")) is int and done["linkLogSize"]==direct["linkerDiagnostic"]["bytes"],"partial direct/toolchain log cross-proof")
+        if "peIntFh4" in done:
+            runtime=receipt["runtimeObservation"]
+            need(dll is not None and direct["rootDll"]=={"bytes":dll["size"],"sha256":dll["sha256"]} and type(done["peIntFh4"]) is bool and done["peIntFh4"]==(runtime is not None and "__CxxFrameHandler4" in runtime["symbols"]),"partial direct/PE INT cross-proof")
     linked=receipt["linkedMaterialObservation"]
     if linked["status"]=="REVIEW_REQUIRED":
         r=linked["receipt"];need(r["linkLogSha256"]==direct["linkerDiagnostic"]["sha256"] and r["linkLogSize"]==direct["linkerDiagnostic"]["bytes"] and r["mapSha256"]==direct["map"]["sha256"] and r["mapSize"]==direct["map"]["bytes"],"direct/linked cross-proof")

@@ -1,0 +1,170 @@
+"""Read-only hosted module/tool pin discovery; never a native admission."""
+import ctypes as C,ctypes.wintypes as W,hashlib,json,os,re,runpy,shutil,sys,time
+from pathlib import Path
+HERE=Path(__file__).resolve().parent
+OBS=runpy.run_path(str(HERE/"observe-windows-0111-producer.py"))
+PRIOR=HERE/"producer-evidence-history/52686722349/producer-evidence.json"
+PRIOR_SHA="e433c833bd2229964c0b6f95ae9763bc6fb493710160242aaa5423166bf0519f"
+ACCESS=runpy.run_path(str(HERE/"windows-0111-restricted-access-observation.py"))
+TRUST=runpy.run_path(str(HERE/"windows-0111-held-signature-observation.py"))
+HEX=re.compile("[0-9a-f]{64}\\Z")
+MAX_ROWS=192
+def need(v,m):
+    if not v:raise ValueError(m)
+def sha(b):return hashlib.sha256(b).hexdigest()
+def digest(v):return type(v) is str and HEX.fullmatch(v) is not None
+def canonical(v):return json.dumps(v,sort_keys=True,separators=(",",":"),ensure_ascii=True,allow_nan=False).encode("ascii")+b"\n"
+def baseline():
+    raw=PRIOR.read_bytes();need(sha(raw)==PRIOR_SHA,"historical actual receipt changed")
+    doc=OBS["exact_json"](raw)
+    sig=doc["heldSignatureObservation"]["receipt"];s=sig["signature"]
+    expected_imports=doc["dll"]["imports"]
+    need(len(expected_imports)==43 and expected_imports==sorted(set(expected_imports)) and doc["runtimeObservation"]["symbols"]==["__CxxFrameHandler4"] and sig["stage"]=="complete" and s["winVerifyTrustStatus"]==0,"historical prerequisites differ")
+    return {"priorRun":doc["runId"],"priorReceiptSha256":PRIOR_SHA,"directImports":expected_imports,"runtime":{"sha256":sig["runtimeSha256"],"size":sig["runtimeSize"],"signature":signature_projection(s)},"toolchain":doc["toolchainPreflight"]}
+def signature_projection(s):
+    if s["winVerifyTrustStatus"]!=0:return {"status":"NONPASS","winVerifyTrustStatus":s["winVerifyTrustStatus"]}
+    def chain(row):
+        return {"derSha256":[x["derSha256"] for x in row["certs"]],"trustedRoot":row["certs"][-1]["trustedRoot"],"chainErrorStatus":row["chainErrorStatus"],"policyError":row["policyError"],"providerError":row["providerError"],"policyApiSuccess":row["policyApiSuccess"],"elementErrors":[[x["chainElementErrorStatus"],x["providerError"],x["revokedReason"]] for x in row["certs"]]}
+    return {"status":"OBSERVED","winVerifyTrustStatus":0,"subjectMode":s["subjectMode"],"wholeChainRevocationRequested":s["wholeChainRevocationRequested"],"noUI":s["noUI"],"signer":chain(s["signer"]),"timestamps":[chain(x) for x in s["counterSigners"]],"catalog":s.get("catalog")}
+def coherent_signature(sig):
+    if sig.get("status")!="OBSERVED":return False
+    chains=[sig["signer"],*sig["timestamps"]]
+    return all(c["trustedRoot"] is True and c["policyApiSuccess"] is True and c["chainErrorStatus"]==c["policyError"]==c["providerError"]==0 and all(v==[0,0,0] for v in c["elementErrors"]) for c in chains)
+def role_for(path,system,python_root):
+    p=Path(path)
+    if p.parent==system and re.fullmatch("[A-Za-z0-9_.-]{1,100}\\.(dll|exe)",p.name,re.I):return ("system32",p.name.lower())
+    try:rel=p.relative_to(python_root)
+    except ValueError:return None
+    if 1<=len(rel.parts)<=4 and all(re.fullmatch("[A-Za-z0-9_.-]{1,100}",x) and x not in (".","..") for x in rel.parts) and p.suffix.lower() in (".dll",".exe",".pyd"):return ("python",rel.as_posix().lower())
+    return None
+def current_mapped_paths(api):
+    k=C.WinDLL("kernel32.dll",winmode=0x800,use_last_error=True);fn=ACCESS["api"]
+    enum=fn(k,"K32EnumProcessModules",W.BOOL,[W.HANDLE,C.POINTER(W.HANDLE),W.DWORD,C.POINTER(W.DWORD)])
+    file=fn(k,"GetModuleFileNameW",W.DWORD,[W.HANDLE,W.LPWSTR,W.DWORD])
+    mapped=fn(k,"K32GetMappedFileNameW",W.DWORD,[W.HANDLE,C.c_void_p,W.LPWSTR,W.DWORD])
+    rows=(W.HANDLE*MAX_ROWS)();size=W.DWORD()
+    need(enum(api.process(),rows,C.sizeof(rows),C.byref(size)) and 0<size.value<=C.sizeof(rows) and size.value%C.sizeof(W.HANDLE)==0,"bounded own module inventory")
+    out={}
+    for h in rows[:size.value//C.sizeof(W.HANDLE)]:
+        p=C.create_unicode_buffer(32768);n=file(h,p,len(p));nt=C.create_unicode_buffer(32768);z=mapped(api.process(),C.c_void_p(h),nt,len(nt))
+        need(0<n<len(p)-1 and 0<z<len(nt)-1,"own mapped module identity")
+        path=Path(p.value);need(path not in out,"duplicate own module")
+        out[path]=nt.value
+    return out
+def ordinary_path(path):
+    p=Path(path);need(p.is_absolute() and p.resolve(strict=True)==p and p.is_file() and not any(x.is_symlink() or getattr(x.lstat(),"st_file_attributes",0)&0x400 for x in (p,*p.parents)),"canonical ordinary held file")
+    return p
+def held_observe(path,api,trust,token,*,mapped_nt=None,sign=True,system=False):
+    path=ordinary_path(path)
+    with api.held(path,False) as h:
+        _,ident,dig=h
+        if mapped_nt is not None:
+            b=C.create_unicode_buffer(32768);n=api.final(h[0],b,len(b),2)
+            need(0<n<len(b)-1 and b.value.casefold()==mapped_nt.casefold(),"own mapped backing differs")
+        size=api.file_identity(h[0],False)[3]
+        with path.open("rb") as f:head=f.read(4096)
+        need(len(head)>=128 and head[:2]==b"MZ","actual PE header unavailable")
+        p=int.from_bytes(head[60:64],"little")
+        need(p+26<=len(head) and head[p:p+4]==b"PE\0\0" and int.from_bytes(head[p+4:p+6],"little")==0x8664 and int.from_bytes(head[p+24:p+26],"little")==0x20b,"actual AMD64 PE32+")
+        access=api.effective_access(h[0],token)
+        sig={"status":"NOT_RUN"}
+        if sign:
+            try:
+                it=TRUST["FILE_INFO"](C.sizeof(TRUST["FILE_INFO"]),str(path),h[0],None)
+                s=trust.verify(1,it)
+                if s["winVerifyTrustStatus"]==TRUST["NOSIG"] and system:s=trust.catalog(path,h[0])
+                sig=signature_projection(s)
+            except (TRUST["Stop"],OSError,ValueError,TypeError,AttributeError):sig={"status":"NONPASS_UNAVAILABLE"}
+        return {"sha256":dig,"identitySha256":ident,"size":size,"machine":"AMD64","restrictedAccess":access,"signature":sig,"mappedBackingVerified":mapped_nt is not None}
+def identity(env):
+    need(env.get("RF_NATIVE_HOST_0111")=="true" and env.get("RF_NATIVE_0111")=="false","host-only mutually exclusive option")
+    head=OBS["run"](["git","rev-parse","HEAD"]);tree=OBS["run"](["git","rev-parse","HEAD^{tree}"])
+    return OBS["hosted_identity"](env,head,tree)
+def observe():
+    ident=identity(os.environ);OBS["attest_source_paths"]();prior=baseline()
+    runner=Path(os.environ["RUNNER_TEMP"]).resolve(strict=True);work=runner/("nsh-0111-native-host-"+str(ident["runId"]))
+    work.mkdir(exist_ok=False)
+    result={"schema":"windows-0111-native-host-preflight-v1","recipeHead":ident["recipeHeadSha"],"recipeTree":ident["recipeTree"],"runId":ident["runId"],"runAttempt":1,"priorReceiptSha256":PRIOR_SHA,"status":"REVIEW_REQUIRED","stage":"toolchain","tools":{},"modules":[],"unknownMapped":0,"unknownMappedRows":[],"virtualImports":[n for n in prior["directImports"] if n.startswith("api-ms-")],"comparison":{},"nativeCandidateLoaded":False,"cargoInvoked":False,"hardwareAcceptance":False,"nativeLoadAuthorized":False,"releaseAuthorized":False,"retentionAuthorized":False,"moduleInventoryComplete":False,"d3dCapability":"NOT_RUN_STATIC_FILE_ONLY"}
+    try:
+        tool=runpy.run_path(str(HERE/"windows-0111-toolchain-observation.py"))
+        paths,toolchain=tool["discover"](work,dict(os.environ))
+        result["comparison"]["toolchainMatchesPrior"]=toolchain==prior["toolchain"]
+        result["stage"]="held-host-identity"
+        api=ACCESS["APIs"]();trust=TRUST["APIs"]();system=api.system_root();python=ordinary_path(sys.executable);pyroot=python.parent
+        cargo=ordinary_path(shutil.which("cargo",path=os.environ["PATH"]))
+        rustc=ordinary_path(os.environ["RUSTC"])
+        # No cargo even --version. Existing exact toolchain setup supplies rustc.
+        with api.create_candidate_tokens() as tokens:
+            primary,impersonation,*_=tokens
+            for name,path in (("cargoProxy",cargo),("cargoActual",rustc.parent/"cargo.exe"),("python",python),("rustc",rustc),*sorted(paths.items())):
+                result["tools"][name]=held_observe(path,api,trust,impersonation,sign=True,system=False)
+            result["comparison"]["linkerMatchesPrior"]=result["tools"]["link.exe"]["sha256"]==prior["toolchain"]["tools"]["link.exe"]["sha256"]
+            result["stage"]="held-module-baseline"
+            mapped=current_mapped_paths(api)
+            # Direct PE names (not virtual API-set contracts), plus own mapped baseline only.
+            selected={system/n for n in prior["directImports"] if not n.startswith("api-ms-")}
+            selected|={p for p in mapped if role_for(p,system,pyroot) is not None}
+            need(len(selected)<=MAX_ROWS,"module inventory cap")
+            unknown=[]
+            for p,nt in mapped.items():
+                if role_for(p,system,pyroot) is None:
+                    name=p.name.lower()
+                    unknown.append({"basename":name if re.fullmatch(r"[a-z0-9_.-]{1,100}\.(dll|exe|pyd)",name) else None,"pathSha256":sha(str(p).casefold().encode("utf8")),"mappedNtPathSha256":sha(nt.casefold().encode("utf8"))})
+            result["unknownMappedRows"]=sorted(unknown,key=lambda r:r["pathSha256"])
+            result["unknownMapped"]=len(unknown)
+            deadline=time.monotonic()+160
+            for path in sorted(selected,key=lambda p:str(p).casefold()):
+                need(time.monotonic()<deadline,"module observation deadline")
+                role=role_for(path,system,pyroot);need(role is not None,"selected role")
+                row={"base":role[0],"relative":role[1],"status":"OBSERVED","directImport":role[0]=="system32" and role[1] in prior["directImports"],"ownMapped":path in mapped}
+                if not path.is_file():row["status"]="MISSING"
+                else:
+                    try:row["observation"]=held_observe(path,api,trust,impersonation,mapped_nt=mapped.get(path),sign=True,system=role[0]=="system32")
+                    except (ACCESS["Stop"],OSError,ValueError,RuntimeError):row["status"]="NONPASS"
+                result["modules"].append(row)
+            runtime=next(row for row in result["modules"] if row["base"]=="system32" and row["relative"]=="vcruntime140_1.dll")
+            result["comparison"]["runtimeMatchesPrior"]=runtime.get("status")=="OBSERVED" and all(runtime["observation"][k]==prior["runtime"][k] for k in ("sha256","size","signature"))
+            result["stage"]="complete"
+            result["comparison"]["exactDirectBaselineObserved"]=all(row["status"]=="OBSERVED" for row in result["modules"] if row["directImport"])
+            result["comparison"]["ownMappedPathsRecognized"]=result["unknownMapped"]==0
+            result["comparison"]["directBaselineTrustCoherent"]=all(row["status"]=="OBSERVED" and coherent_signature(row["observation"]["signature"]) and row["observation"]["restrictedAccess"]["readOnlyCandidate"] is True for row in result["modules"] if row["directImport"])
+    except (OSError,ValueError,TypeError,KeyError,RuntimeError,ACCESS["Stop"],TRUST["Stop"]):result["stage"]="NONPASS_"+result["stage"]
+    validate(result,prior)
+    out=work/"evidence";out.mkdir(exist_ok=False);dest=out/"host-pins.json"
+    with dest.open("xb") as f:f.write(canonical(result))
+    paths=runpy.run_path(str(HERE/"windows-desktop-source-paths.py"));paths["require_no_private_paths"](dest.read_bytes())
+    with Path(os.environ["GITHUB_OUTPUT"]).open("a",encoding="ascii",newline="\n") as f:f.write("host_pins_ready=true\nrun_id="+str(ident["runId"])+"\n")
+    # This is review-required observation, not eligibility. Nonpass stays nonzero.
+    if result["stage"]!="complete" or not all(result["comparison"].values()):raise ValueError("HOST_PINS_NONPASS")
+def validate(r,prior):
+    need(set(r)=={"schema","recipeHead","recipeTree","runId","runAttempt","priorReceiptSha256","status","stage","tools","modules","unknownMapped","unknownMappedRows","virtualImports","comparison","nativeCandidateLoaded","cargoInvoked","hardwareAcceptance","nativeLoadAuthorized","releaseAuthorized","retentionAuthorized","moduleInventoryComplete","d3dCapability"} and r["d3dCapability"]=="NOT_RUN_STATIC_FILE_ONLY" and re.fullmatch("[0-9a-f]{40}",r["recipeHead"]) and re.fullmatch("[0-9a-f]{40}",r["recipeTree"]) and type(r["runId"]) is int and r["runId"]>0 and type(r["unknownMapped"]) is int and 0<=r["unknownMapped"]<=MAX_ROWS and r["stage"] in ("toolchain","held-host-identity","held-module-baseline","complete","NONPASS_toolchain","NONPASS_held-host-identity","NONPASS_held-module-baseline"),"host receipt shape")
+    need(r["schema"]=="windows-0111-native-host-preflight-v1" and r["priorReceiptSha256"]==PRIOR_SHA and r["status"]=="REVIEW_REQUIRED" and r["runAttempt"]==1 and all(r[k] is False for k in ("nativeCandidateLoaded","cargoInvoked","hardwareAcceptance","nativeLoadAuthorized","releaseAuthorized","retentionAuthorized","moduleInventoryComplete")),"host evidence authority")
+    need(type(r["unknownMappedRows"]) is list and len(r["unknownMappedRows"])==r["unknownMapped"] and len({x["pathSha256"] for x in r["unknownMappedRows"]})==r["unknownMapped"] and all(set(x)=={"basename","pathSha256","mappedNtPathSha256"} and (x["basename"] is None or re.fullmatch(r"[a-z0-9_.-]{1,100}\.(dll|exe|pyd)",x["basename"])) and digest(x["pathSha256"]) and digest(x["mappedNtPathSha256"]) for x in r["unknownMappedRows"]),"unknown own mapped observation")
+    need(len(r["modules"])<=MAX_ROWS and len({(x["base"],x["relative"]) for x in r["modules"]})==len(r["modules"]) and r["virtualImports"]==[n for n in prior["directImports"] if n.startswith("api-ms-")],"module inventory")
+    def held(z,mapped):
+        need(set(z)=={"sha256","identitySha256","size","machine","restrictedAccess","signature","mappedBackingVerified"} and digest(z["sha256"]) and digest(z["identitySha256"]) and type(z["size"]) is int and 0<z["size"]<=128<<20 and z["machine"]=="AMD64" and z["mappedBackingVerified"] is mapped,"held file shape")
+        a=z["restrictedAccess"];need(set(a)=={"securityDescriptorSha256","accessCheckApiSuccess","accessStatus","maximumAllowedMappedAccess","readOnlyCandidate"} and digest(a["securityDescriptorSha256"]) and all(type(a[k]) is bool for k in ("accessCheckApiSuccess","accessStatus","readOnlyCandidate")) and type(a["maximumAllowedMappedAccess"]) is int and 0<=a["maximumAllowedMappedAccess"]<=0xffffffff,"held access shape")
+        sig=z["signature"]
+        if sig["status"]=="OBSERVED":
+            need(set(sig)=={"status","winVerifyTrustStatus","subjectMode","wholeChainRevocationRequested","noUI","signer","timestamps","catalog"} and sig["winVerifyTrustStatus"]==0 and sig["subjectMode"] in ("embedded","catalog") and sig["wholeChainRevocationRequested"] is True and sig["noUI"] is True and type(sig["timestamps"]) is list and len(sig["timestamps"])<=4,"signature projection")
+            for chain in [sig["signer"],*sig["timestamps"]]:
+                need(set(chain)=={"derSha256","trustedRoot","chainErrorStatus","policyError","providerError","policyApiSuccess","elementErrors"} and type(chain["derSha256"]) is list and 1<=len(chain["derSha256"])<=8 and len(chain["derSha256"])==len(set(chain["derSha256"])) and all(digest(v) for v in chain["derSha256"]) and len(chain["elementErrors"])==len(chain["derSha256"]) and all(type(row) is list and len(row)==3 and all(type(v) is int and 0<=v<=0xffffffff for v in row) for row in chain["elementErrors"]) and type(chain["trustedRoot"]) is bool and type(chain["policyApiSuccess"]) is bool and all(type(chain[k]) is int and 0<=chain[k]<=0xffffffff for k in ("chainErrorStatus","policyError","providerError")),"signature chain shape")
+            cat=sig["catalog"]
+            if sig["subjectMode"]=="catalog":need(set(cat)=={"sha256","memberHashSha256","memberTag","firstCatalogOnly"} and digest(cat["sha256"]) and digest(cat["memberHashSha256"]) and cat["memberTag"]==cat["memberHashSha256"].upper() and cat["firstCatalogOnly"] is True,"catalog metadata")
+            else:need(cat is None,"embedded signature catalog")
+        elif sig["status"]=="NONPASS":need(set(sig)=={"status","winVerifyTrustStatus"} and type(sig["winVerifyTrustStatus"]) is int and 0<sig["winVerifyTrustStatus"]<=0xffffffff,"signature nonpass")
+        else:need(sig in ({"status":"NOT_RUN"},{"status":"NONPASS_UNAVAILABLE"}),"unknown signature status")
+    need(set(r["tools"])<={"cargoProxy","cargoActual","python","rustc","cl.exe","link.exe","dumpbin.exe"} and set(r["comparison"])<={"toolchainMatchesPrior","linkerMatchesPrior","runtimeMatchesPrior","exactDirectBaselineObserved","ownMappedPathsRecognized","directBaselineTrustCoherent"} and all(type(v) is bool for v in r["comparison"].values()),"host tool/comparison inventory")
+    for z in r["tools"].values():held(z,False)
+    for x in r["modules"]:
+        need(x["base"] in ("system32","python") and re.fullmatch("[a-z0-9_.-]+(?:/[a-z0-9_.-]+){0,3}\\.(dll|exe|pyd)",x["relative"]) and ".." not in x["relative"].split("/") and x["status"] in ("OBSERVED","MISSING","NONPASS") and type(x["directImport"]) is bool and type(x["ownMapped"]) is bool,"module row shape")
+        if x["status"]=="OBSERVED":
+            need(set(x)=={"base","relative","status","directImport","ownMapped","observation"},"module row fields");held(x["observation"],x["ownMapped"])
+        else:need(set(x)=={"base","relative","status","directImport","ownMapped"},"false module metadata")
+    if r["stage"]=="complete":
+        need(set(r["tools"])=={"cargoProxy","cargoActual","python","rustc","cl.exe","link.exe","dumpbin.exe"} and set(r["comparison"])=={"toolchainMatchesPrior","linkerMatchesPrior","runtimeMatchesPrior","exactDirectBaselineObserved","ownMappedPathsRecognized","directBaselineTrustCoherent"} and {x["relative"] for x in r["modules"] if x["directImport"]}==set(prior["directImports"])-set(r["virtualImports"]),"complete direct baseline inventory")
+    return r
+if __name__=="__main__":
+    try:observe()
+    except Exception:
+        print("HOST_PINS_NONPASS",file=sys.stderr);sys.exit(2)

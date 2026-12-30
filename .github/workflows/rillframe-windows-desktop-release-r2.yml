@@ -12,6 +12,11 @@ on:
         type: boolean
         default: false
         required: true
+      observe_0111_native_host:
+        description: Read-only hosted module/tool pin discovery (no Cargo or candidate load)
+        type: boolean
+        default: false
+        required: true
       expected_recipe_sha:
         description: Exact independently reviewed producer recipe commit
         type: string
@@ -37,6 +42,7 @@ jobs:
       RUST_MIN_STACK: "268435456"
       CARGO_INCREMENTAL: "0"
       LIBCLANG_PATH: C:\Program Files\LLVM\bin
+      RF_NATIVE_HOST_0111: ${{ inputs.observe_0111_native_host }}
       RF_NATIVE_0111: ${{ inputs.observe_0111_native }}
       RF_EXPECTED_RECIPE_SHA: ${{ inputs.expected_recipe_sha }}
       RF_EXPECTED_RECIPE_TREE: ${{ inputs.expected_recipe_tree }}
@@ -80,6 +86,8 @@ jobs:
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           python -B rillframe-dist/test-windows-0111-same-run-native.py
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          python -B rillframe-dist/test-windows-0111-native-host-preflight.py
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           python -B rillframe-dist/test-windows-0111-native-evidence.py
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           python -B -c "import runpy; runpy.run_path('rillframe-dist/observe-windows-0111-producer.py')['attest_source_paths'](); runpy.run_path('rillframe-dist/observe-windows-0111-producer.py')['native_preflight']()"
@@ -96,7 +104,21 @@ jobs:
           $rustc = rustup which rustc
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           "RUSTC=$rustc" >> $env:GITHUB_ENV
+      - name: Observe hosted native tool and module pins only
+        if: inputs.observe_0111_native_host && !inputs.observe_0111_native
+        id: native_host
+        timeout-minutes: 8
+        run: python -B rillframe-dist/windows-0111-native-host-preflight.py
+      - name: Upload only sanitized hosted pin metadata
+        if: always() && inputs.observe_0111_native_host && steps.native_host.outputs.host_pins_ready == 'true' && steps.native_host.outputs.run_id == github.run_id
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+        with:
+          name: nsh-windows-0111-native-host-pins-only
+          path: ${{ runner.temp }}/nsh-0111-native-host-${{ github.run_id }}/evidence/host-pins.json
+          if-no-files-found: error
+          retention-days: 7
       - name: Observe locked graph, same-source CLI and Windows DLL/ABI evidence
+        if: '!inputs.observe_0111_native_host'
         id: observe
         run: python -B rillframe-dist/observe-windows-0111-producer.py
       - name: Upload only sanitized observation metadata (never DLL or package)

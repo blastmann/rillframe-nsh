@@ -141,6 +141,43 @@ class Tests(unittest.TestCase):
         for value,kind in ((r"%OTHER%\Users\rfstd",2),(r"%SystemDrive%\Users\other",2),(r"%SystemDrive%\Users\.\rfstd",2),(r"%SystemDrive%\Users\rfstd",1),(r"C:\Users\rfstd"+chr(92),2),(r"C:/Users/rfstd",2),(r"%SystemRoot%\..\Users\rfstd",2),(r"C:\Users\rfstd"+chr(0),2),(r"C:\Users\rfstd",0)):
             self.assertFalse(f(value,kind,expected,root)[1])
         self.assertFalse(f(r"%SystemDrive%\Users\rfstd",2,expected,r"D:\Windows")[1])
+    def test_actual_bound_ui_attributes_class(self):
+        from types import SimpleNamespace
+        from ctypes import wintypes as W
+        U=runpy.run_path(str(Path(__file__).with_name("windows-0111-restricted-native-candidate.py")));T=U["UI_SECURITY_ATTRIBUTES"];SA=M["SA"]
+        self.assertIsNot(T,SA);self.assertEqual((C.sizeof(T),C.alignment(T),[getattr(T,k).offset for k,_ in T._fields_]),(24,8,[0,8,16]))
+        P=C.c_void_p;D=W.DWORD;H=W.HANDLE
+        station=C.CFUNCTYPE(H,W.LPCWSTR,D,D,C.POINTER(T))(lambda *_:3)
+        desktop=C.CFUNCTYPE(H,W.LPCWSTR,W.LPCWSTR,P,D,D,C.POINTER(T))(lambda *_:4)
+        probe=SimpleNamespace(create_station=station,create_desktop=desktop)
+        attrs=M["bound_ui_attributes"](probe,P(123))
+        self.assertIs(type(attrs),T);self.assertEqual((attrs.length,attrs.descriptor,attrs.inherit),(24,123,0))
+        self.assertEqual(station("test",1,1,C.byref(attrs)),3)
+        self.assertEqual(desktop("test",None,None,0,1,C.byref(attrs)),4)
+        with self.assertRaises(C.ArgumentError):station("test",1,1,C.byref(SA()))
+        desktop.argtypes=(*desktop.argtypes[:-1],C.POINTER(SA))
+        with self.assertRaises(E):M["bound_ui_attributes"](probe,P(123))
+    def test_ui_diagnostic_actual_create_failure(self):
+        api=Api();trace=M["UITrace"]()
+        with patch.dict(M["isolated_ui"].__wrapped__.__globals__,{"ui_security":security,"dacl_bytes":lambda *_:b"dacl"}):
+            def denied(*_):C.set_last_error(5);return 0
+            api.ui.create_desktop=denied
+            with self.assertRaises(E):
+                with M["isolated_ui"](api,PS,LS,N,trace):self.fail()
+        r=trace.report();self.assertEqual(r["firstFailure"],{"phase":"desktop-create","win32Error":5,"ctypesArgumentError":False});self.assertTrue(r["stationCreated"]);self.assertFalse(r["desktopCreated"]);self.assertTrue(r["stationClosed"]);self.assertTrue(r["originalRestored"])
+        self.assertNotIn("test",str(r));self.assertIsNone(r["rollbackFailure"])
+        for key,value in (("desktopClosed",True),("originalRestored",False),("yielded",True)):
+            altered=dict(r);altered[key]=value
+            with self.assertRaises(E):M["validate_ui_diagnostic"](altered)
+    def test_ui_diagnostic_separate_cleanup(self):
+        api=Api();trace=M["UITrace"]()
+        with patch.dict(M["isolated_ui"].__wrapped__.__globals__,{"ui_security":security,"dacl_bytes":lambda *_:b"dacl"}):
+            def denied(*_):C.set_last_error(5);return 0
+            def invalid(*_):C.set_last_error(6);return False
+            api.ui.create_desktop=denied;api.ui.close_station=invalid
+            with self.assertRaises(E):
+                with M["isolated_ui"](api,PS,LS,N,trace):self.fail()
+        r=trace.report();self.assertEqual(r["firstFailure"]["phase"],"desktop-create");self.assertEqual(r["rollbackFailure"],{"phase":"station-close","win32Error":6,"ctypesArgumentError":False});self.assertFalse(r["stationClosed"])
     def ui(self,api):
         with patch.dict(M["isolated_ui"].__wrapped__.__globals__,{"ui_security":security,"dacl_bytes":lambda *_:b"dacl"}):
             with M["isolated_ui"](api,PS,LS,N) as (_,s):self.assertEqual(s,{"st":3,"de":4})

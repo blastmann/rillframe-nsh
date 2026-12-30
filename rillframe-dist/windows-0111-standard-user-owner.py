@@ -171,7 +171,7 @@ def run_preflight(policy,expected):
     G["require_preflight_admission"](os.environ)
     need(G["exact"](policy,"pythonPath pythonSha256 sourcePins privilegeNames modulePins admissionSha256") and type(policy["privilegeNames"]) is list)
     need(expected["policySha256"]==policy["admissionSha256"])
-    nonce=expected["nonce"];priv=tuple(policy["privilegeNames"]);resources=OwnerResources();trace=STAGE["LifecycleTrace"]();profile_trace=S["ProfileTrace"]()
+    nonce=expected["nonce"];priv=tuple(policy["privilegeNames"]);resources=OwnerResources();trace=STAGE["LifecycleTrace"]();profile_trace=S["ProfileTrace"]();ui_trace=S["UITrace"]()
     api=AccountOwner(resources);scope=ScopeOwner(api,resources)
     with api.a.current_token(query_only=True) as parent:
         parent_sid=U["token_user"](scope.ui,parent)[0]
@@ -192,7 +192,7 @@ def run_preflight(policy,expected):
                                     with hold_dir(api.a,profile) as actual:
                                         need(actual==physical)
                                         logon=api.logon_sid_text(token,row);trace.begin("ui")
-                                        with S["isolated_ui"](scope,parent_sid,logon,nonce) as (desktop,ui):
+                                        with S["isolated_ui"](scope,parent_sid,logon,nonce,ui_trace) as (desktop,ui):
                                             try:
                                                 with held_manifest(api.a,resources,work,manifest,trace) as manifest_sha:
                                                     claim={"runtimeManifestSha256":manifest_sha,"nonce":nonce,"token":row,"privilegeNames":list(priv),"profileIdentitySha256":hashlib.sha256(G["canonical"](list(physical))).hexdigest(),"stationIdentitySha256":ui["window-station"]["identitySha256"],"desktopIdentitySha256":ui["desktop"]["identitySha256"],"stationDescriptorSha256":ui["window-station"]["descriptorSha256"],"desktopDescriptorSha256":ui["desktop"]["descriptorSha256"]}
@@ -227,6 +227,7 @@ def run_preflight(policy,expected):
                     trace.begin("account-cleanup");trace.capture(problem,cleanup=True)
                 wrapped.ownerDiagnostic=trace.report(resources)
                 if profile_trace.first is not None or profile_trace.rollback is not None:wrapped.profileDiagnostic=profile_trace.report()
+                if ui_trace.first is not None or ui_trace.rollback is not None:wrapped.uiDiagnostic=ui_trace.report()
             raise wrapped from None
         raise
     # Account cleanup already completed: never emit pending receipt earlier.

@@ -293,58 +293,139 @@ def dacl_bytes(probe,descriptor):
     header=C.string_at(acl,8);size=int.from_bytes(header[2:4],"little");count=int.from_bytes(header[4:6],"little")
     check(8<size<=512 and count==2,"ui-identity")
     return C.string_at(acl,size)
+UI_PHASES=frozenset(("context","borrow-station","borrow-desktop","borrow-descriptors","station-security","station-attributes","station-security-free","station-create","station-existing-close","station-identity","station-select","desktop-security","desktop-attributes","desktop-security-free","desktop-create","desktop-existing-close","desktop-identity","desktop-select","binding","body","post-binding","restore-station","restore-desktop","restore-identity","dependent-drain","desktop-close","station-close"))
+def validate_ui_diagnostic(row):
+    check(G["exact"](row,"schema firstFailure rollbackFailure stationCreated desktopCreated yielded originalRestored desktopClosed stationClosed") and type(row["schema"]) is int and row["schema"]==1,"ui-identity")
+    for k in ("stationCreated","desktopCreated","yielded","originalRestored","desktopClosed","stationClosed"):check(type(row[k]) is bool,"ui-identity")
+    check(not row["desktopCreated"] or row["stationCreated"],"ui-identity")
+    check(not row["yielded"] or row["desktopCreated"],"ui-identity")
+    check(not row["desktopClosed"] or row["desktopCreated"] and row["originalRestored"],"ui-identity")
+    check(not row["stationClosed"] or row["stationCreated"] and row["originalRestored"] and (not row["desktopCreated"] or row["desktopClosed"]),"ui-identity")
+    for k in ("firstFailure","rollbackFailure"):
+        f=row[k]
+        if f is not None:check(G["exact"](f,"phase win32Error ctypesArgumentError") and f["phase"] in UI_PHASES and (f["win32Error"] is None or G["uint"](f["win32Error"]) and f["win32Error"]>0) and type(f["ctypesArgumentError"]) is bool and (not f["ctypesArgumentError"] or f["win32Error"] is None),"ui-identity")
+    check(row["firstFailure"] is not None or row["rollbackFailure"] is not None,"ui-identity")
+    return row
+class UITrace:
+    def __init__(self):
+        self.first=self.rollback=None
+        self.row={"schema":1,"stationCreated":False,"desktopCreated":False,"yielded":False,"originalRestored":False,"desktopClosed":False,"stationClosed":False}
+        self.begin("context")
+    def begin(self,phase):check(phase in UI_PHASES,"ui-identity");self.current={"phase":phase,"win32Error":None,"ctypesArgumentError":False}
+    def error(self,n):
+        if G["uint"](n) and n>0:self.current["win32Error"]=n
+    def capture(self,e,cleanup=False):
+        if isinstance(e,C.ArgumentError):self.current["ctypesArgumentError"]=True;self.current["win32Error"]=None
+        elif isinstance(e,OSError):self.error(getattr(e,"winerror",None))
+        elif type(e).__name__=="StartupProbeFailure":self.error(getattr(e,"error",None))
+        if cleanup:
+            if self.rollback is None:self.rollback=dict(self.current)
+        elif self.first is None:self.first=dict(self.current)
+    def report(self):return validate_ui_diagnostic({**self.row,"firstFailure":self.first,"rollbackFailure":self.rollback})
+def bound_ui_attributes(probe,descriptor):
+    # Both existing API bindings must share the exact actual pointer class,
+    # not a new runpy ctypes class or an unchecked cast.
+    a,b=probe.create_station,probe.create_desktop
+    check(a.restype is H and b.restype is H and tuple(a.argtypes[:-1])==(W.LPCWSTR,D,D) and tuple(b.argtypes[:-1])==(W.LPCWSTR,W.LPCWSTR,P,D,D) and a.argtypes[-1] is b.argtypes[-1],"ui-identity")
+    pointer=a.argtypes[-1];cls=getattr(pointer,"_type_",None)
+    check(isinstance(cls,type) and issubclass(cls,C.Structure) and pointer is C.POINTER(cls) and cls._fields_==SA._fields_ and C.sizeof(cls)==C.sizeof(SA)==24 and C.alignment(cls)==C.alignment(SA)==8 and [getattr(cls,k).offset for k,_ in cls._fields_]==[0,8,16],"ui-identity")
+    return cls(C.sizeof(cls),descriptor,False)
 @contextmanager
-def ui_security(probe,parent_sid,logon_sid,role):
+def ui_security(probe,parent_sid,logon_sid,role,trace=None):
     sd=P();size=D()
-    check(probe.sddl(ui_sddl(parent_sid,logon_sid,role),1,C.byref(sd),C.byref(size)) and bool(sd.value) and 0<size.value<=2048,"ui-create")
-    try:yield SA(C.sizeof(SA),sd,False),dacl_bytes(probe,sd)
-    finally:check(probe.a.free(sd) is None,"ui-close")
+    C.set_last_error(0);ok=probe.sddl(ui_sddl(parent_sid,logon_sid,role),1,C.byref(sd),C.byref(size));error=C.get_last_error()&0xffffffff
+    if not ok and trace is not None:trace.error(error)
+    check(ok and bool(sd.value) and 0<size.value<=2048,"ui-create")
+    try:
+        if trace is not None:trace.begin(role.replace("window-station","station")+"-attributes")
+        yield bound_ui_attributes(probe,sd),dacl_bytes(probe,sd)
+    except Exception as problem:
+        if trace is not None:trace.capture(problem)
+        raise
+    finally:
+        previous=dict(trace.current) if trace is not None else None
+        if trace is not None:trace.begin(role.replace("window-station","station")+"-security-free")
+        try:check(probe.a.free(sd) is None,"ui-close")
+        except Exception as problem:
+            if trace is not None:trace.capture(problem,cleanup=True)
+            raise
+        else:
+            if trace is not None:trace.current=previous
 
 @contextmanager
-def isolated_ui(api,parent_sid,logon_sid,nonce):
-    # Only dedicated main process/thread and owned handles. The future
-    # drain object must be a private actual held Job owner, not a boolean.
-    probe=api.ui;names=ui_names(nonce);probe.no_thread_token()
-    st=probe.ui_snapshot("window-station");de=probe.ui_snapshot("desktop")
-    descriptors=(bytes(probe.ui_dacl(st[0])),bytes(probe.ui_dacl(de[0])))
+def isolated_ui(api,parent_sid,logon_sid,nonce,trace=None):
+    trace=trace if trace is not None else UITrace()
+    probe=api.ui
+    try:
+        trace.begin("context");names=ui_names(nonce);probe.no_thread_token()
+        trace.begin("borrow-station");st=probe.ui_snapshot("window-station")
+        trace.begin("borrow-desktop");de=probe.ui_snapshot("desktop")
+        trace.begin("borrow-descriptors");descriptors=(bytes(probe.ui_dacl(st[0])),bytes(probe.ui_dacl(de[0])))
+    except Exception as problem:trace.capture(problem);raise
     station=desktop=None;yielded=False
     try:
-        with ui_security(probe,parent_sid,logon_sid,"window-station") as (attrs,expected):
-            C.set_last_error(0);h=probe.create_station(names[0],1,MASKS["window-station"],C.byref(attrs))
-            error=C.get_last_error()
-            # Create* may return existing object. Never adopt an existing
-            # name as owned, even if it happens to match the descriptor.
+        trace.begin("station-security")
+        with ui_security(probe,parent_sid,logon_sid,"window-station",trace) as (attrs,expected):
+            trace.begin("station-create");C.set_last_error(0);h=probe.create_station(names[0],1,MASKS["window-station"],C.byref(attrs))
+            error=C.get_last_error()&0xffffffff
+            if not h or error==183:trace.error(error)
             if h and error==183:
-                check(h!=st[0] and h!=probe.station() and probe.close_station(h),"ui-close");raise ScopeError("ui-create")
-            check(bool(h),"ui-create");station=h
-            snap=probe.ui_handle_snapshot("window-station",station)
+                trace.begin("station-existing-close")
+                check(h!=st[0] and h!=probe.station() and probe.close_station(h),"ui-close");trace.begin("station-create");trace.error(183);raise ScopeError("ui-create")
+            check(bool(h),"ui-create");station=h;trace.row["stationCreated"]=True
+            trace.begin("station-identity");snap=probe.ui_handle_snapshot("window-station",station)
             check(snap[1]==names[0] and not snap[3]&1 and dacl_bytes(probe,probe.ui_dacl(station))==expected,"ui-identity")
-            check(probe.station()==st[0] and probe.set_station(station) and probe.station()==station,"ui-create")
-        with ui_security(probe,parent_sid,logon_sid,"desktop") as (attrs,expected):
-            C.set_last_error(0);h=probe.create_desktop(names[1],None,None,0,MASKS["desktop"],C.byref(attrs))
-            error=C.get_last_error()
+            trace.begin("station-select");check(probe.station()==st[0],"ui-create");C.set_last_error(0);ok=probe.set_station(station);error=C.get_last_error()&0xffffffff
+            if not ok:trace.error(error)
+            check(ok and probe.station()==station,"ui-create")
+        trace.begin("desktop-security")
+        with ui_security(probe,parent_sid,logon_sid,"desktop",trace) as (attrs,expected):
+            trace.begin("desktop-create");C.set_last_error(0);h=probe.create_desktop(names[1],None,None,0,MASKS["desktop"],C.byref(attrs))
+            error=C.get_last_error()&0xffffffff
+            if not h or error==183:trace.error(error)
             if h and error==183:
-                check(h!=de[0] and h!=probe.desktop(probe.tid()) and probe.close_desktop(h),"ui-close");raise ScopeError("ui-create")
-            check(bool(h),"ui-create");desktop=h
-            snap=probe.ui_handle_snapshot("desktop",desktop)
+                trace.begin("desktop-existing-close")
+                check(h!=de[0] and h!=probe.desktop(probe.tid()) and probe.close_desktop(h),"ui-close");trace.begin("desktop-create");trace.error(183);raise ScopeError("ui-create")
+            check(bool(h),"ui-create");desktop=h;trace.row["desktopCreated"]=True
+            trace.begin("desktop-identity");snap=probe.ui_handle_snapshot("desktop",desktop)
             check(snap[1]==names[1] and dacl_bytes(probe,probe.ui_dacl(desktop))==expected,"ui-identity")
-            if probe.desktop(probe.tid())!=desktop:check(probe.set_desktop(desktop),"ui-create")
+            trace.begin("desktop-select")
+            if probe.desktop(probe.tid())!=desktop:
+                C.set_last_error(0);ok=probe.set_desktop(desktop);error=C.get_last_error()&0xffffffff
+                if not ok:trace.error(error)
+                check(ok,"ui-create")
             check(probe.desktop(probe.tid())==desktop,"ui-identity")
-        snapshot=api.ns["snapshot_binding"](probe)
-        yielded=True
-        yield names[0]+"\\"+names[1],snapshot
-        check(api.ns["snapshot_binding"](probe)==snapshot,"ui-identity")
+        trace.begin("binding");snapshot=api.ns["snapshot_binding"](probe)
+        yielded=True;trace.row["yielded"]=True
+        trace.begin("body");yield names[0]+"\\"+names[1],snapshot
+        trace.begin("post-binding");check(api.ns["snapshot_binding"](probe)==snapshot,"ui-identity")
+    except Exception as problem:
+        if (not yielded or trace.current["phase"]!="body") and trace.rollback is None:trace.capture(problem)
+        raise
     finally:
-        # Restore borrowed original association even if actual drain unknown.
-        # Never close current/borrowed objects or owned objects with a possibly
-        # live child. Account/profile teardown must remain blocked afterwards.
-        check(probe.station() in (st[0],station),"ui-restore")
-        if probe.station()!=st[0]:check(probe.set_station(st[0]),"ui-restore")
-        if probe.desktop(probe.tid())!=de[0]:check(probe.set_desktop(de[0]),"ui-restore")
-        check(probe.ui_snapshot("window-station")==st and probe.ui_snapshot("desktop")==de and (bytes(probe.ui_dacl(st[0])),bytes(probe.ui_dacl(de[0])))==descriptors,"ui-restore")
-        if yielded:api.require_dependents_closed()
-        if desktop is not None:check(desktop!=de[0] and desktop!=probe.desktop(probe.tid()) and probe.close_desktop(desktop),"ui-close")
-        if station is not None:check(station!=st[0] and station!=probe.station() and probe.close_station(station),"ui-close")
+        try:
+            trace.begin("restore-station");check(probe.station() in (st[0],station),"ui-restore")
+            if probe.station()!=st[0]:
+                C.set_last_error(0);ok=probe.set_station(st[0]);error=C.get_last_error()&0xffffffff
+                if not ok:trace.error(error)
+                check(ok,"ui-restore")
+            trace.begin("restore-desktop")
+            if probe.desktop(probe.tid())!=de[0]:
+                C.set_last_error(0);ok=probe.set_desktop(de[0]);error=C.get_last_error()&0xffffffff
+                if not ok:trace.error(error)
+                check(ok,"ui-restore")
+            trace.begin("restore-identity");check(probe.ui_snapshot("window-station")==st and probe.ui_snapshot("desktop")==de and (bytes(probe.ui_dacl(st[0])),bytes(probe.ui_dacl(de[0])))==descriptors,"ui-restore");trace.row["originalRestored"]=True
+            if yielded:trace.begin("dependent-drain");api.require_dependents_closed()
+            if desktop is not None:
+                trace.begin("desktop-close");check(desktop!=de[0] and desktop!=probe.desktop(probe.tid()),"ui-close");C.set_last_error(0);ok=probe.close_desktop(desktop);error=C.get_last_error()&0xffffffff
+                if not ok:trace.error(error)
+                check(ok,"ui-close");trace.row["desktopClosed"]=True
+            if station is not None:
+                trace.begin("station-close");check(station!=st[0] and station!=probe.station(),"ui-close");C.set_last_error(0);ok=probe.close_station(station);error=C.get_last_error()&0xffffffff
+                if not ok:trace.error(error)
+                check(ok,"ui-close");trace.row["stationClosed"]=True
+        except Exception as problem:trace.capture(problem,cleanup=True);raise
+
 
 def main():
     G["require_preflight_admission"](os.environ)

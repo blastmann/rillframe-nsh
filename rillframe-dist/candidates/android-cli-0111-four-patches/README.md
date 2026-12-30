@@ -45,7 +45,7 @@ solver is invoked inside the producer job. The frozen graph digests are checked
 before build and in the actual material observer. The new candidate manifest
 binds the selected lock, actual AAR hash, recipe/run and prior resolver evidence,
 and is additionally included in the artifact attestation. Original mode stays
-default and rejects substituted lock. The CLI producer is not wired here.
+default and rejects substituted lock. The CLI source candidate is prepared separately but the existing Android-only workflow does not activate it.
 The candidate mode itself has not been run; previous native evidence is unchanged.
 
 No native/build/relink proof, rights decision, release, workflow activation or
@@ -73,3 +73,27 @@ canonical license terms if consistent with the genuine grant, original source
 attribution and required inherited notices. No legal approval or author contact
 is implied. The mac/futf DOM option remains separate, as do Sonic-rs borrowed
 SIMD source attribution, QuickJS, generated data and font/source/relink evidence.
+
+
+## Linux CLI frozen candidate: explicit driver preflight blocker
+
+The prior actual Linux CLI used host target output target/release/deps and the
+implicit rustc driver. The direct root witness requires exactly one original
+explicit canonical linker argument and must not replace an implicit ambient
+cc. The separate frozen Linux source path is therefore intentionally blocked
+before any compiler or CLI execution while REVIEWED_LINUX_DRIVER is absent.
+No Linux producer job is added, no driver path is guessed, and the existing
+Android-only workflow/default remains unchanged.
+
+A future separately approved public hosted read-only preflight must identify
+the exact explicitly selected absolute canonical driver spelling and resolved
+regular file, exact bytes/SHA256, path and resolved-path tokens, installed
+package/toolchain provenance and exact runner/source/recipe/run. No implicit
+which/cc fallback or assumption that a current driver is the historical one.
+Retain the sanitized source observation and independently review the exact pin
+before adding it to source; the actual new root witness must compare the same
+held driver bytes/argv and root objects. New frozen CLI candidate explicitly
+passes its reviewed linker, uses --locked, and binds the selected lock, actual
+CLI bytes/version, recipe/run and driver observation pin in the receipt and
+material report. Historical CLI evidence is not reused for these new bytes.
+No native/relink/rights/release approval is implied by the preflight or source.

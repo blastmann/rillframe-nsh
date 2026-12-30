@@ -414,13 +414,17 @@ def main():
     need(maps.parent==runner and call(["git","rev-parse","HEAD"],src).decode().strip()==SOURCE and call(["git","rev-parse","HEAD^{tree}"],src).decode().strip()==TREE,"source identity")
     selected_lock=LOCK;lock_proof=None;candidate_receipt_sha=None
     if args.frozen_four_patch_lock:
-        need(args.part=="android","frozen lock not wired for CLI")
         from android_0111_producer_lock import verify_lock,verify_product_receipt,verify_frozen_metadata,hosted_stage_gate
         from android_0111_frozen_four_patch_lock import CANDIDATE_LOCK
         hosted_stage_gate(src,CANDIDATE_LOCK,os.environ)
         lock_proof=verify_lock(src,use_frozen=True,tracked_only=True)
         selected_lock=lock_proof["lockSha256"]
-        candidate_receipt_sha=verify_product_receipt(args.product.parent/"candidate.json",sha(args.product),lock_proof,os.environ)
+        if args.part=="android":
+            candidate_receipt_sha=verify_product_receipt(args.product.parent/"candidate.json",sha(args.product),lock_proof,os.environ)
+        else:
+            from linux_0111_frozen_cli import require_reviewed_linux_driver,verify_cli_receipt
+            driver=require_reviewed_linux_driver(src,os.environ)
+            candidate_receipt_sha=verify_cli_receipt(args.product.parent/"receipt.json",sha(args.product),lock_proof,driver,os.environ)
     else:
         need(sha(src/"Cargo.lock")==LOCK,"source lock identity")
         need(not call(["git","diff","--exit-code","--quiet","HEAD"],src),"source changes after producer")

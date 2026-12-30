@@ -496,3 +496,29 @@ The reviewed ordinary-stage source is semantically replayed onto the actual tiny
 Actual fresh standard layout passed the official step, and this exact producer completed same-source CLI, held root DLL/link/MAP, object/archive FH4, actual PE INT and dumpbin, headers 3/3. Official job failure at source line 1623 was CPython UnboundLocalError on ExitStack because a function-local restricted-branch import shadowed the module global. The actual standard branch reached its source holding block after map binding/current plan write, but the exact plan/sidecar was not uploaded, and no source27/WARP or foreign fixture ran. The original v6 bytes, official full log and artifact identity are separately retained; sanitized precise failure reference is windows-0111-standard-native-actual-nonpass-52809009129.json. No retroactive MAP receipt or native pass. Actual layout and v6 metadata were the only two artifacts; current-ref Actions cache count was zero and setup explicitly had cache false; no reusable immutable product build was retained.
 
 The correction removes only that conditional import, checks actual CPython branch scope/disassembly, and marks a canonical bounded private-path-screened plan metadata file ready after its actual write. The existing workflow uploads plan-only metadata on source-evidence nonpass if and only if the standard plan was validated and written and the normal source artifact is not ready. No duplicate on success, no candidate binary/raw map or logs, no execution success/rights/package/release/retention grant. Current corrected hosted source/native remains NOT_RUN.
+
+
+### Separate source-test compile diagnostic (dormant)
+
+Actual run 52821857344/job 163509347134 at recipe 6fab981d/tree 76bf31d2
+retained the current v6 product observation and current MAP plan (artifact
+18273379940). The exact two sanitized raw members above are preserved
+byte-for-byte. The ordinary-stage authority remains false; source fixture
+compilation was NONPASS at source-test-executable-compile; source execution
+and foreign cases were NOT_RUN. No raw child Cargo diagnostics were captured,
+so the cause is unknown. No raw CLI/DLL, reusable build target or Actions
+cache was retained.
+
+The separate default-false source compile diagnostic is not a producer or
+native-mode fallback. It requires an independent exact policy pin before
+setup; it verifies the same source, lock, graph, toolchain, release profile
+and crate/features, observes exact Cargo pkgid first, then attempts only one
+locked/offline release lib-test compile (--no-run) in a fresh private owned
+Job with cold 3600s/child 3500s absolute bounds. It retains sanitized
+compiler-message code/size/digest, raw stream digests/counts, root exit and
+actual Job/EOF status, and if successful independently re-parses the
+unique source-test PE without executing it. No CLI or product DLL build,
+candidate load, test execution, raw executable upload, rights, or release.
+The exact Cargo package URI accepts only the canonical same workspace crate
+and compact #0.11.1 or explicit #nsh-platform-windows@0.11.1. This source
+correction is not proof of the historical failure cause.

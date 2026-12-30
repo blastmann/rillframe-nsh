@@ -129,6 +129,13 @@ def validate_runtime_owner_policy(policy,receipt):
     need(s["winVerifyTrustStatus"]==0 and s["wholeChainRevocationRequested"] is True and s["noUI"] is True and all(c["chainElementErrorStatus"]==0 and c["providerError"]==0 and c["revokedReason"]==0 for chain in [s["signer"],*s["counterSigners"]] for c in chain["certs"]) and all(chain["chainErrorStatus"]==0 and chain["policyError"]==0 and chain["providerError"]==0 and chain["policyApiSuccess"] is True for chain in [s["signer"],*s["counterSigners"]]),"actual runtime trust checks incomplete")
     return expected
 
+def source_package_id(value,root):
+    # Cargo's official path package spec may omit the package name when its
+    # directory already is that name. Bind the exact manifest directory URI
+    # and exact version, never a suffix of an unrelated package ID.
+    prefix="path+"+(Path(root)/"crates/nsh-platform-windows").as_uri()+"#"
+    return type(value) is str and value in (prefix+"0.11.1",prefix+"nsh-platform-windows@0.11.1")
+
 def parse_cargo_test_artifact(raw,root,target):
     """Bounded actual Cargo JSON records. One reviewed source test executable."""
     need(type(raw) is bytes and 0<len(raw)<=MAX_CARGO_JSON,"source compile output bound")
@@ -141,7 +148,7 @@ def parse_cargo_test_artifact(raw,root,target):
         if reason!="compiler-artifact" or row.get("executable") is None:continue
         if Path(row.get("manifest_path",""))!=root/"crates/nsh-platform-windows/Cargo.toml":continue
         t=row["target"];profile=row["profile"]
-        need(t["name"]=="nsh_platform_windows" and t["kind"]==["lib"] and Path(t["src_path"])==root/"crates/nsh-platform-windows/src/lib.rs" and profile["test"] is True and row["package_id"].endswith("#nsh-platform-windows@0.11.1"),"source test executable target/profile differs")
+        need(t["name"]=="nsh_platform_windows" and t["kind"]==["lib"] and Path(t["src_path"])==root/"crates/nsh-platform-windows/src/lib.rs" and profile["test"] is True and source_package_id(row["package_id"],root),"source test executable target/profile differs")
         exe=Path(row["executable"]);deps=target/TARGET/"release/deps"
         need(exe.parent==deps and re.fullmatch(r"nsh_platform_windows-[0-9a-f]{16}\.exe",exe.name),"source test executable path differs")
         matches.append(exe)

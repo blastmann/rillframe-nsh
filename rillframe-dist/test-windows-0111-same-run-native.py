@@ -38,12 +38,16 @@ class SameRunTests(unittest.TestCase):
         with self.assertRaises(ValueError):M["validate_runtime_owner_policy"]({"runtimeTrust":trust},bad)
     def artifact(self,root,target):
         exe=target/M["TARGET"]/"release/deps/nsh_platform_windows-0123456789abcdef.exe"
-        row={"reason":"compiler-artifact","manifest_path":str(root/"crates/nsh-platform-windows/Cargo.toml"),"executable":str(exe),"package_id":"path+file:///example#nsh-platform-windows@0.11.1","target":{"name":"nsh_platform_windows","kind":["lib"],"src_path":str(root/"crates/nsh-platform-windows/src/lib.rs")},"profile":{"test":True}}
+        row={"reason":"compiler-artifact","manifest_path":str(root/"crates/nsh-platform-windows/Cargo.toml"),"executable":str(exe),"package_id":"path+"+(root/"crates/nsh-platform-windows").as_uri()+"#nsh-platform-windows@0.11.1","target":{"name":"nsh_platform_windows","kind":["lib"],"src_path":str(root/"crates/nsh-platform-windows/src/lib.rs")},"profile":{"test":True}}
         return row,exe
     def test_compile_artifact_only_exact_unique_source_exe(self):
         root=Path(r"C:\source");target=Path(r"C:\work\cargo");row,exe=self.artifact(root,target);end={"reason":"build-finished","success":True}
         raw=lambda rows:b"".join(M["canonical"](r) for r in rows)
         self.assertEqual(M["parse_cargo_test_artifact"](raw([row,end]),root,target),exe)
+        short={**row,"package_id":"path+"+(root/"crates/nsh-platform-windows").as_uri()+"#0.11.1"}
+        self.assertEqual(M["parse_cargo_test_artifact"](raw([short,end]),root,target),exe)
+        for bad in ("path+file:///foreign#nsh-platform-windows@0.11.1",short["package_id"].replace("#0.11.1","#0.11.2"),short["package_id"].replace("#0.11.1","#other@0.11.1")):
+            with self.assertRaises(ValueError):M["parse_cargo_test_artifact"](raw([{**row,"package_id":bad},end]),root,target)
         for rows in ([row,row,end],[row,dict(end,success=False)],[dict(row,executable=r"C:\outside.exe"),end],[dict(row,profile={"test":False}),end],[row]):
             with self.assertRaises(ValueError):M["parse_cargo_test_artifact"](raw(rows),root,target)
     def test_source_exe_import_not_candidate(self):

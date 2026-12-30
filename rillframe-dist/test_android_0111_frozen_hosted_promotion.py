@@ -78,6 +78,47 @@ class TestHosted(unittest.TestCase):
             if route=="actions/artifacts/3":raise ValueError("deleted")
             return values[route]
         with self.assertRaisesRegex(ValueError,"deleted"):H.candidate_online(pin,gone)
+    def test_require_platform_immutable_before_mutation(self):
+        for x in ({},{"enabled":False,"enforced_by_owner":False},{"enabled":"true","enforced_by_owner":False},{"enabled":True}):
+            with self.assertRaises(ValueError):H.require_platform_immutable(lambda _:x)
+        H.require_platform_immutable(lambda route:{"enabled":True,"enforced_by_owner":False} if route=="immutable-releases" else {})
+        with self.assertRaises(ValueError):H.require_platform_immutable(lambda route:{"enabled":False,"enforced_by_owner":True})
+    def test_official_publication_scope_fail_closed(self):
+        actual={"draft":False,"prerelease":False,"immutable":True}
+        H.verify_published_scope(actual)
+        for k in actual:
+            for value in (None,not actual[k],"true"):
+                with self.assertRaises(ValueError):H.verify_published_scope({**actual,k:value})
+        with self.assertRaises(ValueError):H.verify_published_scope({"draft":False,"prerelease":False})
+    def test_platform_immutability_is_observed_not_assumed(self):
+        assets={f"f{i}":{"bytes":i+1,"sha256":str(i)*64} for i in range(5)}
+        release={"id":1,"tag_name":"exact","draft":False,"assets":[{"name":n,"id":i+1} for i,n in enumerate(assets)]}
+        for extra,expected in (({},"UNKNOWN"),({"immutable":False},"NOT_ENFORCED"),({"immutable":True},"ENFORCED"),({"immutable":"true"},"UNKNOWN")):
+            r=H.platform_immutability_observation({**release,**extra},"exact","a"*40,assets)
+            self.assertEqual(r["platformImmutable"],expected)
+            self.assertFalse(r["overwritePerformed"])
+            self.assertEqual(r["assets"]["f0"]["assetId"],1)
+        with self.assertRaises(ValueError):H.platform_immutability_observation({**release,"draft":True},"exact","a"*40,assets)
+    def test_actual_publication_self_identity(self):
+        e={"GITHUB_RUN_ID":"9","GITHUB_SHA":"a"*40,"RELEASE_TREE":"b"*40}
+        run={"id":9,"head_sha":e["GITHUB_SHA"],"head_branch":"main","workflow_id":P.WORKFLOW_ID,"path":P.WORKFLOW,"event":"workflow_dispatch","run_attempt":1,"status":"in_progress"}
+        job={"name":"frozen-publication","id":2,"run_id":9,"status":"in_progress"}
+        data={"actions/runs/9":run,"actions/runs/9/attempts/1/jobs?per_page=100":{"total_count":1,"jobs":[job]}}
+        self.assertEqual(H.publication_self(e,data.__getitem__)["job"],2)
+        with self.assertRaises(ValueError):H.publication_self(e,{**data,"actions/runs/9":{**run,"head_branch":"wrong"}}.__getitem__)
+        with self.assertRaises(ValueError):H.publication_self(e,{**data,"actions/runs/9/attempts/1/jobs?per_page=100":{"total_count":2,"jobs":[job,{"name":"publish","id":3,"status":"completed","conclusion":"success"}]}}.__getitem__)
+    def test_official_receipt_exact_scope(self):
+        assets={f"f{i}":{"bytes":i+1,"sha256":str(i)*64} for i in range(5)}
+        pin={"run":1,"job":2,"recipe":"a"*40,"tree":"b"*40,"artifactId":3,"zipBytes":4,"zipSha256":"c"*64,"claimSha256":"d"*64,"assets":assets,"releaseIdentity":{"tagProposal":"version","assets":{"manifest":"f0"}}}
+        m={k:"d"*64 for k in ("pairInputSha256","pairSha256","nativeFixtureReceiptSha256","independentReviewSha256","promotionClaimSha256")}
+        r={"id":1,"tag_name":"version","draft":False,"prerelease":False,"immutable":True,"assets":[{"name":n,"id":i+1} for i,n in enumerate(assets)]}
+        observation=H.official_publication_receipt(r,pin,m,{"run":9})
+        self.assertEqual(observation["scope"],"official-frozen-android-cli-publication-observation-v2")
+        self.assertEqual(observation["candidate"]["candidateManifestSha256"],assets["f0"]["sha256"])
+        self.assertEqual(len(observation["assets"]),5)
+        self.assertFalse(observation["consumerDefaultChanged"])
+        with self.assertRaises(ValueError):H.official_publication_receipt({**r,"immutable":False},pin,m,{})
+        with self.assertRaises(ValueError):H.official_publication_receipt(r,pin,{**m,"promotionClaimSha256":"e"*64},{})
     def test_workflow_permissions_and_exclusion(self):
         path=Path(H.__file__).parents[1]/".github/workflows/rillframe-promote.yml";raw=path.read_text()
         a=raw.split("  frozen-candidate:\n",1)[1].split("  frozen-publication:",1)[0]

@@ -320,7 +320,7 @@ def reap_child(pid,identity,pending,tracked,prestop,signals):
  expected=pending.si_status if pending.si_code==os.CLD_EXITED else -pending.si_status if pending.si_code in (os.CLD_KILLED,os.CLD_DUMPED) else None
  need(rc==expected,"owner adopted identity changed")
  return rc
-def reap_owned_groups(processes,limit=64,tracked=None,prestop=None,signals=None,deadline=None):
+def reap_owned_groups(processes,limit=64,tracked=None,prestop=None,signals=None,deadline=None,natural_seen=None):
  # Only after all Popen leaders are waited. P_PGID selects this owner's
  # adopted children in the exact same process group; retain status first.
  exits=[]
@@ -334,6 +334,11 @@ def reap_owned_groups(processes,limit=64,tracked=None,prestop=None,signals=None,
    pid=pending.si_pid
    identity=proc_identity(pid)
    need(identity is not None and identity[1]==p.pid,"owner adopted identity changed")
+   if natural_seen is not None:
+    accepted,reason=grace_identity(pid,identity,p.pid,tracked or set(),natural_seen)
+    if not accepted:
+     receipt("teardown","OBSERVE",emulator_grace_reason=reason)
+     raise OwnerError("owner adopted identity changed")
    exits.append(reap_child(pid,identity,pending,tracked or set(),prestop or {},signals or {}))
  return exits
 def own_children_absent():
@@ -531,28 +536,65 @@ def graceful_emulator_stop(adb,env,processes,leaders):
   # No retry or command to an unverified serial; existing owned SIGTERM
   # fallback remains and strict drain independently decides acceptance.
   receipt("teardown","OBSERVE",console_stop="not_confirmed",code=failure_code(exc))
+def grace_identity(pid,ident,group,tracked,seen):
+ # This observation is local to confirmed console/leader shutdown. It never
+ # adds identities to the signal-authorizing tracked set.
+ parent,actual_group,state,start=ident
+ if pid<=0 or start<=0:return False,"invalid_birth"
+ if actual_group!=group:return False,"changed_group"
+ if any(old_pid==pid and old_birth!=start for old_pid,old_birth in tracked):return False,"changed_birth"
+ previous=seen.get(pid)
+ if previous is not None and previous["birth_ticks"]!=start:return False,"changed_birth"
+ actual=proc_identity(pid)
+ if actual is None:return False,"missing_identity"
+ if actual!=ident:
+  if actual[3]!=start:return False,"changed_birth"
+  if actual[1]!=group:return False,"changed_group"
+  if actual[0]!=parent:return False,"changed_parent"
+  # Live state can change; do not conflate state-only transition with reuse.
+  ident=actual
+ if (pid,start) in tracked:return True,"previously_tracked"
+ if parent!=os.getpid():return False,"untracked_nonowner"
+ if previous is not None and previous["ppid"]!=parent:return False,"changed_parent"
+ row=child_row(pid,ident)
+ # Exact observed emulator role is a finite comm diagnostic, not executable
+ # provenance. No generic role or new signal authority is granted.
+ if row["comm_role"]!="emulator":return False,"untracked_role"
+ if proc_identity(pid)!=ident:return False,"changed_identity"
+ if previous is None:
+  if len(seen)>=64:return False,"identity_limit"
+  seen[pid]=row;receipt("teardown","OBSERVE",natural_adopted_child=row)
+ return True,"stable_direct_adoption"
+def grace_group_state(em,tracked,seen):
+ groups=group_presence([em])
+ if groups==["absent"]:return "absent","group_absent"
+ if groups!=["present"]:return "unknown","group_presence_unknown"
+ members={pid:ident for pid,ident in proc_snapshot().items() if ident[1]==em.pid}
+ if not members:
+  # A disappearing group between the kernel probe and /proc enumeration is
+  # acceptable only after both a fresh absence and empty exact census.
+  after=group_presence([em])
+  again={pid:ident for pid,ident in proc_snapshot().items() if ident[1]==em.pid}
+  if after==["absent"] and not again and group_presence([em])==["absent"]:return "absent","group_presence_empty_race"
+  if after!=["present"] or not again:return "unknown","group_presence_census_mismatch"
+  members=again
+ for pid,ident in members.items():
+  accepted,reason=grace_identity(pid,ident,em.pid,tracked,seen)
+  if not accepted:
+   if reason=="missing_identity" and group_presence([em])==["absent"] and not any(ident[1]==em.pid for ident in proc_snapshot().values()) and group_presence([em])==["absent"]:return "absent","group_presence_empty_race"
+   return "unknown",reason
+ return ("live_residual" if any(ident[2]!="Z" for ident in members.values()) else "zombie_residual"),"stable_owned_group"
 def natural_emulator_drain(em,tracked,prestop,signals,seconds=3):
- # ADB remains running for the confirmed clean console shutdown. Spend at
- # most 3s from the existing 10s final-drain budget, never new forced time.
- start=time.monotonic();end=start+seconds;exits=[]
+ # Existing 10s final-drain allowance; ADB remains running during grace.
+ start=time.monotonic();end=start+seconds;exits=[];seen={}
  while True:
-  exits.extend(reap_owned_groups([em],64-len(exits),tracked,prestop,signals,end))
-  groups=group_presence([em])
-  if groups==["absent"]:state="absent";break
-  if groups!=["present"]:state="unknown";break
-  members={pid:ident for pid,ident in proc_snapshot().items() if ident[1]==em.pid}
-  if not members or any((pid,ident[3]) not in tracked or proc_identity(pid)!=ident for pid,ident in members.items()):
-   state="unknown";break
-  if time.monotonic()>=end:state="live_residual" if any(ident[2]!="Z" for ident in members.values()) else "zombie_residual";break
+  exits.extend(reap_owned_groups([em],64-len(exits),tracked,prestop,signals,end,seen))
+  state,reason=grace_group_state(em,tracked,seen)
+  if state in ("absent","unknown") or time.monotonic()>=end:break
   time.sleep(min(.2,max(0,end-time.monotonic())))
   if time.monotonic()>=end:
-   # Fresh final witness after the wait; no further reap loop beyond grace.
-   groups=group_presence([em]);members={pid:ident for pid,ident in proc_snapshot().items() if ident[1]==em.pid}
-   if groups==["absent"] and not members:state="absent"
-   elif groups!=["present"] or not members or any((pid,ident[3]) not in tracked or proc_identity(pid)!=ident for pid,ident in members.items()):state="unknown"
-   else:state="live_residual" if any(ident[2]!="Z" for ident in members.values()) else "zombie_residual"
-   break
- receipt("teardown","OBSERVE",emulator_natural_grace=state,reaped_exit_codes=exits)
+   state,reason=grace_group_state(em,tracked,seen);break
+ receipt("teardown","OBSERVE",emulator_natural_grace=state,emulator_grace_reason=reason,reaped_exit_codes=exits)
  return exits,max(0,time.monotonic()-start),state
 def grace_result(result,state):
  if state=="unknown":

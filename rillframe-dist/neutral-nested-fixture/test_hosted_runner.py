@@ -219,7 +219,7 @@ class RunnerTests(unittest.TestCase):
   self.assertEqual(str(cm.exception),"DESCENDANT_ABNORMAL_EXIT")
  def test_grace_unknown_members_never_promoted(self):
   from run_hosted_fixture import natural_emulator_drain,grace_result
-  with patch("run_hosted_fixture.reap_owned_groups",return_value=[]),patch("run_hosted_fixture.group_presence",return_value=["present"]),patch("run_hosted_fixture.proc_snapshot",return_value={91:(7,43,"S",101)}),redirect_stdout(io.StringIO()):
+  with patch("run_hosted_fixture.reap_owned_groups",return_value=[]),patch("run_hosted_fixture.group_presence",return_value=["present"]),patch("run_hosted_fixture.proc_snapshot",return_value={91:(7,43,"S",101)}),patch("run_hosted_fixture.proc_identity",return_value=(7,43,"S",101)),patch("run_hosted_fixture.os.getpid",return_value=8),redirect_stdout(io.StringIO()):
    exits,elapsed,state=natural_emulator_drain(Mock(pid=43),set(),{},{} )
   self.assertEqual(state,"unknown")
   b=io.StringIO()
@@ -236,6 +236,32 @@ class RunnerTests(unittest.TestCase):
   with patch("run_hosted_fixture.time.monotonic",return_value=4),patch("run_hosted_fixture.os.waitid",create=True) as waitid:
    self.assertEqual(reap_owned_groups([Mock(pid=43)],deadline=3),[])
   waitid.assert_not_called()
+ def test_grace_exact_empty_race_and_direct_adoption_only(self):
+  from run_hosted_fixture import grace_group_state,grace_identity
+  em=Mock(pid=43);tracked={(43,99)};seen={}
+  with patch("run_hosted_fixture.group_presence",side_effect=[["present"],["absent"],["absent"]]),patch("run_hosted_fixture.proc_snapshot",side_effect=[{},{}]):
+   self.assertEqual(grace_group_state(em,tracked,seen),("absent","group_presence_empty_race"))
+  ident=(7,43,"S",101)
+  with patch("run_hosted_fixture.os.getpid",return_value=7),patch("run_hosted_fixture.proc_identity",return_value=ident),patch("run_hosted_fixture.observed_child_role",return_value="emulator"),redirect_stdout(io.StringIO()):
+   self.assertEqual(grace_identity(91,ident,43,tracked,seen),(True,"stable_direct_adoption"))
+  self.assertEqual(tracked,{(43,99)});self.assertEqual(seen[91]["birth_ticks"],101)
+  with patch("run_hosted_fixture.proc_snapshot",return_value={91:ident}),patch("run_hosted_fixture.proc_identity",return_value=ident),patch("run_hosted_fixture.os.killpg",create=True) as kill:
+   em.poll.return_value=0
+   self.assertFalse(signal_owned_group(em,15,tracked,{43:99}))
+  kill.assert_not_called()
+  self.assertEqual(grace_identity(91,(7,43,"S",102),43,tracked,seen),(False,"changed_birth"))
+  self.assertEqual(grace_identity(91,(7,44,"S",101),43,tracked,seen),(False,"changed_group"))
+  with patch("run_hosted_fixture.os.getpid",return_value=7),patch("run_hosted_fixture.proc_identity",return_value=(8,43,"S",101)):
+   self.assertEqual(grace_identity(91,(8,43,"S",101),43,tracked,{}),(False,"untracked_nonowner"))
+  with patch("run_hosted_fixture.os.getpid",return_value=7),patch("run_hosted_fixture.proc_identity",return_value=ident),patch("run_hosted_fixture.observed_child_role",return_value="other"):
+   self.assertEqual(grace_identity(91,ident,43,tracked,{}),(False,"untracked_role"))
+ def test_grace_new_zombie_uses_scoped_wnowait_and_exact_pid(self):
+  pending=Mock(si_pid=91,si_code=1,si_status=0);ident=(7,43,"Z",101);tracked={(43,99)};seen={};b=io.StringIO()
+  with patch("run_hosted_fixture.os.waitid",side_effect=[pending,None],create=True) as waitid,patch("run_hosted_fixture.os.P_PGID",2,create=True),patch("run_hosted_fixture.os.WEXITED",4,create=True),patch("run_hosted_fixture.os.WNOHANG",1,create=True),patch("run_hosted_fixture.os.WNOWAIT",8,create=True),patch("run_hosted_fixture.os.CLD_EXITED",1,create=True),patch("run_hosted_fixture.os.waitpid",return_value=(91,0)) as wait,patch("run_hosted_fixture.os.waitstatus_to_exitcode",return_value=0,create=True),patch("run_hosted_fixture.os.getpid",return_value=7),patch("run_hosted_fixture.proc_identity",return_value=ident),patch("run_hosted_fixture.observed_child_role",return_value="emulator"),redirect_stdout(b):
+   self.assertEqual(reap_owned_groups([Mock(pid=43)],tracked=tracked,natural_seen=seen),[0])
+  self.assertEqual([c.args for c in waitid.call_args_list],[(2,43,13),(2,43,13)])
+  wait.assert_called_once_with(91,1)
+  self.assertEqual(tracked,{(43,99)});self.assertIn('"previously_tracked":false',b.getvalue())
  def test_drain_reaps_adopted_then_requires_group_absence(self):
   b=io.StringIO()
   with patch("run_hosted_fixture.rows",return_value={}),patch("run_hosted_fixture.group_presence",side_effect=[["present"],["absent"]]),patch("run_hosted_fixture.reap_owned_groups",side_effect=[[],[0]]),patch("run_hosted_fixture.group_members",side_effect=[([{"Z":1}],{}),([{}],{})]),patch("run_hosted_fixture.own_children_absent",side_effect=[False,True]),patch("run_hosted_fixture.time.sleep"),redirect_stdout(b):

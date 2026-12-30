@@ -496,6 +496,56 @@ class Producer(unittest.TestCase):
         self.assertEqual(M["run"](["git","rev-parse",sibling+"^"]),M["WIRE_BASE"])
         with self.assertRaisesRegex(ValueError,"parent/tree|allowlist"):M["attest_commit_paths"](sibling)
 
+    def test_actual_standard_source_branch_exitstack_scope(self):
+        # The exact original standard/restricted branch tests and with
+        # context expression are compiled into one inert function scope.
+        # Preserve any conditional local import: before the correction it
+        # shadows the global even when the restricted branch is skipped.
+        import contextlib, dis, symtable
+        source=(HERE/"observe-windows-0111-producer.py").read_text(encoding="utf8")
+        tree=ast.parse(source);main=next(n for n in tree.body if isinstance(n,ast.FunctionDef) and n.name=="main")
+        restricted=next(n for n in ast.walk(main) if isinstance(n,ast.If) and ast.unparse(n.test)=="native_policy is not None" and any(isinstance(w,ast.With) and ast.unparse(w.items[0].context_expr)=="ExitStack()" for w in ast.walk(n)))
+        standard=next(n for n in main.body if isinstance(n,ast.If) and ast.unparse(n.test)=="standard_native and failure is None")
+        exact=next(n for n in ast.walk(standard) if isinstance(n,ast.With) and ast.unparse(n.items[0].context_expr)=="ExitStack()")
+        local_imports=[copy.deepcopy(n) for n in ast.walk(restricted) if isinstance(n,(ast.Import,ast.ImportFrom))]
+        reduced=ast.parse("def branch(native_policy, standard_native, failure): pass")
+        reduced.body[0].body=[ast.If(test=copy.deepcopy(restricted.test),body=local_imports or [ast.Pass()],orelse=[]),ast.If(test=copy.deepcopy(standard.test),body=[ast.With(items=copy.deepcopy(exact.items),body=[ast.Return(value=ast.Constant("held"))])],orelse=[])]
+        # This is CPython execution of the unchanged branch predicates and
+        # actual with expression, not a claim of actual hosted Win32/Cargo.
+        ns={"ExitStack":contextlib.ExitStack};exec(compile(ast.fix_missing_locations(reduced),"<standard-branch-scope>","exec"),ns)
+        self.assertEqual(ns["branch"](None,True,None),"held")
+        self.assertEqual(ns["branch"](object(),True,None),"held")
+        table=next(x for x in symtable.symtable(source,"producer","exec").get_children() if x.get_name()=="main")
+        self.assertTrue(table.lookup("ExitStack").is_global())
+        self.assertFalse(any(x.is_imported() for x in table.get_symbols()))
+        loads=[x.opname for x in dis.get_instructions(M["main"]) if x.argval=="ExitStack" and x.opname.startswith("LOAD")]
+        self.assertEqual(loads,["LOAD_GLOBAL","LOAD_GLOBAL"])
+    def test_validated_plan_only_ready_marker_and_no_duplicate_upload(self):
+        import json
+        no_authority=dict.fromkeys(("cargoAuthorized","nativeLoadAuthorized","actualSourceTests","actualD3dFixture","actualForeignAbi","hardwareAcceptance","actualProductUiAcceptance","linkedMaterialComplete","rightsApproved","relinkVerified","packageApproved","releaseAuthorized","retentionAuthorized"),False)
+        proof={"status":"CURRENT_HELD_MAP_MEMBERS_AND_PE_INT_DUMPBIN","completeLinkedClosureVerified":False,"nativeLoadAuthorized":False,"rightsApproved":False}
+        plan={"status":"NOT_ADMITTED","scope":"SAME_RUN_WINDOWS_0111_STANDARD_USER_NATIVE_PLAN_ONLY",**no_authority,"currentSameRun":{"preflightReceiptVerified":True,"candidatePlan":{"currentMapEvidence":proof},"ordinaryStageGate":{"remainingNonstageBlockers":[],"currentOrdinaryStageVerified":False}}}
+        canon=lambda value:(json.dumps(value,sort_keys=True,separators=(",",":"),ensure_ascii=True,allow_nan=False)+"\n").encode("ascii")
+        with tempfile.TemporaryDirectory() as td:
+            root=pathlib.Path(td);f=root/"standard-user-native-plan.json";out=root/"output";out.write_bytes(b"")
+            check=Mock();paths={"require_no_private_paths":check};f.write_bytes(canon(plan))
+            M["mark_standard_plan_evidence_ready"](f,plan,out,paths)
+            check.assert_called_once_with(canon(plan));self.assertEqual(out.read_bytes(),b"standard_plan_evidence_ready=true\n");self.assertNotIn(b"standard_source",out.read_bytes())
+            for bad in ({**plan,"releaseAuthorized":True},{**plan,"status":"SUCCESS"},{**plan,"currentSameRun":{**plan["currentSameRun"],"ordinaryStageGate":{"remainingNonstageBlockers":["HELD_RUNTIME_SIGNATURE"],"currentOrdinaryStageVerified":False}}}):
+                out.write_bytes(b"");f.write_bytes(canon(bad))
+                with self.assertRaises(ValueError):M["mark_standard_plan_evidence_ready"](f,bad,out,paths)
+                self.assertEqual(out.read_bytes(),b"")
+            f.write_bytes(canon(plan)+b" ")
+            with self.assertRaises(ValueError):M["mark_standard_plan_evidence_ready"](f,plan,out,paths)
+            self.assertEqual(out.read_bytes(),b"")
+            f.write_bytes(canon(plan));check.side_effect=ValueError("private")
+            with self.assertRaises(ValueError):M["mark_standard_plan_evidence_ready"](f,plan,out,paths)
+            self.assertEqual(out.read_bytes(),b"")
+        workflow=(HERE.parent/M["WORKFLOW"]).read_text(encoding="utf8")
+        fallback=workflow.split("      - name: Upload only validated standard native plan on source nonpass",1)[1].split("      - name:",1)[0]
+        self.assertIn("standard_plan_evidence_ready == 'true'",fallback);self.assertIn("standard_source_evidence_ready != 'true'",fallback)
+        self.assertIn("inputs.observe_0111_standard_user_native",fallback);self.assertIn("steps.observe.outputs.run_id == github.run_id",fallback)
+        self.assertEqual(fallback.count("standard-user-native-plan.json"),1);self.assertNotIn(".dll",fallback);self.assertNotIn("source-evidence.json",fallback)
     def test_workflow_uploads_only_named_evidence(self):
         workflow = (HERE.parent / M["WORKFLOW"]).read_text(encoding="utf-8")
         self.assertIn("contents: read", workflow)
@@ -508,7 +558,7 @@ class Producer(unittest.TestCase):
         self.assertNotIn("nsh_platform_windows.dll", workflow)
         for name in M["EVIDENCE_NAMES"] | {"SHA256SUMS"}:
             self.assertIn("/evidence/" + name, workflow)
-        self.assertEqual(workflow.count("actions/upload-artifact@"), 9)
+        self.assertEqual(workflow.count("actions/upload-artifact@"), 10)
         self.assertEqual(workflow.count("/standard-user-preflight.json"),0)
         self.assertEqual(workflow.count("/standard-user-cpwl-preflight.json"),1)
         self.assertIn("observe_0111_standard_user_cpwl:",workflow)

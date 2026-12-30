@@ -267,6 +267,14 @@ jobs:
             ${{ runner.temp }}/nsh-0111-producer-${{ github.run_id }}/standard-user-source-evidence.json
           if-no-files-found: error
           retention-days: 7
+      - name: Upload only validated standard native plan on source nonpass
+        if: always() && inputs.observe_0111_standard_user_native && steps.observe.outputs.standard_plan_evidence_ready == 'true' && steps.observe.outputs.standard_source_evidence_ready != 'true' && steps.observe.outputs.run_id == github.run_id
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+        with:
+          name: nsh-windows-0111-standard-native-plan-only
+          path: ${{ runner.temp }}/nsh-0111-producer-${{ github.run_id }}/standard-user-native-plan.json
+          if-no-files-found: error
+          retention-days: 7
       - name: Exact current standard-user three foreign fixtures
         if: inputs.observe_0111_standard_user_native && steps.observe.outcome == 'success' && steps.observe.outputs.standard_source_ready == 'true' && steps.observe.outputs.run_id == github.run_id
         timeout-minutes: 20

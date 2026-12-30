@@ -283,7 +283,7 @@ def bind_all_targets(part,maps,src,product):
             receipt=json.loads((maps/(target+".json")).read_text(encoding="utf8"));m=maps/(target+".map")
             verify_map_receipt(receipt,target,part,m);receipts[target]=receipt
             binaries[target]=bind_binary(part,target,receipt,src,product)
-        except (OSError,ValueError,KeyError,TypeError,subprocess.SubprocessError):
+        except (OSError,ValueError,KeyError,TypeError,subprocess.SubprocessError,zipfile.BadZipFile):
             failed.append(target)
             print("ELF_BINDING_OBSERVATION "+json.dumps({"target":target,"status":"BINDING_FAILED"},sort_keys=True,separators=(",",":")),flush=True)
     need(not failed and set(binaries)==set(TARGETS[part]),"one or more actual per-target ELF bindings failed")

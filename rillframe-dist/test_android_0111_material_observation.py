@@ -57,6 +57,21 @@ class ObserverTests(unittest.TestCase):
             with patch.object(M,"verify_map_receipt"),patch.object(M,"bind_binary",side_effect=bind),contextlib.redirect_stdout(io.StringIO()) as out:
                 with self.assertRaisesRegex(ValueError,"per-target ELF bindings"):M.bind_all_targets("android",root,root,root/"aar")
             self.assertEqual(called,list(M.TARGETS["android"]));self.assertNotIn("private path",out.getvalue())
+    def test_first_abi_corrupt_zip_member_continues_other_two(self):
+        import contextlib
+        with tempfile.TemporaryDirectory() as t:
+            root=Path(t);called=[]
+            for target in M.TARGETS["android"]:(root/(target+".json")).write_text("{}")
+            def bind(part,target,receipt,src,product):
+                called.append(target)
+                if len(called)==1:raise zipfile.BadZipFile("CRC or member corruption with raw path")
+                print("fixture ABI diagnostic "+target)
+                return {"relation":"successful fixture"}
+            with patch.object(M,"verify_map_receipt"),patch.object(M,"bind_binary",side_effect=bind),contextlib.redirect_stdout(io.StringIO()) as out:
+                with self.assertRaisesRegex(ValueError,"per-target ELF bindings"):M.bind_all_targets("android",root,root,root/"aar")
+            self.assertEqual(called,list(M.TARGETS["android"]))
+            self.assertEqual(out.getvalue().count("fixture ABI diagnostic"),2)
+            self.assertIn("BINDING_FAILED",out.getvalue());self.assertNotIn("raw path",out.getvalue())
     def test_exact_link_output_and_escape(self):
         with tempfile.TemporaryDirectory() as d:
             src=Path(d);out=src/"target"/"release"/"deps";out.mkdir(parents=True);p=out/"nsh-0123456789abcdef";p.write_bytes(b"example")

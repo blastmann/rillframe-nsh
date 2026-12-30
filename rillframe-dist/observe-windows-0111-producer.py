@@ -25,6 +25,7 @@ RUST = "1.99.1"
 FEATURES = "desktop-d3d11,net,websocket,media,webp,svg,shader,crypto,zlib"
 MAX_JSON = 4 << 20
 MAX_DLL = 128 << 20
+MAX_CLI = 256 << 20
 HEADERS = {
     "nsh_desktop_embed_v1.h": "2aa2496c586b965a6777c9bb9bba8ffad4e58778b55e005dffe3d380747d60bd",
     "nsh_desktop_embed_v2.h": "5767af116cc44489cde46ff000271e4cd90205a35faa11121abd295b8f333dd8",
@@ -124,6 +125,16 @@ def run(argv, *, cwd=ROOT, env=None, timeout=90):
     return subprocess.check_output(argv, cwd=cwd, env=env, text=True, encoding="utf-8", timeout=timeout).strip()
 
 
+def validate_fixture_compiler_version(version, head):
+    # nsh-cli's pinned build.rs stamps the stable package version with the
+    # first seven ASCII hex digits of the actual checkout HEAD, not SOURCE
+    # (the earlier validated source ancestor) and not a bare package version.
+    need(type(head) is str and COMMIT.fullmatch(head) is not None, "Invalid CLI recipe identity")
+    expected = f"nsh 0.11.1 ({head[:7]})"
+    need(type(version) is str and version == expected,
+         f"Fixture compiler identity differs; expected {expected}")
+
+
 def attest_source_paths():
     need(run(["git", "rev-parse", SOURCE + "^{tree}"]) == SOURCE_TREE, "Previously validated source tree differs")
     subprocess.run(["git", "merge-base", "--is-ancestor", SOURCE, "HEAD"], cwd=ROOT, check=True, timeout=30)
@@ -217,6 +228,15 @@ def verify_evidence(directory, paths):
     need(set(receipt["foreignAbi"]) == {name for name, _, _ in FOREIGN}
          and set(receipt["nativeRust"]) == test_names, "Incomplete native verdict inventory")
     status = receipt["status"]
+    cli = receipt.get("cli")
+    if cli is not None:
+        need(type(cli) is dict and set(cli) == {"version", "sha256", "size"}
+             and type(cli["sha256"]) is str and HEX.fullmatch(cli["sha256"]) is not None
+             and type(cli["size"]) is int and 0 < cli["size"] <= MAX_CLI,
+             "Incomplete fixture compiler observation")
+        validate_fixture_compiler_version(cli["version"], receipt["recipeHeadSha"])
+    if status in ("IMPORT_REVIEW_REQUIRED", "ABI_TESTS_PASSED_GRAPH_UNAPPROVED"):
+        need(cli is not None, "Missing fixture compiler observation")
     dll = receipt.get("dll")
     admitted = False
     if dll is not None:
@@ -260,7 +280,7 @@ def main():
     target = work / "cargo"; temp = work / "temp"; temp.mkdir()
     evidence = work / "evidence"; evidence.mkdir()
     env = dict(os.environ, CARGO_HOME=str(cargo_home), CARGO_TARGET_DIR=str(target),
-               RUSTUP_TOOLCHAIN=f"{RUST}-{TARGET}", CARGO_INCREMENTAL="0", TEMP=str(temp), TMP=str(temp))
+               RUSTUP_TOOLCHAIN=f"{RUST}-{TARGET}", CARGO_INCREMENTAL="0", NSH_CHANNEL="stable", TEMP=str(temp), TMP=str(temp))
     for key in ("RUSTFLAGS", "CFLAGS", "CL", "CARGO_ENCODED_RUSTFLAGS", "CARGO_BUILD_TARGET",
                 "CARGO_PROFILE_RELEASE_LTO", "CARGO_PROFILE_RELEASE_CODEGEN_UNITS"):
         env.pop(key, None)
@@ -300,9 +320,9 @@ def main():
         subprocess.run(["cargo", "build", "--locked", "--release", "--target", TARGET, "-p", "nsh-cli", "--bin", "nsh"],
                        cwd=ROOT, env=env, check=True, timeout=2400)
         cli = target / TARGET / "release/nsh.exe"
-        raw = ordinary(cli, 256 << 20)
+        raw = ordinary(cli, MAX_CLI)
         version = run([str(cli), "--version"], cwd=work, env=env)
-        need(version.strip() == "nsh 0.11.1", "Fixture compiler not the target version")
+        validate_fixture_compiler_version(version, head)
         receipt["cli"] = {"version": version, "sha256": digest(raw), "size": len(raw)}
         stage = "same-version-fixtures"
         bundles = {}

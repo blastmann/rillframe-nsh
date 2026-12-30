@@ -56,6 +56,7 @@ class Producer(unittest.TestCase):
         receipt = {"schema": "nsh-windows-0111-producer-observation-v1", **M["hosted_identity"](ENV, SHA, TREE),
                    **dict.fromkeys(M["NEGATIVE"], False), "status": status, "failedStage": None,
                    "normalCount": 1, "normalAndBuildCount": 1, "cHeaderChecks": "3/3 passed",
+                   "cli": {"version": f"nsh 0.11.1 ({SHA[:7]})", "sha256": "d"*64, "size": 4096},
                    "cargoReviewSha256": M["sha_file"](root / "cargo-review.json"),
                    "workspaceAssetsSha256": M["sha_file"](root / "workspace-asset-candidates.json"),
                    "dll": self.observation(set(PE["IMPORTS"]) | ({"new.dll"} if drift else set()), set()), "dllSha256": "c"*64,
@@ -130,6 +131,63 @@ class Producer(unittest.TestCase):
                 bad["dll"] = self.observation(set(PE["IMPORTS"]) | (set() if status == "IMPORT_REVIEW_REQUIRED" else {"new.dll"}), set())
                 self.seal(root, bad)
                 with self.assertRaises(ValueError): M["verify_evidence"](root, paths)
+
+    def test_fixture_compiler_version_is_exact_stable_recipe_head(self):
+        validate = M["validate_fixture_compiler_version"]
+        # Real 0.11.1 Windows CLI output from the separate upstream-source
+        # candidate (run 52573706370) carries a seven-digit Git revision.
+        upstream = "9b9260cd8ce04e797729e424c6188f79715bce85"
+        validate("nsh 0.11.1 (9b9260c)", upstream)
+        head = "4c6a225fde3dd8470bbc3e87c08869828b640f66"
+        validate("nsh 0.11.1 (4c6a225)", head)
+        for value in ("nsh 0.11.1", "nsh 0.11.0 (4c6a225)", "nsh 0.11.1 (9b9260c)",
+                      f'nsh 0.11.1 ({M["SOURCE"][:7]})', "nsh 0.11.1 (4c6a225f)",
+                      "nsh 0.11.1 (4c6a225 nightly 2026-12-29)", "nsh 0.11.1 (unknown)",
+                      "nsh 0.11.1 (4c6a225)\nextra", "nsh-cli 0.11.1 (4c6a225)", None):
+            with self.subTest(version=value), self.assertRaises(ValueError):
+                validate(value, head)
+        for malformed in (head[:7], head.upper(), head + "\n", "x"*40, None):
+            with self.subTest(head=malformed), self.assertRaises(ValueError):
+                validate("nsh 0.11.1 (4c6a225)", malformed)
+
+    def test_actual_main_fixture_compiler_gate_binds_version_and_head(self):
+        tree = ast.parse((HERE / "observe-windows-0111-producer.py").read_text(encoding="utf-8"))
+        main, = [node for node in tree.body if isinstance(node, ast.FunctionDef) and node.name == "main"]
+        gate, = [node for node in ast.walk(main) if isinstance(node, ast.Call)
+                 and isinstance(node.func, ast.Name) and node.func.id == "validate_fixture_compiler_version"]
+        expression = compile(ast.fix_missing_locations(ast.Expression(body=gate)), "main-cli-gate", "eval")
+        scope = {"validate_fixture_compiler_version": M["validate_fixture_compiler_version"]}
+        eval(expression, scope, {"version": f"nsh 0.11.1 ({SHA[:7]})", "head": SHA})
+        with self.assertRaises(ValueError):
+            eval(expression, scope, {"version": f'nsh 0.11.1 ({M["SOURCE"][:7]})', "head": SHA})
+        env, = [node for node in ast.walk(main) if isinstance(node, ast.Assign)
+                and any(isinstance(target, ast.Name) and target.id == "env" for target in node.targets)
+                and isinstance(node.value, ast.Call)]
+        self.assertTrue(any(keyword.arg == "NSH_CHANNEL" and isinstance(keyword.value, ast.Constant)
+                            and keyword.value.value == "stable" for keyword in env.value.keywords))
+
+    def test_resealed_fixture_compiler_identity_stays_recipe_bound(self):
+        paths = {"require_no_private_paths": lambda raw: None}
+        for status in ("IMPORT_REVIEW_REQUIRED", "ABI_TESTS_PASSED_GRAPH_UNAPPROVED"):
+            with tempfile.TemporaryDirectory() as scratch:
+                root = pathlib.Path(scratch); receipt = self.fixture(root, status)
+                self.seal(root, receipt)
+                self.assertEqual(M["verify_evidence"](root, paths)["cli"]["version"], f"nsh 0.11.1 ({SHA[:7]})")
+                for key, value in (("version", "nsh 0.11.1"), ("version", f'nsh 0.11.1 ({M["SOURCE"][:7]})'),
+                                   ("sha256", "bad"), ("size", True), ("size", 0), ("size", M["MAX_CLI"]+1)):
+                    bad = copy.deepcopy(receipt); bad["cli"][key] = value; self.seal(root, bad)
+                    with self.subTest(status=status, field=key, value=value), self.assertRaises(ValueError):
+                        M["verify_evidence"](root, paths)
+                bad = copy.deepcopy(receipt); bad["cli"] = None; self.seal(root, bad)
+                with self.assertRaises(ValueError): M["verify_evidence"](root, paths)
+            with tempfile.TemporaryDirectory() as scratch:
+                root = pathlib.Path(scratch); failed = self.fixture(root, status)
+                failed.update(status="PRODUCER_OBSERVATION_FAILED", failedStage="same-source-cli", cli=None,
+                              dll=None, dllSha256=None, cHeaderChecks="NOT_RUN",
+                              foreignAbi=dict.fromkeys(failed["foreignAbi"], "NOT_RUN"),
+                              nativeRust=dict.fromkeys(failed["nativeRust"], "NOT_RUN"))
+                self.seal(root, failed)
+                self.assertEqual(M["verify_evidence"](root, paths)["failedStage"], "same-source-cli")
 
     def test_actual_main_native_branch_is_bound_to_strict_decision(self):
         tree = ast.parse((HERE / "observe-windows-0111-producer.py").read_text(encoding="utf-8"))

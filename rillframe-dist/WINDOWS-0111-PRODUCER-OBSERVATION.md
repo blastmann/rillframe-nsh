@@ -24,9 +24,14 @@ as an approval for new code.
    candidates. This is not a linked BOM, complete native inventory or license
    compliance finding.
 2. Build `nsh-cli` and `nsh-platform-windows` from the same exact 0.11.1 source,
-   locked with Rust 1.99.1, in fresh neutral hosted scratch. Verify CLI version,
-   compile the generic and D3D synthetic fixtures with that CLI, and build the
-   release DLL. The historical 0.9 fixture compiler is not used.
+   locked with Rust 1.99.1, in fresh neutral hosted scratch. Require the stable
+   CLI identity `nsh 0.11.1 (<first seven hex digits of the exact recipe HEAD>)`;
+   the pinned upstream build script stamps this revision rather than returning
+   a bare version. The evidence verifier repeats the same exact identity check.
+   The first observation run (52575667934) built the CLI but stopped on the old
+   bare-version assertion; its failure receipt remains unchanged. Compile the
+   generic and D3D synthetic fixtures with the exact CLI, and build the release
+   DLL. The historical 0.9 fixture compiler is not used.
 3. Hash the six unchanged public ABI headers, compile three C layout fixtures,
    verify the exact six PE exports, path normalization and actual direct/delay
    import inventory. For either successful observation the verifier requires

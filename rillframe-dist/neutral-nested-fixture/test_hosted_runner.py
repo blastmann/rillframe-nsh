@@ -1,9 +1,10 @@
 import unittest,io,json,tempfile,subprocess
 from pathlib import Path
 from contextlib import redirect_stdout
-from unittest.mock import patch,Mock
+from unittest.mock import patch,Mock,MagicMock
 from run_hosted_fixture import (oracle,validate_ports,empty_ports,EXPECTED,OwnerError,
- failure_code,bounded_log,port_summary,receipt,Stage,main,final_drain)
+ failure_code,bounded_log,port_summary,receipt,Stage,main,final_drain,
+ adb_environment,adb_server_args,probe_transport,legacy_bind_failure,ADB_SOCKET,ADB_PORT)
 GOOD="INSTRUMENTATION_RESULT: stream=NestedFixture PASS ["+", ".join(EXPECTED)+"]\n\nINSTRUMENTATION_CODE: -1\n"
 class RunnerTests(unittest.TestCase):
  def test_exact_markers(self):oracle(GOOD)
@@ -79,6 +80,54 @@ class RunnerTests(unittest.TestCase):
    self.assertFalse(main(Path(".")))
   self.assertIn('"code":"PORT_DRAIN"',b.getvalue())
   self.assertNotIn('"stage":"teardown","state":"PASS"',b.getvalue())
+ def test_corrected_argv_and_disabled_discovery(self):
+  e=adb_environment({"ADB_SERVER_SOCKET":"tcp:external:5037","ADB_USB":"1",
+                    "ADB_MDNS":"1","ADB_MDNS_AUTO_CONNECT":"all","ANDROID_SERIAL":"other",
+                    "GITHUB_TOKEN":"secret"},"sdk","home","avd")
+  self.assertEqual([e[k] for k in ("ADB_USB","ADB_MDNS","ADB_MDNS_AUTO_CONNECT")],["0","0","0"])
+  self.assertEqual(e["ADB_SERVER_SOCKET"],"tcp:localhost:15066")
+  self.assertNotIn("ANDROID_SERIAL",e)
+  self.assertNotIn("GITHUB_TOKEN",e)
+  self.assertEqual(adb_server_args("adb"),["adb","-L","tcp:localhost:15066","server","nodaemon"])
+  self.assertEqual(adb_server_args("adb",True),["adb","-H","127.0.0.1","-P","15066","server","nodaemon"])
+ def test_scan_range_collision(self):
+  with self.assertRaises(OwnerError):
+   validate_ports({15066:[("127.0.0.1:15066",[42])],5555:[("127.0.0.1:5555",[99])]},42)
+ def test_raw_probe_exact_zero_transport(self):
+  for seq,ok in (([b"OK",b"AY",b"0000"],True),([b"OKAY",b"0001",b"x"],False),([b"FAIL"],False)):
+   sock=MagicMock();sock.__enter__.return_value=sock;sock.recv.side_effect=seq
+   with patch("run_hosted_fixture.socket.create_connection",return_value=sock) as conn:
+    if ok:probe_transport()
+    else:
+     with self.assertRaises(OwnerError):probe_transport()
+   conn.assert_called_once_with(("127.0.0.1",ADB_PORT),timeout=4)
+   sock.sendall.assert_called_once_with(b"000chost:devices")
+ def test_legacy_failure_requires_both_exact_source_labels(self):
+  with tempfile.TemporaryDirectory() as d:
+   p=Path(d)/"log";p.write_bytes(b"could not install *smartsocket* listener: listening on specified hostname currently unsupported")
+   labels=bounded_log(p)["labels"]
+  self.assertEqual(labels,["adb_hostname_unsupported","adb_smartsocket_listener"])
+  self.assertTrue(legacy_bind_failure("adb_listener","ADB_EXITED",[-6],{},labels))
+  for args in (("adb_spawn","ADB_EXITED",[-6],{},labels),("adb_listener","ADB_EXITED",[1],{},labels),
+               ("adb_listener","ADB_EXITED",[-6],{"5037":{}},labels),
+               ("adb_listener","ADB_EXITED",[-6],{},labels[:1])):
+   self.assertFalse(legacy_bind_failure(*args))
+ def test_probe_only_does_not_credit_native(self):
+  b=io.StringIO()
+  with tempfile.TemporaryDirectory() as d,patch("run_hosted_fixture.execute",side_effect=["expected_legacy_bind_failure",True]) as ex,redirect_stdout(b):
+   self.assertTrue(main(Path(d),True))
+  self.assertEqual([c.args[2:] for c in ex.call_args_list],[(True,True),(True,False)])
+  self.assertIn("ADB A/B exact preflight PASS (native NOT_RUN)",b.getvalue())
+  self.assertNotIn("native acceptance PASS",b.getvalue())
+ def test_probe_only_requires_exact_old_failure(self):
+  with tempfile.TemporaryDirectory() as d,patch("run_hosted_fixture.execute",return_value=True) as ex:
+   self.assertFalse(main(Path(d),True))
+  self.assertEqual(ex.call_count,1)
+ def test_corrected_preflight_does_not_repeat_legacy_abort(self):
+  with tempfile.TemporaryDirectory() as d,patch("run_hosted_fixture.execute",return_value=True) as ex:
+   self.assertTrue(main(Path(d),True,True))
+  self.assertEqual(ex.call_count,1)
+  self.assertEqual(ex.call_args.args[2:],(True,False))
  def test_outer_failure_redacted_and_nonpass(self):
   b=io.StringIO()
   def fail(root,stage):

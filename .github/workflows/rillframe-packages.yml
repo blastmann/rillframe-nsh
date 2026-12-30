@@ -6,6 +6,10 @@ on:
         description: Run exact neutral hosted diagnostic (no release)
         type: boolean
         default: false
+      adb_probe_only:
+        description: Run only bounded isolated ADB A/B (no APK, no SDK, no license)
+        type: boolean
+        default: false
       prepare_sdk:
         description: Prepare only pinned missing emulator and API35 x86_64 system image
         type: boolean
@@ -51,7 +55,24 @@ jobs:
           python3 -B test_preflight_hosted.py
           python3 -B test_prepare_sdk.py
           python3 -B test_verify_bundle_output.py
+      - name: Probe exact isolated ADB before any SDK or APK work
+        env:
+          PROBE_ONLY: ${{ inputs.adb_probe_only }}
+          SDK_PREPARE: ${{ inputs.prepare_sdk }}
+          SDK_LICENSE_APPROVED: ${{ inputs.accept_sdk_license }}
+        run: |
+          set -Eeuo pipefail
+          if [[ "$PROBE_ONLY" == true ]]; then
+            test "$SDK_PREPARE" == false
+            test "$SDK_LICENSE_APPROVED" == false
+          fi
+          root="$RUNNER_TEMP/neutral-adb-probe"
+          mkdir "$root"
+          mode=--corrected-probe-only
+          if [[ "$PROBE_ONLY" == true ]]; then mode=--probe-only; fi
+          timeout 120 python3 -B "$GITHUB_WORKSPACE/rillframe-dist/neutral-nested-fixture/run_hosted_fixture.py" "$root" "$mode"
       - name: Fetch exact public candidate inputs
+        if: inputs.adb_probe_only == false
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
@@ -60,6 +81,7 @@ jobs:
           cd rillframe-dist/neutral-nested-fixture
           python3 -B fetch_exact_inputs.py "$RUNNER_TEMP/neutral-fixture/inputs"
       - name: Preflight KVM and official Android prerequisites
+        if: inputs.adb_probe_only == false
         shell: bash
         env:
           SDK_PREPARE: ${{ inputs.prepare_sdk }}
@@ -68,6 +90,7 @@ jobs:
           cd rillframe-dist/neutral-nested-fixture
           python3 -B preflight_hosted.py
       - name: Assemble and verify the neutral fixture APK before SDK preparation
+        if: inputs.adb_probe_only == false
         shell: bash
         run: |
           set -Eeuo pipefail
@@ -75,7 +98,7 @@ jobs:
           root="$RUNNER_TEMP/neutral-fixture"
           timeout 100 bash "$source/assemble_fixture.sh" "$root" "$source"
       - name: Prepare only reviewed missing official emulator and API35 image
-        if: inputs.prepare_sdk == true
+        if: inputs.adb_probe_only == false && inputs.prepare_sdk == true
         env:
           SDK_PREPARE: ${{ inputs.prepare_sdk }}
           SDK_LICENSE_APPROVED: ${{ inputs.accept_sdk_license }}
@@ -83,6 +106,7 @@ jobs:
           cd rillframe-dist/neutral-nested-fixture
           python3 -B prepare_sdk.py
       - name: Require all actual SDK and hardware acceleration prerequisites
+        if: inputs.adb_probe_only == false
         shell: bash
         run: |
           set -Eeuo pipefail
@@ -91,6 +115,7 @@ jobs:
           sha256sum "$ANDROID_HOME/emulator/emulator" "$ANDROID_HOME/platform-tools/adb" "$ANDROID_HOME/system-images/android-35/google_apis/x86_64/package.xml"
           test -f "$RUNNER_TEMP/neutral-fixture/inputs/nsh"
       - name: Execute exact neutral APK native acceptance
+        if: inputs.adb_probe_only == false
         shell: bash
         run: |
           set -Eeuo pipefail

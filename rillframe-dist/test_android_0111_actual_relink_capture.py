@@ -130,6 +130,21 @@ class Tests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as td:
             root=Path(td);maps=root/"maps";maps.mkdir();out=root/"evidence";out.mkdir();(maps/(T+".relink-observation.json")).write_bytes(raw);receipt["relinkObservationSha256"]=sha(raw)
             with self.assertRaises(ValueError):M.verify_relink_observation(receipt,T,maps,out,direct,pf,pfsha)
+    def test_exact_alias_and_nonmaterial_entropy_reader(self):
+        row,receipt,direct,pf,pfsha=complete_receipt_fixture();a,b=next(iter(C.ndk_alias_pairs(T,"direct-input").items()))
+        row["effectiveProbes"]["effectiveAliasBindings"]=[C.alias_binding(a,b,"direct-input")]
+        ent={"device":"URANDOM_CHAR_1_9","deviceIdentitySha256":"a"*64,"cwdTokenSha256":"b"*64,"count":1,"events":[{"pid":11,"ordinal":2,"fd":3,"rowSha256":"c"*64,"rowBytes":117}],"linkedMaterial":False,"determinismProven":False}
+        for k in ("firstTrace","secondTrace"):row[k]["trace"]["entropyDeviceObservation"]=copy.deepcopy(ent)
+        self.assertEqual(C.validate_relink_observation(pack(row),receipt,direct,pf,pfsha,T)["actualRelink"],"BYTE_MATCH_CANDIDATE")
+        for mutation in (lambda r:r["effectiveProbes"]["effectiveAliasBindings"][0].update(canonicalPathTokenSha256="f"*64),
+                         lambda r:r["firstTrace"]["trace"]["entropyDeviceObservation"].update(linkedMaterial=True),
+                         lambda r:r["secondTrace"]["trace"]["entropyDeviceObservation"].update(determinismProven=True),
+                         lambda r:r["firstTrace"]["trace"]["entropyDeviceObservation"].update(device="OTHER"),
+                         lambda r:r["firstTrace"]["trace"]["entropyDeviceObservation"]["events"][0].update(pid=99),
+                         lambda r:r["firstTrace"]["trace"]["entropyDeviceObservation"].update(count=2),
+                         lambda r:r["firstTrace"]["trace"]["entropyDeviceObservation"]["events"][0].update(fd=0)):
+            bad=copy.deepcopy(row);mutation(bad)
+            with self.assertRaises(ValueError):C.validate_relink_observation(pack(bad),receipt,direct,pf,pfsha,T)
     def test_complete_candidate_and_tamper(self):
         row,receipt,direct,pf,pfsha=complete_receipt_fixture();self.assertEqual(C.validate_relink_observation(pack(row),receipt,direct,pf,pfsha,T)["actualRelink"],"BYTE_MATCH_CANDIDATE")
         for f in ("preflightSha256","plan","firstTrace","secondTrace","secondExit","heldDependencyInventory","dependencyComparison","mapComparison","firstDepfileObservedOpenPathTokens","secondDepfileObservedOpenPathTokens"):
@@ -174,7 +189,7 @@ class Tests(unittest.TestCase):
             def unregister(self,pipe):self.map.pop(pipe.fileno())
         q=Mock();q.pid=1000;q.stdout=Mock();q.stdout.fileno.return_value=41;q.stderr=Mock();q.stderr.fileno.return_value=42;q.poll.return_value=7;q.wait.return_value=7;q.returncode=7;q.__enter__=Mock(return_value=q);q.__exit__=Mock(return_value=False)
         chunks={41:[b"private stdout",b""],42:[b"private stderr",b""]};log=io.StringIO()
-        with tempfile.TemporaryDirectory() as td,patch.object(C.subprocess,"Popen",return_value=q) as pop,patch.object(C.selectors,"DefaultSelector",FakeSelector),patch.object(C.os,"getpgid",return_value=1000,create=True),patch.object(C.os,"killpg",side_effect=ProcessLookupError,create=True),patch.object(C.os,"read",side_effect=lambda fd,n:chunks[fd].pop(0)),contextlib.redirect_stderr(log):
+        with tempfile.TemporaryDirectory() as td,patch.object(C,"EntropyHold"),patch.object(C.subprocess,"Popen",return_value=q) as pop,patch.object(C.selectors,"DefaultSelector",FakeSelector),patch.object(C.os,"getpgid",return_value=1000,create=True),patch.object(C.os,"killpg",side_effect=ProcessLookupError,create=True),patch.object(C.os,"read",side_effect=lambda fd,n:chunks[fd].pop(0)),contextlib.redirect_stderr(log):
             rc,paths,row=C.trace_run([DRIVER],{},Path(td)/"capture","/usr/bin/strace",{},DRIVER,{LLD});self.assertEqual(rc,7);self.assertIsNone(paths);self.assertEqual(row["tracerExit"],7);self.assertEqual(row["returnedExit"],7);self.assertEqual(row["driverOutput"]["stdoutSha256"],sha(b"private stdout"));self.assertEqual(row["driverOutput"]["stderrSha256"],sha(b"private stderr"));self.assertNotIn("private stdout",log.getvalue());self.assertNotIn("private stderr",log.getvalue());self.assertEqual(pop.call_args.kwargs["stdout"],C.subprocess.PIPE);self.assertEqual(pop.call_args.kwargs["stderr"],C.subprocess.PIPE)
     def test_compiler_output_exact_manifest_and_map_candidate(self):
         with tempfile.TemporaryDirectory() as td:

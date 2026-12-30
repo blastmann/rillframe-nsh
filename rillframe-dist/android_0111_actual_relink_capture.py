@@ -129,16 +129,47 @@ def trace_rows(root,read=False):
         else:rows[int(m.group(1))]=None
     return rows
 
-def access_inventory(rows,allowed,driver,lld):
+ENTROPY_DEVICE="/dev/urandom"
+class EntropyHold:
+    """Hold only the exact canonical char1:9 node; never read entropy."""
+    def __init__(self,stack):
+        self.cwd=str(exactpath(Path.cwd()));self.path=Path(ENTROPY_DEVICE)
+        self.fd=os.open(self.path,os.O_PATH|os.O_NOFOLLOW);stack.callback(os.close,self.fd)
+        self.key=self.identity(os.fstat(self.fd));self.recheck()
+    @staticmethod
+    def identity(st):
+        need(stat.S_ISCHR(st.st_mode) and os.major(st.st_rdev)==1 and os.minor(st.st_rdev)==9,"RELINK_ENTROPY_DEVICE")
+        return (st.st_dev,st.st_ino,st.st_rdev)
+    def recheck(self):
+        need(self.path.resolve(strict=True)==self.path and self.identity(self.path.lstat())==self.identity(os.fstat(self.fd))==self.key and str(exactpath(Path.cwd()))==self.cwd,"RELINK_ENTROPY_DEVICE_CHANGED")
+    def event(self,line):return entropy_event(line,self.cwd)
+    def observation(self,events):
+        self.recheck()
+        return {"device":"URANDOM_CHAR_1_9","deviceIdentitySha256":sha(pack(list(self.key))),"cwdTokenSha256":sha(self.cwd.encode()),"count":len(events),"events":events,"linkedMaterial":False,"determinismProven":False}
+
+def entropy_event(line,cwd):
+    # Exactly the actual observed successful readonly open, not arbitrary FD
+    # annotations, device aliases, flags, or cwd. No raw row is retained.
+    need(type(cwd) is str and re.fullmatch(r"/[A-Za-z0-9_./+@=-]+",cwd) is not None and str(PurePosixPath(cwd))==cwd and ".." not in PurePosixPath(cwd).parts,"RELINK_ENTROPY_CWD")
+    prefix=b'openat(AT_FDCWD<'+cwd.encode()+b'>, "/dev/urandom", O_RDONLY) = '
+    m=re.fullmatch(re.escape(prefix)+rb"([1-9][0-9]{0,9})</dev/urandom<char 1:9>>",line)
+    return int(m.group(1)) if m is not None and int(m.group(1))<=2**31-1 else None
+
+def access_inventory(rows,allowed,driver,lld,entropy=None):
     """Bound actual owned exec lineage and readable FD resolved path tokens.
     Not a complete kernel access audit; unexpected successful open grammar
     blocks the second link rather than silently counting it as material proof.
     """
     need(type(rows) is dict and 0<len(rows)<=MAX_PIDS and sum(map(len,rows.values()))<=TRACE_CAP,"RELINK_TRACE_ROWS")
-    parents={};execs=[];opened=set();lineage=[]
+    parents={};execs=[];opened=set();lineage=[];entropy_events=[]
     for pid,raw in sorted(rows.items()):
         lines=raw.splitlines();need(lines and lines[-1]==b"+++ exited with 0 +++","RELINK_TRACE_EXIT")
-        for line in lines[:-1]:
+        for ordinal,line in enumerate(lines[:-1]):
+            fd=entropy.event(line) if entropy is not None else None
+            if fd is not None:
+                need(len(entropy_events)<32,"RELINK_ENTROPY_EVENT_CAP")
+                entropy_events.append({"pid":pid,"ordinal":ordinal,"fd":fd,"rowSha256":sha(line),"rowBytes":len(line)})
+                continue
             e=EXEC.fullmatch(line)
             if e:
                 p=e.group(1).decode("ascii");need(p in allowed,"RELINK_UNKNOWN_EXEC");execs.append((pid,p));continue
@@ -148,6 +179,7 @@ def access_inventory(rows,allowed,driver,lld):
             m=OPEN.fullmatch(line)
             if m:
                 p=m.group(2).decode("ascii",errors="strict");need(str(PurePosixPath(p))==p and ".." not in PurePosixPath(p).parts and not any(ord(c)<32 or ord(c)==127 for c in p),"RELINK_TRACE_OPEN_PATH")
+                need(p!=ENTROPY_DEVICE and not p.startswith("/dev/"),"RELINK_OTHER_DEVICE_OPEN")
                 if re.search(rb"\bO_(?:RDONLY|RDWR)\b",line) and b"O_PATH" not in line:
                     opened.add(p);need(len(opened)<=MAX_OPEN_PATHS,"RELINK_TRACE_OPEN_CAP")
                 continue
@@ -169,7 +201,9 @@ def access_inventory(rows,allowed,driver,lld):
     need(len(root_exec)==2 and root_exec[0]==str(driver) and root_exec[1] in clang and len(lld_pids)==1 and lld_pids[0]!=r,"RELINK_TRACE_CLANG_CHAIN")
     for q in lineage:q["parent"]=parents.get(q["pid"])
     tokens=sorted(sha(p.encode()) for p in opened)
-    return opened,{"rootPid":r,"lineage":lineage,"successfulExecs":[{"pid":pid,"pathTokenSha256":sha(p.encode()),"role":allowed[p]} for pid,p in execs],"openedPathCount":len(opened),"openedPathTokens":tokens,"openedPathInventorySha256":sha(pack(tokens)),"scope":"OWNED_ACTUAL_EXEC_AND_OPEN_PATH_OBSERVATION_NOT_LINKED_CLOSURE"}
+    observation={"rootPid":r,"lineage":lineage,"successfulExecs":[{"pid":pid,"pathTokenSha256":sha(p.encode()),"role":allowed[p]} for pid,p in execs],"openedPathCount":len(opened),"openedPathTokens":tokens,"openedPathInventorySha256":sha(pack(tokens)),"scope":"OWNED_ACTUAL_EXEC_AND_OPEN_PATH_OBSERVATION_NOT_LINKED_CLOSURE"}
+    if entropy is not None:observation["entropyDeviceObservation"]=entropy.observation(entropy_events)
+    return opened,observation
 
 class BoundedDriverOutput:
     def __init__(self,stdout,stderr,cap):self.files={"stdout":stdout,"stderr":stderr};self.cap=cap;self.sizes={k:0 for k in self.files};self.hashes={k:hashlib.sha256() for k in self.files};self.observed=0;self.exceeded=False
@@ -184,6 +218,12 @@ class BoundedDriverOutput:
         return r
 
 def trace_run(argv,env,root,tracer,allowed,driver,lld):
+    with contextlib.ExitStack() as stack:
+        entropy=EntropyHold(stack)
+        result=_trace_run(argv,env,root,tracer,allowed,driver,lld,entropy)
+        entropy.recheck();return result
+
+def _trace_run(argv,env,root,tracer,allowed,driver,lld,entropy):
     root.mkdir(mode=0o700,exist_ok=False);trace_root=root/"trace-files";trace_root.mkdir(mode=0o700)
     stdout=root/"stdout";stderr=root/"stderr"
     cmd=[str(tracer),"-ff","-yy","-e","trace=execve,execveat,openat,openat2,clone,clone3,fork,vfork,wait4,waitid,exit,exit_group","-e","signal=none","-s","4096","-o",str(trace_root/"trace"),"--",*argv]
@@ -214,7 +254,7 @@ def trace_run(argv,env,root,tracer,allowed,driver,lld):
         record.update(status="NONPASS",reason=failure or "RELINK_TRACE_DRIVER_EXIT",returnedExit=rc if rc else 1)
         print("RELINK_TRACE_NONPASS "+json.dumps(record,sort_keys=True,separators=(",",":")),flush=True,file=__import__("sys").stderr)
         return record["returnedExit"],None,record
-    try:opened,observed=access_inventory(trace_rows(trace_root,read=True),allowed,driver,lld)
+    try:opened,observed=access_inventory(trace_rows(trace_root,read=True),allowed,driver,lld,entropy)
     except (ValueError,OSError,UnicodeError) as exc:
         record.update(status="NONPASS",reason=safe_code(exc));return rc,None,record
     record.update(status="OBSERVED",trace=observed);return rc,opened,record
@@ -246,9 +286,42 @@ def map_dependency_tokens(observation,inventory):
     need(tokens and len(tokens)==len(set(tokens)),"RELINK_MAP_DEPFILE_TOKEN_SET")
     return sorted(tokens)
 
+NDK_ROOT=SDK+"/ndk/30.0.16248370"
+NDK_TOOLCHAIN=NDK_ROOT+"/toolchains/llvm/prebuilt/linux-x86_64"
+MULTIARCH={"aarch64-linux-android":"aarch64-linux-android","armv7-linux-androideabi":"arm-linux-androideabi","x86_64-linux-android":"x86_64-linux-android"}
+
+def ndk_alias_pairs(target,role):
+    # Exact known source-derived effective Clang sysroot spellings only.
+    # Direct operands only the two Android shared CRT objects.
+    need(target in MULTIARCH,"RELINK_ALIAS_TARGET")
+    triple=MULTIARCH[target]
+    tails=({"direct-input":[f"/usr/lib/{triple}/28/crtbegin_so.o",f"/usr/lib/{triple}/28/crtend_so.o"],
+            "search-directory":["",f"/usr/lib/{triple}/28",f"/usr/lib/{triple}","/usr/lib"]}.get(role,[]))
+    return {NDK_TOOLCHAIN+"/bin/../sysroot"+x:NDK_TOOLCHAIN+"/sysroot"+x for x in tails}
+
+def alias_binding(raw,canonical,role):
+    return {"role":role,"lexicalPathTokenSha256":sha(raw.encode()),"canonicalPathTokenSha256":sha(canonical.encode())}
+
+def check_ndk_alias(raw,canonical,role,target,hold_dir):
+    need(ndk_alias_pairs(target,role).get(raw)==canonical,"RELINK_NDK_ALIAS_SCOPE")
+    p=Path(raw);q=Path(canonical);base=Path(NDK_ROOT)
+    need(p.is_absolute() and q.is_relative_to(base) and p.resolve(strict=True)==q and exactpath(q)==q,"RELINK_NDK_ALIAS_RESOLUTION")
+    # Hold canonical NDK ancestry including the lexical bin traversed by ..,
+    # and destination ancestors. No symlink in either traversal.
+    leaf=q.parent if role=="direct-input" else q
+    chain=[base];bin_dir=Path(NDK_TOOLCHAIN)/"bin"
+    for endpoint in (bin_dir,leaf):
+        cur=base
+        for part in endpoint.relative_to(base).parts:
+            cur=cur/part
+            if cur not in chain:chain.append(cur)
+    for d in chain:need(exactpath(d)==d and d.is_dir() and not d.is_symlink(),"RELINK_NDK_ALIAS_ANCESTOR");hold_dir(d)
+    need((q.is_file() and not q.is_symlink()) if role=="direct-input" else (q.is_dir() and not q.is_symlink()),"RELINK_NDK_ALIAS_KIND")
+    return q
+
 class RootCapture:
     """Called only from existing witness() inside its live Held ExitStack."""
-    def __init__(self,env):self.env=env;self.row,self.preflight_sha=read_preflight(env);self.status={"status":"NOT_RUN"};self.preheld={};self.dirs={}
+    def __init__(self,env):self.env=env;self.row,self.preflight_sha=read_preflight(env);self.status={"status":"NOT_RUN"};self.preheld={};self.dirs={};self.effective_aliases={}
     def before(self,stack,argv,source,outdir,audit,target,mapfile,driver,held_driver,objects,responses,output):
         self.stack=stack;self.argv=list(argv);self.source=source;self.audit=audit;self.target=target;self.mapfile=mapfile;self.driver=driver;self.output=output;self.root_objects=objects;self.responses=responses;self.held_driver=held_driver
         need(target in PINS and actual_driver_pin(driver,held_driver)==PINS[target],"RELINK_ROOT_DRIVER_PIN")
@@ -281,7 +354,24 @@ class RootCapture:
     def probe(self,argv,root):
         cmd=[str(self.driver),*argv,"-###"];rc,out,err=bounded_run(cmd,self.controlled,root);need(rc==0 and not out,"RELINK_EFFECTIVE_PROBE_EXIT");check_tools(self.tools);self.held_driver.recheck();return err
     def admit(self,p,role="direct"):
+        raw=str(p);pairs=ndk_alias_pairs(self.target,role) if hasattr(self,"target") else {}
+        if raw in pairs:
+            canonical=pairs[raw];q=check_ndk_alias(raw,canonical,role,self.target,self.hold_dir)
+            need(any(name=="android-ndk" and q.is_relative_to(r) and str(r)==NDK_ROOT for name,r in self.roots),"RELINK_INPUT_SCOPE")
+            binding=(canonical,role);need(raw not in self.effective_aliases or self.effective_aliases[raw]==binding,"RELINK_NDK_ALIAS_ROLE")
+            if role=="direct-input":
+                k=str(q)
+                if k not in self.preheld:self.preheld[k]=Held(self.stack,q,1<<30)
+                self.preheld[k].recheck()
+            self.effective_aliases[raw]=binding;return q
         p=Path(p);need(p.is_absolute() and str(p)==str(p.resolve(strict=True)) and any(p.is_relative_to(r) for _,r in self.roots),"RELINK_INPUT_SCOPE");return p
+    def recheck_aliases(self):
+        for raw,(canonical,role) in self.effective_aliases.items():
+            need(ndk_alias_pairs(self.target,role).get(raw)==canonical,"RELINK_NDK_ALIAS_SCOPE")
+            q=check_ndk_alias(raw,canonical,role,self.target,self.hold_dir)
+            if role=="direct-input":need(str(q) in self.preheld,"RELINK_NDK_ALIAS_FILE_NOT_HELD");self.preheld[str(q)].recheck()
+    def alias_observations(self):
+        return [alias_binding(raw,canonical,role) for raw,(canonical,role) in sorted(self.effective_aliases.items())]
     def hold_dir(self,p):
         p=exactpath(p);k=str(p)
         if k not in self.dirs:self.dirs[k]=HeldDir(self.stack,p)
@@ -324,7 +414,7 @@ class RootCapture:
         for p in sorted(paths):self.hold(p)
         need(sum(q.size for q in self.preheld.values())<=2<<30,"RELINK_PREHOLD_BYTES_CAP")
     def recheck(self):
-        check_tools(self.tools);self.held_driver.recheck()
+        check_tools(self.tools);self.held_driver.recheck();self.recheck_aliases()
         for q in [*self.preheld.values(),*self.responses,*self.dirs.values()]:q.recheck()
         expanded=expand_held(self.argv,self.responses,self.source,self.audit);v,p=plan_with_depfile(self.argv,expanded,self.source,self.audit,self.target,self.output,self.mapfile)
         need(v==self.relink and p==self.plan,"RELINK_ACTUAL_PLAN_CHANGED")
@@ -334,7 +424,7 @@ class RootCapture:
         self.recheck();return rc
     def after(self,receipt,linked):
         base={"schema":1,"scope":"ACTUAL_ANDROID_FIRST_ROOT_RELINK_OBSERVATION_NOT_RELEASE","target":self.target,"preflightSha256":self.preflight_sha,"rootWitnessSha256":sha(pack(receipt)),"originalOutput":receipt["linkedOutput"],"plan":self.plan,"firstTrace":self.first_trace,"rightsApproved":False,"linkedClosureApproved":False,"releaseAuthorized":False,"actualRelink":"NOT_RUN"}
-        if hasattr(self,"probes"):base["effectiveProbes"]=self.probes
+        if hasattr(self,"probes"):base["effectiveProbes"]=dict(self.probes,effectiveAliasBindings=self.alias_observations())
         try:
             fm=Held(self.stack,self.mapfile,256<<20);fd=Held(self.stack,self.first_dep,16<<20);need(fm.digest==receipt["map"]["sha256"],"RELINK_FIRST_MAP_DRIFT")
             deps=parse_depfile(fd.read(),self.output,[r for _,r in self.roots]);base["firstDependencySha256"]=fd.digest;base["dependencyCount"]=len(deps)
@@ -404,7 +494,8 @@ def verified_trace(row,target,preflight,driver_pin,expected_exit=None):
     else:need(row["status"]=="NONPASS" and capture["stdoutBytes"]+capture["stderrBytes"]==DRIVER_OUTPUT_CAP and integer(capture["observedMinimumBytes"],DRIVER_OUTPUT_CAP+1,DRIVER_OUTPUT_CAP+65536) and h64(capture["stdoutPrefixSha256"]) and h64(capture["stderrPrefixSha256"]),"RELINK_READER_DRIVER_CAPTURE_CAP")
     if row["status"]=="NONPASS":need(reason(row["reason"]),"RELINK_READER_TRACE_REASON");return None
     need(row["tracerExit"]==row["returnedExit"]==0 and capture["status"]=="BOUNDED_HASH_ONLY","RELINK_READER_TRACE_SUCCESS")
-    t=row["trace"];fields(t,"rootPid lineage successfulExecs openedPathCount openedPathTokens openedPathInventorySha256 scope".split(),"RELINK_READER_TRACE_CONTENT")
+    t=row["trace"];trace_fields=set("rootPid lineage successfulExecs openedPathCount openedPathTokens openedPathInventorySha256 scope".split())
+    fields(t,trace_fields|({"entropyDeviceObservation"} if "entropyDeviceObservation" in t else set()),"RELINK_READER_TRACE_CONTENT")
     need(t["scope"]=="OWNED_ACTUAL_EXEC_AND_OPEN_PATH_OBSERVATION_NOT_LINKED_CLOSURE" and integer(t["rootPid"],1,2**31-1) and type(t["lineage"]) is list and 0<len(t["lineage"])<=MAX_PIDS and hash_list(t["openedPathTokens"],MAX_OPEN_PATHS) and t["openedPathCount"]==len(t["openedPathTokens"]) and type(t["openedPathCount"]) is int and t["openedPathInventorySha256"]==sha(pack(t["openedPathTokens"])),"RELINK_READER_TRACE_INVENTORY")
     l={};total=0
     for q in t["lineage"]:
@@ -423,6 +514,15 @@ def verified_trace(row,target,preflight,driver_pin,expected_exit=None):
     ex=t["successfulExecs"];need(type(ex) is list and 3<=len(ex)<=MAX_PIDS*3,"RELINK_READER_EXEC_COUNT")
     for q in ex:fields(q,"pid pathTokenSha256 role".split(),"RELINK_READER_EXEC_ROW");need(integer(q["pid"],1,2**31-1) and q["pid"] in l and h64(q["pathTokenSha256"]) and q["pathTokenSha256"] in allowed and allowed[q["pathTokenSha256"]]==q["role"],"RELINK_READER_EXEC_BINDING")
     need([q["role"] for q in ex if q["pid"]==root]==["driver","clang"] and sum(q["role"]=="driver" for q in ex)==sum(q["role"]=="clang" for q in ex)==sum(q["role"]=="lld" for q in ex)==1 and next(q["pid"] for q in ex if q["role"]=="lld")!=root,"RELINK_READER_EXEC_CHAIN")
+    if "entropyDeviceObservation" in t:
+        e=t["entropyDeviceObservation"];fields(e,"device deviceIdentitySha256 cwdTokenSha256 count events linkedMaterial determinismProven".split(),"RELINK_READER_ENTROPY_SHAPE")
+        need(e["device"]=="URANDOM_CHAR_1_9" and h64(e["deviceIdentitySha256"]) and h64(e["cwdTokenSha256"]) and e["linkedMaterial"] is False and e["determinismProven"] is False and integer(e["count"],0,32) and type(e["events"]) is list and len(e["events"])==e["count"] and sha(ENTROPY_DEVICE.encode()) not in t["openedPathTokens"],"RELINK_READER_ENTROPY_SCOPE")
+        ranks=[]
+        for q in e["events"]:
+            fields(q,"pid ordinal fd rowSha256 rowBytes".split(),"RELINK_READER_ENTROPY_EVENT")
+            need(integer(q["pid"],1,2**31-1) and q["pid"] in l and integer(q["ordinal"],0,TRACE_CAP) and integer(q["fd"],1,2**31-1) and h64(q["rowSha256"]) and integer(q["rowBytes"],1,8192),"RELINK_READER_ENTROPY_EVENT_PIN")
+            ranks.append((q["pid"],q["ordinal"]))
+        need(ranks==sorted(set(ranks)),"RELINK_READER_ENTROPY_EVENT_ORDER")
     return set(t["openedPathTokens"])
 
 def verified_inventory(inv,count):
@@ -451,7 +551,11 @@ def validate_relink_observation(raw,receipt,direct,preflight,preflight_sha,targe
     need(type(row["schema"]) is int and row["schema"]==1 and row["scope"]=="ACTUAL_ANDROID_FIRST_ROOT_RELINK_OBSERVATION_NOT_RELEASE" and row["target"]==target==direct["target"] and row["preflightSha256"]==preflight_sha and row["rootWitnessSha256"]==receipt["rootCodegenWitnessSha256"]==sha(pack(direct)) and row["originalOutput"]==direct["linkedOutput"]=={"identity":"workspace/"+receipt["linkedOutput"],"bytes":receipt["linkedBytes"],"sha256":receipt["linkedSha256"]} and all(row[k] is False for k in ("rightsApproved","linkedClosureApproved","releaseAuthorized")),"RELINK_READER_ROOT_BINDING")
     verified_plan(row["plan"],target,direct);opened1=verified_trace(row["firstTrace"],target,preflight,direct["driver"],0)
     if "effectiveProbes" in row:
-        probes=row["effectiveProbes"];fields(probes,"firstSha256 secondSha256 firstEffectiveArgvSha256 secondEffectiveArgvSha256 environmentSha256".split(),"RELINK_READER_PROBE_SHAPE");need(all(h64(v) for v in probes.values()) and probes["firstSha256"]!=probes["secondSha256"] and probes["firstEffectiveArgvSha256"]!=probes["secondEffectiveArgvSha256"],"RELINK_READER_PROBE_PINS")
+        probes=row["effectiveProbes"];keys=set("firstSha256 secondSha256 firstEffectiveArgvSha256 secondEffectiveArgvSha256 environmentSha256".split())
+        fields(probes,keys|({"effectiveAliasBindings"} if "effectiveAliasBindings" in probes else set()),"RELINK_READER_PROBE_SHAPE");need(all(h64(probes[k]) for k in keys) and probes["firstSha256"]!=probes["secondSha256"] and probes["firstEffectiveArgvSha256"]!=probes["secondEffectiveArgvSha256"],"RELINK_READER_PROBE_PINS")
+        if "effectiveAliasBindings" in probes:
+            aliases=probes["effectiveAliasBindings"];allowed=[alias_binding(a,b,role) for role in ("direct-input","search-directory") for a,b in ndk_alias_pairs(target,role).items()]
+            need(type(aliases) is list and len(aliases)<=len(allowed) and all(q in allowed for q in aliases) and len({q["lexicalPathTokenSha256"] for q in aliases})==len(aliases),"RELINK_READER_NDK_ALIAS_BINDINGS")
     need(("firstDependencySha256" in row)==("dependencyCount" in row),"RELINK_READER_DEPFILE_PAIR")
     if "dependencyCount" in row:need(h64(row["firstDependencySha256"]) and integer(row["dependencyCount"],1,20000),"RELINK_READER_DEPFILE_PIN")
     tokens=None

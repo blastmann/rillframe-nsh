@@ -421,3 +421,42 @@ uploaded. It does not execute the object or attempt a second
 link, and reports diagnostic observations, not product admission.
 Existing producer mode behavior and scope rejection remain
 unchanged, and all authority flags remain false.
+
+### Actual tiny diagnostic and exact narrow handling
+
+Run 52756464395/job 163286081638 on 439686ff, artifact 18242288920
+(4,931-byte ZIP SHA-256
+`d1b7b4e0382b8e1aeca537e061a6eb65f2b95df99db9b2caa327f5a618ee2ce7`),
+three verified attestation subjects, reproduced both failures without
+an NSH build. Its single actual object/link exit zero, map and 11
+depfile inputs were observed. The 144-byte rejected direct-input
+token `a8c6707b33d75c7921b087b3fb7281f46eeff0a0e2787852f98961a684e0fcd6`
+matches the source-derived NDK bin/../sysroot API28 aarch64 CRT-begin
+argument. The single 117-byte unknown successful open row digest
+`0331fee2c00c085da33e583bbfec74e95637677046ab7a3643b1622f34ce2191`
+matches the precisely reconstructed readonly urandom char 1:9
+annotation in the known fixture working directory. These exact
+hash reconstructions do not expose the retained private raw trace.
+
+The correction selects only explicit generated per-target API28
+CRT-begin/end aliases and exact source-derived sysroot search
+directory spellings. It verifies the known lexical and canonical
+mapping, holds canonical NDK ancestry including the traversed bin
+directory and canonical target directories/direct object, and
+rechecks path and held identities before and after both link
+actions. Original actual driver arguments remain unchanged; the
+receipt retains paired lexical/canonical token hashes. No
+general path normalization or depfile-scope relaxation.
+
+A separate O_PATH/no-follow descriptor holds the exact urandom
+character node (major 1, minor 9) through trace execution, never
+reads it. Only the exact readonly successful strace event with
+the actual expected canonical cwd and absolute FD annotation is
+recognized. It remains a finite non-material event inventory
+with determinism unproven; no other device, alias, access flags
+or trace grammar are added. Receipt verification binds the new
+shapes and still requires actual output byte equality, depfile
+and map reconciliation, and held input/access comparison for
+a candidate. No new product result is claimed. Re-run the tiny
+fixture first; only a genuine corrected fixture observation can
+inform the next controlled Android product build.

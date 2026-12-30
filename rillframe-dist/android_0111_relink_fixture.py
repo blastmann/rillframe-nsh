@@ -44,20 +44,23 @@ def trace_line_shape(line,allowed):
     need(role in {"driver","clang","lld","shell","dirname","readlink","realpath","UNKNOWN"},"FIXTURE_TRACE_ROLE")
     return {"syscall":syscall,"rowSha256":sha(line),"rowBytes":len(line),"unfinished":b"<unfinished ...>" in line,"resumed":line.startswith(b"<... "),"successOpenGrammar":success_open,"successExecGrammar":bool(success_exec),"failedErrnoGrammar":refused,"positiveResult":re.search(rb"\s+=\s+[0-9]+",line) is not None,"fdAnnotation":re.search(rb"[0-9]+<[^>]+>",line) is not None,"absoluteFdAnnotation":re.search(rb"[0-9]+</",line) is not None,"ellipsis":b"..." in line,"knownExecRole":role}
 
-def trace_diagnostic(rows,allowed):
+def trace_diagnostic(rows,allowed,entropy_cwd=None):
     # Retain only a bounded set of novel trace shapes; never raw rows.
     need(type(rows) is dict and 0<len(rows)<=C.MAX_PIDS and sum(map(len,rows.values()))<=C.TRACE_CAP,"FIXTURE_TRACE_BOUND")
-    counts={};examples={}
+    counts={};examples={};entropy_rows=[]
     for pid,raw in sorted(rows.items()):
         for line in raw.splitlines():
             if line==b"+++ exited with 0 +++":continue
+            if entropy_cwd is not None and C.entropy_event(line,entropy_cwd) is not None:
+                need(len(entropy_rows)<32,"FIXTURE_ENTROPY_DIAGNOSTIC_CAP")
+                entropy_rows.append(sha(line));continue
             q=trace_line_shape(line,allowed);name=q["syscall"]
             bad=(name in {"openat","openat2","execve","execveat"} and not(q["successOpenGrammar"] or q["successExecGrammar"] or q["failedErrnoGrammar"])) or (name=="OTHER") or (q["successExecGrammar"] and q["knownExecRole"]=="UNKNOWN")
             if not bad:continue
             key=tuple((k,v) for k,v in sorted(q.items()) if k not in {"rowSha256","rowBytes"})
             counts[key]=counts.get(key,0)+1
             if key not in examples and len(examples)<32:examples[key]=q
-    return {"traceFileCount":len(rows),"traceBytes":sum(map(len,rows.values())),"traceFileSha256SetSha256":sha(pack(sorted(sha(x) for x in rows.values()))),"unknownRowCount":sum(counts.values()),"unknownShapeCount":len(counts),"examples":[dict(q,count=counts[k]) for k,q in examples.items()]}
+    return {"traceFileCount":len(rows),"traceBytes":sum(map(len,rows.values())),"traceFileSha256SetSha256":sha(pack(sorted(sha(x) for x in rows.values()))),"knownEntropyEventCount":len(entropy_rows),"knownEntropyEventRowsSha256":sha(pack(sorted(entropy_rows))),"unknownRowCount":sum(counts.values()),"unknownShapeCount":len(counts),"examples":[dict(q,count=counts[k]) for k,q in examples.items()]}
 
 def fixture_gate(env):
     need(env.get("ANDROID_RELINK_FIXTURE_ONLY")=="true" and env.get("NSH_AUDIT_PART")=="android" and env.get("ImageOS")=="ubuntu24" and env.get("ImageVersion")=="20261129.29.1","FIXTURE_MODE")
@@ -82,7 +85,7 @@ def run_fixture(env):
         row["driverArgvSha256"]=sha(pack(argv))
         rc,o,e=C.bounded_run([*argv,"-###"],controlled,root/"probe",cap=1<<20,seconds=30);need(rc==0 and not o,"FIXTURE_PROBE")
         eff=effective_linker(e,tools["lld"][0]);row["effectiveProbeSha256"]=sha(e);row["effectiveArgvSha256"]=sha(pack(eff))
-        capture=DiagnosticCapture.__new__(DiagnosticCapture);capture.stack=stack;capture.preheld={str(obj):ohold};capture.dirs={};capture.failure=None
+        capture=DiagnosticCapture.__new__(DiagnosticCapture);capture.stack=stack;capture.preheld={str(obj):ohold};capture.dirs={};capture.failure=None;capture.target=TARGET;capture.effective_aliases={}
         capture.roots=[("runner-temp",root),("android-ndk",exactpath(Path(NDK)))];capture.first_effective=eff;capture.output=out;capture.mapfile=mapfile;capture.first_dep=dep
         try:
             capture.prehold_candidates();row["prehold"]={"status":"OBSERVED","heldCount":len(capture.preheld)}
@@ -94,10 +97,12 @@ def run_fixture(env):
             for q in (p,h.path):allowed[str(q)]=role
         lld={str(tools["lld"][0]),str(tools["lld"][1].path)}
         # One tiny real first link even if prehold failed: diagnostic only.
+        capture.recheck_aliases()
         rc,access,trace=C.trace_run(argv,controlled,root/"trace",tools["tracer"][0],allowed,driver,lld)
+        capture.recheck_aliases();row["effectiveAliasBindings"]=capture.alias_observations()
         row["firstTrace"]=trace
         tracefiles=root/"trace"/"trace-files"
-        try:row["traceDiagnostic"]=trace_diagnostic(C.trace_rows(tracefiles,read=True),allowed)
+        try:row["traceDiagnostic"]=trace_diagnostic(C.trace_rows(tracefiles,read=True),allowed,str(exactpath(Path.cwd())))
         except (ValueError,OSError,UnicodeError) as exc:row["traceDiagnostic"]={"status":"NONPASS","reason":C.safe_code(exc)}
         for h in (*capture.preheld.values(),*capture.dirs.values()):h.recheck()
         shold.recheck();ohold.recheck();held.recheck();C.check_tools(tools)

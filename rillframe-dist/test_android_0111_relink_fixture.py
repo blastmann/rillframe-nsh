@@ -18,6 +18,54 @@ class FixtureTests(unittest.TestCase):
         raw=F.BIN+"/../sysroot/usr/lib/aarch64-linux-android/28"
         q=F.scope_shape(raw,[],"search-directory");self.assertTrue(q["knownNdkBinParentSysroot"]);self.assertNotIn(raw,json.dumps(q))
         self.assertFalse(F.scope_shape(raw.replace("/../sysroot","/../../sysroot"),[],"search-directory")["knownNdkBinParentSysroot"])
+    def test_actual_exact_ndk_alias_and_traversal_negatives(self):
+        pairs=C.ndk_alias_pairs(F.TARGET,"direct-input");raw=next(x for x in pairs if x.endswith("crtbegin_so.o"))
+        self.assertEqual(len(raw),144);self.assertEqual(F.sha(raw.encode()),"a8c6707b33d75c7921b087b3fb7281f46eeff0a0e2787852f98961a684e0fcd6")
+        self.assertEqual(pairs[raw],raw.replace("/bin/../","/"))
+        for bad in (raw.replace("/28/","/29/"),raw.replace("/bin/../","/bin/../../"),raw.replace("/bin/../","/bin//../"),raw.replace("crtbegin_so.o","libc.so"),raw.replace("aarch64","x86_64")):
+            self.assertNotIn(bad,pairs)
+        self.assertEqual(C.ndk_alias_pairs(F.TARGET,"library-candidate"),{})
+        self.assertNotIn(raw,C.ndk_alias_pairs(F.TARGET,"search-directory"))
+    def test_held_alias_exact_destination_and_change_negative(self):
+        with tempfile.TemporaryDirectory() as td:
+            root=Path(td).resolve();ndk=root/"ndk";tool=ndk/"tool";bin_dir=tool/"bin";bin_dir.mkdir(parents=True);dest=tool/"sysroot"/"usr"/"lib"/"aarch64-linux-android"/"28";dest.mkdir(parents=True);file=dest/"crtbegin_so.o";file.write_bytes(b"crt")
+            held=[]
+            with patch.object(C,"NDK_ROOT",ndk.as_posix()),patch.object(C,"NDK_TOOLCHAIN",tool.as_posix()):
+                raw,canonical=next(iter(C.ndk_alias_pairs(F.TARGET,"direct-input").items()))
+                self.assertEqual(C.check_ndk_alias(raw,canonical,"direct-input",F.TARGET,held.append),file)
+                self.assertIn(bin_dir,held);self.assertIn(dest,held)
+                with self.assertRaisesRegex(ValueError,"ALIAS_SCOPE"):C.check_ndk_alias(raw,str(file.with_name("other.o")),"direct-input",F.TARGET,held.append)
+                with self.assertRaisesRegex(ValueError,"ALIAS_SCOPE"):C.check_ndk_alias(raw,canonical,"search-directory",F.TARGET,held.append)
+                cap=C.RootCapture.__new__(C.RootCapture);cap.target=F.TARGET;cap.effective_aliases={raw:(canonical,"direct-input")};h=Mock();cap.preheld={str(file):h};cap.hold_dir=held.append
+                cap.recheck_aliases();h.recheck.assert_called_once()
+                h.recheck.side_effect=ValueError("CHANGED_HELD_FILE")
+                with self.assertRaisesRegex(ValueError,"CHANGED_HELD_FILE"):cap.recheck_aliases()
+                cap.effective_aliases[raw]=(canonical+"/foreign","direct-input")
+                with self.assertRaisesRegex(ValueError,"ALIAS_SCOPE"):cap.recheck_aliases()
+    def test_entropy_device_identity_and_changed_node_fail_closed(self):
+        st=Mock(st_mode=C.stat.S_IFCHR,st_dev=1,st_ino=2,st_rdev=9)
+        with patch.object(C.os,"major",return_value=1,create=True),patch.object(C.os,"minor",return_value=9,create=True):
+            self.assertEqual(C.EntropyHold.identity(st),(1,2,9))
+            q=C.EntropyHold.__new__(C.EntropyHold);q.path=Mock();q.path.resolve.return_value=q.path;q.path.lstat.return_value=st;q.fd=5;q.key=(1,2,9);q.cwd=str(Path.cwd())
+            with patch.object(C.os,"fstat",return_value=st),patch.object(C,"exactpath",return_value=Path.cwd()):
+                q.recheck();st.st_ino=3
+                with self.assertRaisesRegex(ValueError,"ENTROPY_DEVICE_CHANGED"):q.recheck()
+            st.st_mode=C.stat.S_IFREG
+            with self.assertRaisesRegex(ValueError,"ENTROPY_DEVICE"):C.EntropyHold.identity(st)
+    def test_exact_actual_entropy_line_and_mutations(self):
+        cwd="/home/runner/work/rillframe-nsh/rillframe-nsh"
+        line=('openat(AT_FDCWD<'+cwd+'>, "/dev/urandom", O_RDONLY) = 3</dev/urandom<char 1:9>>').encode()
+        self.assertEqual(len(line),117);self.assertEqual(F.sha(line),"0331fee2c00c085da33e583bbfec74e95637677046ab7a3643b1622f34ce2191")
+        self.assertEqual(C.entropy_event(line,cwd),3)
+        for bad in (line.replace(b"1:9",b"1:8"),line.replace(b"urandom",b"random"),line.replace(b"O_RDONLY",b"O_RDWR"),line.replace(b"/dev/urandom",b"/dev/./urandom"),line.replace(cwd.encode(),b"/foreign"),line+b" junk",line.replace(b"O_RDONLY",b"O_RDONLY|O_CLOEXEC")):
+            self.assertIsNone(C.entropy_event(bad,cwd))
+        driver=F.SDK+"/"+F.DRIVERS[F.TARGET]["name"];clang=F.SDK+"/"+F.TOOLCHAIN[0]["name"];lld=F.SDK+"/"+F.TOOLCHAIN[1]["name"]
+        rows={11:(f'execve("{driver}", [], 0x0) = 0\nexecve("{clang}", [], 0x0) = 0\nclone(0) = 12\n').encode()+line+b"\n+++ exited with 0 +++\n",12:(f'execve("{lld}", [], 0x0) = 0\nopenat(AT_FDCWD, "/sdk/libc.so", O_RDONLY) = 3</sdk/libc.so>\n+++ exited with 0 +++\n').encode()}
+        entropy=Mock();entropy.event.side_effect=lambda x:C.entropy_event(x,cwd);entropy.observation.side_effect=lambda rows:{"events":rows}
+        opened,obs=C.access_inventory(rows,{driver:"driver",clang:"clang",lld:"lld"},driver,{lld},entropy)
+        self.assertEqual(opened,{"/sdk/libc.so"});self.assertEqual(obs["entropyDeviceObservation"]["events"][0]["rowSha256"],F.sha(line));self.assertEqual(obs["entropyDeviceObservation"]["events"][0]["fd"],3)
+        with self.assertRaisesRegex(ValueError,"RELINK_UNKNOWN_ACCESS_OR_EXEC"):C.access_inventory(rows,{driver:"driver",clang:"clang",lld:"lld"},driver,{lld})
+        q=F.trace_diagnostic(rows,{driver:"driver",clang:"clang",lld:"lld"},cwd);self.assertEqual(q["unknownRowCount"],0);self.assertEqual(q["knownEntropyEventCount"],1)
     def test_trace_unknown_shapes_no_raw_or_new_grammar(self):
         rows={11:b'execve("/driver", [], 0x0) = 0\nopenat(AT_FDCWD, "/SECRET", O_RDONLY) = 3<pipe:[42]>\nopenat(AT_FDCWD, "/SECRET2", O_RDONLY <unfinished ...>\n<... openat resumed>) = 3</SECRET3>\n+++ exited with 0 +++\n'}
         q=F.trace_diagnostic(rows,{"/driver":"driver"});self.assertEqual(q["unknownRowCount"],3);self.assertEqual(q["unknownShapeCount"],3);self.assertEqual({x["syscall"] for x in q["examples"]},{"openat","OTHER"});self.assertNotIn("SECRET",json.dumps(q))

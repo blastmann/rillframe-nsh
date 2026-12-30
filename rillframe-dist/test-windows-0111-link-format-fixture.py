@@ -316,13 +316,24 @@ class Fixture(unittest.TestCase):
     def test_control_link_pe_map_bound_before_signal(self):
         import struct,types,time,json
         C=runpy.run_path(str(HERE/"windows-0111-owned-fixture-capture.py"))
-        dll=bytearray(1024);dll[:2]=b"MZ";struct.pack_into("<I",dll,60,64);dll[64:68]=b"PE\0\0"
-        struct.pack_into("<HHIIIHH",dll,68,0x8664,1,0,0,0,240,0x2000);struct.pack_into("<H",dll,88,0x20b)
+        dll=bytearray(1536);dll[:2]=b"MZ";struct.pack_into("<I",dll,60,64);dll[64:68]=b"PE\0\0"
+        struct.pack_into("<HHIIIHH",dll,68,0x8664,2,0,0,0,240,0x2000);struct.pack_into("<H",dll,88,0x20b)
         struct.pack_into("<Q",dll,112,0x180000000);struct.pack_into("<I",dll,144,0x3000)
-        struct.pack_into("<III",dll,196,16,0x1000,32);struct.pack_into("<IIII",dll,336,0x100,0x1000,512,512)
+        struct.pack_into("<III",dll,196,16,0x2000,128)
+        struct.pack_into("<IIII",dll,336,0x100,0x1000,512,512);struct.pack_into("<I",dll,364,0x60000020)
+        struct.pack_into("<IIII",dll,376,0x100,0x2000,512,1024);struct.pack_into("<I",dll,404,0x40000040)
+        struct.pack_into("<IIHHIIIIIII",dll,1024,0,0,0,0,0x2050,1,1,1,0x2028,0x202c,0x2030)
+        struct.pack_into("<IIH",dll,1064,0x1010,0x2060,0)
+        dll[1104:1116]=b"fixture.dll\0";dll[1120:1137]=b"rf_fixture_entry\0"
+        dll[528]=0xc3
         mapped=b" fixture\r\n Preferred load address is 0000000180000000\r\n Address Publics by Value Rva+Base Lib:Object\r\n 0001:00000010 rf_fixture_entry 0000000180001010 f fixture_entry.obj\r\n"
         proof=F["verify_fixture_link_outputs"](bytes(dll),mapped);F["validate_control_output"](proof,"link")
-        for d,m in ((bytes(dll[:80]),mapped),(bytes(dll),b"arbitrary"),(bytes(dll),mapped.replace(b"rf_fixture_entry",b"other")),(bytes(dll),mapped.replace(b"180000000",b"190000000"))):
+        bad_sizes=bytearray(dll);struct.pack_into("<I",bad_sizes,204,32)
+        zero_export=bytearray(dll);zero_export[1024:1064]=bytes(40)
+        forwarded=bytearray(dll);struct.pack_into("<I",forwarded,1064,0x2060)
+        wrong_ordinal=bytearray(dll);struct.pack_into("<H",wrong_ordinal,1072,1)
+        wrong_rva=bytearray(dll);struct.pack_into("<I",wrong_rva,1064,0x1011)
+        for d,m in ((bytes(bad_sizes),mapped),(bytes(zero_export),mapped),(bytes(forwarded),mapped),(bytes(wrong_ordinal),mapped),(bytes(wrong_rva),mapped),(bytes(dll[:80]),mapped),(bytes(dll),b"arbitrary"),(bytes(dll),mapped.replace(b"rf_fixture_entry",b"other")),(bytes(dll),mapped.replace(b"180000000",b"190000000"))):
             with self.assertRaises(ValueError):F["verify_fixture_link_outputs"](d,m)
         root_path=HERE/"link.exe";path=HERE/"vctip.exe";row={"identitySha256":C["identity_token"](3,4),"role":"TOOLSET_SIBLING","imageSha256":C["CONTROL_IMAGE"],"size":C["CONTROL_SIZE"]}
         pin={**json.loads((HERE/"windows-0111-link-format-actual-nonpass-52792781786.json").read_bytes())["observations"]["residualToolCandidate"],"heldIdentitySha256":"d"*64}

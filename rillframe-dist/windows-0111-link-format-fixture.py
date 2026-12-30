@@ -315,18 +315,28 @@ def verify_fixture_link_outputs(dll,mapped):
     sections=struct.unpack_from("<H",dll,pe+6)[0];opts=struct.unpack_from("<H",dll,pe+20)[0]
     base=struct.unpack_from("<Q",dll,o+24)[0];image=struct.unpack_from("<I",dll,o+56)[0]
     need(base>0 and image>0 and opts>=120 and struct.unpack_from("<I",dll,o+108)[0]>=1)
-    export_rva,export_size=struct.unpack_from("<II",dll,o+112);need(0<export_rva<image and 0<export_size<=image-export_rva)
+    export_rva,export_size=struct.unpack_from("<II",dll,o+112);need(0<export_rva<image and 40<=export_size<=image-export_rva)
     backed=[]
     for i in range(sections):
-        h=o+opts+i*40;vsize,rva,size,ptr=struct.unpack_from("<IIII",dll,h+8)
-        need(rva<image and vsize<=image-rva and (not size or 0<ptr<=len(dll) and size<=len(dll)-ptr))
-        if size:backed.append((rva,rva+size))
-    need(any(a<=export_rva and export_rva+export_size<=b for a,b in backed))
+        h=o+opts+i*40;vsize,rva,size,ptr=struct.unpack_from("<IIII",dll,h+8);flags=struct.unpack_from("<I",dll,h+36)[0]
+        need(rva<image and vsize<=image-rva and (not size or 0<ptr<=len(dll) and size<=len(dll)-ptr and size<=image-rva))
+        if size:backed.append((rva,rva+size,ptr,flags))
+    def locate(rva,count,executable=False):
+        hits=[ptr+rva-a for a,b,ptr,flags in backed if a<=rva and 0<count<=b-rva and (not executable or flags&0x20000000)]
+        need(len(hits)==1);return hits[0]
+    ep=locate(export_rva,export_size)
+    _,_,_,_,name,ordinal_base,nfunc,nname,funcs,names,ords=struct.unpack_from("<IIHHIIIIIII",dll,ep)
+    need(name>0 and ordinal_base>0 and nfunc==nname==1 and funcs>0 and names>0 and ords>0)
+    name_ptr=locate(name,len(b"fixture.dll\0"));need(dll[name_ptr:name_ptr+len(b"fixture.dll\0")].lower()==b"fixture.dll\0")
+    func_rva=struct.unpack_from("<I",dll,locate(funcs,4))[0];symbol_rva=struct.unpack_from("<I",dll,locate(names,4))[0];ordinal=struct.unpack_from("<H",dll,locate(ords,2))[0]
+    need(ordinal==0 and 0<func_rva<image and not export_rva<=func_rva<export_rva+export_size and symbol_rva>0)
+    symbol=locate(symbol_rva,len(b"rf_fixture_entry\0"));need(dll[symbol:symbol+len(b"rf_fixture_entry\0")]==b"rf_fixture_entry\0")
+    locate(func_rva,1,True)
     need(type(mapped) is bytes and 0<len(mapped)<=MAX_TEXT and b"\0" not in mapped)
     summary=F["project_map"](mapped);need(summary["publicSectionObserved"] and summary["addressRows"]>0)
     bases=re.findall(rb"(?mi)^\s*Preferred load address is ([0-9a-f]+)\s*$",mapped)
     rows=re.findall(rb"(?mi)^\s*[0-9a-f]{4}:[0-9a-f]{8}\s+rf_fixture_entry\s+([0-9a-f]+)[ \t]+f[ \t]+(?:i[ \t]+)?fixture_entry\.obj[ \t]*\r?$",mapped)
-    need(len(bases)==len(rows)==1 and int(bases[0],16)==base and base<=int(rows[0],16)<base+image)
+    need(len(bases)==len(rows)==1 and int(bases[0],16)==base and int(rows[0],16)==base+func_rva)
     return {"sha256":sha(dll),"size":len(dll),"map":{"sha256":sha(mapped),"size":len(mapped)}}
 def validate_diagnostic_codes(row):
     need(G["exact"](row,"codes truncated") and type(row["codes"]) is list and len(row["codes"])<=16 and all(type(v) is str and re.fullmatch("(?:LNK|C|D)[0-9]{4}",v) for v in row["codes"]) and row["codes"]==sorted(set(row["codes"])) and type(row["truncated"]) is bool and (not row["truncated"] or len(row["codes"])==16))

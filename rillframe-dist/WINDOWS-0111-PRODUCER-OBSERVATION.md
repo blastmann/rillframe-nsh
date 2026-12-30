@@ -64,3 +64,78 @@ a distinct exact 0.11.1 package producer contract create the four canonical
 release-input assets, independently verify/attest the original ZIP and receipt,
 and allow a separately reviewed formal promotion. No Rillframe consumer lock
 or default path change follows from this observation alone.
+
+## Review-only successor to run 52644368236
+
+Run 52644368236 independently verified the six exported ABI entry points,
+43 direct DLL imports (no delayed imports), and the single extra
+vcruntime140_1.dll compared to the unchanged r4 42-name contract. The exact
+imported symbol inventory and toolchain attribution were not in v1 evidence.
+Upstream 59f874b73430cb5d100bbb45829793d304004524 introduced an MSVC C++
+exception barrier for RichEdit; its build.rs uses cc and /EHs /EHc- /Gy.
+The new runtime is plausibly related; this is not a link-provenance conclusion.
+The Microsoft C++ team documents x64 FH4 exception handling and the new runtime:
+https://devblogs.microsoft.com/cppblog/making-cpp-exception-handling-smaller-x64/
+
+V2 requires the actual import name thunk inventory of this exact runtime,
+static exports present in the canonical held AMD64 System32 file, Microsoft
+Authenticode status/subject and file identity, ACL owner/rules and conservative
+write/delete observations, link map and C++ source digests, and build-script
+output fingerprints. It uploads no runtime/producer binary or raw compiler/map
+output. It never admits the new import to native execution. The current
+observation reports incomplete toolchain identity, effective ACL verification,
+and future child search proof as false; an independent reviewer must not treat
+these observations as authorization.
+
+Next reviewed gate (separate commit, no broad whitelist):
+
+- Require exactly the same 43 direct names, zero delayed names, all six exports,
+  and exact independently reviewed imported symbols. Any ordinal, unrecognized
+  symbol, duplicate module, changed source/lock or unexplained linker row fails.
+  Attribute every imported symbol to an exact pinned MSVC import library and
+  selected archive object(s), with actual cl.exe/link.exe version/hash, import
+  library hash, complete compile/link arguments and source correspondence.
+  A source snippet alone is not attribution.
+- Establish Microsoft trust chain and code-signing usage, valid signature,
+  expected verified runtime export symbols, canonical held System32 handle,
+  exact DLL hash/version and effective write/create/delete/rename protection
+  of the file and all ancestors against untrusted principals. Reject reparse
+  paths, ambiguity, missing signatures or invalid ACL evidence. Do not copy
+  or execute the runtime from Python, another app, or a user directory.
+- Foreign fixtures currently use ctypes.CDLL(absolute, winmode=0x900).
+  Microsoft's documented search order considers already-loaded modules
+  before the directory search; LOAD_LIBRARY_SEARCH_DLL_LOAD_DIR also searches
+  the candidate directory. Parent inspection alone is insufficient. Enumerate
+  actual same-name modules in each child before and after load; reject
+  ambiguous/noncanonical preloaded runtime instead of unloading Python
+  dependencies. Assert candidate dir has no runtime shadow, use held trusted
+  handle and deterministic search, and verify post-load exact mapped module.
+  Rust test EXE launch imports resolve before test main: static PE inspect
+  every EXE, trusted executable dir/working directory/environment, verify
+  actual mapping from a separately reviewed launcher/child proof. If these
+  proofs cannot be established without loading unapproved code, keep NOT_RUN.
+  https://learn.microsoft.com/en-us/windows/win32/api/libloaderapi/nf-libloaderapi-loadlibraryexw
+  https://learn.microsoft.com/en-us/windows/win32/dlls/dynamic-link-library-search-order
+- After independent review, run both C++ guard tests in addition to the existing
+  owned native/foreign/D3D fixtures. Keep prior evidence and v1 verifier valid.
+- Windows runner availability does not imply consumer redistributability.
+  Review Microsoft versioned redist terms and matching MSIX VCLibs Desktop
+  framework separately; do not package a Windows or Python runtime copy.
+  https://learn.microsoft.com/en-us/cpp/windows/latest-supported-vc-redist
+  https://learn.microsoft.com/en-us/cpp/windows/redistributing-visual-cpp-files
+  https://learn.microsoft.com/en-us/troubleshoot/developer/visualstudio/cpp/libraries/c-runtime-packages-desktop-bridge
+  No signed MSIX/package identity, installation or Store readiness conclusion
+  follows from this observation.
+
+The graph also has 18 exact registry archive identities with no matched notice
+paths despite verified source hashes. Obtain each exact Cargo.lock crate archive
+from crates.io or producer cache, recompute checksum, safely inspect archive
+members and Cargo.toml license/license-file provenance, normalize exact notice
+paths, and independently hash required copyright/license files. For a missing
+archive notice use an exact pinned original repository revision and prove the
+archived source correspondence before taking any upstream notice. Evaluate
+generated/native subtrees and transitive materials as well (QuickJS JIT,
+Khronos-generated headers, CRC32C, fonts etc.); build-only scope is not approval
+or automatic exclusion. Do not invent SPDX-only notice material. Where the r4
+graph has the same archive SHA, reuse a notice only with exact bytes and
+provenance. Linked BOM and source/relink completeness remain separate gates.

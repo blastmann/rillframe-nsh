@@ -3,6 +3,7 @@ import ast
 import copy
 import pathlib
 import runpy
+import struct
 import tempfile
 import unittest
 
@@ -46,6 +47,77 @@ class Producer(unittest.TestCase):
             self.assertTrue(review["required"])
             self.assertFalse(M["native_decision"](self.observation(imports, delayed)))
         self.assertTrue(M["native_decision"](self.observation(old, set())))
+
+    def test_runtime_proposal_never_admits_exact_delta(self):
+        R = runpy.run_path(str(HERE / "windows-0111-runtime-observation.py"))
+        dll = self.observation(set(PE["IMPORTS"]) | {R["RUNTIME"]}, set())
+        self.assertTrue(R["runtime_delta"](dll))
+        self.assertFalse(M["native_decision"](dll))
+        doc = {"module": R["RUNTIME"], "dllSha256": dll["sha256"], "symbols": ["SyntheticSymbol"],
+               "nativeLoadAuthorized": False,
+               "systemRuntime": {"observationOnly": True,"canonicalSystem32Handle":True,"sha256":"a"*64,"size":4096,
+                                 "machine":"AMD64","observedMatchingExports":["SyntheticSymbol"],
+                                 "signature":{"status":"Valid","signatureType":"Authenticode","subject":"Synthetic","issuer":"Synthetic","thumbprint":"x"},
+                                 "microsoftSignerObservation":False,"fileVersion":"1","productName":"Fixture",
+                                 "acl":[{"owner":"S-1-5-18","areAccessRulesCanonical":True,"rules":[]}] * 3,
+                                 "nonTrustedDangerousAllow":[False]*3,"effectiveAccessVerified":False},
+               "linkProvenance":{"observationOnly":True,"mapSha256":"b"*64,"mapSize":128,
+                                 "symbols":{"SyntheticSymbol":{"matchingRows":1,"objectTokens":["fixture.lib"]}},
+                                 "publicSourceSha256":dict.fromkeys(("crates/nsh-platform-windows/build.rs","crates/nsh-platform-windows/src/cxx_guard.cpp","crates/nsh-platform-windows/src/cxx_guard.rs"),"c"*64),
+                                 "buildOutput":[],"exactCompilerAndLinkerProvenanceVerified":False},
+               "processSearch":{"observationOnly":True,"producerPythonAlreadyLoaded":"not-observed",
+                                "candidateDirCollision":False,"futureChildLoaderSearchVerified":False}}
+        R["validate"](doc, dll)
+        for key,val in (("nativeLoadAuthorized", True), ("dllSha256", "d"*64), ("symbols", []),
+                        ("symbols", ["#12"]), ("symbols", ["a","a"]), ("symbols", ["b","a"]),
+                        ("module", "arbitrary.dll"), ("processSearch", {})):
+            bad = copy.deepcopy(doc); bad[key] = val
+            with self.subTest(key=key), self.assertRaises(ValueError):
+                R["validate"](bad, dll)
+        for key,field in (("systemRuntime","effectiveAccessVerified"),("linkProvenance","exactCompilerAndLinkerProvenanceVerified"),
+                          ("processSearch","futureChildLoaderSearchVerified")):
+            bad=copy.deepcopy(doc); bad[key][field]=True
+            with self.subTest(key=key), self.assertRaises(ValueError): R["validate"](bad,dll)
+        self.assertFalse(R["runtime_delta"](self.observation(set(PE["IMPORTS"]) | {R["RUNTIME"], "other.dll"}, set())))
+        with tempfile.TemporaryDirectory() as scratch:
+            root=pathlib.Path(scratch); receipt=self.fixture(root,"IMPORT_REVIEW_REQUIRED")
+            receipt["schema"]="nsh-windows-0111-producer-observation-v2"
+            receipt["dll"]=dll; receipt["dllSha256"]=dll["sha256"]; receipt["runtimeObservation"]=doc
+            paths={"require_no_private_paths":lambda raw:None}
+            self.seal(root,receipt)
+            self.assertEqual(M["verify_evidence"](root,paths)["status"],"IMPORT_REVIEW_REQUIRED")
+            for key in ("runtimeObservation","foreignAbi","nativeRust"):
+                bad=copy.deepcopy(receipt)
+                if key=="runtimeObservation": bad[key]=None
+                else: bad[key][next(iter(bad[key]))]="PASS"
+                self.seal(root,bad)
+                with self.subTest(key=key),self.assertRaises(ValueError): M["verify_evidence"](root,paths)
+
+
+    def test_pe_exact_runtime_int_names_and_malformed_cases(self):
+        # Minimal PE32+ with one export and the exact new import descriptor, entirely synthetic.
+        raw = bytearray(4096)
+        def put(fmt, offset, *values): struct.pack_into(fmt, raw, offset, *values)
+        raw[:2] = b"MZ"; put("<I", 0x3c, 0x80); raw[0x80:0x84] = b"PE\0\0"
+        put("<HHIIIHH", 0x84, 0x8664, 1, 0, 0, 0, 240, 0x2000)
+        opt = 0x98; put("<H",opt,0x20b); put("<I",opt+108,16)
+        put("<II",opt+112,0x1000,0x80); put("<II",opt+120,0x1100,40)
+        put("<IIII",opt+240+8,0x800,0x1000,0x800,0x400)
+        put("<IIHHIIIIIII",0x400,0,0,0,0,0,1,1,1,0x1040,0x1044,0x1048)
+        put("<I",0x440,0x1200); put("<I",0x444,0x1060); put("<H",0x448,0)
+        raw[0x460:0x467]=b"export\0"
+        put("<IIIII",0x500,0x1140,0,0,0x1180,0x1160)
+        put("<QQQ",0x540,0x1198,0x11a8,0)
+        name=b"vcruntime140_1.dll\0"; raw[0x580:0x580+len(name)]=name
+        for at,name in ((0x598,b"FixtureA\0"),(0x5a8,b"FixtureB\0")):
+            raw[at+2:at+2+len(name)]=name
+        inspect=lambda a: PE["inspect"](a,expected_exports=("export",),observe_imports=True,observe_runtime_symbols=True)
+        self.assertEqual(inspect(raw)["runtimeImportedSymbols"], ["FixtureA","FixtureB"])
+        # Mutation: ordinal, duplicate, cleared ILT, impossible RVA, invalid name.
+        for offset,fmt,val in ((0x540,"<Q",0x8000000000000001),(0x548,"<Q",0x1198),
+                               (0x500,"<I",0),(0x540,"<Q",0xffffffff),(0x59a,"<B",ord("/"))):
+            bad=bytearray(raw); struct.pack_into(fmt,bad,offset,val)
+            with self.subTest(offset=offset,val=val), self.assertRaises(ValueError): inspect(bad)
 
     def fixture(self, root, status):
         graph = {"sourceRevision": SHA, "sourceTree": TREE, "cargoLockSha256": M["LOCK"], "normalCount": 1,

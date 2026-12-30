@@ -36,7 +36,7 @@ def import_review(imported, delayed, *, observe_imports=False):
     return {"required": required, "missingR4": missing, "extraR4": extra, "delayed": delayed}
 
 
-def inspect(raw, *, expected_exports=EXPORTS, observe_imports=False):
+def inspect(raw, *, expected_exports=EXPORTS, observe_imports=False, observe_runtime_symbols=False):
     if not 256 <= len(raw) <= MAX_PE or raw[:2] != b"MZ":
         raise ValueError("Invalid PE size or DOS signature")
     def read(fmt, offset):
@@ -82,7 +82,10 @@ def inspect(raw, *, expected_exports=EXPORTS, observe_imports=False):
         if bool(rva) != bool(size):
             raise ValueError("Partial PE directory")
         return rva, size
+    runtime_symbols = []
+    runtime_seen = False
     def libraries(which, width, name_index):
+        nonlocal runtime_seen
         rva, size = directory(which)
         if not size:
             return set()
@@ -99,6 +102,25 @@ def inspect(raw, *, expected_exports=EXPORTS, observe_imports=False):
             name = symbol(fields[name_index]).lower()
             if not name.endswith(".dll"):
                 raise ValueError("Unexpected import kind")
+            if observe_runtime_symbols and name == "vcruntime140_1.dll":
+                if which != 1 or runtime_seen or not fields[0]:
+                    raise ValueError("Ambiguous, delayed or missing runtime INT")
+                runtime_seen = True
+                # OriginalFirstThunk, not IAT: exact imported names, no ordinal guessing.
+                for index in range(513):
+                    entry, _ = mapping(fields[0] + index * 8, 8)
+                    thunk, = read("<Q", entry)
+                    if not thunk:
+                        break
+                    if index == 512 or thunk >> 32:
+                        raise ValueError("Ordinal or oversized runtime INT")
+                    pos, end = mapping(thunk, 3)
+                    value, separator, _ = raw[pos + 2:min(end, pos + 258)].partition(b"\0")
+                    if not separator or not re.fullmatch(rb"[A-Za-z0-9_?@$.-]{1,255}", value):
+                        raise ValueError("Invalid runtime imported symbol")
+                    runtime_symbols.append(value.decode("ascii"))
+                if not runtime_symbols or len(set(runtime_symbols)) != len(runtime_symbols):
+                    raise ValueError("Missing or duplicate runtime imported symbol")
             result.add(name)
         raise ValueError("Unterminated import table")
     er, ez = directory(0)
@@ -132,6 +154,8 @@ def inspect(raw, *, expected_exports=EXPORTS, observe_imports=False):
               "exports": sorted(exported), "imports": sorted(imported), "delayImports": sorted(delayed)}
     if observe_imports:
         result["importObservation"] = review
+    if observe_runtime_symbols:
+        result["runtimeImportedSymbols"] = sorted(runtime_symbols)
     return result
 
 

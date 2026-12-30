@@ -53,7 +53,7 @@ RECIPE_PATHS = {WORKFLOW, *["rillframe-dist/" + name for name in (
     "test-desktop-embed.py", "test-desktop-host-r2.py", "test-desktop-host-r3.py",
     "windows-0111-owned-native.py", "windows-0111-pe-review.py", "windows-desktop-source-paths.py",
     "observe-windows-0111-producer.py", "test-windows-0111-producer-observation.py", "WINDOWS-0111-PRODUCER-OBSERVATION.md",
-    "test-windows-all-six-abi-headers.c",
+    "test-windows-all-six-abi-headers.c", "windows-0111-runtime-observation.py",
 )]}
 NEGATIVE = ("publishEligible", "noticePolicyApproved", "linkedBomVerified", "releaseAuthorized",
             "sourceCompletenessVerified", "sourceCorrespondenceVerified", "relinkVerified", "promotionAuthorized",
@@ -214,7 +214,7 @@ def verify_evidence(directory, paths):
     sums = "".join(f"{digest(raws[name])}  {name}\n" for name in sorted(raws)).encode("ascii")
     need(ordinary(directory / "SHA256SUMS", 1024) == sums, "Evidence digest differs")
     receipt = exact_json(raws["producer-evidence.json"])
-    need(receipt["schema"] == "nsh-windows-0111-producer-observation-v1"
+    need(receipt["schema"] in ("nsh-windows-0111-producer-observation-v1", "nsh-windows-0111-producer-observation-v2")
          and all(receipt[key] is False for key in NEGATIVE)
          and receipt["cargoReviewSha256"] == digest(raws["cargo-review.json"])
          and receipt["workspaceAssetsSha256"] == digest(raws["workspace-asset-candidates.json"]), "Evidence authority/hash differs")
@@ -246,6 +246,13 @@ def verify_evidence(directory, paths):
         need(receipt.get("dllSha256") is None, "DLL digest without PE observation")
     if status in ("IMPORT_REVIEW_REQUIRED", "ABI_TESTS_PASSED_GRAPH_UNAPPROVED"):
         need(dll is not None and receipt["cHeaderChecks"] == "3/3 passed", "Incomplete DLL/C header observation")
+    runtime = runpy.run_path(str(HERE / "windows-0111-runtime-observation.py"))
+    info = receipt.get("runtimeObservation")
+    if info is not None:
+        need(receipt["schema"].endswith("-v2") and dll is not None, "Runtime evidence schema/PE mismatch")
+        runtime["validate"](info, dll)
+    if receipt["schema"].endswith("-v2") and dll is not None and runtime["runtime_delta"](dll) and status == "IMPORT_REVIEW_REQUIRED":
+        need(info is not None, "Missing exact runtime delta observation")
     if status == "IMPORT_REVIEW_REQUIRED":
         need(receipt["failedStage"] is None and not admitted
              and set(receipt["foreignAbi"].values()) == set(receipt["nativeRust"].values()) == {"NOT_RUN_UNREVIEWED_IMPORTS"},
@@ -290,11 +297,12 @@ def main():
     rust_maps, msvc_maps = paths["mapping_arguments"](maps)
     env["CARGO_ENCODED_RUSTFLAGS"] = "\x1f".join(rust_maps + ["-C", "link-arg=/PDBALTPATH:nsh_platform_windows.pdb", "-C", "link-arg=/Brepro"])
     env["CL"] = " ".join(msvc_maps)
+    env["CC_ENABLE_DEBUG_OUTPUT"] = "1"
     rust = run(["rustc", "--version"], env=env)
     need(rust.startswith(f"rustc {RUST} "), "Wrong producer Rust version")
     profile = tomllib.loads((ROOT / "Cargo.toml").read_text(encoding="utf-8"))["profile"]["release"]
     need(profile["lto"] == "fat" and profile["codegen-units"] == 1, "Producer release profile differs")
-    receipt = {"schema": "nsh-windows-0111-producer-observation-v1", **identity, **dict.fromkeys(NEGATIVE, False),
+    receipt = {"schema": "nsh-windows-0111-producer-observation-v2", "runtimeObservation": None, **identity, **dict.fromkeys(NEGATIVE, False),
                "r4RecipeReference": R4_RECIPE, "target": TARGET, "features": FEATURES.split(","), "rustc": rust,
                "expectedExports": list(EXPORTS), "headerSha256": HEADERS, "fixtureSourceSha256": FIXTURES,
                "cli": None, "fixtureBundles": {}, "dll": None, "dllSha256": None, "cHeaderChecks": "NOT_RUN", "foreignAbi": {},
@@ -347,6 +355,13 @@ def main():
         receipt["dll"] = pe["inspect"](initial, expected_exports=EXPORTS, observe_imports=True)
         receipt["dllSha256"] = digest(initial)
         need(receipt["dllSha256"] == receipt["dll"]["sha256"], "Static PE digest differs")
+        runtime = runpy.run_path(str(HERE / "windows-0111-runtime-observation.py"))
+        if runtime["runtime_delta"](receipt["dll"]):
+            stage = "runtime-import-observation"
+            detailed = pe["inspect"](initial, expected_exports=EXPORTS, observe_imports=True, observe_runtime_symbols=True)
+            symbols = detailed.pop("runtimeImportedSymbols")
+            need(detailed == receipt["dll"], "Detailed PE identity differs")
+            receipt["runtimeObservation"] = runtime["observe"](dll, detailed, symbols, link_map, target / TARGET, ROOT)
         stage = "c-header-layouts"
         clang = Path(os.environ["LIBCLANG_PATH"]) / "clang.exe"
         need(clang.is_file(), "Hosted Clang unavailable")

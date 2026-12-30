@@ -429,13 +429,18 @@ class Producer(unittest.TestCase):
         with tempfile.TemporaryDirectory() as scratch:
             root=pathlib.Path(scratch);receipt=self.fixture(root,"ABI_TESTS_PASSED_GRAPH_UNAPPROVED")
             (root/"cargo-review.json").unlink();M["write_json"](root/"cargo-review.json",graph)
-            receipt.update(M["hosted_identity"](ENV,SHA,TREE));receipt.update(schema=M["COMBINED_SCHEMA"],status="PROVENANCE_REVIEW_REQUIRED",normalCount=418,normalAndBuildCount=441,cargoReviewSha256=M["sha_file"](root/"cargo-review.json"),combinedGraphCandidates=M["combined_graph"](graph,resolver),fixtureBundles=dict.fromkeys(("generic","d3d11"),{"sha256":"a"*64,"size":1}),runtimePowerShellPreflight=system,runtimeObservationPartial=None,runtimeObservation=None,toolchainPreflight=preflight,toolchainObservation=final,foreignAbi=dict.fromkeys(receipt["foreignAbi"],"NOT_RUN_UNREVIEWED_PROVENANCE"),nativeRust=dict.fromkeys((*SOURCE_TESTS["TESTS"], SOURCE_TESTS["D3D_FIXTURE_TEST"]),"NOT_RUN_UNREVIEWED_PROVENANCE"))
+            receipt.update(M["hosted_identity"](ENV,SHA,TREE));receipt.update(schema=M["COMBINED_SCHEMA"],status="PROVENANCE_REVIEW_REQUIRED",normalCount=418,normalAndBuildCount=441,cargoReviewSha256=M["sha_file"](root/"cargo-review.json"),combinedGraphCandidates=M["combined_graph"](graph,resolver),fixtureBundles=dict.fromkeys(("generic","d3d11"),{"sha256":"a"*64,"size":1}),runtimePowerShellPreflight=system,runtimeObservationPartial=None,runtimeObservation=None,toolchainPreflight=preflight,toolchainObservation=final,toolchainPreflightFailure=None,foreignAbi=dict.fromkeys(receipt["foreignAbi"],"NOT_RUN_UNREVIEWED_PROVENANCE"),nativeRust=dict.fromkeys((*SOURCE_TESTS["TESTS"], SOURCE_TESTS["D3D_FIXTURE_TEST"]),"NOT_RUN_UNREVIEWED_PROVENANCE"))
             self.seal(root,receipt);self.assertEqual(M["verify_evidence"](root,paths)["status"],"PROVENANCE_REVIEW_REQUIRED")
             for field in ("peIntFh4","nativeLoadAuthorized","completeProvenanceVerified"):
                 bad=copy.deepcopy(receipt);bad["toolchainObservation"][field]=True;self.seal(root,bad)
                 with self.subTest(field=field),self.assertRaises(ValueError):M["verify_evidence"](root,paths)
             bad=copy.deepcopy(receipt);bad["nativeRust"][next(iter(bad["nativeRust"]))]="PASS";self.seal(root,bad)
             with self.assertRaises(ValueError):M["verify_evidence"](root,paths)
+            fail={**receipt,"status":"PRODUCER_OBSERVATION_FAILED","failedStage":"toolchain-preflight","toolchainPreflight":None,"toolchainObservation":None,"cli":None,"dll":None,"dllSha256":None,"fixtureBundles":{},"cHeaderChecks":"NOT_RUN","nativeRust":dict.fromkeys(receipt["nativeRust"],"NOT_RUN"),"foreignAbi":dict.fromkeys(receipt["foreignAbi"],"NOT_RUN"),"toolchainPreflightFailure":{"stage":"environment","reason":"KEY_MISSING","completed":{"tools":{}}}}
+            self.seal(root,fail);self.assertEqual(M["verify_evidence"](root,paths)["toolchainPreflightFailure"]["stage"],"environment")
+            for diagnostic in (None,{"stage":"PRIVATE:path","reason":"KEY_MISSING","completed":{"tools":{}}}, {"stage":"environment","reason":"KEY_MISSING","completed":{"tools":{},"locatorSha256":"a"*64}}):
+                self.seal(root,{**fail,"toolchainPreflightFailure":diagnostic})
+                with self.assertRaises(ValueError):M["verify_evidence"](root,paths)
 
     def test_workflow_uploads_only_named_evidence(self):
         workflow = (HERE.parent / M["WORKFLOW"]).read_text(encoding="utf-8")

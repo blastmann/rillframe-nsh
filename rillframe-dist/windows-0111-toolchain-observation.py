@@ -43,25 +43,76 @@ def version_match(tool,raw):
     # Accept only the official numeric banner format, no paths or raw output.
     text=raw.decode("utf-8",errors="replace")
     pattern={"cl.exe":r"Microsoft \(R\) C/C\+\+ Optimizing Compiler Version ([0-9]+(?:\.[0-9]+){2,3}) for x64", "link.exe":r"Microsoft \(R\) Incremental Linker Version ([0-9]+(?:\.[0-9]+){2,3})", "dumpbin.exe":r"Microsoft \(R\) COFF/PE Dumper Version ([0-9]+(?:\.[0-9]+){2,3})"}[tool]
-    hits=re.findall(pattern,text,re.I);need(len(set(hits))==1 and len(hits)>0,"Microsoft tool numeric banner unavailable")
+    if tool=="cl.exe":
+        # Known official localized x64 compiler banner from an actual read-only probe.
+        pattern=r"(?:"+pattern+r"|用于 x64 的 Microsoft \(R\) C/C\+\+ 优化编译器 ([0-9]+(?:\.[0-9]+){2,3}) 版)"
+        hits=[v for row in re.findall(pattern,text,re.I) for v in row if v]
+    else:hits=re.findall(pattern,text,re.I)
+    need(len(set(hits))==1 and len(hits)>0,"Microsoft tool numeric banner unavailable")
     return hits[0]
 
+class PreflightFailure(ValueError):
+    def __init__(self, stage, reason, progress):
+        super().__init__("MSVC toolchain preflight failed")
+        self.observation={"stage":stage,"reason":reason,"completed":progress}
+
+PREFLIGHT_STAGES={"environment","locator-identity","locator-query","locator-output","toolset-config","toolset-version",*{n+"-"+step for n in TOOLS for step in ("identity","version-command","version-banner","identity-recheck")}}
+PREFLIGHT_REASONS={"KEY_MISSING","PATH_NOT_FOUND","OS_ERROR","VALIDATION_FAILED","COMMAND_FAILED"}
+
+def env_exact(env,name):
+    matches={v for k,v in env.items() if k.casefold()==name.casefold()}
+    if not matches:raise KeyError(name)
+    need(len(matches)==1 and all(type(v) is str and v for v in matches),"Ambiguous Windows environment identity")
+    return next(iter(matches))
+
 def discover(work,env):
-    directory=Path(env["ProgramFiles(x86)"])/"Microsoft Visual Studio/Installer"
-    locator=directory/"vswhere.exe";locator_id=public_file(locator,MAX_TOOL)
-    output=bounded_command([locator,"-latest","-products","*","-requires","Microsoft.VisualStudio.Component.VC.Tools.x86.x64","-property","installationPath"],work,env,work/"vswhere.txt",1<<20,30)
-    lines=output.decode("utf-8-sig").strip().splitlines();need(len(lines)==1,"Exact VS installation path absent")
-    vs=Path(lines[0]);need(vs.is_absolute() and vs.resolve(strict=True)==vs,"Invalid VS installation identity")
-    # Exact selected default VC toolset, no fallback/search in ambient PATH.
-    config=vs/"VC/Auxiliary/Build/Microsoft.VCToolsVersion.default.txt"
-    config_id=public_file(config,4096);toolset=config.read_text(encoding="utf-8-sig").strip();need(re.fullmatch(r"[0-9]+(?:\.[0-9]+){2,3}",toolset),"Invalid VC toolset version")
-    binroot=vs/"VC/Tools/MSVC"/toolset/"bin/Hostx64/x64";paths={n:binroot/n for n in TOOLS};rows={}
-    for n,path in paths.items():
-        identity=public_file(path,MAX_TOOL)
-        raw=bounded_command([path,"/Bv" if n=="cl.exe" else "/?"],work,env,work/(n+".version.txt"),MAX_DUMP,30,allowed=(0,2) if n=="cl.exe" else (0,))
-        need(public_file(path,MAX_TOOL)==identity,"Tool identity changed during version observation")
-        rows[n]={**identity,"version":version_match(n,raw),"bannerSha256":sha(raw)}
-    return paths,{"observationOnly":True,"toolsetVersion":toolset,"locatorSha256":locator_id["sha256"],"toolsetConfigSha256":config_id["sha256"],"tools":rows}
+    progress={"tools":{}};stage="environment"
+    try:
+        directory=Path(env_exact(env,"ProgramFiles(x86)"))/"Microsoft Visual Studio/Installer"
+        stage="locator-identity"
+        locator=directory/"vswhere.exe";locator_id=public_file(locator,MAX_TOOL);progress["locatorSha256"]=locator_id["sha256"]
+        stage="locator-query"
+        output=bounded_command([locator,"-latest","-products","*","-requires","Microsoft.VisualStudio.Component.VC.Tools.x86.x64","-property","installationPath"],work,env,work/"vswhere.txt",1<<20,30)
+        stage="locator-output"
+        lines=output.decode("utf-8-sig").strip().splitlines();need(len(lines)==1,"Exact VS installation path absent")
+        vs=Path(lines[0]);need(vs.is_absolute() and vs.resolve(strict=True)==vs,"Invalid VS installation identity")
+        stage="toolset-config"
+        config=vs/"VC/Auxiliary/Build/Microsoft.VCToolsVersion.default.txt"
+        config_id=public_file(config,4096);progress["toolsetConfigSha256"]=config_id["sha256"]
+        stage="toolset-version"
+        toolset=config.read_text(encoding="utf-8-sig").strip();need(re.fullmatch(r"[0-9]+(?:\.[0-9]+){2,3}",toolset),"Invalid VC toolset version");progress["toolsetVersion"]=toolset
+        binroot=vs/"VC/Tools/MSVC"/toolset/"bin/Hostx64/x64";paths={n:binroot/n for n in TOOLS}
+        for n,path in paths.items():
+            stage=n+"-identity"
+            identity=public_file(path,MAX_TOOL)
+            stage=n+"-version-command"
+            # These are version/help-only invocations. MSVC LINK/DUMPBIN /? actually return 1100; require exact numeric banner after that exit.
+            raw=bounded_command([path,"/Bv" if n=="cl.exe" else "/?"],work,env,work/(n+".version.txt"),MAX_DUMP,30,allowed=(0,2) if n=="cl.exe" else (0,1100))
+            stage=n+"-version-banner"
+            version=version_match(n,raw)
+            stage=n+"-identity-recheck"
+            need(public_file(path,MAX_TOOL)==identity,"Tool identity changed during version observation")
+            progress["tools"][n]={**identity,"version":version,"bannerSha256":sha(raw)}
+        return paths,{"observationOnly":True,**progress}
+    except (OSError,ValueError,KeyError,subprocess.SubprocessError) as problem:
+        reason=("KEY_MISSING" if isinstance(problem,KeyError) else "PATH_NOT_FOUND" if isinstance(problem,FileNotFoundError) else "OS_ERROR" if isinstance(problem,OSError) else "COMMAND_FAILED" if isinstance(problem,subprocess.SubprocessError) else "VALIDATION_FAILED")
+        raise PreflightFailure(stage,reason,progress) from None
+
+
+def validate_failure(value):
+    need(type(value) is dict and set(value)=={"stage","reason","completed"} and value["stage"] in PREFLIGHT_STAGES and value["reason"] in PREFLIGHT_REASONS,"Invalid finite toolchain failure diagnostic")
+    p=value["completed"];need(type(p) is dict and set(p)<={"tools","locatorSha256","toolsetConfigSha256","toolsetVersion"} and "tools" in p and type(p["tools"]) is dict and set(p["tools"])<=set(TOOLS),"Invalid completed probe fields")
+    for k in ("locatorSha256","toolsetConfigSha256"):
+        if k in p:need(type(p[k]) is str and HEX.fullmatch(p[k]),"Invalid probe digest")
+    if "toolsetVersion" in p:need(type(p["toolsetVersion"]) is str and re.fullmatch(r"[0-9]+(?:\.[0-9]+){2,3}",p["toolsetVersion"]),"Invalid probe version")
+    stage=value["stage"]
+    sequence=("environment","locator-identity","locator-query","locator-output","toolset-config","toolset-version")
+    if stage in sequence:
+        n=sequence.index(stage);need(not p["tools"] and ("locatorSha256" in p)==(n>=2) and ("toolsetConfigSha256" in p)==(n>=5) and "toolsetVersion" not in p,"Completed probe stage differs")
+    else:
+        tool=next(n for n in TOOLS if stage.startswith(n+"-"));need(set(p["tools"])==set(TOOLS[:TOOLS.index(tool)]) and all(k in p for k in ("locatorSha256","toolsetConfigSha256","toolsetVersion")),"Completed tool stage differs")
+    for row in p["tools"].values():
+        need(type(row) is dict and set(row)=={"sha256","size","version","bannerSha256"} and all(type(row[k]) is str and HEX.fullmatch(row[k]) for k in ("sha256","bannerSha256")) and type(row["size"]) is int and 0<row["size"]<=MAX_TOOL and type(row["version"]) is str and re.fullmatch(r"[0-9]+(?:\.[0-9]+){2,3}",row["version"]),"Invalid completed tool probe")
 
 def guard_trace(target,cl,cl_id):
     candidates=[]

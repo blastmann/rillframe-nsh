@@ -17,6 +17,7 @@ CODES={
  "boot deadline":"BOOT_DEADLINE","guest identity":"GUEST_IDENTITY","fixture package collision":"PACKAGE_COLLISION",
  "fixture install":"APK_INSTALL","instrumentation command failed":"NATIVE_COMMAND",
  "owner port drain failure":"PORT_DRAIN","owner group not drained":"GROUP_DRAIN",
+ "owner forced drain":"FORCED_DRAIN",
 }
 STAGES=("host_scope","kvm","port_preflight","process_preflight","avd_create","avd_inventory",
  "owner_preflight","adb_spawn","adb_listener","emulator_spawn","boot","guest_identity",
@@ -91,6 +92,25 @@ def oracle(stdout):
  need(lines==["NestedFixture PASS ["+", ".join(EXPECTED)+"]"],"missing exact native markers")
  need(len(re.findall(r"(?m)^INSTRUMENTATION_CODE: -1$",stdout))==1,"instrumentation success absent")
  need("INSTRUMENTATION_FAILED" not in stdout and "shortMsg=" not in stdout,"instrumentation failure")
+def final_drain(result,processes,forced):
+ # Strict absence proof is inseparable from the final receipt.
+ end=time.monotonic()+10
+ while rows() and time.monotonic()<end:time.sleep(.2)
+ need(not rows(),"owner port drain failure")
+ for p in processes:
+  try:os.killpg(p.pid,0)
+  except ProcessLookupError:continue
+  raise OwnerError("owner group not drained")
+ # Forced cleanup may contain the run, but cannot satisfy natural acceptance.
+ details={"groups":len(processes),"ports_empty":True,"forced_kill_count":forced,
+          "owner_exit":[p.returncode for p in processes]}
+ if forced:
+  receipt("teardown","FAIL",code="FORCED_DRAIN",**details)
+  return False
+ receipt("teardown","PASS",**details)
+ if not result:return False
+ print("Owned ADB/emulator groups and ports drained; native acceptance PASS")
+ return True
 def execute(root,stage):
  stage("host_scope");need(os.environ.get("RUNNER_ENVIRONMENT")=="github-hosted" and os.environ.get("GITHUB_ACTIONS")=="true" and os.environ.get("GITHUB_REPOSITORY")=="blastmann/rillframe-nsh" and "GH_TOKEN" not in os.environ,"ephemeral workflow required")
  sdk=Path(os.environ["ANDROID_HOME"]); adb=str(sdk/"platform-tools/adb"); emu=str(sdk/"emulator/emulator")
@@ -159,7 +179,7 @@ def execute(root,stage):
   stage("apk_install");r=command(["install",str(root/"fixture.apk")],timeout=45);need(r.returncode==0 and r.stdout.strip() in ("Success","Performing Streamed Install\nSuccess"),"fixture install")
   stage("instrumentation");r=command(["shell","am","instrument","-w","-r",PKG+"/org.example.nsh.nestedvideo.NestedFixture"],timeout=300)
   need(r.returncode==0 and len(r.stdout)<=65536,"instrumentation command failed");oracle(r.stdout)
-  print("Native nested fixture exact markers PASS:",", ".join(EXPECTED));result=True
+  print("Native nested fixture exact markers observed (pre-drain):",", ".join(EXPECTED));result=True
  except BaseException as exc:
   failure=failure_code(exc)
   receipt(stage.current,"FAIL",code=failure,ports=guarded_rows(),owner_exit=[p.poll() for p in processes],boot_state=boot_state)
@@ -180,17 +200,8 @@ def execute(root,stage):
   for f in logs:f.close()
   for label in ("adb","emulator"):
    if (root/(label+".log")).is_file():receipt("teardown","OBSERVE",log=label,summary=bounded_log(root/(label+".log")))
-  end=time.monotonic()+10
-  while rows() and time.monotonic()<end:time.sleep(.2)
-  need(not rows(),"owner port drain failure")
-  for p in processes:
-   try:os.killpg(p.pid,0)
-   except ProcessLookupError:continue
-   raise OwnerError("owner group not drained")
- receipt("teardown","PASS",groups=len(processes),ports_empty=True,forced_kill_count=forced,owner_exit=[p.returncode for p in processes])
- if not result:return False
- print("Owned ADB/emulator groups and ports drained")
- return True
+  return_value=final_drain(result,processes,forced)
+ return return_value
 class Stage:
  current=None
  def __call__(self,next_stage,previous_ok=True):

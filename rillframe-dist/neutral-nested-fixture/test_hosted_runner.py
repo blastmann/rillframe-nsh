@@ -1,9 +1,9 @@
 import unittest,io,json,tempfile,subprocess
 from pathlib import Path
 from contextlib import redirect_stdout
-from unittest.mock import patch
+from unittest.mock import patch,Mock
 from run_hosted_fixture import (oracle,validate_ports,empty_ports,EXPECTED,OwnerError,
- failure_code,bounded_log,port_summary,receipt,Stage,main)
+ failure_code,bounded_log,port_summary,receipt,Stage,main,final_drain)
 GOOD="INSTRUMENTATION_RESULT: stream=NestedFixture PASS ["+", ".join(EXPECTED)+"]\n\nINSTRUMENTATION_CODE: -1\n"
 class RunnerTests(unittest.TestCase):
  def test_exact_markers(self):oracle(GOOD)
@@ -44,6 +44,41 @@ class RunnerTests(unittest.TestCase):
   self.assertEqual([(r["stage"],r["state"]) for r in rows],[
    ("adb_spawn","START"),("adb_spawn","PASS"),("adb_listener","START"),
    ("adb_listener","FAIL"),("teardown","START"),("teardown","PASS")])
+ def test_successful_markers_forced_drain_nonpass(self):
+  b=io.StringIO()
+  with patch("run_hosted_fixture.rows",return_value={}),patch("run_hosted_fixture.os.killpg",side_effect=ProcessLookupError,create=True),redirect_stdout(b):
+   self.assertFalse(final_drain(True,[Mock(returncode=-9,pid=42)],1))
+  out=b.getvalue()
+  self.assertIn('"code":"FORCED_DRAIN"',out)
+  self.assertIn('"forced_kill_count":1',out)
+  self.assertNotIn('"state":"PASS"',out)
+  self.assertNotIn("native acceptance PASS",out)
+ def test_natural_drain_only_passes_successful_markers(self):
+  for native in (False,True):
+   b=io.StringIO()
+   with patch("run_hosted_fixture.rows",return_value={}),patch("run_hosted_fixture.os.killpg",side_effect=ProcessLookupError,create=True),redirect_stdout(b):
+    self.assertEqual(final_drain(native,[Mock(returncode=-15,pid=42)],0),native)
+   self.assertEqual("native acceptance PASS" in b.getvalue(),native)
+ def test_incomplete_drain_cannot_report_success(self):
+  # The actual final drain guard rejects a lingering group after markers.
+  b=io.StringIO()
+  def fail(root,stage):
+   stage("instrumentation");stage("teardown")
+   return final_drain(True,[Mock(returncode=-15,pid=42)],0)
+  with patch("run_hosted_fixture.execute",fail),patch("run_hosted_fixture.rows",return_value={}),patch("run_hosted_fixture.os.killpg",return_value=None,create=True),redirect_stdout(b):
+   self.assertFalse(main(Path(".")))
+  self.assertIn('"code":"GROUP_DRAIN"',b.getvalue())
+  self.assertNotIn('"stage":"teardown","state":"PASS"',b.getvalue())
+  self.assertNotIn("native acceptance PASS",b.getvalue())
+ def test_incomplete_port_drain_cannot_report_success(self):
+  b=io.StringIO()
+  def fail(root,stage):
+   stage("instrumentation");stage("teardown")
+   return final_drain(True,[],0)
+  with patch("run_hosted_fixture.execute",fail),patch("run_hosted_fixture.rows",return_value={5037:[("127.0.0.1:5037",[99])]}),patch("run_hosted_fixture.time.monotonic",side_effect=[0,11]),redirect_stdout(b):
+   self.assertFalse(main(Path(".")))
+  self.assertIn('"code":"PORT_DRAIN"',b.getvalue())
+  self.assertNotIn('"stage":"teardown","state":"PASS"',b.getvalue())
  def test_outer_failure_redacted_and_nonpass(self):
   b=io.StringIO()
   def fail(root,stage):

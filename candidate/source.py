@@ -19,26 +19,47 @@ def sha(path):
         return hashlib.file_digest(f, "sha256").hexdigest()
 
 
-def verify_files(root):
+def verify_files(root, *, frozen_four_patch=False):
+    if type(frozen_four_patch) is not bool:
+        raise ValueError("ambiguous lock mode")
+    if frozen_four_patch:
+        from android_0111_frozen_four_patch_lock import CANDIDATE_LOCK
+        expected_lock = CANDIDATE_LOCK
+    else:
+        expected_lock = LOCK
     pkg = tomllib.loads((root / "Cargo.toml").read_text(encoding="utf8"))["workspace"]["package"]
     if (pkg["version"], pkg["license"]) != (VERSION, "Apache-2.0"):
         raise ValueError("unexpected package identity")
-    if sha(root / "Cargo.lock") != LOCK or sha(root / "LICENSE-APACHE") != LICENSE:
+    if sha(root / "Cargo.lock") != expected_lock or sha(root / "LICENSE-APACHE") != LICENSE:
         raise ValueError("unexpected dependency lock or license")
 
 
-def verify(root):
+def verify(root, *, frozen_four_patch=False):
     def git(*args):
         return subprocess.check_output(["git", *args], cwd=root, text=True).strip()
     if git("show", "-s", "--format=%H:%T", "HEAD") != REV + ":" + TREE:
         raise ValueError("wrong source commit/tree")
-    if git("status", "--porcelain", "--untracked-files=all"):
+    if type(frozen_four_patch) is not bool:
+        raise ValueError("ambiguous lock mode")
+    proof = None
+    expected_lock = LOCK
+    if frozen_four_patch:
+        sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "rillframe-dist"))
+        from android_0111_producer_lock import verify_lock, hosted_stage_gate
+        from android_0111_frozen_four_patch_lock import CANDIDATE_LOCK
+        hosted_stage_gate(root, CANDIDATE_LOCK, os.environ)
+        proof = verify_lock(root, use_frozen=True)
+        expected_lock = proof["lockSha256"]
+    elif git("status", "--porcelain", "--untracked-files=all"):
         raise ValueError("source checkout changed")
-    verify_files(root)
-    return dict(repository="longbridge/nsh", tag="v" + VERSION, commit=REV, tree=TREE,
-                cargoLockSha256=LOCK, licenseSha256=LICENSE,
-                recipe=os.environ["GITHUB_SHA"], run=os.environ["GITHUB_RUN_ID"],
-                attempt=os.environ["GITHUB_RUN_ATTEMPT"], candidateOnly=True)
+    verify_files(root, frozen_four_patch=frozen_four_patch)
+    receipt = dict(repository="longbridge/nsh", tag="v" + VERSION, commit=REV, tree=TREE,
+                   cargoLockSha256=expected_lock, licenseSha256=LICENSE,
+                   recipe=os.environ["GITHUB_SHA"], run=os.environ["GITHUB_RUN_ID"],
+                   attempt=os.environ["GITHUB_RUN_ATTEMPT"], candidateOnly=True)
+    if proof is not None:
+        receipt["lockSelection"] = proof
+    return receipt
 
 
 if __name__ == "__main__":

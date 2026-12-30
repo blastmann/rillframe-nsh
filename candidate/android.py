@@ -1,4 +1,5 @@
 """Actions-only clean engine candidate. Never build or fetch a linked host."""
+import argparse
 import json
 import os
 from pathlib import Path
@@ -48,12 +49,12 @@ fun create(context: android.content.Context): NshView = Consumer.newView(context
              "Mixed compile incomplete")
 
 
-def main(source, out):
+def main(source, out, *, frozen_four_patch=False):
     need(os.environ.get("GITHUB_ACTIONS") == "true" and
          os.environ.get("GITHUB_REPOSITORY") == "blastmann/rillframe-nsh",
          "Only run on the independent candidate workflow")
     need(not out.exists(), "Require a fresh candidate output")
-    receipt = verify(source)
+    receipt = verify(source, frozen_four_patch=frozen_four_patch)
     verify_wire(source)
     platform = source / "crates/nsh-platform-android"
     need(not any((platform / "java").rglob("*.kt")) and not (platform / "kotlin").exists(),
@@ -87,7 +88,12 @@ def main(source, out):
     finally:
         for patch, flags in reversed(applied):
             subprocess.run(["git", "apply", "-R", *flags, patch], cwd=source, check=True)
-    subprocess.run(["git", "diff", "--exit-code", "--quiet", "HEAD"], cwd=source, check=True)
+    if frozen_four_patch:
+        from android_0111_producer_lock import verify_lock
+        need(verify_lock(source, use_frozen=True, tracked_only=True) == receipt["lockSelection"],
+             "Frozen lock changed during producer")
+    else:
+        subprocess.run(["git", "diff", "--exit-code", "--quiet", "HEAD"], cwd=source, check=True)
     sums = verify_aar(aar)
     mixed_probe(aar)
     # Re-run the JVM test against the shipped jar, with no second helper on the classpath.
@@ -126,4 +132,9 @@ def main(source, out):
 
 
 if __name__ == "__main__":
-    main(*[Path(arg).resolve() for arg in sys.argv[1:]])
+    parser=argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("source",type=Path)
+    parser.add_argument("out",type=Path)
+    parser.add_argument("--frozen-four-patch-lock",action="store_true")
+    args=parser.parse_args()
+    main(args.source.resolve(),args.out.resolve(),frozen_four_patch=args.frozen_four_patch_lock)

@@ -408,21 +408,34 @@ def verify_root_observation(receipt,target,src,maps,linked):
     return {"actualDirectDriverWitness":direct,"matchedUnresolvedRootTokenSha256":sorted(tokens&unresolved),"otherUnresolvedTokenSha256":sorted(unresolved-tokens),"rootObjectSourceClosure":"NOT_REVIEWED","relinkStatus":"NOT_RUN","releaseAuthorized":False}
 
 def main():
-    parser=argparse.ArgumentParser(description=__doc__);parser.add_argument("--part",choices=TARGETS,required=True);parser.add_argument("--source",type=Path,required=True);parser.add_argument("--map-dir",type=Path,required=True);parser.add_argument("--product",type=Path,required=True);parser.add_argument("--out",type=Path,required=True);args=parser.parse_args()
+    parser=argparse.ArgumentParser(description=__doc__);parser.add_argument("--part",choices=TARGETS,required=True);parser.add_argument("--source",type=Path,required=True);parser.add_argument("--map-dir",type=Path,required=True);parser.add_argument("--product",type=Path,required=True);parser.add_argument("--out",type=Path,required=True);parser.add_argument("--frozen-four-patch-lock",action="store_true");args=parser.parse_args()
     need(os.environ.get("GITHUB_ACTIONS")=="true" and os.environ.get("RUNNER_ENVIRONMENT")=="github-hosted" and os.environ.get("GITHUB_REPOSITORY")=="blastmann/rillframe-nsh","public hosted only")
     src=args.source.resolve();cargo_home=Path(os.environ.get("CARGO_HOME",str(Path.home()/".cargo"))).resolve();maps=args.map_dir.resolve();runner=Path(os.environ["RUNNER_TEMP"]).resolve()
-    need(maps.parent==runner and call(["git","rev-parse","HEAD"],src).decode().strip()==SOURCE and call(["git","rev-parse","HEAD^{tree}"],src).decode().strip()==TREE and sha(src/"Cargo.lock")==LOCK,"source identity")
-    need(not call(["git","diff","--exit-code","--quiet","HEAD"],src),"source changes after producer")
+    need(maps.parent==runner and call(["git","rev-parse","HEAD"],src).decode().strip()==SOURCE and call(["git","rev-parse","HEAD^{tree}"],src).decode().strip()==TREE,"source identity")
+    selected_lock=LOCK;lock_proof=None;candidate_receipt_sha=None
+    if args.frozen_four_patch_lock:
+        need(args.part=="android","frozen lock not wired for CLI")
+        from android_0111_producer_lock import verify_lock,verify_product_receipt,verify_frozen_metadata,hosted_stage_gate
+        from android_0111_frozen_four_patch_lock import CANDIDATE_LOCK
+        hosted_stage_gate(src,CANDIDATE_LOCK,os.environ)
+        lock_proof=verify_lock(src,use_frozen=True,tracked_only=True)
+        selected_lock=lock_proof["lockSha256"]
+        candidate_receipt_sha=verify_product_receipt(args.product.parent/"candidate.json",sha(args.product),lock_proof,os.environ)
+    else:
+        need(sha(src/"Cargo.lock")==LOCK,"source lock identity")
+        need(not call(["git","diff","--exit-code","--quiet","HEAD"],src),"source changes after producer")
     roots=[("workspace",src),("cargo",cargo_home),("rust",Path(call(["rustc","--print","sysroot"],src).decode().strip()).resolve()),("system-usr-lib",Path("/usr/lib").resolve()),("system-lib",Path("/lib").resolve())]
     if args.part=="android":roots.append(("android-ndk",Path(os.environ["ANDROID_NDK_HOME"]).resolve()))
     roots.append(("runner-temp",runner))
     notice_dir=args.out.parent/"notice-candidates";notice_dir.mkdir(parents=True,exist_ok=False)
-    lock=tomllib.loads((src/"Cargo.lock").read_text(encoding="utf8"));result={"scope":"ACTUAL_MAP_AND_DECLARED_GRAPH_OBSERVATION_NOT_LINKED_BOM","part":args.part,"source":SOURCE,"tree":TREE,"cargoLockSha256":LOCK,"productSha256":sha(args.product),"releaseAuthorized":False,"rightsStatus":"NOT_REVIEWED","targets":{}}
+    lock=tomllib.loads((src/"Cargo.lock").read_text(encoding="utf8"));result={"scope":"ACTUAL_MAP_AND_DECLARED_GRAPH_OBSERVATION_NOT_LINKED_BOM","part":args.part,"source":SOURCE,"tree":TREE,"cargoLockSha256":selected_lock,"productSha256":sha(args.product),"releaseAuthorized":False,"rightsStatus":"NOT_REVIEWED","targets":{}}
+    if lock_proof is not None:result.update(lockSelection=lock_proof,candidateReceiptSha256=candidate_receipt_sha)
     root_witness=os.environ.get("NSH_AUDIT_ROOT_WITNESS")=="1"
     receipts,binaries=bind_all_targets(args.part,maps,src,args.product.resolve(),root_witness)
     for target in TARGETS[args.part]:
         receipt=receipts[target];m=maps/(target+".map")
         metadata=json.loads(call(["cargo","metadata","--locked","--offline","--format-version","1","--filter-platform",target],src))
+        if lock_proof is not None:verify_frozen_metadata(metadata,target,(src/"Cargo.lock").read_bytes())
         rows=inventory(metadata,ROOT_PACKAGES[args.part],src,cargo_home,lock,notice_dir)
         tree_bytes=call(["cargo","tree","--locked","--offline","-p",ROOT_PACKAGES[args.part],"--target",target,"-e","normal,build","--prefix","none","--format","{p}|{f}"],src,16<<20)
         need(tree_bytes.strip(),"missing root-scoped cargo tree")

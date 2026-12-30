@@ -1,8 +1,8 @@
 # Frozen Android/CLI NSH 0.11.1 four-patch resolver result (candidate only)
 
 These two files are the exact byte-for-byte output of the isolated resolver-only
-GitHub Actions run, not a manually edited or production lock. Existing producer
-workflow, upstream lock, published binaries and consumer default remain unchanged.
+GitHub Actions run, not a manually edited or production lock. Existing default producer path, upstream lock, published binaries and consumer
+default remain unchanged.
 The earlier AAR and Linux CLI were built against the original lock, not this one.
 
 - Upstream source: longbridge/nsh 9b9260cd8ce04e797729e424c6188f79715bce85,
@@ -34,15 +34,42 @@ frozen candidate only with candidate_only=True and the exact reviewed candidate
 SHA, with original lock identity, immutable generated lock and actual receipt
 hashes, four-pin semantic lock comparison, source/run/target/archive bindings,
 and explicit false authority. The helper returns bytes and never writes, runs
-Cargo or changes source state. It is intentionally not connected to the existing
-producer. A future independently reviewed candidate producer must explicitly
-select this lock, materialize only in an isolated checked-out upstream tree,
-assert exactly Cargo.lock modified, use --locked (no solver), and separately bind
-source/observer/map/relink receipts to the selected lock. Existing producer
-identity gates continue to reject a substituted lock.
+Cargo or changes source state. The existing producer now has a source-only
+default-false use_frozen_four_patch_lock option; the resolver-only mode excludes
+it. A future independently approved Android candidate run must set it explicitly
+alongside candidate=true and android_only=true, with exact reviewed head/tree.
+The hosted stage binds the own-fork recipe and isolated upstream checkout,
+atomically materializes only the exact frozen lock, and requires exactly
+Cargo.lock modified. All Cargo fetch/metadata/build calls remain locked; no
+solver is invoked inside the producer job. The frozen graph digests are checked
+before build and in the actual material observer. The new candidate manifest
+binds the selected lock, actual AAR hash, recipe/run and prior resolver evidence,
+and is additionally included in the artifact attestation. Original mode stays
+default and rejects substituted lock. The CLI producer is not wired here.
+The candidate mode itself has not been run; previous native evidence is unchanged.
 
 No native/build/relink proof, rights decision, release, workflow activation or
 consumer change is implied. Existing seven native cases apply only to their
 previous exact AAR/CLI pair. New binary behavior requires the appropriate four
 patch regressions and next paired native verification. Remaining grants,
 embedded data, linked closure and actual relink remain separate release gates.
+
+
+## Remaining exact source/notice dispositions (not approval)
+
+The previous public source-archive review retained the original typedmap 0.6.0
+archive SHA256 63278e72ed4f207eb3216c944cbafb35bdb656d2eab97ef73c0c165a1cd3e319
+and its actual README SHA256 c3efc5de26f3f8e158086f38e4c1cc2acfee3287c7c591ac3ec0928fcc54c117;
+async-scoped 0.9.0 archive SHA256 4042078ea593edffc452eef14e99fdb2b120caa4ad9618bcdeabc4a023b98740
+and actual README SHA256 b52c09491ad2196d013e98d78c463b0bb3073d29e8bf17ad6135e6613d7ab327.
+Historical README/manifests were compared to their exact publisher source,
+with MIT/Apache-2.0 dual grant metadata; typedmap references missing root
+license files and async-scoped links named licenses. No source literal copyright
+was found in the scoped prior archive review. Preserve original archive README,
+manifest, author fields and historical source correspondence; do not create a
+new copyright holder/year or replace missing original notices with an inferred
+one. An independent rights reviewer must determine the actual license election,
+canonical license terms if consistent with the genuine grant, original source
+attribution and required inherited notices. No legal approval or author contact
+is implied. The mac/futf DOM option remains separate, as do Sonic-rs borrowed
+SIMD source attribution, QuickJS, generated data and font/source/relink evidence.

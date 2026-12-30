@@ -20,6 +20,10 @@ on:
         description: Resolve exactly four proposed semver patches (graph evidence only; no build)
         type: boolean
         default: false
+      use_frozen_four_patch_lock:
+        description: Explicit opt-in to the reviewed candidate lock (producer evidence only)
+        type: boolean
+        default: false
       expected_head:
         required: true
         type: string
@@ -50,6 +54,7 @@ jobs:
       CARGO_PROFILE_DEV_DEBUG: '0'
       CARGO_PROFILE_TEST_DEBUG: '0'
       NSH_AUDIT_PART: ${{ matrix.part }}
+      NSH_USE_FROZEN_FOUR_PATCH_LOCK: ${{ inputs.use_frozen_four_patch_lock }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
@@ -64,6 +69,12 @@ jobs:
             rillframe-dist/test_android_0111_root_link_witness.py
             rillframe-dist/test_android_0111_root_driver_pins.py
             rillframe-dist/android_0111_material_observation.py
+            rillframe-dist/android_0111_four_patch_resolver.py
+            rillframe-dist/android_0111_frozen_four_patch_lock.py
+            rillframe-dist/android_0111_producer_lock.py
+            rillframe-dist/test_android_0111_frozen_four_patch_lock.py
+            rillframe-dist/test_android_0111_producer_lock.py
+            rillframe-dist/candidates/android-cli-0111-four-patches
             rillframe-dist/test_android_0111_material_observation.py
             rillframe-dist/android_0111_preinstalled_sdk.py
             rillframe-dist/test_android_0111_preinstalled_sdk.py
@@ -97,6 +108,12 @@ jobs:
           persist-credentials: false
       - run: python3 -B candidate/source.py upstream
       - run: python3 -B candidate/wire.py upstream
+      - name: Verify frozen lock source contract without activation
+        shell: bash
+        run: |
+          set -euo pipefail
+          export NSH_0111_ORIGINAL_LOCK_TEST="$GITHUB_WORKSPACE/upstream/Cargo.lock"
+          (cd rillframe-dist && python3 -B -m unittest test_android_0111_frozen_four_patch_lock test_android_0111_producer_lock -q)
       - if: matrix.part == 'android'
         uses: actions/setup-java@dded0888837ed1f317902acf8a20df0ad188d165
         with:
@@ -143,30 +160,62 @@ jobs:
           unzip -q "$RUNNER_TEMP/kotlin.zip" -d "$RUNNER_TEMP/kotlin"
           [[ -x "$RUNNER_TEMP/kotlin/kotlinc/bin/kotlinc" ]] || { echo 'PINNED_KOTLIN_EXECUTABLE_ABSENT'; exit 1; }
           echo "KOTLIN_HOME=$RUNNER_TEMP/kotlin/kotlinc" >> "$GITHUB_ENV"
-      - name: Fetch immutable public workspace lock then prove three target graphs offline
+      - name: Fetch exact selected workspace lock then prove three target graphs offline
+        env:
+          EXPECTED_HEAD: ${{ inputs.expected_head }}
+          EXPECTED_TREE: ${{ inputs.expected_tree }}
         shell: bash
         run: |
           set -euo pipefail
-          cd upstream
-          echo 'b1654ecddebcfddec14f23cce0442e708479602df4f28f6cbdbdf417a68e9cb0  Cargo.lock' | sha256sum -c -
           [[ "$NSH_AUDIT_PART" == android ]]
-          # Cargo metadata filters resolve, not all package declarations.
-          # Fetch only the immutable upstream Cargo.lock (all 809 registry
-          # archives as needed, 43 workspace packages, no alternate sources).
+          [[ "$NSH_USE_FROZEN_FOUR_PATCH_LOCK" == true || "$NSH_USE_FROZEN_FOUR_PATCH_LOCK" == false ]]
+          helper="$GITHUB_WORKSPACE/rillframe-dist/android_0111_producer_lock.py"
+          cd upstream
+          selected=b1654ecddebcfddec14f23cce0442e708479602df4f28f6cbdbdf417a68e9cb0
+          mode=--verify-upstream
+          if [[ "$NSH_USE_FROZEN_FOUR_PATCH_LOCK" == true ]]; then
+            selected=0b58cd784cf0d8ab668538f6f6a476515331dba3afc38f7dbc514fcbe74d14b4
+            python3 -B "$helper" --source . --stage-frozen --expected-candidate-sha "$selected"
+            mode=--verify-frozen
+          fi
+          echo "$selected  Cargo.lock" | sha256sum -c -
+          if [[ "$NSH_USE_FROZEN_FOUR_PATCH_LOCK" == true ]]; then
+            python3 -B "$helper" --source . "$mode"
+          else
+            git diff --exit-code --quiet HEAD
+          fi
+          # Exact selected lock only, 809 registry + 43 workspace; never solve.
           python3 -B -c 'import tomllib; p=tomllib.load(open("Cargo.lock","rb"))["package"]; a=[x for x in p if "source" in x]; assert len(p)==852 and len(a)==809 and all(x["source"]=="registry+https://github.com/rust-lang/crates.io-index" and len(x["checksum"])==64 for x in a)'
           timeout 600s cargo fetch --locked
-          echo 'b1654ecddebcfddec14f23cce0442e708479602df4f28f6cbdbdf417a68e9cb0  Cargo.lock' | sha256sum -c -
-          git diff --exit-code --quiet HEAD
+          echo "$selected  Cargo.lock" | sha256sum -c -
+          if [[ "$NSH_USE_FROZEN_FOUR_PATCH_LOCK" == true ]]; then
+            python3 -B "$helper" --source . "$mode"
+          else
+            git diff --exit-code --quiet HEAD
+          fi
           targets=(aarch64-linux-android armv7-linux-androideabi x86_64-linux-android)
           for target in "${targets[@]}"; do
-            timeout 120s cargo metadata --locked --offline --format-version 1 --filter-platform "$target" >/dev/null
+            if [[ "$NSH_USE_FROZEN_FOUR_PATCH_LOCK" == true ]]; then
+              metadata="$(mktemp "$RUNNER_TEMP/nsh-frozen-metadata.XXXXXXXX")"
+              (ulimit -f 65536; timeout 120s cargo metadata --locked --offline --format-version 1 --filter-platform "$target" > "$metadata")
+              python3 -B "$helper" --source . --verify-metadata "$metadata" --target "$target"
+              rm -- "$metadata"
+            else
+              timeout 120s cargo metadata --locked --offline --format-version 1 --filter-platform "$target" >/dev/null
+            fi
             echo "LOCKED_METADATA_OFFLINE_OK $target"
           done
-          echo 'b1654ecddebcfddec14f23cce0442e708479602df4f28f6cbdbdf417a68e9cb0  Cargo.lock' | sha256sum -c -
-          git diff --exit-code --quiet HEAD
+          echo "$selected  Cargo.lock" | sha256sum -c -
+          if [[ "$NSH_USE_FROZEN_FOUR_PATCH_LOCK" == true ]]; then
+            python3 -B "$helper" --source . "$mode"
+          else
+            git diff --exit-code --quiet HEAD
+          fi
       - name: Build existing exact producer with actual root-link observation
         env:
           ROOT_CODEGEN_WITNESS: ${{ inputs.root_codegen_witness }}
+          EXPECTED_HEAD: ${{ inputs.expected_head }}
+          EXPECTED_TREE: ${{ inputs.expected_tree }}
         shell: bash
         run: |
           set -euo pipefail
@@ -187,16 +236,24 @@ jobs:
             export NSH_AUDIT_ROOT_WITNESS=1
           fi
           [[ "$NSH_AUDIT_PART" == android ]]
-          python3 -B candidate/android.py upstream out/android
+          frozen_args=()
+          [[ "$NSH_USE_FROZEN_FOUR_PATCH_LOCK" == true || "$NSH_USE_FROZEN_FOUR_PATCH_LOCK" == false ]]
+          if [[ "$NSH_USE_FROZEN_FOUR_PATCH_LOCK" == true ]]; then
+            frozen_args=(--frozen-four-patch-lock)
+          fi
+          python3 -B candidate/android.py upstream out/android "${frozen_args[@]}"
           python3 -B rillframe-dist/android_0111_preinstalled_sdk.py --view "$ANDROID_HOME" --receipt evidence/preinstalled-sdk.json --recheck
           product=out/android/nsh.aar
           unset RUSTC_WRAPPER
-          python3 -B rillframe-dist/android_0111_material_observation.py --part "$NSH_AUDIT_PART" --source upstream --map-dir "$NSH_AUDIT_DIR" --product "$product" --out evidence/material-observation.json
+          python3 -B rillframe-dist/android_0111_material_observation.py --part "$NSH_AUDIT_PART" --source upstream --map-dir "$NSH_AUDIT_DIR" --product "$product" --out evidence/material-observation.json "${frozen_args[@]}"
           # The exact candidate bytes may differ from historical validated AAR/CLI.
           # Never claim a previously tested binary covers these new outputs.
           printf '%s\n' "$product" > evidence/product-name.txt
           sha256sum "$product" evidence/material-observation.json > evidence/subject-checksums.txt
           sha256sum evidence/preinstalled-sdk.json >> evidence/subject-checksums.txt
+          if [[ "$NSH_USE_FROZEN_FOUR_PATCH_LOCK" == true ]]; then
+            sha256sum out/android/candidate.json >> evidence/subject-checksums.txt
+          fi
       - name: Attest actual candidate products and material report (not release)
         uses: actions/attest-build-provenance@977bb373ede98d70efdf65b84cb5f73e068dcc2a
         with:
@@ -204,14 +261,14 @@ jobs:
       - name: Retain exact candidate and bounded public material observations
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
         with:
-          name: android-0111-material-observation-${{ matrix.part }}-${{ github.run_attempt }}
+          name: android-0111-material-observation-${{ matrix.part }}-${{ inputs.use_frozen_four_patch_lock && 'frozen-four-patch-' || '' }}${{ github.run_attempt }}
           path: |
             out/
             evidence/
           if-no-files-found: error
           retention-days: 7
   resolve_reviewed_candidate_locks:
-    if: github.repository == 'blastmann/rillframe-nsh' && github.ref == 'refs/heads/dot/android-0111-release-graph' && github.run_attempt == 1 && inputs.resolve_reviewed_candidate_locks_only == true && inputs.candidate == false && inputs.android_only == false && inputs.root_codegen_witness == false
+    if: github.repository == 'blastmann/rillframe-nsh' && github.ref == 'refs/heads/dot/android-0111-release-graph' && github.run_attempt == 1 && inputs.resolve_reviewed_candidate_locks_only == true && inputs.candidate == false && inputs.android_only == false && inputs.root_codegen_witness == false && inputs.use_frozen_four_patch_lock == false
     runs-on: ubuntu-24.04
     timeout-minutes: 50
     permissions:

@@ -172,10 +172,16 @@ public final class NestedFixture extends Instrumentation {
       Thread.sleep(250);check(back.get()==1&&!activity.isFinishing(),"double/unowned back");
       passes.add("nested_resize_parent_focus_back_key_window_local_session");
       onUi(()->surface.get().retire());
-      int oldEvent=first.progress.get()+first.loads.get()+first.videoErrors.get(), oldHits=a.hits.get();
+      int oldProgress=first.progress.get(), oldLoads=first.loads.get(), oldErrors=first.videoErrors.get(), oldHits=a.hits.get();
       Origin b=origin("mp4",mp4);Lease second=install(b,b,b,2);
       until("fresh B progressive load",()->second.loads.get()>0,15000);
-      Thread.sleep(400);check(first.progress.get()+first.loads.get()+first.videoErrors.get()==oldEvent&&first.late.get()==0&&a.hits.get()==oldHits,"retired A emitted or fetched again");
+      Thread.sleep(400);
+      // All counters are monotonic. This is the same strict retire boundary,
+      // now reporting every failing term without URL, path or account data.
+      boolean staleProgress=first.progress.get()!=oldProgress, staleLoads=first.loads.get()!=oldLoads,
+          staleErrors=first.videoErrors.get()!=oldErrors, staleLate=first.late.get()!=0, staleHits=a.hits.get()!=oldHits;
+      check(!staleProgress&&!staleLoads&&!staleErrors&&!staleLate&&!staleHits,
+          "retired A stale terms: progress="+staleProgress+",loads="+staleLoads+",errors="+staleErrors+",late="+staleLate+",hits="+staleHits);
       check(b.hits.get()>0,"B did not fetch");
       passes.add("retire_A_fresh_B");
       // Both directions of the declared AND granted intersection. Deliberately wrong

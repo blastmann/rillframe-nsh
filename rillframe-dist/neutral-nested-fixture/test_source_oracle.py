@@ -39,4 +39,7 @@ class OracleTests(unittest.TestCase):
     def test_parent_or_child_fatal_fails_final_result(self):
         self.assertIn('if(problem.get()!=null)throw new AssertionError',J)
         self.assertIn('check(problem.get()==null,"fatal runtime callback during fixture")',J)
+    def test_retired_a_split_preserves_all_strict_terms(self):
+        for t in ("first.progress.get()!=oldProgress","first.loads.get()!=oldLoads","first.videoErrors.get()!=oldErrors","first.late.get()!=0","a.hits.get()!=oldHits","!staleProgress&&!staleLoads&&!staleErrors&&!staleLate&&!staleHits"):
+            self.assertIn(t,J)
 if __name__=="__main__":unittest.main(verbosity=2)

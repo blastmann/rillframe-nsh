@@ -6,7 +6,8 @@ from run_hosted_fixture import (oracle,validate_ports,empty_ports,EXPECTED,Owner
  failure_code,bounded_log,port_summary,receipt,Stage,main,final_drain,
  adb_environment,adb_server_args,probe_transport,legacy_bind_failure,ADB_SOCKET,ADB_PORT,PKG,
  install_result,installed_uid,installed_path,installed_sha,host_apk_sha,residual_details,
- instrumentation_observation,reap_owned_groups,own_children_absent)
+ instrumentation_observation,reap_owned_groups,own_children_absent,
+ reap_adopted_zombies,graceful_emulator_stop,signal_owned_group)
 GOOD="INSTRUMENTATION_RESULT: stream=NestedFixture PASS ["+", ".join(EXPECTED)+"]\n\nINSTRUMENTATION_CODE: -1\n"
 class RunnerTests(unittest.TestCase):
  def test_exact_markers(self):oracle(GOOD)
@@ -216,6 +217,37 @@ class RunnerTests(unittest.TestCase):
   with patch("run_hosted_fixture.rows",return_value={}),patch("run_hosted_fixture.group_presence",return_value=["absent"]),patch("run_hosted_fixture.reap_owned_groups",return_value=[]),patch("run_hosted_fixture.group_members",return_value=([{}],{"Z":1})),patch("run_hosted_fixture.own_children_absent",return_value=False),patch("run_hosted_fixture.time.monotonic",side_effect=[0,11]):
    with self.assertRaises(OwnerError) as cm:final_drain(True,[Mock(pid=42,returncode=0)],0)
    self.assertEqual(str(cm.exception),"ADOPTED_DESCENDANT")
+ def test_retired_a_terms_exact_and_no_unknown_export(self):
+  prefix="INSTRUMENTATION_RESULT: stream=NestedFixture FAIL ["+", ".join(EXPECTED[:2])+"] reason=AssertionError:"
+  d=instrumentation_observation(Mock(stdout=prefix+"retired A stale terms: progress=false,loads=false,errors=true,late=true,hits=false\nINSTRUMENTATION_CODE: 0\n",stderr="",returncode=0))
+  self.assertEqual(d["failure_code"],"RETIRED_A");self.assertEqual(d["retired_a_stale_terms"],["errors","late"])
+  d=instrumentation_observation(Mock(stdout=prefix+"retired A stale terms: progress=false,loads=false,errors=private,late=true,hits=false\nINSTRUMENTATION_CODE: 0\n",stderr="",returncode=0))
+  self.assertEqual(d["retired_a_stale_terms"],[]);self.assertNotIn("private",json.dumps(d))
+ def test_adopted_zombie_requires_stable_direct_identity(self):
+  owner=Mock(pid=42);snap={90:(7,80,"Z",100),91:(7,81,"S",101),92:(9,82,"Z",102),93:(7,42,"Z",103)}
+  wait=Mock(return_value=(90,0))
+  with patch("run_hosted_fixture.proc_snapshot",return_value=snap),patch("run_hosted_fixture.os.getpid",return_value=7),patch("run_hosted_fixture.proc_identity",return_value=snap[90]),patch("run_hosted_fixture.os.waitpid",wait),patch("run_hosted_fixture.os.WNOHANG",1,create=True),patch("run_hosted_fixture.os.waitstatus_to_exitcode",return_value=0,create=True):
+   self.assertEqual(reap_adopted_zombies([owner],{(90,100)}),([0],1))
+  wait.assert_called_once_with(90,1)
+  with patch("run_hosted_fixture.proc_snapshot",return_value=snap),patch("run_hosted_fixture.os.getpid",return_value=7),patch("run_hosted_fixture.proc_identity",return_value=(7,80,"Z",200)),patch("run_hosted_fixture.os.waitpid") as w:
+   with self.assertRaises(OwnerError):reap_adopted_zombies([owner],set())
+  w.assert_not_called()
+ def test_console_stop_only_exact_owned_serial(self):
+  owner=Mock(pid=42);em=Mock(pid=43,returncode=0);owner.poll.return_value=None;em.poll.return_value=None
+  b=io.StringIO()
+  with patch("run_hosted_fixture.rows",return_value={}),patch("run_hosted_fixture.validate_ports") as validate,patch("run_hosted_fixture.query_transports",return_value=b"emulator-5566\tdevice\n"),patch("run_hosted_fixture.subprocess.run",return_value=Mock(returncode=0,stdout="OK",stderr="")) as run,redirect_stdout(b):
+   graceful_emulator_stop("adb",{},[owner,em])
+  self.assertEqual(validate.call_count,2);run.assert_called_once()
+  self.assertEqual(run.call_args.args[0],["adb","-H","127.0.0.1","-P","15066","-s","emulator-5566","emu","kill"])
+  em.wait.assert_called_once_with(timeout=5)
+  with patch("run_hosted_fixture.rows",return_value={}),patch("run_hosted_fixture.validate_ports"),patch("run_hosted_fixture.query_transports",return_value=b"other\tdevice\n"),patch("run_hosted_fixture.subprocess.run") as run,redirect_stdout(b):
+   graceful_emulator_stop("adb",{},[owner,em])
+  run.assert_not_called()
+ def test_signal_exited_leader_only_witnessed_group(self):
+  p=Mock(pid=42);p.poll.return_value=0
+  with patch("run_hosted_fixture.proc_snapshot",return_value={91:(7,42,"S",101)}),patch("run_hosted_fixture.os.killpg",create=True) as kill:
+   self.assertFalse(signal_owned_group(p,15,set()));kill.assert_not_called()
+   self.assertTrue(signal_owned_group(p,15,{(91,101)}));kill.assert_called_once_with(42,15)
  def test_outer_failure_redacted_and_nonpass(self):
   b=io.StringIO()
   def fail(root,stage):

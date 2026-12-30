@@ -1,0 +1,62 @@
+import hashlib
+import pathlib
+import unittest
+import linux_0111_crt_package_provenance as c
+
+class Provenance(unittest.TestCase):
+    def good(self):
+        return {"GITHUB_ACTIONS":"true","RUNNER_ENVIRONMENT":"github-hosted",
+                "GITHUB_REPOSITORY":"blastmann/rillframe-nsh","GITHUB_REF":"refs/heads/dot/android-0111-release-graph",
+                "GITHUB_EVENT_NAME":"workflow_dispatch","GITHUB_RUN_ATTEMPT":"1","CANDIDATE":"true",
+                "LINUX_CRT_ONLY":"true","ImageOS":"ubuntu24","ImageVersion":c.IMAGE,
+                "EXPECTED_HEAD":"a"*40,"EXPECTED_TREE":"b"*40,"GITHUB_SHA":"a"*40,
+                "GITHUB_RUN_ID":"52742764380",**{k:"false" for k in c.FALSE_FLAGS}}
+    def test_exact_gate(self):
+        env=self.good()
+        c.gate(env,"Linux","x86_64")
+        for key in env:
+            changed=env|{key:"UNKNOWN"}
+            with self.subTest(key=key),self.assertRaises(ValueError):
+                c.gate(changed,"Linux","x86_64")
+        with self.assertRaises(ValueError):
+            c.gate(env,"Windows","AMD64")
+    def test_owner_exact(self):
+        path=next(iter(c.PINS))
+        raw=("libgcc-13-dev:amd64: "+path+"\n").encode()
+        self.assertEqual(c.owner_line(raw,path),"libgcc-13-dev:amd64")
+        for b in (raw+raw,raw.replace(b": ",b", other: "),raw.replace(path.encode(),b"/tmp/other"),raw[:-1]):
+            with self.subTest(raw=b),self.assertRaises(ValueError):
+                c.owner_line(b,path)
+    def test_package(self):
+        b=b"libgcc-13-dev:amd64\t13.3.0-6ubuntu2~24.04.1\tgcc-13\t13.3.0-6ubuntu2~24.04.1\tamd64\tinstall ok installed\n"
+        row=c.package_line(b,"libgcc-13-dev:amd64")
+        self.assertEqual(row["sourcePackage"],"gcc-13")
+        for raw in (b+b,b.replace(b"gcc-13\t",b"/tmp/evil\t"),b.replace(b"amd64\tinstall",b"arm64\tinstall"),b[:-1]):
+            with self.subTest(raw=raw),self.assertRaises(ValueError):
+                c.package_line(raw,"libgcc-13-dev:amd64")
+        with self.assertRaises(ValueError):
+            c.package_line(b,"libc6-dev:amd64")
+    def test_md5_exact(self):
+        p=next(iter(c.PINS)); b=b"test"; digest=hashlib.md5(b,usedforsecurity=False).hexdigest()
+        raw=(digest+"  "+p[1:]+"\n").encode()
+        self.assertEqual(c.md5_record(raw,p,b),digest)
+        for x in (raw+raw,raw.replace(p[1:].encode(),b"tmp/other"),raw.replace(digest.encode(),b"0"*32)):
+            with self.subTest(raw=x),self.assertRaises(ValueError):
+                c.md5_record(x,p,b)
+        with self.assertRaises(ValueError):
+            c.md5_record(raw,p,b"changed")
+    def test_workflow_exclusive(self):
+        root=pathlib.Path(__file__).resolve().parents[1]
+        workflow=(root/".github/workflows/rillframe-promote.yml").read_bytes()
+        self.assertEqual(workflow,(root/"rillframe-dist/android-0111-material-observation.yml.in").read_bytes())
+        lines=[x for x in workflow.decode().splitlines() if x.startswith("    if: github.repository")]
+        self.assertEqual(len(lines),7)
+        self.assertTrue(all("inputs.observe_linux_crt_only == false" in line for line in lines[:-1]))
+        self.assertIn("inputs.observe_linux_crt_only == true",lines[-1])
+        job=workflow.decode().split("  linux_crt_package_provenance:",1)[1]
+        for forbidden in ("apt-get","setup-rust","cargo ","sdkmanager","sudo ","attest-build","checkout@v"):
+            self.assertNotIn(forbidden,job)
+        self.assertIn("ImageVersion",job)
+        self.assertEqual(len(c.PINS),5)
+
+if __name__=="__main__":unittest.main()

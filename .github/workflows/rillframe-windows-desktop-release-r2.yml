@@ -50,6 +50,8 @@ jobs:
           if ($LASTEXITCODE -ne 0 -or $head -cne $env:GITHUB_SHA -or $head -cne $env:RF_EXPECTED_RECIPE_SHA) { throw 'Recipe head differs' }
           $tree = git rev-parse 'HEAD^{tree}'
           if ($LASTEXITCODE -ne 0 -or $tree -cne $env:RF_EXPECTED_RECIPE_TREE) { throw 'Recipe tree differs' }
+          python -B rillframe-dist/test-windows-0111-runtime-trust-candidate-policy.py
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           python -B rillframe-dist/test-windows-0111-toolchain-observation.py
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           python -B rillframe-dist/test-windows-0111-producer-observation.py

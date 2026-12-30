@@ -1,0 +1,159 @@
+{
+  "claim": "exact current source-only intake matching actual 418/441 graph; candidate notices not rights/linked/release approval",
+  "actualGraphSha256": "0fcc6f8e62fab6cc5bcc122d24f32b547696f3cec30c261ef85619a386e701e4",
+  "originalHistoricalManifestSha256": "2793a8978445446d6f7c6071b360659790153aa4be87b8ca4c19daf5ce7df66b",
+  "verification": {
+    "claim": "source-only verified candidate intake; observer status unchanged; not release approval",
+    "packages": [
+      {
+        "name": "alloc-stdlib",
+        "version": "0.3.0",
+        "archiveSha256": "0b5c1865780388bfa186411ab5f247819487fc4864c6e9c3106611fa347586e1",
+        "observerNoticeStatus": "unmatched",
+        "externalNoticeStatus": "PUBLISHER_NOTICE_CANDIDATE_REVIEW_REQUIRED",
+        "publisherNoticeCount": 1,
+        "ancillaryMaterialCount": 0
+      },
+      {
+        "name": "base64-simd",
+        "version": "0.8.0",
+        "archiveSha256": "339abbe78e73178762e23bea9dfd08e697eb3f3301cd4be981c0f78ba5859195",
+        "observerNoticeStatus": "unmatched",
+        "externalNoticeStatus": "PUBLISHER_NOTICE_CANDIDATE_REVIEW_REQUIRED",
+        "publisherNoticeCount": 1,
+        "ancillaryMaterialCount": 0
+      },
+      {
+        "name": "gl_generator",
+        "version": "0.14.0",
+        "archiveSha256": "1a95dfc23a2b4a9a2f5ab41d194f8bfda3cabec42af4e39f08c339eb2a0c124d",
+        "observerNoticeStatus": "unmatched",
+        "externalNoticeStatus": "PUBLISHER_NOTICE_CANDIDATE_REVIEW_REQUIRED",
+        "publisherNoticeCount": 1,
+        "ancillaryMaterialCount": 0
+      },
+      {
+        "name": "hex-simd",
+        "version": "0.8.0",
+        "archiveSha256": "1f7685beb53fc20efc2605f32f5d51e9ba18b8ef237961d1760169d2290d3bee",
+        "observerNoticeStatus": "unmatched",
+        "externalNoticeStatus": "PUBLISHER_NOTICE_CANDIDATE_REVIEW_REQUIRED",
+        "publisherNoticeCount": 1,
+        "ancillaryMaterialCount": 0
+      },
+      {
+        "name": "khronos_api",
+        "version": "3.1.0",
+        "archiveSha256": "e2db585e1d738fc771bf08a151420d3ed193d9d895a36df7f6f8a9456b911ddc",
+        "observerNoticeStatus": "unmatched",
+        "externalNoticeStatus": "PUBLISHER_NOTICE_CANDIDATE_REVIEW_REQUIRED",
+        "publisherNoticeCount": 1,
+        "ancillaryMaterialCount": 2
+      },
+      {
+        "name": "profiling",
+        "version": "1.0.18",
+        "archiveSha256": "3d595e54a326bc53c1c197b32d295e14b169e3cfeaa8dc82b529f947fba6bcf5",
+        "observerNoticeStatus": "unmatched",
+        "externalNoticeStatus": "PUBLISHER_NOTICE_CANDIDATE_REVIEW_REQUIRED",
+        "publisherNoticeCount": 2,
+        "ancillaryMaterialCount": 0
+      },
+      {
+        "name": "quickjs-jit-core",
+        "version": "0.15.3",
+        "archiveSha256": "0fa65319e1ac5bdd978a7f43182dd7159a41360bc5b99641dd37230ec45847b9",
+        "observerNoticeStatus": "unmatched",
+        "externalNoticeStatus": "PUBLISHER_NOTICE_CANDIDATE_REVIEW_REQUIRED",
+        "publisherNoticeCount": 1,
+        "ancillaryMaterialCount": 4
+      },
+      {
+        "name": "quickjs-jit-macro",
+        "version": "0.15.3",
+        "archiveSha256": "aa1c2cbf41c04874d54796c7bbc0d3128dc4e41d9035c8ef40659287d6a99939",
+        "observerNoticeStatus": "unmatched",
+        "externalNoticeStatus": "PUBLISHER_NOTICE_CANDIDATE_REVIEW_REQUIRED",
+        "publisherNoticeCount": 1,
+        "ancillaryMaterialCount": 0
+      },
+      {
+        "name": "rust-i18n-macro",
+        "version": "4.2.4",
+        "archiveSha256": "d54a28dd9d46108d56b9f0c85b220908844233e561c03087890325104f90f2c6",
+        "observerNoticeStatus": "unmatched",
+        "externalNoticeStatus": "PUBLISHER_NOTICE_CANDIDATE_REVIEW_REQUIRED",
+        "publisherNoticeCount": 1,
+        "ancillaryMaterialCount": 0
+      },
+      {
+        "name": "rust-i18n-support",
+        "version": "4.2.4",
+        "archiveSha256": "e806c2a9701cbd6043992cd935c30cb1fdb128fa15e7b506f3b46f97045737c0",
+        "observerNoticeStatus": "unmatched",
+        "externalNoticeStatus": "PUBLISHER_NOTICE_CANDIDATE_REVIEW_REQUIRED",
+        "publisherNoticeCount": 1,
+        "ancillaryMaterialCount": 0
+      },
+      {
+        "name": "spirv",
+        "version": "0.4.0+sdk-1.4.341.0",
+        "archiveSha256": "d9571ea910ebd84c86af4b3ed27f9dbdc6ad06f17c5f96146b2b671e2976744f",
+        "observerNoticeStatus": "unmatched",
+        "externalNoticeStatus": "PUBLISHER_NOTICE_CANDIDATE_REVIEW_REQUIRED",
+        "publisherNoticeCount": 1,
+        "ancillaryMaterialCount": 0
+      },
+      {
+        "name": "taffy",
+        "version": "0.17.0",
+        "archiveSha256": "53d148f24fdaab91dc43a46c92c0f7e5723ed36d5a6b1f3c7bda93203420a574",
+        "observerNoticeStatus": "unmatched",
+        "externalNoticeStatus": "PUBLISHER_NOTICE_CANDIDATE_REVIEW_REQUIRED",
+        "publisherNoticeCount": 1,
+        "ancillaryMaterialCount": 0
+      },
+      {
+        "name": "vsimd",
+        "version": "0.8.0",
+        "archiveSha256": "5c3082ca00d5a5ef149bb8b555a72ae84c9c59f7250f013ac822ac2e49b19c64",
+        "observerNoticeStatus": "unmatched",
+        "externalNoticeStatus": "PUBLISHER_NOTICE_CANDIDATE_REVIEW_REQUIRED",
+        "publisherNoticeCount": 1,
+        "ancillaryMaterialCount": 0
+      },
+      {
+        "name": "wuff",
+        "version": "0.2.10",
+        "archiveSha256": "f6a992b57b3d1ee972b2e3fd9225e44793104d49818836dd812d5459187712dd",
+        "observerNoticeStatus": "unmatched",
+        "externalNoticeStatus": "PUBLISHER_NOTICE_CANDIDATE_REVIEW_REQUIRED",
+        "publisherNoticeCount": 1,
+        "ancillaryMaterialCount": 3
+      }
+    ],
+    "blocked": []
+  },
+  "historicalBlockedRowsStillPreserved": [
+    {
+      "name": "crc32c",
+      "version": "0.6.8",
+      "status": "BLOCKED_PUBLISHER_NOTICE_TEXT_ABSENT"
+    },
+    {
+      "name": "escape-simd",
+      "version": "0.1.0",
+      "status": "BLOCKED_PUBLISHER_NOTICE_TEXT_ABSENT"
+    },
+    {
+      "name": "json-escape-simd",
+      "version": "3.1.2",
+      "status": "BLOCKED_PUBLISHER_NOTICE_TEXT_ABSENT"
+    },
+    {
+      "name": "mac",
+      "version": "0.1.1",
+      "status": "BLOCKED_PUBLISHER_NOTICE_TEXT_ABSENT"
+    }
+  ]
+}

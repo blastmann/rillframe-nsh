@@ -15,6 +15,13 @@ class Contract(unittest.TestCase):
         modules=r["historical_module_pins"]();manifest={"schema":1,"stdlib":stdlib,"modules":modules,"provenance":"CURRENT_HOST_MATERIAL_OBSERVATION_ONLY"}
         ix=[i for i,row in enumerate(modules) if row["base"]=="python" and row["relative"] in ("python.exe","python312.dll")]
         proof.update(runtimeManifestSha256=hashlib.sha256(M["canonical"](manifest)).hexdigest(),stdlibSubset={"indexes":list(range(len(stdlib))),"count":len(stdlib),"sha256":hashlib.sha256(M["canonical"](stdlib)).hexdigest()},moduleSubset={"indexes":ix,"count":len(ix),"sha256":hashlib.sha256(M["canonical"]([modules[i] for i in ix])).hexdigest()})
+        empty_group=lambda flag:{"flags":flag,"netStatus":0,"entriesRead":0,"totalEntries":0,"bufferPresent":False,"bufferSizeStatus":None,"bufferBytes":None,"groups":[],"freed":True}
+        empty={"schema":1,"direct":empty_group(0),"includingIndirect":empty_group(1),"usersAliasLookup":{"stage":"complete","win32Error":None,"sidUse":4,"matched":False}}
+        sole=copy.deepcopy(empty)
+        for k in ("direct","includingIndirect"):
+            sole[k].update(entriesRead=1,totalEntries=1,bufferPresent=True,bufferSizeStatus=0,bufferBytes=100,groups=[{"sidClass":"BUILTIN_USERS","sidUse":4,"lookupErrorCodes":[]}])
+        sole["usersAliasLookup"]["matched"]=True
+        self.row["membershipProvisioning"]={"schema":1,"scope":"FRESH_OWNED_ACCOUNT_EXACT_BUILTIN_USERS_ADD_REMOVE","initial":empty,"addStatus":0,"post":sole,"removeStatus":0,"afterRemoval":empty,"accountDeletedAbsent":True}
         self.row["runtimeManifest"]=manifest
         self.row["childProof"]=proof;self.row["profileIdentitySha256"]=H("profile")
         self.row["outputs"]["stdoutSize"]=len(M["canonical"](proof));self.row["outputs"]["stdoutSha256"]=hashlib.sha256(M["canonical"](proof)).hexdigest()
@@ -32,6 +39,9 @@ class Contract(unittest.TestCase):
         for k in ("externalCallerVerified","cargoInvoked","candidateLoaded","nativeLoadAuthorized","releaseAuthorized","retentionAuthorized"):self.reject((k,),True)
     def test_identity_and_cleanup(self):
         for p,v in [(("account","newAccount"),False),(("account","credentialRedacted"),False),(("ownedUI","childStationIdentitySha256"),H("wrong")),(("ownedUI","originalUnchanged"),False),(("cleanup","accountAbsent"),False),(("cleanup","profileRemoved"),False),(("cleanup","allHandlesClosed"),False),(("job","naturalDrain"),False),(("job","forcedTermination"),True),(("job","totalProcesses"),2),(("job","activeProcesses"),1),(("job","rootExit"),False),(("outputs","stderrSize"),1),(("outputs","stdoutSha256"),H("wrong"))]:self.reject(p,v)
+    def test_provisioned_membership_requires_exact_add_remove(self):
+        for k,v in (("addStatus",5),("removeStatus",5),("accountDeletedAbsent",False),("post",None),("afterRemoval",None)):
+            self.reject(("membershipProvisioning",k),v)
     def test_exact_hosted_policy_pure_and_native_still_blocked(self):
         e={"RF_STANDARD_USER_PREFLIGHT_0111":"true","RF_NATIVE_HOST_0111":"false","RF_NATIVE_0111":"false","RF_NATIVE_BASELINE_0111":"false","GITHUB_ACTIONS":"true","RUNNER_ENVIRONMENT":"github-hosted","RUNNER_OS":"Windows","GITHUB_REPOSITORY":M["REPO"],"GITHUB_EVENT_NAME":"workflow_dispatch","GITHUB_RUN_ATTEMPT":"1","GITHUB_REF":M["REF"],"GITHUB_WORKFLOW_REF":M["WORKFLOW"],"RF_EXPECTED_RECIPE_SHA":self.scope["recipeHead"],"GITHUB_SHA":self.scope["recipeHead"],"RF_EXPECTED_RECIPE_TREE":self.scope["recipeTree"],"GITHUB_RUN_ID":"123"}
         M["require_context"](e)

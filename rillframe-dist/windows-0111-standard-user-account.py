@@ -29,6 +29,7 @@ class Refusal(Exception):
 STAGES=frozenset(("unverified","name","account-existing","account-create","account-identity","account-membership","account-delete","account-absent","password","logon","token","token-close","sid","net-buffer","owner-context","not-admitted"))
 def need(ok,stage):
     if not ok:raise Refusal(stage)
+PROVISION_SCOPE="FRESH_OWNED_ACCOUNT_EXACT_BUILTIN_USERS_ADD_REMOVE"
 GROUP_CLASSES=frozenset(("BUILTIN_USERS","BUILTIN_ADMINISTRATORS","OTHER_BUILTIN_ALIAS","OTHER_LOCAL_ALIAS","UNVERIFIED"))
 MAX_GROUPS=32
 def membership_report():
@@ -54,12 +55,40 @@ def membership_pass(row):
     # exact localized reverse alias and new exact forward SID proof. No
     # group additions or acceptance of implicit/unknown membership.
     return bool(direct is not None and direct["netStatus"]==0 and direct["entriesRead"]==direct["totalEntries"]==len(direct["groups"])<=1 and direct["freed"] and all(g["sidClass"]=="BUILTIN_USERS" and g["sidUse"]==4 for g in direct["groups"]) and q is not None and q["netStatus"]==0 and q["entriesRead"]==q["totalEntries"]==1 and q["bufferPresent"] and q["freed"] and len(q["groups"])==1 and q["groups"][0]["sidClass"]=="BUILTIN_USERS" and q["groups"][0]["sidUse"]==4 and a is not None and a["matched"] is True)
+def empty_membership(row):
+    validate_membership_report(row)
+    return all(row[k] is not None and row[k]["netStatus"]==0 and row[k]["entriesRead"]==row[k]["totalEntries"]==0 and not row[k]["groups"] and row[k]["freed"] for k in ("direct","includingIndirect")) and row["usersAliasLookup"] is not None and row["usersAliasLookup"]["stage"]=="complete" and row["usersAliasLookup"]["sidUse"]==4 and row["usersAliasLookup"]["win32Error"] is None and row["usersAliasLookup"]["matched"] is False
+def exact_provisioned_users(row):
+    return membership_pass(row) and row["direct"]["entriesRead"]==row["direct"]["totalEntries"]==1
+def provisioning_report():
+    return {"schema":1,"scope":PROVISION_SCOPE,"initial":None,"addStatus":None,"post":None,"removeStatus":None,"afterRemoval":None,"accountDeletedAbsent":False}
+def validate_provisioning(row,complete=False):
+    need(G["exact"](row,"schema scope initial addStatus post removeStatus afterRemoval accountDeletedAbsent") and type(row["schema"]) is int and row["schema"]==1 and row["scope"]==PROVISION_SCOPE and type(row["accountDeletedAbsent"]) is bool,"account-membership")
+    for key in ("initial","post","afterRemoval"):
+        if row[key] is not None:validate_membership_report(row[key])
+    for key in ("addStatus","removeStatus"):need(row[key] is None or G["uint"](row[key]),"account-membership")
+    need(row["addStatus"] is None or row["initial"] is not None and empty_membership(row["initial"]),"account-membership")
+    need(row["post"] is None or row["addStatus"] is not None,"account-membership")
+    need(row["removeStatus"] is None or row["addStatus"]==0,"account-membership")
+    need(row["afterRemoval"] is None or row["removeStatus"] is not None,"account-membership")
+    if complete:need(row["initial"] is not None and empty_membership(row["initial"]) and row["addStatus"]==0 and row["post"] is not None and exact_provisioned_users(row["post"]) and row["removeStatus"]==0 and row["afterRemoval"] is not None and empty_membership(row["afterRemoval"]) and row["accountDeletedAbsent"] is True,"account-membership")
+    return row
 class MembershipFailure(Refusal):
     def __init__(self,diagnostic):
         super().__init__("account-membership")
         self.diagnostic=validate_membership_report(diagnostic)
         self.accountCleanupVerified=False
         self.cleanupStage="NOT_RUN"
+        self.provisioningDiagnostic=None
+class ProvisioningFailure(Exception):
+    def __init__(self,problem,trace):
+        self.provisioningDiagnostic=validate_provisioning(trace)
+        self.accountCleanupVerified=trace["accountDeletedAbsent"]
+        self.cleanupStage="EXACT_SID_DELETED_ABSENT" if self.accountCleanupVerified else "UNVERIFIED"
+        self.diagnostic=problem.diagnostic if type(problem).__name__=="MembershipFailure" else None
+        if self.diagnostic is not None:validate_membership_report(self.diagnostic)
+        stage=problem.args[0] if type(problem).__name__ in ("Refusal","MembershipFailure","ScopeError","JobError","ValueError") and len(problem.args)==1 and type(problem.args[0]) is str and re.fullmatch(r"[A-Za-z0-9_-]{1,64}",problem.args[0]) else "UNVERIFIED"
+        super().__init__(stage)
 def account_name(nonce):
     need(G["nonce"](nonce),"name")
     return "rfstd"+nonce[:15]
@@ -71,6 +100,8 @@ class USER_INFO_1(C.Structure):
     _fields_=[("name",S),("password",P),("password_age",D),("priv",D),("home_dir",S),("comment",S),("flags",D),("script_path",S)]
 class USER_INFO_23(C.Structure):
     _fields_=[("name",S),("full_name",S),("comment",S),("flags",D),("sid",P)]
+class LOCALGROUP_MEMBERS_INFO_0(C.Structure):
+    _fields_=[("sid",P)]
 class LOCALGROUP_USERS_INFO_0(C.Structure):
     _fields_=[("name",P)]
 
@@ -125,7 +156,9 @@ class AccountAPIs:
     def __init__(self):
         # Unconditional hardfalse before even loading Win32 APIs or inspecting
         # a local account. Future activation must be separately source-reviewed.
-        G["require_preflight_admission"](os.environ)
+        policy=G["require_preflight_admission"](os.environ)
+        need(policy.get("membershipProvisioning")=={"scope":PROVISION_SCOPE,"groupSid":GROUP_USERS,"freshAccountOnly":True,"noOtherGroups":True,"requireActualEmpty":True},"account-membership")
+        self._provisioning=None;self._createdName=None;self._createdIdentity=None;self._deleted=False
         need(os.name=="nt" and threading.current_thread() is threading.main_thread() and threading.active_count()==1,"owner-context")
         k=C.WinDLL("kernel32.dll",winmode=0x800,use_last_error=True)
         adv=C.WinDLL("advapi32.dll",winmode=0x800,use_last_error=True)
@@ -136,6 +169,8 @@ class AccountAPIs:
         self.user_add=bind(net,"NetUserAdd",D,[S,D,P,C.POINTER(D)])
         self.user_del=bind(net,"NetUserDel",D,[S,S])
         self.user_groups=bind(net,"NetUserGetLocalGroups",D,[S,S,D,D,C.POINTER(P),D,C.POINTER(D),C.POINTER(D)])
+        self.group_add=bind(net,"NetLocalGroupAddMembers",D,[S,S,D,P,D])
+        self.group_remove=bind(net,"NetLocalGroupDelMembers",D,[S,S,D,P,D])
         self.net_free=bind(net,"NetApiBufferFree",D,[P])
         self.net_size=bind(net,"NetApiBufferSize",D,[P,C.POINTER(D)])
         self.local_name=bind(k,"GetComputerNameW",B,[W.LPWSTR,C.POINTER(D)])
@@ -172,9 +207,10 @@ class AccountAPIs:
         finally:
             if p.value:need(self.net_free(p)==SUCCESS,"net-buffer")
     def create(self,name,password):
-        need(self.get(name) is None,"account-existing")
+        need(self._createdName is None and bool(re.fullmatch(r"rfstd[a-f0-9]{15}",name)) and self.get(name) is None,"account-existing")
         row=USER_INFO_1(name,password,0,USER_PRIV_USER,None,None,USER_FLAGS,None);bad=D()
         need(self.user_add(None,1,C.byref(row),C.byref(bad))==SUCCESS,"account-create")
+        self._createdName=name;self._createdIdentity=self.get(name);need(self._createdIdentity is not None,"account-identity")
     def users_alias_observation(self,returned_name):
         # Exact well-known SID reverse lookup, no locale-name assumption.
         trace={"stage":"size","win32Error":None,"sidUse":None,"matched":False}
@@ -245,7 +281,7 @@ class AccountAPIs:
         finally:
             if p.value:q["freed"]=self.net_free(p)==0
         return q,names
-    def users_only(self,name):
+    def membership_observation(self,name):
         report=membership_report()
         # Direct and original LG_INCLUDE_INDIRECT queries are both bounded
         # read-only. Neither is permission to add a membership.
@@ -254,19 +290,74 @@ class AccountAPIs:
         try:report["usersAliasLookup"]=self.users_alias_observation(names[0] if len(names)==1 else None)
         except Exception:report["usersAliasLookup"]={"stage":"size","win32Error":None,"sidUse":None,"matched":False}
         validate_membership_report(report)
+        return report
+    def users_only(self,name):
+        report=self.membership_observation(name)
         if not membership_pass(report):raise MembershipFailure(report)
         return True
+    def exact_users_alias(self):
+        with self.a.known_sid(GROUP_USERS) as sid:
+            n=D();m=D();kind=D();C.set_last_error(0)
+            ok=self.lookup_sid(None,sid,None,C.byref(n),None,C.byref(m),C.byref(kind))
+            need(not ok and C.get_last_error()==122 and 0<n.value<=256 and 0<m.value<=256,"account-membership")
+            name=C.create_unicode_buffer(n.value);domain=C.create_unicode_buffer(m.value)
+            need(self.lookup_sid(None,sid,name,C.byref(n),domain,C.byref(m),C.byref(kind)) and kind.value==4 and bool(name.value),"account-membership")
+            alias=name.value
+        observed=self.local_group_class(alias)
+        need(observed["sidClass"]=="BUILTIN_USERS" and observed["sidUse"]==4,"account-membership")
+        return alias
+    def change_own_users_membership(self,name,identity,add):
+        # Identity is the fresh nonce account created by this owner, not a
+        # foreign/local/real user. Recheck the same SID before each mutation.
+        need(type(add) is bool and not self._deleted and self._createdName==name and self._createdIdentity==identity and self.get(name)==identity,"account-identity")
+        trace=self._provisioning
+        need(trace is not None and trace["initial"] is not None and empty_membership(trace["initial"]),"account-membership")
+        if add:need(trace["addStatus"] is None,"account-membership")
+        else:need(trace["addStatus"]==0 and trace["removeStatus"] is None,"account-membership")
+        alias=self.exact_users_alias()
+        with self.a.known_sid(identity[0]) as sid:
+            need(self.a.sid_hash(sid)==identity[1] and self.get(name)==identity,"account-identity")
+            member=LOCALGROUP_MEMBERS_INFO_0(sid)
+            call=self.group_add if add else self.group_remove
+            return int(call(None,alias,0,C.byref(member),1))
+    def provision_users_only(self,name,identity):
+        need(self._provisioning is None and not self._deleted and self._createdName==name and self._createdIdentity==identity and self.get(name)==identity,"account-identity")
+        trace=provisioning_report();self._provisioning=trace
+        trace["initial"]=self.membership_observation(name)
+        if not empty_membership(trace["initial"]):
+            problem=MembershipFailure(trace["initial"]);problem.provisioningDiagnostic=trace;raise problem
+        try:
+            trace["addStatus"]=self.change_own_users_membership(name,identity,True)
+            trace["post"]=self.membership_observation(name)
+            if trace["addStatus"]!=0 or not exact_provisioned_users(trace["post"]):
+                raise MembershipFailure(trace["post"])
+        except MembershipFailure as problem:problem.provisioningDiagnostic=trace;raise
+        return True
+    def provisioning_receipt(self):
+        return validate_provisioning(self._provisioning,complete=True)
     def logon_user(self,name,password):
         token=H()
         need(self.logon(name,".",password,2,0,C.byref(token)) and bool(token.value),"logon")
         return token
     def close_token(self,token):need(self.a.close(token),"token-close")
     def delete_exact(self,name,identity):
-        # Never delete an ambiguous name, or an account not known to have
-        # been created successfully by this exact owner.
-        need(self.get(name)==identity,"account-delete")
-        need(self.user_del(None,name)==SUCCESS,"account-delete")
-        need(self.get(name) is None,"account-absent")
+        # Exact owned SID only. Remove the sole membership we added before
+        # deleting our account, never enumerate or touch other members.
+        need(not self._deleted and self._createdName==name and self._createdIdentity==identity and self.get(name)==identity,"account-delete")
+        trace=self._provisioning;membership_error=None
+        if trace is not None and trace["addStatus"]==0:
+            try:
+                trace["removeStatus"]=self.change_own_users_membership(name,identity,False)
+                trace["afterRemoval"]=self.membership_observation(name)
+                need(trace["removeStatus"]==0 and empty_membership(trace["afterRemoval"]),"account-membership")
+            except Exception as problem:membership_error=problem
+        need(self.get(name)==identity and self.user_del(None,name)==SUCCESS,"account-delete")
+        need(self.get(name) is None,"account-absent");self._deleted=True
+        if trace is not None:trace["accountDeletedAbsent"]=True
+        if membership_error is not None:
+            problem=MembershipFailure(trace["afterRemoval"] if trace["afterRemoval"] is not None else trace["post"] if trace["post"] is not None else trace["initial"])
+            problem.provisioningDiagnostic=trace;problem.accountCleanupVerified=True;problem.cleanupStage="EXACT_SID_DELETED_ABSENT"
+            raise problem from None
     def token_row(self,token,account,privilege_names,expected_session):
         return read_token_row(self.a,self.A,self.lookup_priv,self._sid_text,token,account,privilege_names,expected_session)
     def logon_sid_text(self,token,row):
@@ -299,7 +390,7 @@ def owned_account(api,nonce,privilege_names):
         with password_buffer() as password:
             api.create(name,password);created=True
             identity=api.get(name);need(identity is not None,"account-identity")
-            try:need(api.users_only(name),"account-membership")
+            try:need(api.provision_users_only(name,identity),"account-membership")
             except MembershipFailure as problem:membership_failure=problem;raise
             token=api.logon_user(name,password)
         # Password is already zeroed before yielding any owned handle.
@@ -317,12 +408,16 @@ def owned_account(api,nonce,privilege_names):
             try:api.delete_exact(name,identity)
             except Exception:
                 if membership_failure is not None:
-                    membership_failure.cleanupStage="UNVERIFIED"
+                    trace=getattr(api,"_provisioning",None)
+                    if trace is not None:membership_failure.provisioningDiagnostic=trace
+                    membership_failure.accountCleanupVerified=bool(trace is not None and trace["accountDeletedAbsent"])
+                    membership_failure.cleanupStage="EXACT_SID_DELETED_ABSENT" if membership_failure.accountCleanupVerified else "UNVERIFIED"
                     raise membership_failure from None
                 raise
             if membership_failure is not None:
                 membership_failure.accountCleanupVerified=True
                 membership_failure.cleanupStage="EXACT_SID_DELETED_ABSENT"
+                if getattr(api,"_provisioning",None) is not None:membership_failure.provisioningDiagnostic=api._provisioning
 
 def main():
     # No implementation or account creation by invoking this file. Full

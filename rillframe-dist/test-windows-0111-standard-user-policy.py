@@ -11,6 +11,7 @@ class Policy(unittest.TestCase):
         raw=(HERE/"windows-0111-standard-user-policy-proposal.json").read_bytes()
         doc=P["verify"](raw);self.assertEqual(hashlib.sha256(raw).hexdigest(),P["PROPOSAL_SHA256"])
         self.assertEqual(doc["restrictedBaseline"]["status"],"NOT_PASS");self.assertEqual(len(doc["modulePins"]),78)
+        self.assertEqual(doc["membershipProvisioning"],{"scope":"FRESH_OWNED_ACCOUNT_EXACT_BUILTIN_USERS_ADD_REMOVE","groupSid":"S-1-5-32-545","freshAccountOnly":True,"noOtherGroups":True,"requireActualEmpty":True})
         for k,v in (("scope","native"),("nativeLoadAuthorized",True),("modulePins",doc["modulePins"][:-1]),("sourcePins",{}),("stdlibProvenance","upstream-approved")):
             altered=copy.deepcopy(doc);altered[k]=v
             with self.assertRaises(ValueError):P["verify"](G["canonical"](altered))
@@ -50,7 +51,7 @@ class Policy(unittest.TestCase):
         error=a["MembershipFailure"](diag)
         expected={"recipeHead":"a"*40,"recipeTree":"b"*40,"runId":123,"nonce":"c"*32,"policySha256":"d"*64}
         row=c["failure"](expected,error)
-        self.assertEqual(row["schema"],2);self.assertEqual(row["failureBoundary"],"account-membership")
+        self.assertEqual(row["schema"],3);self.assertEqual(row["failureBoundary"],"account-membership")
         self.assertIs(row["accountCleanupVerified"],False);self.assertEqual(row["membershipDiagnostic"],diag)
         error.accountCleanupVerified=True;error.cleanupStage="EXACT_SID_DELETED_ABSENT"
         row=c["failure"](expected,error);self.assertTrue(row["accountCleanupVerified"])

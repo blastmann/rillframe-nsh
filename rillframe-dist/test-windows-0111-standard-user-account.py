@@ -1,4 +1,5 @@
 import copy,ctypes as C,os,runpy,unittest
+from contextlib import contextmanager
 from pathlib import Path
 from unittest.mock import patch
 M=runpy.run_path(str(Path(__file__).with_name("windows-0111-standard-user-account.py")))
@@ -10,6 +11,7 @@ class Fake:
         assert self.row is None and password and C.wstring_at(password)
         self.events.append("create");self.row=None if self.lost else I
     def users_only(self,name):self.events.append("members");return self.members
+    def provision_users_only(self,name,identity):return self.users_only(name)
     def logon_user(self,name,password):
         assert password and C.wstring_at(password)
         self.events.append("logon");return 1
@@ -134,4 +136,65 @@ class MembershipTest(unittest.TestCase):
             self.assertEqual(err.exception.accountCleanupVerified,delete_ok)
             self.assertEqual(err.exception.cleanupStage,"EXACT_SID_DELETED_ABSENT" if delete_ok else "UNVERIFIED")
             self.assertNotIn("logon",api.events)
+class ProvisioningTest(unittest.TestCase):
+    group=MembershipTest.group
+    report=MembershipTest.report
+    def empty(self):
+        r=self.report();r["includingIndirect"]=self.group(1);r["usersAliasLookup"]["matched"]=False;return r
+    def sole(self):
+        r=self.report();r["direct"]=self.group(0,r["includingIndirect"]["groups"]);return r
+    def api(self,initial=None,add_code=0,remove_code=0):
+        api=object.__new__(M["AccountAPIs"]);api._createdName=M["account_name"](N);api._createdIdentity=I;api._deleted=False;api._provisioning=None
+        state={"identity":I};events=[]
+        api.get=lambda name:state["identity"] if name==api._createdName else None
+        api.exact_users_alias=lambda:"localized-users"
+        reports=iter([initial if initial is not None else self.empty(),self.sole(),self.empty()])
+        api.membership_observation=lambda _:next(reports)
+        class Sid:
+            @contextmanager
+            def known_sid(self,text):
+                assert text==I[0];yield C.c_void_p(1234)
+            def sid_hash(self,p):return I[1]
+        api.a=Sid()
+        def group(kind,code):
+            def call(server,alias,level,member,count):
+                self.assertEqual((server,alias,level,count),(None,"localized-users",0,1))
+                self.assertEqual(C.cast(member,C.POINTER(M["LOCALGROUP_MEMBERS_INFO_0"])).contents.sid,1234)
+                events.append(kind);return code
+            return call
+        api.group_add=group("add",add_code);api.group_remove=group("remove",remove_code)
+        def delete(server,name):
+            self.assertIsNone(server);self.assertEqual(name,api._createdName);events.append("delete");state["identity"]=None;return 0
+        api.user_del=delete
+        return api,state,events
+    def test_only_fresh_exact_sid_add_remove_cleanup(self):
+        api,state,events=self.api()
+        self.assertTrue(api.provision_users_only(api._createdName,I));self.assertEqual(events,["add"])
+        api.delete_exact(api._createdName,I);self.assertEqual(events,["add","remove","delete"])
+        self.assertIsNone(state["identity"]);self.assertEqual(api.provisioning_receipt()["removeStatus"],0)
+        self.assertTrue(api.provisioning_receipt()["accountDeletedAbsent"])
+    def test_existing_or_wrong_identity_no_group_mutation(self):
+        api,state,events=self.api()
+        with self.assertRaises(E):api.provision_users_only("existing",I)
+        with self.assertRaises(E):api.provision_users_only(api._createdName,("different","b"*64))
+        self.assertEqual(events,[])
+    def test_nonempty_initial_refused_no_group_mutation(self):
+        api,state,events=self.api(self.sole())
+        with self.assertRaises(M["MembershipFailure"]):api.provision_users_only(api._createdName,I)
+        self.assertEqual(events,[]);api.delete_exact(api._createdName,I);self.assertEqual(events,["delete"])
+    def test_nonzero_add_status_not_retried_or_removed(self):
+        api,state,events=self.api(add_code=1378)
+        with self.assertRaises(M["MembershipFailure"]):api.provision_users_only(api._createdName,I)
+        self.assertEqual(events,["add"]);api.delete_exact(api._createdName,I);self.assertEqual(events,["add","delete"])
+        with self.assertRaises(E):api.provisioning_receipt()
+    def test_nonzero_remove_retains_nonpass_but_exact_account_deleted(self):
+        api,state,events=self.api(remove_code=5);api.provision_users_only(api._createdName,I)
+        with self.assertRaises(M["MembershipFailure"]):api.delete_exact(api._createdName,I)
+        self.assertEqual(events,["add","remove","delete"]);self.assertIsNone(state["identity"])
+        with self.assertRaises(E):api.provisioning_receipt()
+    def test_post_add_wrong_membership_no_logon(self):
+        api,state,events=self.api();rows=iter([self.empty(),self.empty(),self.empty()])
+        api.membership_observation=lambda _:next(rows)
+        with self.assertRaises(M["MembershipFailure"]):api.provision_users_only(api._createdName,I)
+        self.assertEqual(events,["add"]);api.delete_exact(api._createdName,I);self.assertEqual(events,["add","remove","delete"])
 if __name__=="__main__":unittest.main()

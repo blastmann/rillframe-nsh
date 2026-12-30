@@ -237,3 +237,46 @@ sole exact Builtin Users only, no fallback if empty or unknown. A new
 membership NONPASS receipt can additionally record exact account deletion
 only if the pre-logon owned SID was rechecked, NetUserDel succeeded, and
 verified absent; old receipt is never relabeled.
+
+## Actual empty membership and explicit fresh-account Users policy
+
+Run 52729481921 / job 163195096766 / attempt1 exact 1d1d7434:
+actual 223 source tests passed. Both local direct and LG_INCLUDE_INDIRECT
+queries returned status0, zero entries, null buffers. Actual well-known
+Users localized reverse lookup was complete SidTypeAlias4. Old policy
+correctly refused before LogonUser/child. The already-created exact account
+was deleted by exact SID recheck/NetUserDel/absence (actual verified).
+Artifact 18230329946 ZIP826B SHA
+3943e83d47d2fed475b54754237c9296e49077784eaf658843d86410254d2894,
+inner raw1230B SHA
+3cc0982d79073d1dd3fbb5360b81db9d420fd1afa6b90f82c00db6f117e55897
+retained unchanged. This does not relabel either historical NONPASS.
+
+New separately reviewed disposable-host provisioning policy only permits
+an exact freshly created and privately retained nonce account SID to be
+added to the existing well-known Builtin Users S-1-5-32-545 (not an
+Administrators group, existing account, privilege/elevation or host ACL).
+It first requires the observed initial direct+indirect success/empty and
+exact current local alias reverse and forward SID proof; actual NetLocal-
+GroupAddMembers level0 receives one member SID only. Record numeric status,
+then require both direct and indirect queries prove sole exact Users and
+later ordinary medium nonadmin primary token. No automatic retry, no
+fallback if status nonzero or membership unknown. On scope closure only
+the same account SID we added is removed from the same exact well-known
+Users group (NetLocalGroupDelMembers level0); requery both empty, then
+exact SID account deletion/absence. If removal is uncertain, still only
+the exact owned account may be deleted, and the result remains NONPASS.
+Other memberships/accounts are never enumerated or changed. Success
+requires actual add0/post sole Users/remove0/post-removal empty + exact
+account absence. Failure receipts retain actual numeric status/diagnostic
+and distinguish account deletion from membership restoration. No private
+identifiers/paths/credentials. No actual API or account operation yet.
+
+Primary group mutation APIs:
+https://learn.microsoft.com/en-us/windows/win32/api/lmaccess/nf-lmaccess-netlocalgroupaddmembers
+https://learn.microsoft.com/en-us/windows/win32/api/lmaccess/ns-lmaccess-localgroup_members_info_0
+https://learn.microsoft.com/en-us/windows/win32/api/lmaccess/nf-lmaccess-netlocalgroupdelmembers
+
+No change to full-native admission, restricted baseline, release, Cargo or
+default behavior; actual harmless hosted validation again requires exact
+independent source review and root authorization.

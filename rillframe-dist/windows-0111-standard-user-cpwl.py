@@ -162,7 +162,7 @@ FLAGS=("ledgerStarted","jobCreated","processCreated","processHandlePresent","thr
 class Trace:
     def __init__(self):
         self.row={**dict.fromkeys(FLAGS,False),**dict.fromkeys(("rootExit","totalProcesses","activeProcesses"),None)}
-        self.phase="admission";self.errorCode=None;self.first=None;self.rollback=None;self.childDiagnostic=None;self.childCapture=None;self.memberDiagnostic=None
+        self.phase="admission";self.errorCode=None;self.first=None;self.rollback=None;self.childDiagnostic=None;self.childCapture=None;self.memberDiagnostic=None;self.entryDiagnostic=None
     def begin(self,phase):need(phase in PHASES);self.phase=phase;self.errorCode=None
     def error(self,error):
         if type(error) is int and 0<error<=0xffffffff:self.errorCode=error
@@ -172,9 +172,9 @@ class Trace:
         if f["ctypesArgumentError"]:f["errorCode"]=None
         if cleanup:self.rollback=f
         elif self.first is None:self.first=f
-    def report(self):return validate_trace({"schema":2,**self.row,"firstFailure":self.first,"rollbackFailure":self.rollback,"childDiagnostic":self.childDiagnostic,"childCapture":self.childCapture,"memberDiagnostic":self.memberDiagnostic})
+    def report(self):return validate_trace({"schema":3,**self.row,"firstFailure":self.first,"rollbackFailure":self.rollback,"childDiagnostic":self.childDiagnostic,"childCapture":self.childCapture,"memberDiagnostic":self.memberDiagnostic,"entryDiagnostic":self.entryDiagnostic})
 def validate_trace(row):
-    need(type(row) is dict and type(row.get("schema")) is int and row["schema"] in (1,2) and G["exact"](row,"schema firstFailure rollbackFailure rootExit totalProcesses activeProcesses "+" ".join(FLAGS)+(" childDiagnostic childCapture memberDiagnostic" if row["schema"]==2 else "")) and all(type(row[k]) is bool for k in FLAGS))
+    need(type(row) is dict and type(row.get("schema")) is int and row["schema"] in (1,2,3) and G["exact"](row,"schema firstFailure rollbackFailure rootExit totalProcesses activeProcesses "+" ".join(FLAGS)+(" childDiagnostic childCapture memberDiagnostic" if row["schema"]>=2 else "")+(" entryDiagnostic" if row["schema"]==3 else "")) and all(type(row[k]) is bool for k in FLAGS))
     need(all(row[k] is None or G["uint"](row[k]) for k in ("rootExit","totalProcesses","activeProcesses")) and (row["totalProcesses"] is None)==(row["activeProcesses"] is None) and (row["totalProcesses"] is None or row["totalProcesses"]>=row["activeProcesses"]))
     for k,pre in (("jobCreated","ledgerStarted"),("processCreated","jobCreated"),("processHandlePresent","processCreated"),("threadHandlePresent","processCreated"),("assigned","processHandles"),("resumed","assigned"),("rootSignaled","processHandlePresent"),("ledgerClosed","cleanupDrainVerified"),("ledgerClosed","ledgerStarted"),("captureRemoved","ledgerClosed")):need(not row[k] or row[pre])
     need(row["processHandles"]==(row["processHandlePresent"] and row["threadHandlePresent"]) and (row["rootExit"] is None or row["rootSignaled"]))
@@ -183,7 +183,7 @@ def validate_trace(row):
     for key in ("firstFailure","rollbackFailure"):
         f=row[key]
         if f is not None:need(G["exact"](f,"phase errorCode ctypesArgumentError") and f["phase"] in PHASES and (f["errorCode"] is None or type(f["errorCode"]) is int and 0<f["errorCode"]<=0xffffffff) and type(f["ctypesArgumentError"]) is bool and (not f["ctypesArgumentError"] or f["errorCode"] is None))
-    if row["schema"]==2:
+    if row["schema"]>=2:
         M=runpy.run_path(str(HERE/"windows-0111-standard-user-cpwl-diagnostic.py"))
         capture=row["childCapture"]
         if capture is not None:
@@ -195,6 +195,13 @@ def validate_trace(row):
             raw=G["canonical"](d["proof"]);need(type(d["size"]) is int and d["size"]==capture["size"]==len(raw)<=CAP and d["sha256"]==sha(raw))
         if row["memberDiagnostic"] is not None:
             m=M["validate_job"](row["memberDiagnostic"]);need(row["assigned"] and row["rootSignaled"] and m["total"]==row["totalProcesses"] and m["active"]==row["activeProcesses"])
+        if row["schema"]==3:
+            diag=row["entryDiagnostic"]
+            if diag is not None:
+                need(row["rootSignaled"] and row["resumed"] and row["assigned"] and diag==M["entry_diagnostic"](row["rootExit"]) and row["memberDiagnostic"] is not None)
+                roots=[x for x in row["memberDiagnostic"]["members"] if x["role"]=="ROOT"]
+                need(len(roots)==1);root=roots[0]
+                need(root["exitCode"]==row["rootExit"] and root["newObserved"] is True and root["ownerTokenMatched"] is True and root["adminEnabled"] is False and root["restricted"] is False and root["tokenType"]==1 and root["executableSha256"]=="4d6f5f81a4bca11191c4c7c6b43632694d0a4ce74e068619d8fdc161d469859a" and root["size"]==104952)
     need(row["firstFailure"] is not None or row["rollbackFailure"] is not None);return row
 
 def run_cpwl(ledger,api,stage,credential,name,identity,old,privileges,desktop,profile,temp,work,claim,policy,parent,trace,userenv_observation=None):
@@ -272,6 +279,8 @@ def _run_cpwl(ledger,api,stage,credential,name,identity,old,privileges,desktop,p
                 trace.row["rootSignaled"]=True;z=counts();ec=D();need(exitcode(proc,C.byref(ec)));trace.row["rootExit"]=int(ec.value)
                 if z.active==0:
                     trace.memberDiagnostic=observer.finish(int(z.total),int(z.active))
+                    roots=[m for m in trace.memberDiagnostic["members"] if m["role"]=="ROOT" and m["newObserved"] and m["exitCode"]==int(ec.value)]
+                    if len(roots)==1:trace.entryDiagnostic=M["entry_diagnostic"](int(ec.value))
                     if ec.value==2:
                         # Descriptive only: exact held file after signaled root and actual active=0.
                         trace.childCapture={"status":"INVALID","size":None}
@@ -462,7 +471,7 @@ def validate_failure(row,expected):
     need(row["previousCpasNonpass"]=={"runId":52746097448,"status":"NOT_PASS","win32Error":1314,"receiptSha256":"1771d3ba6592c088359985a3837c89c2e0be3230b93ced9b2877bda25d38fde6"})
     if row["jobDiagnostic"] is not None:
         diag=validate_trace(row["jobDiagnostic"])
-        if diag["schema"]==2 and diag["childDiagnostic"] is not None:need(diag["childDiagnostic"]["proof"]["nonce"]==row["nonce"])
+        if diag["schema"]>=2 and diag["childDiagnostic"] is not None:need(diag["childDiagnostic"]["proof"]["nonce"]==row["nonce"])
     if row["schema"]==1:need(row["accountCleanupVerified"] is False)
     else:
         d=validate_detail(row["cleanupDetail"]);p=d["membershipProvisioning"]

@@ -11,6 +11,13 @@ R=runpy.run_path(str(HERE/"windows-0111-restricted-access-observation.py"))
 H=W.HANDLE;D=W.DWORD;P=C.c_void_p;B=W.BOOL
 KEY=0x52464357;CAP=32;MEMBERS=8
 PHASES=("claim","token","profile-api","profile-hold","ui","runtime-path","manifest","stdlib","modules","sources","proof","result-write")
+ENTRY_PHASES=("admission","userenv-pin","argv","runtime-path","api-setup","claim-path","result-path","claim-hold","claim-read","claim-parse","claim-identity","collect","result-open","result-identity","result-write","result-recheck","result-close","claim-release")
+ENTRY_CODES={phase:0x60+i for i,phase in enumerate(ENTRY_PHASES)}
+def entry_error(phase):
+    need(phase in ENTRY_CODES);return ENTRY_CODES[phase]
+def entry_diagnostic(root_exit):
+    by={v:k for k,v in ENTRY_CODES.items()}
+    return {"exitCode":root_exit,"phase":by[root_exit]} if type(root_exit) is int and root_exit in by else None
 REASONS=("PORT_ERROR","MEMBER_CAP","EVENT_CAP","UNRESOLVED_MEMBER","DUPLICATE_NEW","FOREIGN_EVENT","INCOMPLETE_COVERAGE","DRAIN_UNPROVEN","CLEANUP_UNVERIFIED")
 def need(ok):G["need"](ok,"CPWL_DIAGNOSTIC_NONPASS")
 def sha(v):return hashlib.sha256(G["canonical"](v)).hexdigest()

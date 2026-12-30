@@ -101,6 +101,18 @@ class Tests(unittest.TestCase):
         self.assertEqual(seen,[])
         raw,failed=child["collect_bound"]({"claim":self.claim},self.claim["nonce"],failing)
         self.assertTrue(failed);self.assertEqual(len(seen),1);self.assertEqual(json.loads(raw)["phase"],"profile-api");self.assertNotIn(b"secret",raw)
+    def test_reserved_entry_codes_held_root_only(self):
+        M=runpy.run_path(str(HERE/"windows-0111-standard-user-cpwl-diagnostic.py"));self.assertIsNone(M["entry_diagnostic"](2))
+        for phase in M["ENTRY_PHASES"]:
+            code=M["entry_error"](phase);self.assertEqual(M["entry_diagnostic"](code),{"exitCode":code,"phase":phase})
+        with self.assertRaises(ValueError):M["entry_error"]("arbitrary path")
+        t=P["Trace"]();t.row.update(ledgerStarted=True,jobCreated=True,processCreated=True,processHandlePresent=True,threadHandlePresent=True,processHandles=True,assigned=True,resumed=True,rootSignaled=True,rootExit=M["entry_error"]("claim-read"),totalProcesses=2,activeProcesses=0)
+        t.entryDiagnostic=M["entry_diagnostic"](t.row["rootExit"])
+        root={"identitySha256":H("root"),"role":"ROOT","executableSha256":"4d6f5f81a4bca11191c4c7c6b43632694d0a4ce74e068619d8fdc161d469859a","size":104952,"ownerTokenMatched":True,"tokenSession":2,"tokenType":1,"tokenStateSha256":H("token"),"adminEnabled":False,"restricted":False,"exitCode":t.row["rootExit"],"newObserved":True}
+        t.memberDiagnostic={"schema":1,"total":2,"active":0,"members":[root],"reasons":["INCOMPLETE_COVERAGE"],"coverageComplete":False,"authority":False}
+        t.begin("capture");t.capture(ValueError("private"));row=t.report()
+        for alter in ({"rootExit":2},{"entryDiagnostic":{"exitCode":2,"phase":"claim-read"}},{"entryDiagnostic":{"exitCode":row["rootExit"],"phase":"profile-api"}},{"rootSignaled":False},{"memberDiagnostic":None}):
+            with self.assertRaises(ValueError):P["validate_trace"]({**row,**alter})
     def test_job_observer_holds_only_notified_and_no_role_authority(self):
         M=runpy.run_path(str(HERE/"windows-0111-standard-user-cpwl-diagnostic.py"));o=object.__new__(M["Observer"])
         def row(role,pid):

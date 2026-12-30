@@ -280,3 +280,37 @@ https://learn.microsoft.com/en-us/windows/win32/api/lmaccess/nf-lmaccess-netloca
 No change to full-native admission, restricted baseline, release, Cargo or
 default behavior; actual harmless hosted validation again requires exact
 independent source review and root authorization.
+
+## Actual owned Users provisioning success, token NONPASS retained
+
+Run 52730726113/job 163199311591/attempt1 exact de7fb90c:
+all 230 source tests passed; actual fresh account initial direct/indirect
+empty, actual NetLocalGroupAddMembers status0, both post queries exactly
+one BUILTIN_USERS SidTypeAlias4 and reverse alias match. LogonUser succeeded
+(boundary thereafter token); no primary token acceptance or child was
+observed. Actual exact owned membership removal status0, both post-removal
+queries empty, exact account deletion and absence verified. Overall
+NONPASS token boundary remains immutable, not an inferred privilege or
+session failure. Artifact18231164922 ZIP1006B SHA
+eb054c76e8cc907c8fbb126288bdde95d50b374846b75266c368f068e5c47200,
+inner2377B SHA4a22d28ca4b8b6d76940a9796acf55159188d86e5f8b48d3a6f9ac6895e187e4.
+All legacy/compile/native/release steps skipped.
+
+The narrow successor collects finite actual harmless token observations
+before evaluating the same exact original predicate: account SID match
+boolean (never raw SID), medium integrity RID, actual primary token type,
+raw elevation type/value, group count plus exact admin/Users numeric
+attribute bits and logon SID count, actual restricting count and
+IsTokenRestricted, expected vs actual session, numeric privilege attribute
+bits and bounded standard system privilege names from known LUID bindings
+or actual LookupPrivilegeNameW. Unknown names remain null with lookup
+error; no raw LUID, user name, password, other group IDs, paths, or
+credentials. Query/shape failure carries finite stage and nullable
+immediate Win32 error, without a guessed predicate. Complete predicate
+failure carries the exact derived rejected predicate list. The exact
+historical five-name privilege set, normal medium/noadmin/elevation,
+Users/logon SID/session predicates are unchanged; no privilege is enabled
+or disabled, no normal-token fallback, no policy relaxation by guessed
+privilege. Child uses the same strict actual reader, no new native load.
+Only actual future independently reviewed hosted harmless preflight can
+establish the real token facts.

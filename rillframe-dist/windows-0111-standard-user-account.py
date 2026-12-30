@@ -86,8 +86,10 @@ class ProvisioningFailure(Exception):
         self.accountCleanupVerified=trace["accountDeletedAbsent"]
         self.cleanupStage="EXACT_SID_DELETED_ABSENT" if self.accountCleanupVerified else "UNVERIFIED"
         self.diagnostic=problem.diagnostic if type(problem).__name__=="MembershipFailure" else None
+        self.tokenDiagnostic=problem.tokenDiagnostic if type(problem).__name__=="TokenDiagnosticFailure" else None
+        if self.tokenDiagnostic is not None:validate_token_diagnostic(self.tokenDiagnostic)
         if self.diagnostic is not None:validate_membership_report(self.diagnostic)
-        stage=problem.args[0] if type(problem).__name__ in ("Refusal","MembershipFailure","ScopeError","JobError","ValueError") and len(problem.args)==1 and type(problem.args[0]) is str and re.fullmatch(r"[A-Za-z0-9_-]{1,64}",problem.args[0]) else "UNVERIFIED"
+        stage=problem.args[0] if type(problem).__name__ in ("Refusal","MembershipFailure","TokenDiagnosticFailure","ScopeError","JobError","ValueError") and len(problem.args)==1 and type(problem.args[0]) is str and re.fullmatch(r"[A-Za-z0-9_-]{1,64}",problem.args[0]) else "UNVERIFIED"
         super().__init__(stage)
 def account_name(nonce):
     need(G["nonce"](nonce),"name")
@@ -122,34 +124,86 @@ def password_buffer():
         yield C.cast(buf,P)
     finally:C.memset(C.addressof(buf),0,C.sizeof(buf))
 
-def read_token_row(a,ns,lookup_priv,sid_text,token,account,privilege_names,expected_session):
-    # Every scalar from GetTokenInformation of that actual handle.
-    def scalar(cls):
-        raw=a.token_info(token,cls);need(len(raw)==4,"token")
+TOKEN_QUERY_STAGES=("parent-session","user","integrity","groups","restrictions","known-group-sids","privilege-policy","privilege-rows","session","type","elevation-type","elevation","predicate")
+def token_diagnostic(expected_session,privilege_names):
+    return {"schema":1,"status":"QUERY_OR_SHAPE_NONPASS","stage":"parent-session","win32Error":None,"userMatched":None,"integrityRid":None,"groupCount":None,"adminFlags":None,"usersFlags":None,"logonSidCount":None,"restrictingSidCount":None,"isRestricted":None,"expectedSession":expected_session,"actualSession":None,"tokenType":None,"elevationType":None,"elevatedRaw":None,"expectedPrivilegeNames":list(privilege_names),"privilegeRows":None,"privilegePolicyMatched":None,"failedPredicates":[]}
+def derive_token_predicates(row):
+    bad=[]
+    pairs=(("account-sid",row["userMatched"] is True),("medium-integrity",row["integrityRid"]==8192),("ordinary-not-restricted",row["restrictingSidCount"]==0 and row["isRestricted"] is False),("administrators-absent",row["adminFlags"]==[]),("users-enabled",type(row["usersFlags"]) is list and len(row["usersFlags"])==1 and bool(row["usersFlags"][0]&4) and not row["usersFlags"][0]&0x10),("logon-sid",row["logonSidCount"]==1),("exact-privilege-policy",row["privilegePolicyMatched"] is True),("session",type(row["expectedSession"]) is int and row["expectedSession"]>0 and row["actualSession"]==row["expectedSession"]),("primary-token",row["tokenType"]==1),("default-elevation-type",row["elevationType"]==1),("not-elevated",row["elevatedRaw"]==0))
+    return [key for key,ok in pairs if not ok]
+def validate_token_diagnostic(row):
+    need(type(row) is dict and set(row)==set(token_diagnostic(None,())) and type(row["schema"]) is int and row["schema"]==1 and row["status"] in ("QUERY_OR_SHAPE_NONPASS","PREDICATE_NONPASS") and row["stage"] in TOKEN_QUERY_STAGES,"token")
+    need(all(row[k] is None or G["uint"](row[k]) for k in ("win32Error","integrityRid","groupCount","logonSidCount","restrictingSidCount","expectedSession","actualSession","tokenType","elevationType","elevatedRaw")) and (row["win32Error"] is None or row["win32Error"]>0),"token")
+    need(all(row[k] is None or type(row[k]) is bool for k in ("userMatched","isRestricted","privilegePolicyMatched")),"token")
+    for k in ("adminFlags","usersFlags"):
+        v=row[k];need(v is None or type(v) is list and len(v)<=256 and all(G["uint"](x) for x in v),"token")
+    exp=row["expectedPrivilegeNames"];need(type(exp) is list and exp==sorted(set(exp)) and set(exp)<=set(PRIVILEGE_NAMES),"token")
+    rows=row["privilegeRows"]
+    if rows is not None:
+        need(type(rows) is list and len(rows)<=128,"token")
+        for p in rows:
+            need(G["exact"](p,"name attributes lookupError") and (p["name"] is None or type(p["name"]) is str and bool(re.fullmatch(r"Se[A-Za-z0-9]{1,80}Privilege",p["name"]))) and G["uint"](p["attributes"]) and (p["lookupError"] is None or G["uint"](p["lookupError"]) and p["lookupError"]>0),"token")
+    if row["status"]=="PREDICATE_NONPASS":
+        need(row["stage"]=="predicate" and row["win32Error"] is None and all(row[k] is not None for k in ("userMatched","integrityRid","groupCount","adminFlags","usersFlags","logonSidCount","restrictingSidCount","isRestricted","expectedSession","actualSession","tokenType","elevationType","elevatedRaw","privilegeRows","privilegePolicyMatched")),"token")
+        need(row["failedPredicates"]==derive_token_predicates(row) and bool(row["failedPredicates"]),"token")
+        projected_match=sorted(p["name"] for p in rows if p["name"] is not None)==exp and len(rows)==len(exp) and all(p["lookupError"] is None and p["attributes"]&~3==0 for p in rows)
+        need(row["privilegePolicyMatched"]==projected_match,"token")
+        need(row["groupCount"]<=256 and row["restrictingSidCount"]<=256 and row["logonSidCount"]+len(row["adminFlags"])+len(row["usersFlags"])<=row["groupCount"],"token")
+    else:need(row["stage"]!="predicate" and row["failedPredicates"]==[],"token")
+    return row
+class TokenDiagnosticFailure(Refusal):
+    def __init__(self,diagnostic):
+        super().__init__("token");self.tokenDiagnostic=validate_token_diagnostic(diagnostic)
+def privilege_diagnostic(ns,lookup_name,key,flags,known):
+    if key in known:return {"name":known[key],"attributes":flags,"lookupError":None}
+    # Only bounded documented privilege identifiers, never raw LUIDs.
+    luid=ns["LUID"](key[1],key[0]);n=D();C.set_last_error(0)
+    ok=lookup_name(None,C.byref(luid),None,C.byref(n));error=C.get_last_error()&0xffffffff
+    if ok or error!=122 or not 0<n.value<=96:return {"name":None,"attributes":flags,"lookupError":error or None}
+    buf=C.create_unicode_buffer(n.value+1);n=D(len(buf));C.set_last_error(0)
+    ok=lookup_name(None,C.byref(luid),buf,C.byref(n));error=C.get_last_error()&0xffffffff
+    name=buf.value if ok and re.fullmatch(r"Se[A-Za-z0-9]{1,80}Privilege",buf.value) else None
+    return {"name":name,"attributes":flags,"lookupError":None if ok else error or None}
+
+def read_token_row(a,ns,lookup_priv,lookup_name,sid_text,token,account,privilege_names,expected_session):
+    # Collect the complete safe token facts before applying the exact old
+    # predicate. No privilege mutation, no raw user/group SID, no LUID.
+    trace=token_diagnostic(expected_session,privilege_names)
+    def begin(stage):trace["stage"]=stage;C.set_last_error(0)
+    def scalar(stage,cls):
+        begin(stage);raw=a.token_info(token,cls);need(len(raw)==4,"token")
         return int(D.from_buffer(raw).value)
-    def sid_row(cls):
-        raw=a.token_info(token,cls);need(len(raw)>=C.sizeof(ns["SID_ATTR"]),"token")
+    def sid_row(stage,cls):
+        begin(stage);raw=a.token_info(token,cls);need(len(raw)>=C.sizeof(ns["SID_ATTR"]),"token")
         return sid_text(ns["SID_ATTR"].from_buffer(raw).sid)
-    user=sid_row(1);need(user==account,"token")
-    integrity=sid_row(25);need(integrity[0]=="S-1-16-8192","token")
-    groups=a.group_rows(token,2);restrictions=a.group_rows(token,11)
-    need(not restrictions and not a.isRestricted(token),"token")
-    with a.known_sid(GROUP_ADMIN) as admin,a.known_sid(GROUP_USERS) as users:
-        ah=a.sid_hash(admin);uh=a.sid_hash(users)
-    adminrows=[flags for h,flags in groups if h==ah]
-    usersrows=[flags for h,flags in groups if h==uh]
-    logon=[h for h,flags in groups if flags&0xc0000000==0xc0000000]
-    need(len(logon)==1 and len(usersrows)==1 and usersrows[0]&4 and not usersrows[0]&0x10,"token")
-    need(type(privilege_names) is tuple and privilege_names==tuple(sorted(set(privilege_names))) and set(privilege_names)<=set(PRIVILEGE_NAMES),"token")
-    allowed={}
-    for p in privilege_names:
-        luid=ns["LUID"]();need(lookup_priv(None,p,C.byref(luid)),"token")
-        allowed[ns["luid_key"](luid)]=p
-    raw_priv=a.privilege_rows(token)
-    need(len(raw_priv)==len(allowed) and len({key for key,_ in raw_priv})==len(raw_priv) and set(key for key,_ in raw_priv)==set(allowed) and all(flags&~3==0 for _,flags in raw_priv),"token")
+    try:
+        user=sid_row("user",1);trace["userMatched"]=user==account
+        integrity=sid_row("integrity",25);match=re.fullmatch(r"S-1-16-([0-9]+)",integrity[0]);need(match is not None,"token");trace["integrityRid"]=int(match.group(1))
+        begin("groups");groups=a.group_rows(token,2);trace["groupCount"]=len(groups)
+        begin("restrictions");restrictions=a.group_rows(token,11);trace["restrictingSidCount"]=len(restrictions);trace["isRestricted"]=bool(a.isRestricted(token))
+        begin("known-group-sids")
+        with a.known_sid(GROUP_ADMIN) as admin,a.known_sid(GROUP_USERS) as users:
+            ah=a.sid_hash(admin);uh=a.sid_hash(users)
+        adminrows=[flags for h,flags in groups if h==ah];usersrows=[flags for h,flags in groups if h==uh];logon=[h for h,flags in groups if flags&0xc0000000==0xc0000000]
+        trace["adminFlags"]=adminrows;trace["usersFlags"]=usersrows;trace["logonSidCount"]=len(logon)
+        begin("privilege-policy");need(type(privilege_names) is tuple and privilege_names==tuple(sorted(set(privilege_names))) and set(privilege_names)<=set(PRIVILEGE_NAMES),"token")
+        allowed={}
+        for p in privilege_names:
+            luid=ns["LUID"]();need(lookup_priv(None,p,C.byref(luid)),"token")
+            allowed[ns["luid_key"](luid)]=p
+        begin("privilege-rows");raw_priv=a.privilege_rows(token)
+        trace["privilegePolicyMatched"]=bool(len(raw_priv)==len(allowed) and len({key for key,_ in raw_priv})==len(raw_priv) and set(key for key,_ in raw_priv)==set(allowed) and all(flags&~3==0 for _,flags in raw_priv))
+        trace["privilegeRows"]=[privilege_diagnostic(ns,lookup_name,key,flags,allowed) for key,flags in raw_priv]
+        trace["actualSession"]=scalar("session",12);trace["tokenType"]=scalar("type",8);trace["elevationType"]=scalar("elevation-type",18);trace["elevatedRaw"]=scalar("elevation",20)
+    except Exception:
+        trace["win32Error"]=(C.get_last_error()&0xffffffff) or None
+        raise TokenDiagnosticFailure(trace) from None
+    failed=derive_token_predicates(trace)
+    if failed:
+        trace.update(status="PREDICATE_NONPASS",stage="predicate",win32Error=None,failedPredicates=failed)
+        raise TokenDiagnosticFailure(trace)
     privilege_rows=sorted((allowed[key],flags) for key,flags in raw_priv)
-    session=scalar(12);need(session==expected_session,"token")
-    row={"userSidSha256":user[1],"logonSidSha256":logon[0],"sessionId":session,"tokenType":scalar(8),"integrityRid":8192,"elevationType":scalar(18),"elevated":bool(scalar(20)),"administratorsPresent":bool(adminrows),"administratorsEnabled":any(f&4 for f in adminrows),"administratorsDenyOnly":any(f&0x10 for f in adminrows),"builtinUsersEnabled":True,"restrictingSidCount":len(restrictions),"privilegeRowsSha256":sha(G["canonical"](privilege_rows)),"privilegePolicyVerified":True}
+    row={"userSidSha256":user[1],"logonSidSha256":logon[0],"sessionId":trace["actualSession"],"tokenType":trace["tokenType"],"integrityRid":trace["integrityRid"],"elevationType":trace["elevationType"],"elevated":bool(trace["elevatedRaw"]),"administratorsPresent":bool(adminrows),"administratorsEnabled":any(f&4 for f in adminrows),"administratorsDenyOnly":any(f&0x10 for f in adminrows),"builtinUsersEnabled":True,"restrictingSidCount":len(restrictions),"privilegeRowsSha256":sha(G["canonical"](privilege_rows)),"privilegePolicyVerified":True}
     return G["validate_token"](row,account[1])
 
 class AccountAPIs:
@@ -179,6 +233,7 @@ class AccountAPIs:
         self.sid_text=bind(adv,"ConvertSidToStringSidW",B,[P,C.POINTER(P)])
         self.logon=bind(adv,"LogonUserW",B,[S,S,P,D,D,C.POINTER(H)])
         self.lookup_priv=bind(adv,"LookupPrivilegeValueW",B,[S,S,C.POINTER(self.A["LUID"])])
+        self.lookup_priv_name=bind(adv,"LookupPrivilegeNameW",B,[S,C.POINTER(self.A["LUID"]),W.LPWSTR,C.POINTER(D)])
         self.open_token=bind(adv,"OpenProcessToken",B,[H,D,C.POINTER(H)])
         self.process_session=bind(k,"ProcessIdToSessionId",B,[D,C.POINTER(D)])
     def _sid_text(self,sid):
@@ -359,7 +414,7 @@ class AccountAPIs:
             problem.provisioningDiagnostic=trace;problem.accountCleanupVerified=True;problem.cleanupStage="EXACT_SID_DELETED_ABSENT"
             raise problem from None
     def token_row(self,token,account,privilege_names,expected_session):
-        return read_token_row(self.a,self.A,self.lookup_priv,self._sid_text,token,account,privilege_names,expected_session)
+        return read_token_row(self.a,self.A,self.lookup_priv,self.lookup_priv_name,self._sid_text,token,account,privilege_names,expected_session)
     def logon_sid_text(self,token,row):
         raw=self.a.token_info(token,2);ns=self.A;n=D.from_buffer(raw).value
         need(n<=256 and len(raw)>=ns["GROUPS1"].entries.offset+n*C.sizeof(ns["SID_ATTR"]),"token")
@@ -372,8 +427,11 @@ class AccountAPIs:
         # a caller Boolean or a synthetic drain witness. The future exact
         # owner must replace this with its actual held resource ledger.
         raise Refusal("not-admitted")
-    def current_session(self):
-        d=D();need(self.process_session(os.getpid(),C.byref(d)) and d.value>0,"token")
+    def current_session(self,privilege_names):
+        d=D();C.set_last_error(0);ok=self.process_session(os.getpid(),C.byref(d));error=C.get_last_error()&0xffffffff
+        if not ok or not d.value:
+            trace=token_diagnostic(int(d.value) if ok else None,privilege_names);trace["win32Error"]=error or None
+            raise TokenDiagnosticFailure(trace)
         return int(d.value)
 
 @contextmanager
@@ -394,7 +452,7 @@ def owned_account(api,nonce,privilege_names):
             except MembershipFailure as problem:membership_failure=problem;raise
             token=api.logon_user(name,password)
         # Password is already zeroed before yielding any owned handle.
-        row=api.token_row(token,identity,privilege_names,api.current_session())
+        row=api.token_row(token,identity,privilege_names,api.current_session(privilege_names))
         yielded=True
         yield name,identity,token,row
     finally:

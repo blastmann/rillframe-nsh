@@ -16,7 +16,7 @@ class Fake:
         assert password and C.wstring_at(password)
         self.events.append("logon");return 1
     def token_row(self,*args):self.events.append("token");return {"synthetic":True}
-    def current_session(self):return 2
+    def current_session(self,privilege_names):return 2
     def require_dependents_closed(self):
         self.events.append("drain")
         if not self.drained:raise E("not-admitted")
@@ -197,4 +197,56 @@ class ProvisioningTest(unittest.TestCase):
         api.membership_observation=lambda _:next(rows)
         with self.assertRaises(M["MembershipFailure"]):api.provision_users_only(api._createdName,I)
         self.assertEqual(events,["add"]);api.delete_exact(api._createdName,I);self.assertEqual(events,["add","remove","delete"])
+class TokenDiagnosticTest(unittest.TestCase):
+    def make(self,privileges=None,session=2,integrity=8192,admin=False):
+        ns=runpy.run_path(str(Path(__file__).with_name("windows-0111-restricted-access-observation.py")))
+        names=tuple(sorted(M["PRIVILEGE_NAMES"]))
+        indexes={p:i+100 for i,p in enumerate(names)};bykey={v:k for k,v in indexes.items()}
+        privileged=privileges if privileges is not None else [(0,v,0) for v in indexes.values()]
+        class API:
+            def token_info(self,t,cls):
+                if cls in (1,25):
+                    b=C.create_string_buffer(C.sizeof(ns["SID_ATTR"]));ns["SID_ATTR"].from_buffer(b).sid=1 if cls==1 else 2;return b
+                value={12:session,8:1,18:1,20:0}[cls];b=C.create_string_buffer(4);M["D"].from_buffer(b).value=value;return b
+            def group_rows(self,t,cls):
+                if cls==11:return []
+                rows=[("c"*64,4),("b"*64,0xc0000000)]
+                if admin:rows.append(("a"*64,4))
+                return rows
+            def isRestricted(self,t):return False
+            @contextmanager
+            def known_sid(self,name):yield name
+            def sid_hash(self,sid):return "a"*64 if sid==M["GROUP_ADMIN"] else "c"*64
+            def privilege_rows(self,t):return [((hi,lo),flags) for hi,lo,flags in privileged]
+        def lookup(_sys,name,ptr):
+            v=C.cast(ptr,C.POINTER(ns["LUID"])).contents;v.low=indexes[name];v.high=0;return 1
+        def lookup_name(_sys,ptr,buf,n):
+            value=C.cast(ptr,C.POINTER(ns["LUID"])).contents.low
+            name=bykey.get(value,"SeRemoteShutdownPrivilege")
+            if buf is None:
+                C.cast(n,C.POINTER(M["D"]))[0]=len(name)+1;C.set_last_error(122);return 0
+            buf.value=name;return 1
+        account=("S-1-5-21-1-2-3-4","1"*64)
+        def sid_text(ptr):return account if ptr==1 else ("S-1-16-"+str(integrity),"2"*64)
+        return (API(),ns,lookup,lookup_name,sid_text,1,account,names,2)
+    def test_exact_old_token_pass(self):
+        row=M["read_token_row"](*self.make());self.assertEqual(row["integrityRid"],8192);self.assertTrue(row["privilegePolicyVerified"])
+    def test_actual_expected_privileges_mismatch_not_relaxed(self):
+        args=self.make(privileges=[(0,999,2)])
+        with self.assertRaises(M["TokenDiagnosticFailure"]) as e:M["read_token_row"](*args)
+        row=e.exception.tokenDiagnostic;self.assertEqual(row["failedPredicates"],["exact-privilege-policy"])
+        self.assertEqual(row["privilegeRows"],[{"name":"SeRemoteShutdownPrivilege","attributes":2,"lookupError":None}]);self.assertFalse(row["privilegePolicyMatched"])
+        self.assertNotIn("S-1-5-21",repr(row));self.assertNotIn("999",repr(row))
+    def test_independent_failed_predicates(self):
+        with self.assertRaises(M["TokenDiagnosticFailure"]) as e:M["read_token_row"](*self.make(session=0,integrity=12288,admin=True))
+        self.assertEqual(e.exception.tokenDiagnostic["failedPredicates"],["medium-integrity","administrators-absent","session"])
+        self.assertEqual(e.exception.tokenDiagnostic["adminFlags"],[4])
+        tampered=copy.deepcopy(e.exception.tokenDiagnostic);tampered["failedPredicates"]=[]
+        with self.assertRaises(E):M["validate_token_diagnostic"](tampered)
+    def test_query_failure_does_not_infer_predicate(self):
+        args=self.make()
+        def fail(*_):C.set_last_error(5);raise E("token")
+        args[0].token_info=fail
+        with self.assertRaises(M["TokenDiagnosticFailure"]) as e:M["read_token_row"](*args)
+        row=e.exception.tokenDiagnostic;self.assertEqual((row["status"],row["stage"],row["win32Error"],row["failedPredicates"]),("QUERY_OR_SHAPE_NONPASS","user",5,[]))
 if __name__=="__main__":unittest.main()

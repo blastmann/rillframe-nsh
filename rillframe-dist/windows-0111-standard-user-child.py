@@ -19,6 +19,7 @@ def main():
     api=R["APIs"]();bind=A["bind"];adv=C.WinDLL("advapi32.dll",winmode=0x800,use_last_error=True)
     ss=bind(adv,"ConvertSidToStringSidW",W.BOOL,[C.c_void_p,C.POINTER(C.c_void_p)])
     lookup=bind(adv,"LookupPrivilegeValueW",W.BOOL,[W.LPCWSTR,W.LPCWSTR,C.POINTER(R["LUID"])])
+    lookup_name=bind(adv,"LookupPrivilegeNameW",W.BOOL,[W.LPCWSTR,C.POINTER(R["LUID"]),W.LPWSTR,C.POINTER(W.DWORD)])
     def sid_text(sid):
         p=C.c_void_p();G["need"](api.validsid(sid) and ss(sid,C.byref(p)) and bool(p.value),"child SID")
         try:return C.wstring_at(p),api.sid_hash(sid)
@@ -27,7 +28,7 @@ def main():
         t=api.token_info(tok,1);G["need"](len(t)>=C.sizeof(R["SID_ATTR"]),"child token user")
         own=sid_text(R["SID_ATTR"].from_buffer(t).sid)
         G["need"](own[1]==expected["userSidSha256"],"actual child account")
-        actual=A["read_token_row"](api,R,lookup,sid_text,tok,own,tuple(claim["privilegeNames"]),expected["sessionId"])
+        actual=A["read_token_row"](api,R,lookup,lookup_name,sid_text,tok,own,tuple(claim["privilegeNames"]),expected["sessionId"])
         G["need"](actual==expected,"actual child token differs")
         # Parent already verified GetUserProfileDirectoryW + ProfileList
         # for this actual token. Child independently verifies the same held

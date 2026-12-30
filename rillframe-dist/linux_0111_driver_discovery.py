@@ -23,7 +23,48 @@ FLAGS = ("CANDIDATE", "ANDROID_ONLY", "ROOT_CODEGEN", "RESOLVER_ONLY", "FROZEN_L
 # Explicit finite diagnostics; never print arbitrary exception messages, paths or env.
 STAGES = frozenset(('gate', 'cc-identity', 'gcc-identity', 'cc-gcc-alias', 'ld-identity', 'ld-alias', 'dpkg-identity', 'cc-version', 'cc-target', 'cc-full-version', 'gcc-version', 'gcc-target', 'gcc-full-version', 'cc-package', 'collect2-query', 'collect2-identity', 'collect2-package', 'ld-query', 'ld-resolution', 'ld-version', 'ld-package', 'rustc-presence', 'rustc-version', 'final-identities', 'receipt'))
 REASONS = frozenset(('DRIVER_PIN', 'INPUT_CHANGED', 'INPUT_FILE', 'LINUX_DRIVER_ADMISSION', 'LINUX_DRIVER_ALIAS_MISMATCH', 'LINUX_DRIVER_CHANGED', 'LINUX_DRIVER_COLLECT2', 'LINUX_DRIVER_DIAGNOSTIC_STAGE', 'LINUX_DRIVER_DISCOVERY_NONPASS', 'LINUX_DRIVER_ELF', 'LINUX_DRIVER_EXEC_MODE', 'LINUX_DRIVER_FINAL_IDENTITY', 'LINUX_DRIVER_FULL_VERSION', 'LINUX_DRIVER_LD_ALIAS', 'LINUX_DRIVER_LD_REPORT', 'LINUX_DRIVER_LEXICAL', 'LINUX_DRIVER_LINKER_MISMATCH', 'LINUX_DRIVER_ONLY', 'LINUX_DRIVER_PACKAGE_ID', 'LINUX_DRIVER_PACKAGE_OWNER', 'LINUX_DRIVER_PACKAGE_PATH', 'LINUX_DRIVER_PACKAGE_VERSION', 'LINUX_DRIVER_PATH_SCOPE', 'LINUX_DRIVER_QUERY_EMPTY', 'LINUX_DRIVER_QUERY_EXIT', 'LINUX_DRIVER_QUERY_STDERR', 'LINUX_DRIVER_RECEIPT_CAP', 'LINUX_DRIVER_RUN_IDENTITY', 'LINUX_DRIVER_RUSTC_ID', 'LINUX_DRIVER_STREAM_CAP', 'LINUX_DRIVER_TARGET', 'LINUX_DRIVER_TIMEOUT', 'LINUX_DRIVER_VERSION', 'LINUX_DRIVER_VERSION_MISMATCH', 'NONCANONICAL_PATH'))
-def failure_label(exc,stage):
+
+# GCC -print-prog-name searches for a program, not necessarily a canonical
+# absolute path. Classify raw bytes without resolving, opening or printing
+# any rejected path; the original exact collect2 predicate remains unchanged.
+def collect2_shape(raw):
+    need(type(raw) is bytes and 0<len(raw)<=CAP,"LINUX_DRIVER_COLLECT2")
+    ending="CRLF" if raw.endswith(b"\r\n") else "LF" if raw.endswith(b"\n") else "NONE"
+    body=raw[:-2] if ending=="CRLF" else raw[:-1] if ending=="LF" else raw
+    ascii_path=bool(re.fullmatch(rb"[A-Za-z0-9_./+-]+",body))
+    form="INVALID"
+    if ascii_path:form="ABSOLUTE" if body.startswith(b"/") else "BARE" if b"/" not in body else "RELATIVE"
+    prefix="OTHER"
+    version="NOT_APPLICABLE"
+    known=b"/usr/lib/gcc/x86_64-linux-gnu/"
+    if body.startswith(known):
+        prefix="GCC_TARGET"
+        parts=body[len(known):].split(b"/")
+        if len(parts)==2:
+            version="INTEGER" if re.fullmatch(rb"[0-9]+",parts[0]) else "DOTTED" if re.fullmatch(rb"[0-9]+(?:\.[0-9]+)+",parts[0]) else "OTHER"
+        else:version="NESTED"
+    elif body.startswith(b"/usr/lib/gcc/"):prefix="GCC_OTHER"
+    elif body.startswith(b"/usr/bin/"):prefix="USR_BIN"
+    elif body.startswith(b"/usr/libexec/gcc/"):prefix="GCC_LIBEXEC"
+    elif body==b"collect2":prefix="BARE_COLLECT2"
+    return {"bytes":len(raw),"sha256":sha(raw),"ending":ending,"form":form,"prefix":prefix,
+            "version":version,"basenameCollect2":body.rsplit(b"/",1)[-1]==b"collect2",
+            "dotSegments":any(x in (b".",b"..") for x in body.split(b"/")),
+            "duplicateSlash":b"//" in body,"internalLineBreak":b"\n" in body or b"\r" in body}
+
+def bounded_shape(shape):
+    fields={"ending":{"CRLF","LF","NONE"},"form":{"INVALID","ABSOLUTE","BARE","RELATIVE"},
+            "prefix":{"OTHER","GCC_TARGET","GCC_OTHER","USR_BIN","GCC_LIBEXEC","BARE_COLLECT2"},
+            "version":{"NOT_APPLICABLE","INTEGER","DOTTED","OTHER","NESTED"}}
+    flags={"basenameCollect2","dotSegments","duplicateSlash","internalLineBreak"}
+    need(type(shape) is dict and set(shape)==set(fields)|flags|{"bytes","sha256"}
+         and type(shape["bytes"]) is int and 0<shape["bytes"]<=CAP
+         and type(shape["sha256"]) is str and re.fullmatch(r"[0-9a-f]{64}",shape["sha256"]) is not None
+         and all(type(shape[k]) is str and shape[k] in v for k,v in fields.items())
+         and all(type(shape[k]) is bool for k in flags),"LINUX_DRIVER_DIAGNOSTIC_STAGE")
+    return pack(shape).decode("ascii").strip()
+
+def failure_label(exc,stage,shape=None):
     need(stage in STAGES,"LINUX_DRIVER_DIAGNOSTIC_STAGE")
     if isinstance(exc,OSError):
         n=exc.errno
@@ -33,7 +74,9 @@ def failure_label(exc,stage):
     elif isinstance(exc,subprocess.SubprocessError):reason="SUBPROCESS_ERROR"
     elif isinstance(exc,ValueError) and len(exc.args)==1 and type(exc.args[0]) is str and exc.args[0] in REASONS:reason=exc.args[0]
     else:reason="UNCLASSIFIED"
-    return "LINUX_DRIVER_DISCOVERY_NONPASS stage="+stage+" reason="+reason
+    result="LINUX_DRIVER_DISCOVERY_NONPASS stage="+stage+" reason="+reason
+    if stage=="collect2-query" and reason=="LINUX_DRIVER_COLLECT2" and shape is not None:result+=" shape="+bounded_shape(shape)
+    return result
 
 def gate(env, machine, sysname):
     need(sysname == "Linux" and machine == "x86_64" and all(env.get(k)==v for k,v in {
@@ -145,6 +188,7 @@ def observe(env, progress=None):
         need(cc["fullVersion"]==gcc["fullVersion"],"LINUX_DRIVER_VERSION_MISMATCH")
         stage("cc-package");cc["package"]=gcc["package"]=source_package(dq,cc["resolved"])
         stage("collect2-query");raw,r=query(Path(cc["path"]),["-print-prog-name=collect2"],ch,deadline)
+        progress["collect2Shape"]=collect2_shape(raw)
         collect=single(raw,r"/usr/lib/gcc/x86_64-linux-gnu/[0-9]+/collect2","LINUX_DRIVER_COLLECT2")
         stage("collect2-identity");collector,coh=identity(stack,Path(collect),allowed);collector["query"]=r;stage("collect2-package");collector["package"]=source_package(dq,collector["resolved"])
         stage("ld-query");raw,r=query(Path(cc["path"]),["-print-prog-name=ld"],ch,deadline)
@@ -178,5 +222,5 @@ if __name__=="__main__":
     try:
         data=pack(observe(os.environ,progress));need(len(data)<=32768,"LINUX_DRIVER_RECEIPT_CAP")
     except (OSError,ValueError,UnicodeError,subprocess.SubprocessError) as exc:
-        raise SystemExit(failure_label(exc,progress["stage"])) from None
+        raise SystemExit(failure_label(exc,progress["stage"],progress.get("collect2Shape"))) from None
     print(data.decode("ascii"),end="")

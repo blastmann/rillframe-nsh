@@ -90,4 +90,24 @@ class TestDiscovery(unittest.TestCase):
             self.assertEqual(D.failure_label(ValueError(label),"collect2-query"),
                              "LINUX_DRIVER_DISCOVERY_NONPASS stage=collect2-query reason="+label)
 
+    def test_collect2_shape_never_resolves_rejected_paths(self):
+        cases=[(b"/usr/lib/gcc/x86_64-linux-gnu/13/collect2\n","ABSOLUTE","GCC_TARGET","INTEGER",False),
+               (b"/usr/lib/gcc/x86_64-linux-gnu/13.3.0/collect2\r\n","ABSOLUTE","GCC_TARGET","DOTTED",False),
+               (b"/usr/bin/../lib/gcc/x86_64-linux-gnu/13/collect2\n","ABSOLUTE","USR_BIN","NOT_APPLICABLE",True),
+               (b"collect2\n","BARE","BARE_COLLECT2","NOT_APPLICABLE",False),
+               (b"some/private/collect2\n","RELATIVE","OTHER","NOT_APPLICABLE",False),
+               (b"/secret/private-name\x00\n","INVALID","OTHER","NOT_APPLICABLE",False)]
+        with patch.object(D.Path,"resolve",side_effect=AssertionError("unexpected path resolution")):
+            for raw,form,prefix,ver,dots in cases:
+                row=D.collect2_shape(raw)
+                self.assertEqual((row["form"],row["prefix"],row["version"],row["dotSegments"]),(form,prefix,ver,dots))
+                self.assertEqual((row["bytes"],row["sha256"]),(len(raw),D.sha(raw)))
+                text=D.failure_label(ValueError("LINUX_DRIVER_COLLECT2"),"collect2-query",row)
+                self.assertIn("shape=",text);self.assertNotIn("/secret",text);self.assertNotIn("private-name",text)
+        row=D.collect2_shape(b"collect2\n");row["prefix"]="/secret"
+        with self.assertRaises(ValueError):D.failure_label(ValueError("LINUX_DRIVER_COLLECT2"),"collect2-query",row)
+    def test_collect2_shape_does_not_relax_admission(self):
+        for raw in (b"collect2\n",b"/usr/bin/../lib/gcc/x86_64-linux-gnu/13/collect2\n",b"/usr/lib/gcc/x86_64-linux-gnu/13.3/collect2\n"):
+            with self.assertRaises(ValueError):D.single(raw,r"/usr/lib/gcc/x86_64-linux-gnu/[0-9]+/collect2","LINUX_DRIVER_COLLECT2")
+
 if __name__=="__main__":unittest.main()

@@ -37,9 +37,14 @@ class ObserverTests(unittest.TestCase):
             roots=[("workspace",PurePosixPath("/home/runner/project"))];r=M.retain_public_map(p,out,roots);self.assertEqual(gzip.decompress(out.read_bytes()),p.read_bytes());self.assertEqual(r["rawMapSha256"],M.sha(p))
             p.write_bytes(b"LOAD /home/runner/.ssh/key\n")
             with self.assertRaises(ValueError):M.retain_public_map(p,root/"forbidden.gz",roots)
-            for raw in (b"LOAD /unreviewed/media/file.a\n",b"ghu_"+b"a"*30,b"ghr_"+b"b"*30,b"Bearer secretTOKEN1234"):
+            self.assertTrue(r["rawMapExported"]);self.assertEqual(r["redactedLineCount"],0);self.assertEqual(r["exportedMapSha256"],r["rawMapSha256"])
+            known=b"LOAD /home/runner/project/target/libnsh.rlib\n";unknown=b"LOAD /unreviewed/media/file.a and unrelated content\r\n"
+            p.write_bytes(known+unknown+unknown);san=root/"sanitized.gz";r=M.retain_public_map(p,san,roots);exported=gzip.decompress(san.read_bytes());line_hash=hashlib.sha256(unknown).hexdigest()
+            self.assertFalse(r["rawMapExported"]);self.assertEqual(r["rawMapSha256"],M.sha(p));self.assertEqual(r["rawMapBytes"],len(known+unknown+unknown));self.assertEqual(r["redactedLineCount"],2);self.assertEqual(r["redactedLineSha256"],[line_hash,line_hash]);self.assertEqual(r["exportedMapSha256"],hashlib.sha256(exported).hexdigest());self.assertEqual(r["exportedMapBytes"],len(exported));self.assertTrue(exported.startswith(known));self.assertNotIn(b"unreviewed/media",exported);self.assertNotIn(b"unrelated content",exported)
+            for raw in (b"ghu_"+b"a"*30,b"ghr_"+b"b"*30,b"Bearer secretTOKEN1234",unknown+b"/home/runner/.aws/credentials"):
                 p.write_bytes(raw)
                 with self.assertRaises(ValueError):M.retain_public_map(p,root/"forbidden.gz",roots)
+                self.assertFalse((root/"forbidden.gz").exists())
     def test_graph_reachability_retains_build_not_dev(self):
         packages=[{"id":i,"name":i,"source":None if i=="app" else "registry+https://example.invalid"} for i in ("app","normal","build","dev")]
         nodes=[{"id":"app","deps":[{"pkg":"normal","dep_kinds":[{"kind":None}]},{"pkg":"build","dep_kinds":[{"kind":"build"}]},{"pkg":"dev","dep_kinds":[{"kind":"dev"}]}]}]+[{"id":i,"deps":[]} for i in ("normal","build","dev")]

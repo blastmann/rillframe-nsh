@@ -49,6 +49,8 @@ jobs:
             rillframe-dist/android_0111_link_observer.py
             rillframe-dist/android_0111_material_observation.py
             rillframe-dist/test_android_0111_material_observation.py
+            rillframe-dist/android_0111_preinstalled_sdk.py
+            rillframe-dist/test_android_0111_preinstalled_sdk.py
       - name: Gate exact reviewed identity and observer tests
         env:
           EXPECTED_HEAD: ${{ inputs.expected_head }}
@@ -59,7 +61,7 @@ jobs:
           [[ "$EXPECTED_HEAD" =~ ^[0-9a-f]{40}$ && "$EXPECTED_TREE" =~ ^[0-9a-f]{40}$ ]]
           [[ "$GITHUB_SHA" = "$EXPECTED_HEAD" && "$(git rev-parse HEAD)" = "$EXPECTED_HEAD" && "$(git rev-parse HEAD^{tree})" = "$EXPECTED_TREE" ]]
           [[ -z "$(git status --porcelain --untracked-files=no)" ]]
-          (cd rillframe-dist && python3 -B -m unittest test_android_0111_material_observation -v)
+          (cd rillframe-dist && python3 -B -m unittest test_android_0111_material_observation test_android_0111_preinstalled_sdk -v)
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           repository: longbridge/nsh
@@ -98,35 +100,27 @@ jobs:
       - name: Install exact existing producer Linux dependencies
         run: sudo apt-get update && sudo apt-get install -y libgtk-4-dev libasound2-dev libwayland-dev pkg-config clang libclang-dev
       - if: matrix.part == 'android'
-        name: Install pinned Android and Kotlin toolchains (same producer recipe)
+        name: Observe exact preinstalled Android SDK and prepare pinned Kotlin
         shell: bash
         run: |
           set -euo pipefail
-          sdk="$RUNNER_TEMP/android-sdk"
-          mkdir -p "$sdk/cmdline-tools"
-          curl --fail --location --retry 3 https://dl.google.com/android/repository/commandlinetools-linux-11076708_latest.zip -o "$RUNNER_TEMP/android-cli.zip"
-          echo "2d2d50857e4eb553af5a6dc3ad507a17adf43d115264b1afc116f95c92e5e258  $RUNNER_TEMP/android-cli.zip" | sha256sum --check
-          unzip -q "$RUNNER_TEMP/android-cli.zip" -d "$sdk/cmdline-tools"
-          mv "$sdk/cmdline-tools/cmdline-tools" "$sdk/cmdline-tools/latest"
-          manager="$sdk/cmdline-tools/latest/bin/sdkmanager"
-          # Reuse only the exact already accepted hosted SDK license. No broad
-          # --licenses or implicit acceptance; fail if new approval is needed.
-          token=efa68a6b3c661d18699d5c026771d5911cdc2f83
-          [[ -f "$ANDROID_HOME/licenses/android-sdk-license" && ! -L "$ANDROID_HOME/licenses/android-sdk-license" ]]
-          grep -Fxq "$token" "$ANDROID_HOME/licenses/android-sdk-license"
-          mkdir "$sdk/licenses"
-          printf '%s\n' "$token" > "$sdk/licenses/android-sdk-license"
-          "$manager" --sdk_root="$sdk" --channel=0 'platforms;android-35' 'build-tools;35.0.0' 'ndk;30.0.16248370' </dev/null
-          ndk="$sdk/ndk/30.0.16248370"
+          sdk="$RUNNER_TEMP/android-sdk-view"
+          echo 'PREINSTALLED_SDK_CHECK_BEGIN'
+          python3 -B rillframe-dist/android_0111_preinstalled_sdk.py --view "$sdk" --receipt evidence/preinstalled-sdk.json
+          ndk=/usr/local/lib/android/sdk/ndk/30.0.16248370
           bin="$ndk/toolchains/llvm/prebuilt/linux-x86_64/bin"
           echo "ANDROID_HOME=$sdk" >> "$GITHUB_ENV"
+          echo "ANDROID_SDK_ROOT=$sdk" >> "$GITHUB_ENV"
           echo "ANDROID_NDK_HOME=$ndk" >> "$GITHUB_ENV"
           echo "CXX_aarch64_linux_android=$bin/aarch64-linux-android28-clang++" >> "$GITHUB_ENV"
           echo "CXX_armv7_linux_androideabi=$bin/armv7a-linux-androideabi28-clang++" >> "$GITHUB_ENV"
           echo "CXX_x86_64_linux_android=$bin/x86_64-linux-android28-clang++" >> "$GITHUB_ENV"
+          echo 'PINNED_KOTLIN_ARCHIVE_CHECK_BEGIN'
           curl --fail --location --retry 3 https://github.com/JetBrains/kotlin/releases/download/v2.1.20/kotlin-compiler-2.1.20.zip -o "$RUNNER_TEMP/kotlin.zip"
           echo "a118197b0de55ffab2bc8d5cd03a5e39033cfb53383d6931bc761dec0784891a  $RUNNER_TEMP/kotlin.zip" | sha256sum --check
+          echo 'PINNED_KOTLIN_SHA256_OK'
           unzip -q "$RUNNER_TEMP/kotlin.zip" -d "$RUNNER_TEMP/kotlin"
+          [[ -x "$RUNNER_TEMP/kotlin/kotlinc/bin/kotlinc" ]] || { echo 'PINNED_KOTLIN_EXECUTABLE_ABSENT'; exit 1; }
           echo "KOTLIN_HOME=$RUNNER_TEMP/kotlin/kotlinc" >> "$GITHUB_ENV"
       - name: Fetch only locked target graph inputs before observed build
         shell: bash
@@ -158,6 +152,7 @@ jobs:
           export RUSTC_WRAPPER="$GITHUB_WORKSPACE/rillframe-dist/android_0111_link_observer.py"
           if [[ "$NSH_AUDIT_PART" == android ]]; then
             python3 -B candidate/android.py upstream out/android
+            python3 -B rillframe-dist/android_0111_preinstalled_sdk.py --view "$ANDROID_HOME" --receipt evidence/preinstalled-sdk.json --recheck
             product=out/android/nsh.aar
           else
             python3 -B candidate/cli.py upstream out/cli
@@ -169,6 +164,9 @@ jobs:
           # Never claim a previously tested binary covers these new outputs.
           printf '%s\n' "$product" > evidence/product-name.txt
           sha256sum "$product" evidence/material-observation.json > evidence/subject-checksums.txt
+          if [[ "$NSH_AUDIT_PART" == android ]]; then
+            sha256sum evidence/preinstalled-sdk.json >> evidence/subject-checksums.txt
+          fi
       - name: Attest actual candidate products and material report (not release)
         uses: actions/attest-build-provenance@977bb373ede98d70efdf65b84cb5f73e068dcc2a
         with:

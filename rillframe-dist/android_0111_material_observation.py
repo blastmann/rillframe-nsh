@@ -70,13 +70,24 @@ def retain_public_map(path,destination,roots):
     # raw compiler environment or credentials. Reject secret-shaped content.
     raw=path.read_bytes();need(0<len(raw)<=256<<20,"map byte bound")
     need(not re.search(rb"(?:gh[psour]_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,}|(?i:Bearer)[ \t]+[A-Za-z0-9._~+/=-]{8,}|[A-Za-z]:[\\/]Users[\\/]|/\.ssh/|/\.aws/|/\.config/|https?://[^\s/]+:[^\s/]+@)",raw),"unexpected sensitive map content")
+    # An unreviewed path is not automatically public. Preserve raw map identity,
+    # but omit the ENTIRE affected line from export; never broaden a root based
+    # on an unobserved token. The raw map stays in the ephemeral hosted job.
     text=raw.decode("utf8",errors="strict")
-    for token in re.findall(r"(?<![A-Za-z0-9_./-])(/[^\s()<>\"']+)",text):
-        need(map_path_allowed(token,roots),"unreviewed absolute public map path")
+    redactions=[];exported=bytearray()
+    for line in text.splitlines(keepends=True):
+        line_bytes=line.encode("utf8")
+        if any(not map_path_allowed(token,roots) for token in re.findall(r"(?<![A-Za-z0-9_./-])(/[^\s()<>\"']+)",line)):
+            digest=hashlib.sha256(line_bytes).hexdigest();redactions.append(digest)
+            need(len(redactions)<=50000,"unreviewed map line cap")
+            exported.extend(("REDACTED_UNREVIEWED_PATH_LINE_SHA256 "+digest+"\n").encode("ascii"))
+        else:exported.extend(line_bytes)
+        need(len(exported)<=256<<20,"exported map byte cap")
+    need(exported and (redactions or exported==raw),"map export integrity")
     with destination.open("xb") as f:
-        with gzip.GzipFile(filename="",mode="wb",fileobj=f,mtime=0) as gz:gz.write(raw)
+        with gzip.GzipFile(filename="",mode="wb",fileobj=f,mtime=0) as gz:gz.write(exported)
     need(destination.stat().st_size<=24<<20,"compressed map cap")
-    return {"name":destination.name,"rawMapSha256":hashlib.sha256(raw).hexdigest(),"gzipSha256":sha(destination,24<<20),"gzipBytes":destination.stat().st_size}
+    return {"name":destination.name,"rawMapSha256":hashlib.sha256(raw).hexdigest(),"rawMapBytes":len(raw),"rawMapExported":not redactions,"exportedMapSha256":hashlib.sha256(exported).hexdigest(),"exportedMapBytes":len(exported),"redactedLineCount":len(redactions),"redactedLineSha256":redactions,"gzipSha256":sha(destination,24<<20),"gzipBytes":destination.stat().st_size}
 
 
 def reachable(meta, package):

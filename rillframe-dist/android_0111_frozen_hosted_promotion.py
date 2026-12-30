@@ -6,7 +6,7 @@ P=FP.P
 need=P.need
 REF="refs/heads/codex/nsh-0.11.1-clean-candidate"
 ARTIFACT="frozen-schema2-android-cli-candidate"
-ADMITTED_STAGING=None
+ADMITTED_STAGING={"releaseId":504291937,"assetId":973087945,"stagingTag":"nsh-0111-source-intake-c87a864d2e1934c9","name":"review-source-only.zip","bytes":228487839,"sha256":"c87a864d2e1934c99436b8c51ec7dd094aef8df817f743952748bf838dd21fce","members":5380,"claimSha256":"cdf5f92f16cb8cf744d207d1440b6350bbeef7792c57c3d9c96dcfd5cecadd02"}
 ADMITTED_PUBLICATION=None
 CAP=512<<20
 

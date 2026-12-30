@@ -11,9 +11,34 @@ def archive(rows):
 
 class TestHosted(unittest.TestCase):
     def test_no_pins_no_api(self):
-        with patch.object(H,"scope",side_effect=AssertionError("scope before pin")):
+        with patch.object(H,"ADMITTED_STAGING",None),patch.object(H,"ADMITTED_PUBLICATION",None),patch.object(H.FP,"APPROVED_FINAL_CLAIM_SHA",None),patch.object(H,"scope",side_effect=AssertionError("scope before pin")):
             for f,args in ((H.candidate,(Path("not-created"),{},)),(H.publish,({},))):
                 with self.assertRaises(ValueError):f(*args)
+    def test_exact_admitted_candidate_only(self):
+        self.assertEqual(H.ADMITTED_STAGING,{"releaseId":504291937,"assetId":973087945,"stagingTag":"nsh-0111-source-intake-c87a864d2e1934c9","name":"review-source-only.zip","bytes":228487839,"sha256":"c87a864d2e1934c99436b8c51ec7dd094aef8df817f743952748bf838dd21fce","members":5380,"claimSha256":"cdf5f92f16cb8cf744d207d1440b6350bbeef7792c57c3d9c96dcfd5cecadd02"})
+        self.assertEqual(H.FP.APPROVED_FINAL_CLAIM_SHA,H.ADMITTED_STAGING["claimSha256"])
+        self.assertIsNone(H.ADMITTED_PUBLICATION)
+        with patch.object(H,"scope",side_effect=AssertionError("publication must stop before scope")),self.assertRaises(ValueError):H.publish({})
+    @unittest.skipUnless(os.getenv("NSH_ACTUAL_SOURCE_STAGE"),"optional retained exact public-only source intake")
+    def test_actual_staging_and_claim(self):
+        base=Path(os.environ["NSH_ACTUAL_SOURCE_STAGE"])
+        pin=H.ADMITTED_STAGING
+        release=P.parse((base/"draft-uploaded-official.json").read_bytes())
+        asset=P.parse((base/"source-intake-asset-official.json").read_bytes())
+        def api(route,**kwargs):
+            if route=="":return {"full_name":P.REPO,"private":False}
+            if route==f'releases/{pin["releaseId"]}':return release
+            if route==f'releases/assets/{pin["assetId"]}':
+                if kwargs.get("raw"):return (base/"review-source-only.zip").read_bytes()
+                return asset
+            raise AssertionError("unexpected staging request")
+        with tempfile.TemporaryDirectory() as td:
+            root=Path(td)
+            c,pair=H.staging(root,pin,api)
+            self.assertEqual(P.sha((root/"claim.json").read_bytes()),pin["claimSha256"])
+            self.assertEqual(pair["upstream"],H.FP.F.QUICKJS_UPSTREAM)
+            self.assertEqual(len(list((root/"review/materials").iterdir())),5367)
+            self.assertFalse(c["formalReleaseAuthorized"])
     def test_blob_exact(self):
         raw=b"exact";pin={"bytes":len(raw),"sha256":P.sha(raw)}
         self.assertEqual(H.blob("fixed",pin,lambda *a,**k:raw),raw)

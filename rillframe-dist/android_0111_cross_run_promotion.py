@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Validate and assemble the independent Android/Linux candidate; never publish or switch defaults."""
 from pathlib import Path, PurePosixPath
-import argparse, collections, gzip, hashlib, io, json, re, stat, struct, subprocess, sys, tempfile, zipfile
+import argparse, collections, gzip, hashlib, io, json, re, stat, struct, subprocess, sys, tempfile, threading, zipfile
 import android_0111_release_gate as G
 sys.path.insert(0,str(Path(__file__).resolve().parents[1]/'candidate'))
 from android_aar import verify_aar
@@ -120,12 +120,82 @@ def artifact_bytes(kind,raw,p,temp):
     return {'product':product_path,'report':report_path,'receipt':receipt,'license':license,'reportJson':d,'subjects':subjects,'targetProduct':target_product,'maps':maps,'sdk':sdk if kind=='android' else None}
 
 
-def verify_attestation(path,p,subjects,runner=subprocess.run):
+def bounded_output(cmd,*,limit,timeout):
+    # Read at most limit+1 bytes, not an unbounded communicate/capture_output.
+    # Only this exact owned gh subprocess is terminated on a timeout/overflow.
+    with subprocess.Popen(cmd,stdout=subprocess.PIPE,stderr=subprocess.DEVNULL) as proc:
+        result=[]
+        def read():
+            try:result.append(proc.stdout.read(limit+1))
+            except OSError:result.append(None)
+        reader=threading.Thread(target=read,daemon=True);reader.start();reader.join(timeout)
+        if reader.is_alive() or not result or result[0] is None or len(result[0])>limit:
+            proc.kill();proc.wait(timeout=5);reader.join(5);raise ValueError('bounded GitHub output unavailable')
+        try:code=proc.wait(timeout=5)
+        except subprocess.TimeoutExpired:
+            proc.kill();proc.wait(timeout=5);raise ValueError('bounded GitHub caller did not exit')
+        need(code==0,'bounded GitHub caller failed')
+        return result[0]
+
+
+def verify_attestation(path,p,subjects,runner=bounded_output):
     cmd=['gh','attestation','verify',str(path),'--repo',REPO,'--signer-workflow',REPO+'/'+WORKFLOW,'--signer-digest',p['recipe'],'--source-digest',p['recipe'],'--source-ref',REF,'--deny-self-hosted-runners','--predicate-type','https://slsa.dev/provenance/v1','--format','json']
-    result=runner(cmd,capture_output=True,timeout=60,check=False);need(result.returncode==0 and 0<len(result.stdout)<=2<<20,'actual producer attestation missing');v=parse(result.stdout)
+    result=runner(cmd,limit=2<<20,timeout=60);need(0<len(result)<=2<<20,'actual producer attestation missing');v=parse(result)
     need(type(v) is list and len(v)==1,'exact producer attestation count');statement=v[0]['verificationResult']['statement'];actual=statement['subject'];need(type(actual) is list and len(actual)==len(subjects) and {x['name']:x['digest']['sha256'] for x in actual}==subjects and all(set(x['digest'])=={'sha256'} for x in actual),'actual attestation subject set differs')
     predicate=statement['predicate'];need(statement.get('predicateType')=='https://slsa.dev/provenance/v1' and predicate['runDetails']['metadata']['invocationId']==f'https://github.com/{REPO}/actions/runs/{p["run"]}/attempts/1' and predicate['buildDefinition']['externalParameters']['workflow']=={'path':WORKFLOW,'ref':REF,'repository':'https://github.com/'+REPO},'attestation actual invocation differs')
-    return result.stdout
+    return result
+
+
+PAIR_STEP='Verify exact cross-run producer artifacts and assemble neutral APK'
+SDK_STEP='Prepare only reviewed missing official emulator and API35 image'
+NATIVE_STEP='Execute exact neutral APK native acceptance'
+LOG_PREFIX=re.compile(r'neutral\t([^\t]+)\t\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?Z (.*)')
+PRE_DRAIN='Native nested fixture exact markers observed (pre-drain): '+', '.join(CASES)
+FINAL_DRAIN='Owned ADB/emulator groups and ports drained; native acceptance PASS'
+
+
+def verify_fixture_log(log,pair,receipt):
+    # Real GitHub job logs carry job/step/timestamp. Exact stdout prefixes,
+    # selected actual steps only: workflow shell script printout and unit-test
+    # fake OWNER rows are not acceptance evidence. No substring PASS filtering.
+    a=pair['producers']['android'];l=pair['producers']['linux'];pair_sha=sha(pack(pair_producers(pair)))
+    events=[];native=[]
+    for line in log.decode('utf8',errors='strict').splitlines():
+        m=LOG_PREFIX.fullmatch(line)
+        if not m:continue
+        step,body=m.groups()
+        if body.startswith('PAIR_INPUTS_OBSERVED '):
+            need(step==PAIR_STEP,'unexpected pair marker emitter')
+            events.append(('pair',parse(body.removeprefix('PAIR_INPUTS_OBSERVED '))))
+        elif step==SDK_STEP and body=='EXACT_SDK_LICENSE_RESTORED':events.append(('sdk',None))
+        elif step==NATIVE_STEP:
+            if body.startswith('OWNER '):
+                row=parse(body.removeprefix('OWNER '));need(type(row) is dict and row.get('state') in ('START','OBSERVE','PASS'),'actual native OWNER negative or malformed')
+                stage=row.get('stage')
+                if stage in ('apk_installed_identity','instrumentation','teardown'):native.append((stage,row));events.append((stage,row))
+            elif body.startswith('Native nested fixture exact markers observed') or body.startswith('Owned ADB/emulator groups and ports drained'):
+                need(body in (PRE_DRAIN,FINAL_DRAIN),'contradictory native terminal marker')
+                events.append(('pre' if body==PRE_DRAIN else 'final',None))
+    need([n for n,_ in events]==['pair','sdk']+['apk_installed_identity']*6+['instrumentation']*2+['pre','instrumentation']+['teardown']*7+['final'],'actual pair/SDK/native critical ordering or duplicate row differs')
+    need(events[0][1]=={'producerPairSha256':pair_sha,'androidAarSha256':a['productSha256'],'linuxCliSha256':l['productSha256'],'androidArtifactId':a['artifactId'],'linuxArtifactId':l['artifactId']},'actual new pair marker missing')
+    apk=[x for n,x in native if n=='apk_installed_identity'];inst=[x for n,x in native if n=='instrumentation'];drain=[x for n,x in native if n=='teardown']
+    def phases(rows,stage,count):
+        need(rows[0]=={'stage':stage,'state':'START'} and [x.get('state') for x in rows]==['START']+['OBSERVE']*count+['PASS'],'actual critical stage states differ')
+    phases(apk,'apk_installed_identity',4);phases(inst,'instrumentation',1);phases(drain,'teardown',5)
+    def output_ok(row):
+        return all(type(row.get(k)) is dict and set(row[k])=={'bytes','sample_sha256'} and type(row[k]['bytes']) is int and row[k]['bytes']>=0 and hex64(row[k]['sample_sha256']) for k in ('stdout','stderr')) and row['stderr']['bytes']==0 and row.get('returncode')==0
+    for row,check in zip(apk[1:4],('package_uid','base_apk_path','guest_sha256')):
+        shape(row,'stage state check returncode stderr stdout');need(row['check']==check and output_ok(row),'installed identity observation differs')
+    need(apk[4]=={'stage':'apk_installed_identity','state':'OBSERVE','base_apk_only':True,'sha256':receipt['hostGuestApkSha256'],'package_exact':True,'user0_uid':True} and apk[5]=={'stage':'apk_installed_identity','state':'PASS'},'actual exact installed APK differs')
+    q=inst[1];shape(q,'stage state fixture_kind known_observed_cases returncode instrumentation_codes unknown_case_count retired_a_stale_terms content_denial_terms failure_code instrumentation_code_count known_labels ordered_prefix raw_result_stream_count status_line_count stderr stdout')
+    need(output_ok(q) and q['fixture_kind']=='PASS' and q['known_observed_cases']==CASES and q['instrumentation_codes']==[-1] and q['unknown_case_count']==0 and q['retired_a_stale_terms']==[] and q['content_denial_terms']=={} and q['failure_code']=='UNKNOWN_OR_ABSENT' and q['instrumentation_code_count']==1 and q['known_labels']==[] and q['ordered_prefix'] is True and q['raw_result_stream_count']==1 and q['status_line_count']==0 and inst[2]=={'stage':'instrumentation','state':'PASS'},'actual instrumentation evidence differs')
+    shape(drain[1],'stage state console_stop returncode stderr stdout');need(drain[1]['console_stop']=='sent' and output_ok(drain[1]),'actual owned emulator stop differs')
+    need(drain[2]=={'stage':'teardown','state':'OBSERVE','console_stop':'leader_exited','returncode':0},'actual emulator leader exit differs')
+    for row,kind in zip(drain[3:5],('adb','emulator')):
+        shape(row,'stage state log summary');shape(row['summary'],'bytes labels sample_sha256');need(row['log']==kind and type(row['summary']['bytes']) is int and row['summary']['bytes']>=0 and type(row['summary']['labels']) is list and not row['summary']['labels'] and hex64(row['summary']['sample_sha256']),'actual bounded teardown log differs')
+    q=drain[5];shape(q,'stage state adopted_exit_codes adopted_previously_tracked forced_kill_count group_kinds group_members own_children_absent owner_exit ports process_groups reaped_direct_adopted reaped_exit_codes reaped_owned_descendants unscoped_adopted unscoped_kinds')
+    need(q['forced_kill_count']==0 and q['group_members']==q['group_kinds']==[{},{}] and q['own_children_absent'] is True and q['owner_exit']==[-15,0] and q['ports']=={} and q['process_groups']==['absent','absent'] and q['unscoped_adopted']==q['unscoped_kinds']=={} and all(type(q[k]) is int and q[k]>=0 for k in ('adopted_previously_tracked','reaped_direct_adopted','reaped_owned_descendants')) and all(type(q[k]) is list and all(type(v) is int and v==0 for v in q[k]) for k in ('adopted_exit_codes','reaped_exit_codes')),'actual owned process and port absence differs')
+    need(drain[6]=={'stage':'teardown','state':'PASS','forced_kill_count':0,'groups':2,'ports_empty':True,'owner_exit':[-15,0]},'actual final owned drain differs')
 
 
 def verify_fixture(pair,receipt_raw,log,api,fetch_job_log):
@@ -137,17 +207,11 @@ def verify_fixture(pair,receipt_raw,log,api,fetch_job_log):
     need(receipt['sdk']=={'emulator':'37.3.10','image':'android-35;google_apis;x86_64 rev9','licenseSha1':'efa68a6b3c661d18699d5c026771d5911cdc2f83','restored':True} and receipt['teardown']=={'forcedKillCount':0,'groups':2,'ownerExit':[-15,0],'portsEmpty':True},'paired fixture drain/SDK mismatch')
     # Future exact fixture prints this line AFTER validating/extracting both
     # independent producer archive members. Historical same-run receipts cannot match.
-    text=log.decode('utf8',errors='strict');markers=re.findall(r'PAIR_INPUTS_OBSERVED (\{[^\r\n]+\})',text);need(len(markers)==1 and parse(markers[0])=={'producerPairSha256':pair_sha,'androidAarSha256':a['productSha256'],'linuxCliSha256':l['productSha256'],'androidArtifactId':a['artifactId'],'linuxArtifactId':l['artifactId']},'actual new pair marker missing')
-    marker='Native nested fixture exact markers observed (pre-drain): '+', '.join(CASES)
-    need(text.count(marker)==1 and receipt['hostGuestApkSha256'] in text and text.index('PAIR_INPUTS_OBSERVED')<text.index(marker),'actual fixture marker/APK mismatch')
-    start=text.index('PAIR_INPUTS_OBSERVED');end=text.index(marker)
-    owners=lambda fragment:[parse(x) for x in re.findall(r'OWNER (\{[^\r\n]+\})',fragment)]
-    pre=owners(text[start:end]);post=owners(text[end:]);inst=[x for x in pre if x.get('stage')=='instrumentation' and x.get('fixture_kind')=='PASS'];apk=[x for x in pre if x.get('stage')=='apk_installed_identity' and x.get('base_apk_only') is True];drain=[x for x in post if x.get('stage')=='teardown' and x.get('state')=='PASS']
-    need(len(inst)==len(apk)==len(drain)==1 and inst[0].get('known_observed_cases')==CASES and inst[0].get('returncode')==0 and inst[0].get('instrumentation_codes')==[-1] and inst[0].get('unknown_case_count')==0 and inst[0].get('retired_a_stale_terms')==[] and apk[0].get('sha256')==receipt['hostGuestApkSha256'] and apk[0].get('package_exact') is True and apk[0].get('user0_uid') is True and drain[0].get('groups')==2 and drain[0].get('forced_kill_count')==0 and drain[0].get('ports_empty') is True and drain[0].get('owner_exit')==[-15,0] and 'EXACT_SDK_LICENSE_RESTORED' in text[start:end],'actual paired fixture instrumentation or post-drain proof differs')
+    verify_fixture_log(log,pair,receipt)
     r=api(f'actions/runs/{f["run"]}');j=api(f'actions/jobs/{f["job"]}');commit=api(f'commits/{f["recipe"]}')
     need(fetch_job_log(f['job'])==log,'reviewed fixture log is not the actual raw GitHub job log')
     need((r.get('id'),r.get('head_sha'),r.get('head_branch'),r.get('workflow_id'),r.get('path'),r.get('event'),r.get('run_attempt'),r.get('status'),r.get('conclusion'))==(f['run'],f['recipe'],FIXTURE_REF.removeprefix('refs/heads/'),FIXTURE_WORKFLOW_ID,FIXTURE_WORKFLOW,'workflow_dispatch',1,'completed','success') and (j.get('id'),j.get('run_id'),j.get('name'),j.get('status'),j.get('conclusion'))==(f['job'],f['run'],'neutral','completed','success') and commit.get('sha')==f['recipe'] and commit.get('commit',{}).get('tree',{}).get('sha')==f['tree'],'actual paired fixture origin differs')
-    job_step(j,'Execute exact neutral APK native acceptance')
+    for step in (PAIR_STEP,SDK_STEP,NATIVE_STEP):job_step(j,step)
     return receipt
 
 
@@ -244,14 +308,14 @@ def main():
     for name in ('android-artifact','linux-artifact','pair','native-receipt','native-log','review-directory'):p.add_argument('--'+name,type=Path,required=True)
     p.add_argument('--pair-sha256',required=True);p.add_argument('--review-sha256',required=True);p.add_argument('--candidate-output',type=Path);a=p.parse_args()
     pair=pair_claim(G.read_file(a.pair,1<<20),a.pair_sha256)
-    def api(path):return parse(subprocess.check_output(['gh','api',f'repos/{REPO}/{path}'],timeout=60))
+    def api(path):return parse(bounded_output(['gh','api',f'repos/{REPO}/{path}'],limit=2<<20,timeout=60))
     with tempfile.TemporaryDirectory(prefix='nsh-cross-run-pair-') as t:
         temp=Path(t);artifacts={};attest={}
         for kind,path in (('android',a.android_artifact),('linux',a.linux_artifact)):
             pin=pair['producers'][kind];online_identity(kind,pin,api);artifact=artifact_bytes(kind,G.read_file(path,pin['zipBytes']),pin,temp);artifacts[kind]=artifact
             for n in ('product','report'):attest[kind+'-'+n+'-attestation-verification.json']=verify_attestation(artifact[n],pin,artifact['subjects'])
         fixture_raw=G.read_file(a.native_receipt,1<<20)
-        def job_log(job):return subprocess.check_output(['gh','api','--allow-escape-sequences',f'repos/{REPO}/actions/jobs/{job}/logs'],timeout=60)
+        def job_log(job):return bounded_output(['gh','api','--allow-escape-sequences',f'repos/{REPO}/actions/jobs/{job}/logs'],limit=8<<20,timeout=60)
         verify_fixture(pair,fixture_raw,G.read_file(a.native_log,8<<20),api,job_log)
         d=a.review_directory;need(d.is_dir() and not d.is_symlink() and {x.name for x in d.iterdir()}==REVIEW_FILES|{'review.json','materials'},'exact independent review directory');review_raw=G.read_file(d/'review.json',1<<20);files={n:G.read_file(d/n,32<<20) for n in REVIEW_FILES}
         review=material_review(review_raw,a.review_sha256,pair,artifacts,files,lambda objects:G.verify_material_objects(d/'materials',objects))

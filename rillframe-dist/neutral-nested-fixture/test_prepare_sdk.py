@@ -1,5 +1,6 @@
 """Offline SDK pin and scope contracts; no network or sdkmanager."""
-import hashlib,tempfile,unittest
+import hashlib,os,tempfile,unittest
+from types import SimpleNamespace
 from pathlib import Path
 from unittest.mock import patch
 import prepare_sdk as p
@@ -81,6 +82,70 @@ class Tests(unittest.TestCase):
    with self.assertRaises(RuntimeError):
     with p.scoped_license(r,True,p.LICENSE_HASH):f.write_bytes(b"unknown")
    self.assertEqual(f.read_bytes(),b"unknown")
+ def test_fsync_failure_restores_existing_and_created_license(self):
+  for existing in (True,False):
+   with self.subTest(existing=existing),tempfile.TemporaryDirectory() as d:
+    r=Path(d)
+    if existing:
+     (r/"licenses").mkdir();(r/"licenses/android-sdk-license").write_bytes(b"original")
+    before=p.license_snapshot(r)
+    with patch("os.fsync",side_effect=OSError("fsync injected")),self.assertRaises(OSError):
+     with p.scoped_license(r,True,p.LICENSE_HASH):self.fail("installer ran")
+    self.assertEqual(p.license_snapshot(r),before)
+ def test_partial_write_failure_restores_known_owned_prefix(self):
+  for existing in (True,False):
+   with self.subTest(existing=existing),tempfile.TemporaryDirectory() as d:
+    r=Path(d)
+    if existing:
+     (r/"licenses").mkdir();(r/"licenses/android-sdk-license").write_bytes(b"original")
+    before=p.license_snapshot(r);real_write=os.write;calls=0
+    def partial(fd,data):
+     nonlocal calls
+     calls+=1
+     if calls==1:return real_write(fd,data[:5])
+     raise OSError("write injected")
+    with patch("os.write",side_effect=partial),self.assertRaises(OSError):
+     with p.scoped_license(r,True,p.LICENSE_HASH):self.fail("installer ran")
+    self.assertEqual(p.license_snapshot(r),before)
+ def test_unknown_write_content_is_not_truncated(self):
+  with tempfile.TemporaryDirectory() as d:
+   r=Path(d);(r/"licenses").mkdir();f=r/"licenses/android-sdk-license";f.write_bytes(b"original");real_write=os.write
+   def unknown(fd,data):
+    real_write(fd,b"unknown");raise OSError("foreign write injected")
+   with patch("os.write",side_effect=unknown),self.assertRaises(RuntimeError):
+    with p.scoped_license(r,True,p.LICENSE_HASH):self.fail("installer ran")
+   self.assertEqual(f.read_bytes(),b"originalunknown")
+ def test_zero_write_is_rejected_and_restored(self):
+  with tempfile.TemporaryDirectory() as d:
+   r=Path(d);(r/"licenses").mkdir();(r/"licenses/android-sdk-license").write_bytes(b"original")
+   before=p.license_snapshot(r)
+   with patch("os.write",return_value=0),self.assertRaisesRegex(RuntimeError,"invalid SDK license append"):
+    with p.scoped_license(r,True,p.LICENSE_HASH):self.fail("installer ran")
+   self.assertEqual(p.license_snapshot(r),before)
+ def test_open_failure_removes_only_owned_empty_directory(self):
+  with tempfile.TemporaryDirectory() as d:
+   r=Path(d);real_open=os.open
+   def failed(path,*args,**kwargs):
+    if Path(path).name=="android-sdk-license":raise OSError("open injected")
+    return real_open(path,*args,**kwargs)
+   with patch("os.open",side_effect=failed) as mocked:
+    supported=set(os.supports_dir_fd)|{mocked}
+    with patch("os.supports_dir_fd",supported),self.assertRaises(OSError):
+     with p.scoped_license(r,True,p.LICENSE_HASH):self.fail("installer ran")
+   self.assertIsNone(p.license_snapshot(r))
+ def test_replaced_directory_never_removed_or_rewritten(self):
+  with tempfile.TemporaryDirectory() as d:
+   r=Path(d);directory=r/"licenses";path=directory/"android-sdk-license"
+   real_lstat=Path.lstat;replaced=False
+   def fake(path):
+    v=real_lstat(path)
+    if path==directory and replaced:return SimpleNamespace(st_mode=v.st_mode,st_dev=v.st_dev,st_ino=v.st_ino+1)
+    return v
+   with patch.object(Path,"lstat",fake):
+    with self.assertRaises(RuntimeError):
+     with p.scoped_license(r,True,p.LICENSE_HASH):
+      replaced=True
+   self.assertTrue(directory.is_dir());self.assertIn(p.LICENSE_HASH.encode(),path.read_bytes())
  def test_exact_download_bound(self):
   self.assertEqual(sum(x["size"] for x in p.PIN.values()),2088884790)
   self.assertEqual(set(p.PIN),{p.EMULATOR,p.IMAGE})

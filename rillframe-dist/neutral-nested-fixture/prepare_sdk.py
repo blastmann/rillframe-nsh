@@ -136,44 +136,96 @@ def scoped_license(root,approved,verified_hash):
  need(approved is True,"required Android SDK license not previously accepted; explicit exact approval required")
  need(previous is None or len(previous)<=16384,"original SDK license file bound")
  created_directory=prior is None
- if created_directory:directory.mkdir(mode=0o700,exist_ok=False)
- need(not directory.is_symlink() and stat.S_ISDIR(directory.lstat().st_mode),"unsafe SDK license directory")
  created_file=previous is None
  original=previous or b""
  token=b"\n"+LICENSE_HASH.encode("ascii")+b"\n"
  expected=original+token
  flags=os.O_RDWR|getattr(os,"O_NOFOLLOW",0)|getattr(os,"O_BINARY",0)
  if created_file:flags|=os.O_CREAT|os.O_EXCL
- else:need(regular(path.lstat()),"unsafe original SDK license file")
- fd=os.open(path,flags,0o600)
+ made_directory=False;directory_identity=None;dirfd=None
+ fd=None;file_identity=None;mutation_started=False;append_complete=False
+ def identity(info):return (info.st_dev,info.st_ino)
+ def prove_directory():
+  now=directory.lstat()
+  need(stat.S_ISDIR(now.st_mode) and identity(now)==directory_identity,"SDK license directory identity changed")
+  if dirfd is not None:need(identity(os.fstat(dirfd))==directory_identity,"SDK license directory handle changed")
+ def file_stat():
+  if dirfd is not None:return os.stat(path.name,dir_fd=dirfd,follow_symlinks=False)
+  return path.lstat()
+ def prove_file():
+  prove_directory()
+  now=file_stat()
+  need(regular(now) and identity(now)==file_identity,"SDK license file identity changed")
+  if fd is not None:need(identity(os.fstat(fd))==file_identity,"SDK license file handle changed")
+ def read_fd():
+  os.lseek(fd,0,os.SEEK_SET);out=bytearray()
+  while len(out)<=len(expected):
+   part=os.read(fd,len(expected)+1-len(out))
+   if not part:break
+   out.extend(part)
+  return bytes(out)
  try:
-  with os.fdopen(fd,"r+b") as f:
-   identity=os.fstat(f.fileno());need(regular(identity),"SDK license file not ordinary")
-   now=path.lstat();need((now.st_dev,now.st_ino)==(identity.st_dev,identity.st_ino),"SDK license file identity changed")
-   need(f.read(16385)==original,"SDK license changed before acceptance")
-   f.seek(0,os.SEEK_END);f.write(token);f.flush();os.fsync(f.fileno())
-   try:
-    need(license_present(root),"exact SDK token not visible")
-    print("EXACT_SDK_LICENSE_TEMPORARY_ACCEPTANCE",LICENSE_HASH,flush=True)
-    yield
-   finally:
-    now=path.lstat();need(regular(now) and (now.st_dev,now.st_ino)==(identity.st_dev,identity.st_ino),"SDK license identity changed during setup")
-    f.seek(0);need(f.read(len(expected)+1)==expected,"SDK license contents changed during setup")
-    if not created_file:f.truncate(len(original));f.flush();os.fsync(f.fileno())
-  if created_file:
-   now=path.lstat();need(regular(now) and (now.st_dev,now.st_ino)==(identity.st_dev,identity.st_ino) and path.read_bytes()==expected,"owned temporary license changed")
-   path.unlink()
-  if created_directory:directory.rmdir()
+  if created_directory:
+   directory.mkdir(mode=0o700,exist_ok=False);made_directory=True
+  dstat=directory.lstat();need(stat.S_ISDIR(dstat.st_mode),"unsafe SDK license directory")
+  directory_identity=identity(dstat)
+  # Linux hosted runner uses a held directory descriptor. Windows only
+  # exercises this helper against disposable fixtures in source tests.
+  if sys.platform.startswith("linux"):
+   need(os.open in os.supports_dir_fd and os.unlink in os.supports_dir_fd and os.stat in os.supports_dir_fd,"directory relative operations unavailable")
+   dirfd=os.open(directory,os.O_RDONLY|os.O_DIRECTORY|os.O_NOFOLLOW)
+  prove_directory()
+  prior_file_identity=None
+  if not created_file:
+   prior_info=file_stat();need(regular(prior_info),"unsafe original SDK license file");prior_file_identity=identity(prior_info)
+  fd=os.open(path.name,flags,0o600,dir_fd=dirfd) if dirfd is not None else os.open(path,flags,0o600)
+  info=os.fstat(fd);need(regular(info),"SDK license file not ordinary")
+  file_identity=identity(info);prove_file()
+  if prior_file_identity is not None:need(file_identity==prior_file_identity,"original SDK license replaced before open")
+  need(read_fd()==original,"SDK license changed before acceptance")
+  try:
+   # Any write including a partial write, a flush equivalent, or fsync
+   # failure is inside the restoration scope, not prior to it.
+   mutation_started=True
+   os.lseek(fd,0,os.SEEK_END);written=0
+   while written<len(token):
+    count=os.write(fd,token[written:]);need(0<count<=len(token)-written,"invalid SDK license append")
+    written+=count
+   os.fsync(fd);append_complete=True
+   need(license_present(root),"exact SDK token not visible")
+   print("EXACT_SDK_LICENSE_TEMPORARY_ACCEPTANCE",LICENSE_HASH,flush=True)
+   yield
+  finally:
+   prove_file()
+   current=read_fd()
+   if append_complete:need(current==expected,"SDK license contents changed during setup")
+   else:need(len(original)<=len(current)<=len(expected) and expected.startswith(current),"unknown SDK license append content")
+   if not created_file and mutation_started:
+    os.ftruncate(fd,len(original))
+    need(read_fd()==original,"SDK license restore mismatch")
+    os.fsync(fd)
  finally:
-  # On any failure, do not alter unknown files or try to 'repair' tampering.
-  # For a normal install error the inner finally restored the original bytes;
-  # if the file was newly created, handle that exact file after fd close.
-  if created_file and path.exists() and "identity" in locals():
-   now=path.lstat()
-   if regular(now) and (now.st_dev,now.st_ino)==(identity.st_dev,identity.st_ino) and path.read_bytes()==expected:path.unlink()
-  if created_directory and directory.exists() and not directory.is_symlink() and not any(directory.iterdir()):directory.rmdir()
-  need(license_snapshot(root)==prior,"SDK license inventory not restored")
-  print("EXACT_SDK_LICENSE_RESTORED",flush=True)
+  try:
+   # Only a file created by our successful, identity-attested open can be
+   # unlinked. Incomplete own appends are permitted; unknown bytes are not.
+   if created_file and fd is not None and file_identity is not None:
+    prove_file()
+    current=read_fd()
+    need((current==expected if append_complete else expected.startswith(current)),"unknown temporary license content")
+    os.close(fd);fd=None
+    prove_file()
+    if dirfd is not None:os.unlink(path.name,dir_fd=dirfd)
+    else:path.unlink()
+   if made_directory and directory_identity is not None:
+    prove_directory()
+    # Never remove a replaced or nonempty directory.
+    if not any(directory.iterdir()):
+     prove_directory();directory.rmdir()
+  finally:
+   if fd is not None:os.close(fd)
+   if dirfd is not None:os.close(dirfd)
+   need(license_snapshot(root)==prior,"SDK license inventory not restored")
+   print("EXACT_SDK_LICENSE_RESTORED",flush=True)
 def allowed_missing(rows):
  missing=set(failures(rows));return bool(missing) and missing==MISSING
 class ReadOnlyOps(Ops):

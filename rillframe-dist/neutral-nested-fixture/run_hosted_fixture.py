@@ -124,6 +124,10 @@ FIXTURE_MESSAGES={
  "not a pending prepare":"PENDING_WITNESS","pending retired before reply":"PENDING_RETIRE",
  "replacement after pending prepare":"REPLACEMENT_LOAD","stalled worker did not complete":"PENDING_WORKER",
  "retired prepare callback":"RETIRED_PREPARE_CALLBACK","non-progressive leaked":"NON_PROGRESSIVE_LEAK",
+ "admission reservation changed":"ADMISSION_RESERVATION","admission owner changed":"ADMISSION_OWNER",
+ "nonexact admission endpoint":"ADMISSION_ENDPOINT","admission redirect":"ADMISSION_REDIRECT",
+ "invalid rejection response":"ADMISSION_REJECTION_RESPONSE","invalid admission response":"ADMISSION_RESPONSE",
+ "invalid admission prefix":"ADMISSION_PREFIX","progressive preflight rejected":"ADMISSION_PROGRESSIVE_REJECTED",
  "component destroyed":"COMPONENT_DESTROY","parent survives child":"PARENT_SURVIVAL",
  "fatal runtime callback during fixture":"FATAL_RUNTIME","fixture parent":"PARENT_FATAL",
 }
@@ -157,7 +161,7 @@ def instrumentation_observation(r):
     if retired:
      retired_terms=[k for k,v in zip(("progress","loads","errors","late","hits"),retired.groups()) if v=="true"]
      if retired_terms:failure="RETIRED_A"
-    keys=("hit","sent415","body","mediaHeaders","wrong","io","boot","start","load","progress","error","mediaError","otherError","invalidError","fatal","late","current","problem")
+    keys=("hit","sent415","body","mediaHeaders","wrong","io","boot","start","load","progress","error","mediaError","otherError","invalidError","fatal","late","current","problem","hostError","forgeryRejected")
     content=re.fullmatch(r"content denial terms: (hls|unknown|redirect|spoof)"+''.join(","+k+"=(true|false)" for k in keys),msg) if t=="AssertionError" else None
     if content:
      failure="CONTENT_DENIAL_"+content.group(1).upper()

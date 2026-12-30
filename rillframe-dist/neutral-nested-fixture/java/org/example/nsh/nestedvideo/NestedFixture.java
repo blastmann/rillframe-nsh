@@ -60,11 +60,13 @@ public final class NestedFixture extends Instrumentation {
   final class Surface implements NshComponent {
     final FrameLayout box;
     volatile Lease lease;
+    volatile AdmissionClaim admission;
     Surface(){box=new FrameLayout(activity);box.setFocusable(false);box.setDescendantFocusability(ViewGroup.FOCUS_BLOCK_DESCENDANTS);created.incrementAndGet();surface.set(this);}
     public View view(){return box;}
     public void setProp(String key,Object value){}
     public void destroy(){retire();surface.compareAndSet(this,null);destroyed.incrementAndGet();}
     void retire(){
+      admission=null;
       Lease old=lease;lease=null;
       if(old!=null){old.current=false;old.child.destroy();box.removeView(old.child);}
     }
@@ -76,12 +78,14 @@ public final class NestedFixture extends Instrumentation {
   }
   final class Lease {
     final File bundle; final String ceiling,source; final long generation;
+    final AdmissionResult admission;
+    final AtomicInteger hostErrors=new AtomicInteger(),rejectedAcks=new AtomicInteger();
     final AtomicInteger loads=new AtomicInteger(),videoErrors=new AtomicInteger(),fatalErrors=new AtomicInteger(),boot=new AtomicInteger(),progress=new AtomicInteger(),late=new AtomicInteger();
     final AtomicInteger starts=new AtomicInteger(),mediaErrors=new AtomicInteger(),otherErrors=new AtomicInteger(),invalidErrors=new AtomicInteger();
     final AtomicReference<Double> seconds=new AtomicReference<>(0d);
     volatile boolean current=true;
     NshView child;
-    Lease(File b,String c,String s,long g){bundle=b;ceiling=c;source=s;generation=g;}
+    Lease(File b,String c,String s,long g,AdmissionResult a){bundle=b;ceiling=c;source=s;generation=g;admission=a;}
     void create(Surface owner){
       child=new NshView(activity);
       child.setFocusable(false);child.setFocusableInTouchMode(false);
@@ -93,10 +97,20 @@ public final class NestedFixture extends Instrumentation {
         Map<?,?> m=(Map<?,?>)data;
         if(!current||owner.lease!=this){late.incrementAndGet();reply.reject("stale");return;}
         if("bootstrap".equals(m.get("kind"))&&!reply.isPost()&&boot.incrementAndGet()==1){
-          reply.resolve(Map.of("sourceGeneration",generation,"source",source));return;
+          if(admission!=null&&admission.denied)
+            reply.resolve(Map.of("sourceGeneration",generation,"admission","denied","error","source-unavailable","decisionId",admission.decisionId));
+          else if(admission!=null)reply.resolve(Map.of("sourceGeneration",generation,"source",source,"admission","allowed"));
+          else reply.resolve(Map.of("sourceGeneration",generation,"source",source));
+          return;
         }
         if(!reply.isPost()) {reply.reject("invalid");return;}
-        if(!"event".equals(m.get("kind"))||!(m.get("sourceGeneration") instanceof Number)||((Number)m.get("sourceGeneration")).longValue()!=generation)return;
+        if(!(m.get("sourceGeneration") instanceof Number)||((Number)m.get("sourceGeneration")).longValue()!=generation)return;
+        if("hostAdmissionError".equals(m.get("kind"))){
+          if(admission!=null&&admission.denied&&boot.get()==1&&m.size()==4&&((Number)m.get("sourceGeneration")).doubleValue()==generation&&
+             "source-unavailable".equals(m.get("error"))&&admission.decisionId.equals(m.get("decisionId"))&&hostErrors.compareAndSet(0,1))return;
+          rejectedAcks.incrementAndGet();return;
+        }
+        if(!"event".equals(m.get("kind")))return;
         String name=String.valueOf(m.get("name"));
         if("load".equals(name))loads.incrementAndGet();
         if("loadStart".equals(name))starts.incrementAndGet();
@@ -122,11 +136,63 @@ public final class NestedFixture extends Instrumentation {
     until(label,()->lease.videoErrors.get()>0,8000);
     check(lease.videoErrors.get()>0&&lease.fatalErrors.get()==0&&lease.loads.get()==0&&lease.late.get()==0&&problem.get()==null,"not authenticated video denial: "+label);
   }
+  // A host-only reservation and actual wire receipt, never a URI supplied by the child.
+  static final class AdmissionClaim {
+    final Origin origin;final long generation;
+    AdmissionClaim(Origin o,long g){origin=o;generation=g;}
+  }
+  static final class AdmissionResult {
+    final AdmissionClaim claim;final boolean denied;final String decisionId;
+    AdmissionResult(AdmissionClaim c,boolean d){claim=c;denied=d;byte[] token=new byte[32];new SecureRandom().nextBytes(token);decisionId=Base64.getUrlEncoder().withoutPadding().encodeToString(token);}
+  }
+  AdmissionResult probeContent(Surface owner,AdmissionClaim claim)throws Exception{
+    check(surface.get()==owner&&owner.admission==claim&&owner.lease==null,"admission reservation changed");
+    Origin origin=claim.origin;
+    URL exact=new URL(origin.url());
+    check("http".equals(exact.getProtocol())&&"127.0.0.1".equals(exact.getHost())&&exact.getPort()==origin.port()&&
+          origin.path.equals(exact.getPath())&&exact.getQuery()==null&&exact.getRef()==null&&exact.getUserInfo()==null,"nonexact admission endpoint");
+    HttpURLConnection conn=(HttpURLConnection)exact.openConnection(Proxy.NO_PROXY);
+    try{
+      conn.setInstanceFollowRedirects(false);conn.setConnectTimeout(2000);conn.setReadTimeout(2000);
+      conn.setRequestMethod("GET");conn.setRequestProperty("Range","bytes=0-11");conn.setRequestProperty("Connection","close");
+      int status=conn.getResponseCode();
+      check(conn.getHeaderField("Location")==null,"admission redirect");
+      if(status==415){
+        check(conn.getContentLengthLong()==0&&conn.getHeaderField("Transfer-Encoding")==null&&conn.getHeaderField("Content-Type")==null,"invalid rejection response");
+        return new AdmissionResult(claim,true);
+      }
+      check(status==206&&conn.getContentLengthLong()==12&&"video/mp4".equals(conn.getHeaderField("Content-Type"))&&
+          ("bytes 0-11/"+origin.mp4.length).equals(conn.getHeaderField("Content-Range"))&&conn.getHeaderField("Transfer-Encoding")==null,"invalid admission response");
+      try(InputStream in=conn.getInputStream()){
+        byte[] prefix=in.readNBytes(12);
+        check(prefix.length==12&&"ftyp".equals(new String(prefix,4,4,StandardCharsets.US_ASCII))&&in.read()==-1,"invalid admission prefix");
+      }
+      return new AdmissionResult(claim,false);
+    }finally{conn.disconnect();}
+  }
+  Lease installContent(Origin origin,long generation)throws Exception{
+    Surface owner=surface.get();check(owner!=null,"surface missing");
+    AdmissionClaim claim=new AdmissionClaim(origin,generation);
+    onUi(()->{check(surface.get()==owner,"admission owner changed");owner.retire();owner.admission=claim;});
+    AdmissionResult result=probeContent(owner,claim);
+    // Exact reservation is rechecked on the UI thread before mounting the child.
+    // Denial sends no URI and an empty ceiling/declaration: no VideoBox is enabled.
+    Lease lease=new Lease(stage("child",result.denied?deny():grant(origin)),result.denied?deny():grant(origin),
+        result.denied?null:origin.url(),generation,result);
+    onUi(()->{check(surface.get()==owner&&owner.admission==claim&&owner.lease==null&&result.claim==claim&&claim.generation==lease.generation,
+                    "admission reservation changed");lease.create(owner);owner.install(lease);});
+    until("child bootstrap",()->lease.boot.get()==1,5000);check(lease.fatalErrors.get()==0,"child fatal after bootstrap");
+    return lease;
+  }
   // All diagnostic fields are finite booleans; never include the URL, native message or token.
   void expectContentDenial(String mode,Origin denied,Lease lease)throws Exception{
     try{
-      expectVideoDenial("content denial "+mode,lease);
-      check(denied.hits.get()>0&&denied.deniedResponses.get()>0&&denied.delivered.get()==0&&denied.headersSent.get()==0&&lease.loads.get()==0&&lease.progress.get()==0,"non-progressive leaked");
+      check(lease.admission!=null&&lease.admission.denied&&lease.admission.claim.origin==denied&&lease.admission.claim.generation==lease.generation&&lease.source==null,"non-progressive not denied");
+      until("host admission error",()->lease.hostErrors.get()==1&&lease.rejectedAcks.get()==1,8000);
+      Thread.sleep(400);
+      Surface currentOwner=surface.get();
+      check(lease.current&&currentOwner!=null&&currentOwner.lease==lease&&lease.hostErrors.get()==1&&lease.rejectedAcks.get()==1&&lease.boot.get()==1&&lease.fatalErrors.get()==0&&lease.late.get()==0&&problem.get()==null,"unauthenticated host admission error");
+      check(denied.hits.get()==1&&denied.deniedResponses.get()==1&&denied.wrong.get()==0&&denied.ioFailures.get()==0&&denied.delivered.get()==0&&denied.headersSent.get()==0&&lease.starts.get()==0&&lease.loads.get()==0&&lease.progress.get()==0&&lease.videoErrors.get()==0,"non-progressive leaked");
     }catch(AssertionError e){
       Surface owner=surface.get();
       throw new AssertionError("content denial terms: "+mode+",hit="+(denied.hits.get()>0)+",sent415="+(denied.deniedResponses.get()>0)
@@ -134,7 +200,8 @@ public final class NestedFixture extends Instrumentation {
           +",io="+(denied.ioFailures.get()>0)+",boot="+(lease.boot.get()==1)+",start="+(lease.starts.get()>0)+",load="+(lease.loads.get()>0)
           +",progress="+(lease.progress.get()>0)+",error="+(lease.videoErrors.get()>0)+",mediaError="+(lease.mediaErrors.get()>0)
           +",otherError="+(lease.otherErrors.get()>0)+",invalidError="+(lease.invalidErrors.get()>0)+",fatal="+(lease.fatalErrors.get()>0)
-          +",late="+(lease.late.get()>0)+",current="+(lease.current&&owner!=null&&owner.lease==lease)+",problem="+(problem.get()!=null),e);
+          +",late="+(lease.late.get()>0)+",current="+(lease.current&&owner!=null&&owner.lease==lease)+",problem="+(problem.get()!=null)
+          +",hostError="+(lease.hostErrors.get()==1)+",forgeryRejected="+(lease.rejectedAcks.get()==1),e);
     }
   }
   Lease install(Origin declared,Origin granted,Origin requested,long generation)throws Exception{
@@ -142,7 +209,7 @@ public final class NestedFixture extends Instrumentation {
   }
   Lease installSource(Origin declared,Origin granted,String requested,long generation)throws Exception{
     Surface owner=surface.get();check(owner!=null,"surface missing");
-    Lease lease=new Lease(stage("child",declared==null?deny():grant(declared)),granted==null?deny():grant(granted),requested,generation);
+    Lease lease=new Lease(stage("child",declared==null?deny():grant(declared)),granted==null?deny():grant(granted),requested,generation,null);
     onUi(()->{lease.create(owner);owner.install(lease);});
     until("child bootstrap",()->lease.boot.get()==1,5000);check(lease.fatalErrors.get()==0,"child fatal after bootstrap");
     return lease;
@@ -173,11 +240,12 @@ public final class NestedFixture extends Instrumentation {
       check(ready.await(5,TimeUnit.SECONDS),"parent ready");
       until("native component mounted",()->surface.get()!=null,5000);
       Origin a=origin("mp4",mp4);
-      Lease first=install(a,a,a,1);
+      Lease first=installContent(a,1);
+      check(first.admission!=null&&!first.admission.denied,"progressive preflight rejected");
       until("real progressive load",()->first.loads.get()>0,15000);
       onUi(()->first.control("pause",false));
       until("progress advancing",()->first.seconds.get()>0.25,10000);
-      check(a.hits.get()>0&&a.wrong.get()==0,"progressive origin counters");
+      check(a.hits.get()>1&&a.wrong.get()==0&&first.hostErrors.get()==0&&first.rejectedAcks.get()==1,"progressive origin counters");
       passes.add("progressive_load_progress");
       AtomicReference<Integer> oldWidth=new AtomicReference<>();
       onUi(()->oldWidth.set(first.child.getWidth()));
@@ -237,8 +305,9 @@ public final class NestedFixture extends Instrumentation {
       passes.add("pending_prepare_replaced");
       // Fixture admission endpoint refuses non-progressive mode before reaching any
       // bytes/redirect; does not establish general MediaPlayer egress confinement.
+      long denialGeneration=9;
       for(String mode:List.of("hls","unknown","redirect","spoof")){
-        Origin denied=origin(mode,mp4); Lease lease=install(denied,denied,denied,6+passes.size());
+        Origin denied=origin(mode,mp4); Lease lease=installContent(denied,denialGeneration++);
         expectContentDenial(mode,denied,lease);
       }
       passes.add("progressive_gate_refuses_4_modes");

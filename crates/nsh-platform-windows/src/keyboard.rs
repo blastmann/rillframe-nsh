@@ -2824,6 +2824,8 @@ mod tests {
             held.repeat = true;
             assert!(activate(&surface, &held), "a repeat stays the control's");
             assert!(surface.take_events().is_empty(), "repeats press nothing");
+            assert!(!crate::input::key(&surface, key_up(key(0x41))));
+            assert!(surface.take_events().is_empty(), "an unrelated release keeps the press");
             assert!(crate::input::key(&surface, KeyEvent { down: false, ..key(vk) }));
             assert_eq!(surface.take_events(), vec![(view.id(), EventKind::Press, EventPayload::None)]);
             assert!(!finish_activation(&surface, &KeyEvent { down: false, ..key(vk) }));
@@ -2877,6 +2879,54 @@ mod tests {
         field.state_mut().props.accessibility.state.disabled = true;
         assert!(!tab_stop(&field));
         assert!(!may_focus(&surface, &field));
+    }
+
+    #[test]
+    fn key_release_after_window_focus_loss_never_activates() {
+        let surface = surface();
+        let view = focusable(&surface, 2);
+        assert!(focus_control(&surface, &view));
+        for kind in [EventKind::PressDown, EventKind::PressUp, EventKind::Press] {
+            view.state_mut().events.set(kind, true);
+        }
+        surface.record_events();
+        assert!(crate::input::key(&surface, key(0x20)));
+        crate::text_input::window_focus(&surface, false);
+        crate::text_input::window_focus(&surface, true);
+        assert!(!crate::input::key(&surface, key_up(key(0x20))));
+        assert_eq!(
+            surface.take_events(),
+            vec![
+                (view.id(), EventKind::PressDown, EventPayload::None),
+                (view.id(), EventKind::PressUp, EventPayload::None),
+            ]
+        );
+    }
+
+    #[test]
+    fn modal_or_alert_cancels_the_held_key_even_when_focus_returns() {
+        let surface = surface();
+        let view = focusable(&surface, 2);
+        view.state_mut().events.set(EventKind::Press, true);
+        assert!(focus_control(&surface, &view));
+        surface.record_events();
+        assert!(crate::input::key(&surface, key(0x0D)));
+        let dialog = modal(&surface, 4);
+        crate::navigation::present(&surface, &dialog);
+        crate::navigation::dismiss(&surface, &dialog);
+        assert_eq!(focused_control(&surface).as_ref(), Some(&view));
+        assert!(!crate::input::key(&surface, key_up(key(0x0D))));
+        assert!(crate::input::key(&surface, key(0x20)));
+        crate::system::show_dialog(&surface, ROOT_ID, &alert_dialog(1));
+        assert!(crate::system::dialog_shown_in(&surface, ROOT_ID));
+        crate::system::clear(&surface);
+        assert!(!crate::input::key(&surface, key_up(key(0x20))));
+        assert!(
+            !surface
+                .take_events()
+                .iter()
+                .any(|(_, kind, _)| *kind == EventKind::Press)
+        );
     }
 
     #[test]

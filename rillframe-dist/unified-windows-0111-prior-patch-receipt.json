@@ -1,0 +1,92 @@
+{
+  "claim": "resolver-only Cargo lock candidate; no build, legal review, linked BOM or release",
+  "baseLockSha256": "aeb71cf9a224e27cbeefed5c1c8782996916a4b5c858f0b925011596fcf95187",
+  "candidateLockSha256": "3b05cf7a77badf8c1294933d058dd0fa6c15aae5401b560b4190749ae5d85cc7",
+  "recipe": "5b89a808d9cc2ec984f0b273ba97b84698fb4eaa",
+  "tree": "375242fe851fcee73f09f4c654f42fb27ecbec76",
+  "cargoVersion": "cargo 1.99.1 (5f94df478 2026-08-27)",
+  "runId": "52661869989",
+  "graphs": [
+    {
+      "edges": "normal",
+      "count": 419,
+      "baselineGraphSha256": "a9534e248a7caa176d88b04f293805dfb41e82b19122ab5b2da19bf81b54c68e",
+      "resolvedGraphSha256": "4dd43cd4ddbebd36a88035af0d26f669bb5e77af21306a9ad07058425e0de73d"
+    },
+    {
+      "edges": "normal,build",
+      "count": 444,
+      "baselineGraphSha256": "d7224d86581e21e31a7fe7fe01aeaed9d2a351e017b29550b36ae59054b6284f",
+      "resolvedGraphSha256": "0ab749defd623bcd0d8be47e25cd05cda64cf1b0a925b29a46d4c8fe05ad0d7f"
+    }
+  ],
+  "candidates": [
+    {
+      "name": "crc32c",
+      "version": "0.6.9",
+      "archiveSha256": "7f132a176423ee852e8f0a35d43088d1850966b50745be818a88b76f64b1c6cb",
+      "declaredLicense": "MIT OR Apache-2.0",
+      "notices": {
+        "LICENSE-APACHE": {
+          "sha256": "cfc7749b96f63bd31c3c42b5c471bf756814053e847c10f3eb003417bc523d30",
+          "bytes": 11358
+        },
+        "LICENSE-MIT": {
+          "sha256": "10ee639af58890becf8c0751984e576cf6ef7d3f619cbfc47603d7be5eb77e01",
+          "bytes": 1082
+        }
+      },
+      "status": "candidate-not-legal-approval"
+    },
+    {
+      "name": "escape-simd",
+      "version": "0.1.1",
+      "archiveSha256": "f0440157235aa4badd45ea073af8de2ba44ffead74bf8a7833b215533c36f08e",
+      "declaredLicense": "MIT AND Apache-2.0",
+      "notices": {
+        "LICENSE": {
+          "sha256": "954a942f9846ed16e113c7f8fea4a3134d245cb5c40a70dd6aae45ff3a743973",
+          "bytes": 1088
+        },
+        "LICENSE-APACHE": {
+          "sha256": "c71d239df91726fc519c6eb72d318ec65820627232b2f796219e87dcf35d0ab4",
+          "bytes": 11357
+        },
+        "NOTICE": {
+          "sha256": "4dd596e085d863cefb558a9338e38cbf94663e1c1235fba9c05579d1536c76ac",
+          "bytes": 3321
+        }
+      },
+      "status": "candidate-not-legal-approval"
+    },
+    {
+      "name": "json-escape-simd",
+      "version": "3.1.3",
+      "archiveSha256": "d302fe9761f19c4123edfe82b66be55a08e54012403cd7e27f8a176538737954",
+      "declaredLicense": "MIT",
+      "notices": {
+        "LICENSE": {
+          "sha256": "954a942f9846ed16e113c7f8fea4a3134d245cb5c40a70dd6aae45ff3a743973",
+          "bytes": 1088
+        },
+        "LICENSE-APACHE": {
+          "sha256": "c71d239df91726fc519c6eb72d318ec65820627232b2f796219e87dcf35d0ab4",
+          "bytes": 11357
+        },
+        "NOTICE": {
+          "sha256": "4dd596e085d863cefb558a9338e38cbf94663e1c1235fba9c05579d1536c76ac",
+          "bytes": 3321
+        }
+      },
+      "status": "candidate-not-legal-approval"
+    }
+  ],
+  "macStatus": "BLOCKED unchanged",
+  "releaseStatus": "NOT_RUN",
+  "runnerBound": {
+    "cacheStorageBytes": 2147483648,
+    "commandSeconds": 300,
+    "outputBytes": 12582912,
+    "network": "sparse registry, zero retries, 20s HTTP timeout; not hard transferred-byte cap"
+  }
+}

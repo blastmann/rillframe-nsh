@@ -76,7 +76,7 @@ jobs:
     name: ${{ needs.fork_pr_inputs.outputs.mode == 'fixtures' && 'Check fork formula fixtures (no upstream archives)' || 'Check Homebrew formula' }}
     runs-on: ${{ needs.fork_pr_inputs.outputs.mode == 'fixtures' && 'ubuntu-24.04' || 'macos-15' }}
     timeout-minutes: 15
-    # Independent Windows engine releases carry no upstream package assets.
+    # Independent Windows engine and Android/Linux releases carry no upstream package assets.
     # Fork pull requests/main pushes classify the exact latest release ID.
     # Reviewed desktop publication checks the event's exact four-asset release.
     # Malformed fork classification fails closed; upstream/manual paths retain
@@ -88,6 +88,9 @@ jobs:
         (github.event_name != 'push' || github.ref != 'refs/heads/main') &&
         (github.event_name != 'release' || !startsWith(github.event.release.tag_name, 'nsh-windows-desktop-v1-r'))) ||
        needs.fork_pr_inputs.result == 'success') &&
+      !(github.repository == 'blastmann/rillframe-nsh' &&
+        github.event_name == 'release' &&
+        startsWith(github.event.release.tag_name, 'nsh-android-v0.11.1-r')) &&
       (github.event_name != 'release' ||
        (!github.event.release.prerelease &&
         !startsWith(github.event.release.tag_name, 'nsh-0.9.0-windows-desktop-v1-r') &&
@@ -159,7 +162,8 @@ jobs:
   homebrew:
     name: Update Homebrew tap
     needs: check
-    if: github.event_name == 'release' || github.event_name == 'workflow_dispatch'
+    # The external upstream tap is never a writer destination for this fork.
+    if: github.repository == 'longbridge/nsh' && (github.event_name == 'release' || github.event_name == 'workflow_dispatch')
     runs-on: ubuntu-latest
     # Serialize writers, including manual reruns, then check the tap's current
     # version so an older run cannot overwrite a newer published formula.

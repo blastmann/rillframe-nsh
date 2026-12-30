@@ -19,7 +19,7 @@ class Fixture(unittest.TestCase):
         self.assertNotIn(b'WeirdName',F["canonical"](row));self.assertNotIn(b'Thing',F["canonical"](row))
         with self.assertRaises(ValueError):F["projection"](b'x'*(F["MAX_TEXT"]+1))
     def test_exact_tiny_commands_no_candidate_or_run(self):
-        work=HERE;paths={n:work/n for n in F["T"]["TOOLS"]};cmds=F["commands"](paths,work/"lib.exe",work,work)
+        work=HERE;paths={n:work/n for n in F["T"]["TOOLS"]};cmds=F["commands"](paths,work/"lib.exe",work,work,work/"ucrt.lib")
         self.assertEqual([x[0] for x in cmds],["guard","entry","archive","link","object-symbols","archive-symbols","imports"])
         self.assertTrue(all(a[0].name in ("cl.exe","link.exe","dumpbin.exe","lib.exe") for _,a in cmds))
         link=cmds[3][1];self.assertIn("/NOENTRY",link);self.assertIn("/VERBOSE:LIB",link);self.assertIn("/NODEFAULTLIB",link)
@@ -152,7 +152,7 @@ class Fixture(unittest.TestCase):
         self.assertLess(source.index("verify_fixture_object(data)",source.index("qualified_command_capture(tag,obs,body,expected_root)")),source.index('observations[tag]["output"]=meta'))
         self.assertIn('T["verify_coff_archive_member"](file_raw(work/outputs["guard"]',source)
         self.assertIn('verify_fixture_dll(data)',source)
-        argv=F["commands"]({n:HERE/n for n in F["T"]["TOOLS"]},HERE/"lib.exe",HERE,HERE)[0][1]
+        argv=F["commands"]({n:HERE/n for n in F["T"]["TOOLS"]},HERE/"lib.exe",HERE,HERE,HERE/"ucrt.lib")[0][1]
         self.assertIn("/Fo"+str(HERE/"0000000000000000-cxx_guard.o"),argv)
     def test_residual_observation_unknown_reuse_and_exact_root(self):
         C=runpy.run_path(str(HERE/"windows-0111-owned-fixture-capture.py"))
@@ -323,6 +323,36 @@ class Fixture(unittest.TestCase):
         self.assertLess(source.index('result["observations"]["failedLinkDiagnostic"]'),source.index('qualified_command_capture(tag,obs,body,expected_root)'))
         self.assertLess(source.index('result["observations"]["failedLinkVerboseShape"]'),source.index('qualified_command_capture(tag,obs,body,expected_root)'))
         with self.assertRaises(ValueError):F["failed_link_diagnostic"](raw,0)
+    def test_exact_ucrt_sdk_provenance_and_single_explicit_operand(self):
+        root=HERE/"Windows Kits"/"10";env={"ProgramFiles(x86)":str(HERE),"ImageVersion":F["UCRT_POLICY"]["imageVersion"]}
+        roots=[(str(root),1),(str(root),1)]
+        with patch.dict(F["F"],{"canonical":lambda p:p}):
+            p=F["exact_ucrt_sdk_path"](env,roots)
+            self.assertEqual(p,root/"Lib"/"10.0.26100.0"/"ucrt"/"x64"/"ucrt.lib")
+            for bad in ({**env,"ImageVersion":"wrong"},{**env,"ProgramFiles(x86)":"relative"}):
+                with self.assertRaises(ValueError):F["exact_ucrt_sdk_path"](bad,roots)
+            for bad in ([(str(root),1)],[(str(root),1),(str(root/"wrong"),1)],[(str(root),2),(str(root),1)]):
+                with self.assertRaises(ValueError):F["exact_ucrt_sdk_path"](env,bad)
+        args=F["commands"]({n:HERE/n for n in F["T"]["TOOLS"]},HERE/"lib.exe",HERE,HERE,p)[3][1]
+        self.assertEqual(args[-3:],[HERE/"vcruntime.lib",HERE/"msvcrt.lib",p]);self.assertEqual(args.count(p),1);self.assertIn("/NODEFAULTLIB",args)
+        source=__import__("inspect").getsource(F["main"]);self.assertLess(source.index("verify_ucrt_free(ucrt_raw)"),source.index('stage="source"'))
+    def test_ucrt_free_both_indexes_and_exact_short_import(self):
+        import struct
+        def ar(name,body):
+            return name.ljust(16,b" ")+b"0".ljust(12,b" ")+b"0".ljust(6,b" ")+b"0".ljust(6,b" ")+b"0".ljust(8,b" ")+str(len(body)).encode().ljust(10,b" ")+b"`\n"+body+(b"\0" if len(body)%2 else b"")
+        names=b"__imp_free\0free\0";payload=b"free\0api-ms-win-crt-heap-l1-1-0.dll\0"
+        data=struct.pack("<HHHHIIHH",0,65535,0,0x8664,0,len(payload),24,4)+payload
+        a0=struct.pack(">III",2,0,0)+names;b0=struct.pack("<IIIHH",1,0,2,1,1)+names
+        off=8+len(ar(b"/",a0))+len(ar(b"/",b0))
+        a=struct.pack(">III",2,off,off)+names;b=struct.pack("<IIIHH",1,off,2,1,1)+names
+        raw=b"!<arch>\n"+ar(b"/",a)+ar(b"/",b)+ar(b"heap/",data)
+        proof=F["verify_ucrt_free"](raw)
+        self.assertEqual(proof["symbols"],["free","__imp_free"]);self.assertEqual(proof["memberOffset"],off);self.assertEqual(proof["memberSha256"],F["sha"](data));self.assertTrue(proof["bothIndexesUniqueSameMember"])
+        for bad in (raw[:-1],raw.replace(b"__imp_free\0",b"__imp_xxxx\0",1),raw.replace(b"free\0api-ms",b"xxxx\0api-ms"),raw.replace(b"\x64\x86",b"\x4c\x01",1),raw.replace(b"api-ms-win-crt-heap",b"bad-ms-win-crt-heap")):
+            with self.assertRaises(ValueError):F["verify_ucrt_free"](bad)
+        historical=(HERE/"windows-0111-link-format-actual-nonpass-52797701250.json").read_bytes()
+        self.assertEqual(F["reviewed_free_failure"](historical),{"symbol":"free","bytes":4,"sha256":F["sha"](b"free"),"unresolvedCount":1})
+        with self.assertRaises(ValueError):F["reviewed_free_failure"](historical+b" ")
     def test_hardfalse_no_api_or_process(self):
         self.assertEqual(F["POLICY_SHA256"],F["sha"](F["canonical"](F["policy"]())))
         G=F["G"];env={**dict.fromkeys(F["MODES"],"false"),"RF_LINK_FORMAT_FIXTURE_0111":"true","GITHUB_ACTIONS":"true","RUNNER_ENVIRONMENT":"github-hosted","RUNNER_OS":"Windows","GITHUB_REPOSITORY":G["REPO"],"GITHUB_REF":G["REF"],"GITHUB_WORKFLOW_REF":G["WORKFLOW"],"GITHUB_EVENT_NAME":"workflow_dispatch","GITHUB_RUN_ATTEMPT":"1"}

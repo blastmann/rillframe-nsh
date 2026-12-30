@@ -6,7 +6,7 @@ HERE=Path(__file__).resolve().parent;ROOT=HERE.parent
 G=runpy.run_path(str(HERE/"windows-0111-standard-user-contract.py"))
 T=runpy.run_path(str(HERE/"windows-0111-toolchain-observation.py"))
 F=runpy.run_path(str(HERE/"windows-0111-final-link-proof.py"));L=runpy.run_path(str(HERE/"windows-0111-linked-material-observation.py"))
-POLICY_SHA256="8b8eb7d27124e5b851443ee68a78d479b7fbda1f503e3dd59f60dc7d40b780d5"
+POLICY_SHA256="55307acfd5316649bed1ee27a8ae6d1f8cc05afb7e980a327b89a3657e2f7ff7"
 # No compile authority follows from coherent signing or matching a different tool.
 # A later independently reviewed exact observation digest is the only compile gate.
 REVIEWED_LIBRARY_MANAGER_PIN="904af5efc998fc1d9f0bcdb028dc4c9d727c2c41df7f24d50f037c6c7dd4154f"
@@ -18,6 +18,7 @@ RESIDUAL_RECEIPT_SHA256="d9f5754b57d4aef9ed08ea7b072ced7eba86bb498a789e8ff03ce28
 RESIDUAL_IMAGE_SHA256="726bdba9ae9c4de7a1085825bed6bdb6daee5d41e117059d634cecd5da0839db"
 RESIDUAL_IMAGE_SIZE=521696
 RESIDUAL_CANDIDATE_NAMES=("vctip.exe","mspdbsrv.exe","mspdbcmf.exe","c1.exe","c1xx.exe","c2.exe","cl.exe","link.exe","lib.exe","dumpbin.exe")
+UCRT_POLICY={"sdkVersion":"10.0.26100.0","imageVersion":"20261213.340.1","runnerManifestCommit":"e0e698c0069024388ecf0f892e63270d337dc4ca","runnerManifestBlob":"f323ae11dc12da17d98245bad897ad977790cc93","archiveSha256":"7ef4eac926bf597d2f243f16cdfed7e0db22cb3ca34a1d7e088a84c994a03d66","archiveSize":285588,"freeMemberSha256":"4e2c510aa4e43c38f3512d6926c048329393e3214b9ce47e02b7554dbd5d4bea","freeMemberSize":56,"freeMemberOffset":137658,"freeImportDll":"api-ms-win-crt-heap-l1-1-0.dll","previousFailedLinkReceiptSha256":"c01886f63b955550b2d2838e32cf8ee6e37dc43b929d77b4d2aeb16f3f457c63"}
 GUARD_SHA="80ef189f8abea60b17d2bcea028ce9a49a7e23584466f26555d89061a214c666"
 ENTRY=b'extern "C" int nsh_cxx_guard(void (*body)(void*), void* context);\nextern "C" __declspec(dllexport) int rf_fixture_entry(void (*body)(void*), void* context) { return nsh_cxx_guard(body, context); }\n'
 MAX_TEXT=256<<10;MAX_LINES=128;MAX_SHAPE=512
@@ -25,7 +26,7 @@ MODES=("RF_NATIVE_0111","RF_NATIVE_HOST_0111","RF_NATIVE_BASELINE_0111","RF_STAN
 # Only exact public synthetic names and documented structural words survive.
 # All other text becomes an opaque placeholder, including arbitrary paths,
 # object/symbol spellings, usernames, addresses and unknown encodings.
-SAFE=frozenset("Searching Loaded Found Referenced in Finished searching library libraries Publics by Value Lib Object Static symbols Address Rva Base f i fixture_guard lib fixture_entry obj fixture o cxx_guard fixture elf dll vcruntime msvcrt vcruntime140_1 vcruntime140 nsh_cxx_guard nsh_cxx_guard_test_throw rf_fixture_entry __CxxFrameHandler4 __imp___CxxFrameHandler4".casefold().split())
+SAFE=frozenset("Searching Loaded Found Referenced in Finished searching library libraries Publics by Value Lib Object Static symbols Address Rva Base f i fixture_guard lib ucrt free fixture_entry obj fixture o cxx_guard fixture elf dll vcruntime msvcrt vcruntime140_1 vcruntime140 nsh_cxx_guard nsh_cxx_guard_test_throw rf_fixture_entry __CxxFrameHandler4 __imp___CxxFrameHandler4".casefold().split())
 RELEVANT=re.compile(rb"(?:\b(?:Loaded|Found|Referenced)\b|fixture_guard|fixture_entry|nsh_cxx_guard|__CxxFrameHandler4|vcruntime|Publics by Value|Static symbols)",re.I)
 WORD=re.compile(r"[A-Za-z_0-9]+")
 def need(ok):G["need"](ok,"LINK_FORMAT_FIXTURE_NONPASS")
@@ -53,13 +54,13 @@ def validate_projection(row):
     for line in row["lineFormats"]:
         need(G["exact"](line,"rawSha256 bytes shape shapeTruncated") and G["digest"](line["rawSha256"]) and G["uint"](line["bytes"],MAX_TEXT) and type(line["shape"]) is str and len(line["shape"])<=MAX_SHAPE and type(line["shapeTruncated"]) is bool and all(m.group(0).casefold() in SAFE for m in WORD.finditer(line["shape"])))
     return row
-TOOL_SUBSTAGES=("environment","discover","stable-projection","lib-canonical","vc-dir-canonical","access-api","signature-api","capture-helper","residual-source","residual-identity","residual-signature","residual-observation-stop",*(n+"-"+phase for n in ("cl.exe","link.exe","dumpbin.exe","lib.exe") for phase in (("hold","identity","signature","signature-pin") if n in ("link.exe","lib.exe") else ("hold","identity"))),*(n+"-"+phase for n in ("vcruntime.lib","msvcrt.lib") for phase in ("canonical","hold","identity")))
+TOOL_SUBSTAGES=("environment","discover","stable-projection","lib-canonical","vc-dir-canonical","access-api","signature-api","capture-helper","residual-source","residual-identity","residual-signature","residual-observation-stop","ucrt-prior-failure","ucrt-sdk","ucrt-hold","ucrt-symbol",*(n+"-"+phase for n in ("cl.exe","link.exe","dumpbin.exe","lib.exe") for phase in (("hold","identity","signature","signature-pin") if n in ("link.exe","lib.exe") else ("hold","identity"))),*(n+"-"+phase for n in ("vcruntime.lib","msvcrt.lib") for phase in ("canonical","hold","identity")))
 TOOL_REASONS=("DISCOVERY_NONPASS","PATH_NOT_FOUND","OS_ERROR","VALIDATION_FAILED","UNEXPECTED_ERROR")
 MAX_FAILED_LINK_ROWS=32
 MAX_SYMBOL_TOKENS=16
 # Exact public runtime/compiler and fixture symbol vocabulary only. All
 # other tokens/fields are represented by digest and length, not raw text.
-RUNTIME_SYMBOLS=frozenset(("__CxxFrameHandler4","__CxxFrameHandler3","_CxxThrowException","__CxxThrowException","__std_terminate","__CxxExceptionFilter","__std_exception_copy","__std_exception_destroy","__std_type_info_destroy_list","__std_type_info_compare","__std_type_info_hash","__std_type_info_name","__current_exception","__current_exception_context","__C_specific_handler","__GSHandlerCheck","__GSHandlerCheck_EH","__GSHandlerCheck_EH4","__security_cookie","__security_check_cookie","_purecall","_fltused","memcpy","memmove","memset","memcmp","_except_handler4_common","__CxxRegisterExceptionObject","__CxxUnregisterExceptionObject","__CxxDetectRethrow","_invoke_watson","abort","terminate","_invalid_parameter_noinfo_noreturn","_invalid_parameter","__acrt_iob_func","__stdio_common_vfprintf","_Init_thread_header","_Init_thread_footer","_Init_thread_abort","??_7type_info@@6B@","??_R0H@8","_TI1H","__type_info_vftable","nsh_cxx_guard","nsh_cxx_guard_test_throw","rf_fixture_entry"))
+RUNTIME_SYMBOLS=frozenset(("__CxxFrameHandler4","__CxxFrameHandler3","_CxxThrowException","__CxxThrowException","__std_terminate","__CxxExceptionFilter","__std_exception_copy","__std_exception_destroy","__std_type_info_destroy_list","__std_type_info_compare","__std_type_info_hash","__std_type_info_name","__current_exception","__current_exception_context","__C_specific_handler","__GSHandlerCheck","__GSHandlerCheck_EH","__GSHandlerCheck_EH4","__security_cookie","__security_check_cookie","_purecall","_fltused","memcpy","memmove","memset","memcmp","free","_except_handler4_common","__CxxRegisterExceptionObject","__CxxUnregisterExceptionObject","__CxxDetectRethrow","_invoke_watson","abort","terminate","_invalid_parameter_noinfo_noreturn","_invalid_parameter","__acrt_iob_func","__stdio_common_vfprintf","_Init_thread_header","_Init_thread_footer","_Init_thread_abort","??_7type_info@@6B@","??_R0H@8","_TI1H","__type_info_vftable","nsh_cxx_guard","nsh_cxx_guard_test_throw","rf_fixture_entry"))
 RUNTIME_SYMBOLS=RUNTIME_SYMBOLS|frozenset("__imp_"+name for name in RUNTIME_SYMBOLS)
 FIXTURE_FUNCTIONS=frozenset(("nsh_cxx_guard","nsh_cxx_guard_test_throw","rf_fixture_entry"))
 FAILED_LINK_CODE=re.compile(rb"\b(?:fatal\s+)?error\s+(LNK(?:2001|2019|1120))\b",re.I)
@@ -210,20 +211,76 @@ def require_residual_control(row):
     G["need"](RESIDUAL_OBSERVATION_ONLY is False and G["digest"](REVIEWED_RESIDUAL_CONTROL_PIN) and sha(canonical(stable))==REVIEWED_RESIDUAL_CONTROL_PIN,"TINY_RESIDUAL_CONTROL_NOT_ADMITTED")
     need(stable==reviewed_residual_control((HERE/"windows-0111-link-format-actual-nonpass-52792781786.json").read_bytes()))
     return row
+def reviewed_free_failure(raw):
+    need(type(raw) is bytes and len(raw)==12875 and sha(raw)==UCRT_POLICY["previousFailedLinkReceiptSha256"])
+    r=json.loads(raw)
+    need(canonical(r)==raw and r["schema"]==1 and r["scope"]=="TINY_HOSTED_MSVC_LINK_FORMAT_ONLY" and r["repository"]==G["REPO"] and r["recipeRef"]==G["REF"] and r["recipeHeadSha"]=="3e862c00ee41fd22bb809747b730f8975e558e51" and r["recipeTree"]=="95049ea72501b78bbd406b722df53ed2394c547e" and r["runId"]==52797701250 and r["runAttempt"]==1 and r["status"]=="NONPASS" and r["failedStage"]=="link" and all(r[k] is False for k in ("candidateLoaded","cargoInvoked","fixtureExecuted","linkedClosureVerified","releaseAuthorized")))
+    o=r["observations"];d=validate_failed_link_diagnostic(o["failedLinkDiagnostic"],o["commands"]["link"])
+    need(d["rootExitCode"]==1120 and d["totalDiagnosticRows"]==2 and d["unparsedRows"]==0 and d["truncated"] is False)
+    error,summary=d["rows"];sym=error["symbol"]
+    need(error["code"]=="LNK2019" and sym["bytes"]==4 and sym["sha256"]==sha(b"free") and sym["known"]==[] and sym["opaqueTokens"]==[{"sha256":sha(b"free"),"bytes":4}] and summary["code"]=="LNK1120" and summary["unresolvedCount"]==1)
+    return {"symbol":"free","bytes":4,"sha256":sha(b"free"),"unresolvedCount":1}
+def exact_ucrt_sdk_path(env,roots):
+    # Actual prior runner-image official manifest lists only SDK10.0.26100.0.
+    # Current image identity and both read-only registry root views must agree;
+    # there is no directory scan, PATH lookup or other SDK fallback.
+    need(T["env_exact"](env,"ImageVersion")==UCRT_POLICY["imageVersion"] and type(roots) is list and len(roots)==2)
+    kits=F["canonical"](Path(T["env_exact"](env,"ProgramFiles(x86)"))/"Windows Kits/10")
+    need(all(type(value) is str and Path(value)==kits and typ==1 and type(typ) is int for value,typ in roots))
+    p=F["canonical"](kits/"Lib"/UCRT_POLICY["sdkVersion"]/"ucrt/x64/ucrt.lib")
+    need(p.parent==kits/"Lib"/UCRT_POLICY["sdkVersion"]/"ucrt/x64")
+    return p
+def current_ucrt_sdk_path(env):
+    import winreg as R
+    roots=[]
+    for view in (R.KEY_WOW64_32KEY,R.KEY_WOW64_64KEY):
+        with R.OpenKey(R.HKEY_LOCAL_MACHINE,r"SOFTWARE\Microsoft\Windows Kits\Installed Roots",0,R.KEY_READ|view) as k:
+            roots.append(R.QueryValueEx(k,"KitsRoot10"))
+    return exact_ucrt_sdk_path(env,roots)
+def verify_ucrt_free(raw):
+    # Official Microsoft COFF archive first and second linker indexes, then
+    # exact AMD64 short import member, not a string-substring hit.
+    need(type(raw) is bytes and 8<len(raw)<=16<<20 and raw.startswith(b"!<arch>\n"))
+    at=8;members={};names=[]
+    while at<len(raw):
+        need(len(members)<10000 and at+60<=len(raw) and raw[at+58:at+60]==b"`\n")
+        field=raw[at+48:at+58].strip();need(field.isdigit());n=int(field);end=at+60+n;next_at=end+(n&1)
+        # Microsoft specification describes LF alignment. The exact reviewed
+        # SDK import archive uses NUL for odd members; both are bounded here,
+        # while the independent whole-archive pin still must match before use.
+        need(end<=len(raw) and next_at<=len(raw) and (n%2==0 or raw[end:next_at] in (b"\n",b"\0")))
+        members[at]=raw[at+60:end];names.append((at,raw[at:at+16].strip()));at=next_at
+    need(at==len(raw) and len(names)>=3 and names[0][1]==names[1][1]==b"/")
+    a=members[names[0][0]];b=members[names[1][0]]
+    need(len(a)>=4 and len(b)>=8)
+    n=struct.unpack_from(">I",a)[0];need(0<n<=65535 and 4+4*n<len(a));off1=struct.unpack_from(">"+str(n)+"I",a,4);sym1=a[4+4*n:].split(b"\0")
+    need(len(sym1)==n+1 and sym1[-1]==b"" and all(sym1[:-1]) and tuple(sorted(off1))==off1)
+    m=struct.unpack_from("<I",b)[0];need(0<m<=10000 and 8+4*m<len(b));off2=struct.unpack_from("<"+str(m)+"I",b,4)
+    n2=struct.unpack_from("<I",b,4+4*m)[0];need(0<n2<=65535 and 8+4*m+2*n2<len(b));idx=struct.unpack_from("<"+str(n2)+"H",b,8+4*m);sym2=b[8+4*m+2*n2:].split(b"\0")
+    object_offsets={p for p,name in names if name not in (b"/",b"//")}
+    need(set(off1)<=object_offsets and tuple(sorted(off2))==off2 and len(set(off2))==m and set(off2)==object_offsets and all(1<=v<=m for v in idx) and len(sym2)==n2+1 and sym2[-1]==b"" and all(sym2[:-1]) and sym2[:-1]==sorted(sym2[:-1]))
+    found=[]
+    for symbol in (b"free",b"__imp_free"):
+        one=[off1[i] for i,v in enumerate(sym1[:-1]) if v==symbol];two=[off2[idx[i]-1] for i,v in enumerate(sym2[:-1]) if v==symbol]
+        need(len(one)==len(two)==1 and one==two);found.append(one[0])
+    need(found[0]==found[1]);member=members[found[0]];need(len(member)>=20)
+    sig1,sig2,version,machine,_,size,_,flags=struct.unpack_from("<HHHHIIHH",member)
+    need((sig1,sig2,version,machine,flags)==(0,0xffff,0,0x8664,4) and size==len(member)-20 and member[20:]==b"free\0api-ms-win-crt-heap-l1-1-0.dll\0")
+    return {"symbols":["free","__imp_free"],"bothIndexesUniqueSameMember":True,"machine":"AMD64","memberSha256":sha(member),"memberSize":len(member),"memberOffset":found[0],"importDll":UCRT_POLICY["freeImportDll"]}
 def policy():
-    return {"schema":1,"scope":"TINY_HOSTED_MSVC_LINK_FORMAT_ONLY","guardSha256":GUARD_SHA,"entrySha256":sha(ENTRY),"maxTextBytes":MAX_TEXT,"maxLineFormats":MAX_LINES,"compilerCommands":4,"dumpbinCommands":3,"libraryManagerPinRequired":True,"libraryManagerPin":REVIEWED_LIBRARY_MANAGER_PIN,"libraryManagerReceiptSha256":REVIEWED_LIBRARY_MANAGER_RECEIPT_SHA256,"fixtureCaptureSchema":4,"failedLinkDiagnosticSchema":1,"residualObservationOnly":RESIDUAL_OBSERVATION_ONLY,"residualControlPin":REVIEWED_RESIDUAL_CONTROL_PIN,"residualControlReceiptSha256":REVIEWED_RESIDUAL_CONTROL_RECEIPT_SHA256,"controlledAuxiliaryPolicy":{"commands":["guard","entry"],"role":"TINY_CL_EXACT_VCTIP_ONLY","jobTotal":3,"soleActive":1,"naturalGraceSeconds":5,"cleanupSeconds":5,"controlledExitCode":0xe0000111},"residualReceiptSha256":RESIDUAL_RECEIPT_SHA256,"residualImageSha256":RESIDUAL_IMAGE_SHA256,"residualImageSize":RESIDUAL_IMAGE_SIZE,"residualCandidateNames":list(RESIDUAL_CANDIDATE_NAMES),"candidateLoaded":False,"cargoInvoked":False,"releaseAuthorized":False}
+    return {"schema":1,"scope":"TINY_HOSTED_MSVC_LINK_FORMAT_ONLY","guardSha256":GUARD_SHA,"entrySha256":sha(ENTRY),"maxTextBytes":MAX_TEXT,"maxLineFormats":MAX_LINES,"compilerCommands":4,"dumpbinCommands":3,"libraryManagerPinRequired":True,"libraryManagerPin":REVIEWED_LIBRARY_MANAGER_PIN,"libraryManagerReceiptSha256":REVIEWED_LIBRARY_MANAGER_RECEIPT_SHA256,"fixtureCaptureSchema":4,"failedLinkDiagnosticSchema":1,"ucrtPolicy":UCRT_POLICY,"residualObservationOnly":RESIDUAL_OBSERVATION_ONLY,"residualControlPin":REVIEWED_RESIDUAL_CONTROL_PIN,"residualControlReceiptSha256":REVIEWED_RESIDUAL_CONTROL_RECEIPT_SHA256,"controlledAuxiliaryPolicy":{"commands":["guard","entry"],"role":"TINY_CL_EXACT_VCTIP_ONLY","jobTotal":3,"soleActive":1,"naturalGraceSeconds":5,"cleanupSeconds":5,"controlledExitCode":0xe0000111},"residualReceiptSha256":RESIDUAL_RECEIPT_SHA256,"residualImageSha256":RESIDUAL_IMAGE_SHA256,"residualImageSize":RESIDUAL_IMAGE_SIZE,"residualCandidateNames":list(RESIDUAL_CANDIDATE_NAMES),"candidateLoaded":False,"cargoInvoked":False,"releaseAuthorized":False}
 def require_admission(env):
     G["need"](POLICY_SHA256 is not None,"LINK_FORMAT_FIXTURE_NOT_ADMITTED")
     need(sha(canonical(policy()))==POLICY_SHA256 and env.get("RF_LINK_FORMAT_FIXTURE_0111")=="true" and all(env.get(k,"false")=="false" for k in MODES))
     need(env.get("GITHUB_ACTIONS")=="true" and env.get("RUNNER_ENVIRONMENT")=="github-hosted" and env.get("RUNNER_OS")=="Windows" and env.get("GITHUB_REPOSITORY")==G["REPO"] and env.get("GITHUB_REF")==G["REF"] and env.get("GITHUB_WORKFLOW_REF")==G["WORKFLOW"] and env.get("GITHUB_EVENT_NAME")=="workflow_dispatch" and env.get("GITHUB_RUN_ATTEMPT")=="1")
     return policy()
-def commands(paths,lib,work,vc_lib):
+def commands(paths,lib,work,vc_lib,ucrt):
     # All inputs are exact owned paths or independently held installed tools
     # and import library. No user source, Rust, Cargo, PATH fallback or run.
     cl,link,dump=(paths[n] for n in T["TOOLS"])
     guard=work/"0000000000000000-cxx_guard.o";entry=work/"fixture_entry.obj";archive=work/"fixture_guard.lib";out=work/"fixture.dll";mapped=work/"fixture.map"
     flags=["/nologo","/c","/MD","/EHs","/EHc-","/Gy","/GS-","/Zl","/Od"]
-    return [("guard",[cl,*flags,"/Fo"+str(guard),work/"fixture_guard.cpp"]),("entry",[cl,*flags,"/Fo"+str(entry),work/"fixture_entry.cpp"]),("archive",[lib,"/MACHINE:X64","/OUT:"+str(archive),guard]),("link",[link,"/DLL","/NOENTRY","/MACHINE:X64","/NODEFAULTLIB","/INCREMENTAL:NO","/OPT:REF","/VERBOSE:LIB","/MAP:"+str(mapped),"/OUT:"+str(out),entry,archive,vc_lib/"vcruntime.lib",vc_lib/"msvcrt.lib"]),("object-symbols",[dump,"/SYMBOLS",guard]),("archive-symbols",[dump,"/SYMBOLS",archive]),("imports",[dump,"/IMPORTS",out])]
+    return [("guard",[cl,*flags,"/Fo"+str(guard),work/"fixture_guard.cpp"]),("entry",[cl,*flags,"/Fo"+str(entry),work/"fixture_entry.cpp"]),("archive",[lib,"/MACHINE:X64","/OUT:"+str(archive),guard]),("link",[link,"/DLL","/NOENTRY","/MACHINE:X64","/NODEFAULTLIB","/INCREMENTAL:NO","/OPT:REF","/VERBOSE:LIB","/MAP:"+str(mapped),"/OUT:"+str(out),entry,archive,vc_lib/"vcruntime.lib",vc_lib/"msvcrt.lib",ucrt]),("object-symbols",[dump,"/SYMBOLS",guard]),("archive-symbols",[dump,"/SYMBOLS",archive]),("imports",[dump,"/IMPORTS",out])]
 def verify_fixture_object(raw):
     need(type(raw) is bytes and 20<=len(raw)<=16<<20)
     machine,sections=struct.unpack_from("<HH",raw)
@@ -354,6 +411,11 @@ def main():
                     tool_substage=name+"-canonical";p=F["canonical"](vc_lib/name)
                     tool_substage=name+"-hold";h=stack.enter_context(api.held(p,False))
                     tool_substage=name+"-identity";meta=T["public_file"](p,64<<20);need(h[2]==meta["sha256"]);result["observations"][name]=meta
+                tool_substage="ucrt-prior-failure";result["observations"]["reviewedFreeFailure"]=reviewed_free_failure((HERE/"windows-0111-link-format-actual-nonpass-52797701250.json").read_bytes())
+                tool_substage="ucrt-sdk";ucrt=current_ucrt_sdk_path(env)
+                tool_substage="ucrt-hold";h=stack.enter_context(api.held(ucrt,False));meta=T["public_file"](ucrt,16<<20);need(meta["sha256"]==h[2]);result["observations"]["ucrt.lib"]={"sdkVersion":UCRT_POLICY["sdkVersion"],"imageVersion":UCRT_POLICY["imageVersion"],"registryRootsVerified":True,**meta}
+                tool_substage="ucrt-symbol";ucrt_raw=file_raw(ucrt,16<<20);need(sha(ucrt_raw)==h[2]);member=verify_ucrt_free(ucrt_raw);result["observations"]["ucrt.lib"]["freeMember"]=member
+                need(meta=={"sha256":UCRT_POLICY["archiveSha256"],"size":UCRT_POLICY["archiveSize"]} and member["memberSha256"]==UCRT_POLICY["freeMemberSha256"] and member["memberSize"]==UCRT_POLICY["freeMemberSize"] and member["memberOffset"]==UCRT_POLICY["freeMemberOffset"])
                 stage="source";source=F["canonical"](ROOT/"crates/nsh-platform-windows/src/cxx_guard.cpp");h=stack.enter_context(api.held(source,False));raw=file_raw(source,4096);need(h[2]==sha(raw)==GUARD_SHA)
                 for name,b in (("fixture_guard.cpp",raw),("fixture_entry.cpp",ENTRY)):
                     with (work/name).open("xb") as f:f.write(b)
@@ -361,7 +423,7 @@ def main():
                 # Subsequent exact outputs are held before use. All commands are
                 # bounded owned Job children; no invocation of the resulting DLL.
                 outputs={"guard":"0000000000000000-cxx_guard.o","entry":"fixture_entry.obj","archive":"fixture_guard.lib","link":"fixture.dll"};observations={};raws={};result["observations"]["commands"]=observations
-                for tag,argv in commands(paths,lib,work,vc_lib):
+                for tag,argv in commands(paths,lib,work,vc_lib,ucrt):
                     stage=tag
                     expected_root=held[Path(argv[0]).name][2]
                     control=None;verified_control_output=None
@@ -399,7 +461,7 @@ def main():
                 result["observations"]["archiveMember"]=T["verify_coff_archive_member"](obj,archive,"0000000000000000-cxx_guard.o")
                 result["observations"]["verboseShape"]=projection(raws["link"]);result["observations"]["mapShape"]=projection(map_raw)
                 result["observations"]["existingVerboseProjection"]=F["project_verbose"](raws["link"]);result["observations"]["existingMapProjection"]=F["project_map"](map_raw)
-                allowed={work/"fixture_guard.lib",vc_lib/"vcruntime.lib",vc_lib/"msvcrt.lib"}
+                allowed={work/"fixture_guard.lib",vc_lib/"vcruntime.lib",vc_lib/"msvcrt.lib",ucrt}
                 def read_archive(path,limit):
                     need(path in allowed);return L["archive_hash"](path,min(limit,64<<20))
                 result["observations"]["existingLinkedProjection"]=L["observation"](raws["link"],map_raw,observations["link"]["output"]["sha256"],[],{"build-target":work,"msvc-x64-libraries":vc_lib},archive_reader=read_archive)

@@ -59,6 +59,12 @@ def commands(paths,lib,work,vc_lib):
 def file_raw(p,cap):
     meta=T["public_file"](p,cap);raw=p.read_bytes();need(meta=={"sha256":sha(raw),"size":len(raw)});return raw
 
+def finalize_success(result,attest):
+    # No pending positive status or upload-ready marker can precede the
+    # final attestation; failed late attestation leaves NONPASS.
+    need(result["status"]=="NONPASS")
+    attest()
+    result["status"]="ACTUAL_FORMAT_OBSERVED_REVIEW_REQUIRED"
 def main():
     require_admission(os.environ);need(os.name=="nt")
     O=runpy.run_path(str(HERE/"observe-windows-0111-producer.py"));head=O["run"](["git","rev-parse","HEAD"]);tree=O["run"](["git","rev-parse","HEAD^{tree}"]);identity=O["hosted_identity"](os.environ,head,tree);O["attest_source_paths"]()
@@ -114,7 +120,7 @@ def main():
             result["observations"]["existingParserMatchedKnownArchive"]=any(row["status"]=="ARCHIVE_BYTES_OBSERVED" and row["archive"]["sha256"]==known for row in projected["records"])
             result["observations"]["existingParserFh4CausalRows"]=result["observations"]["existingVerboseProjection"]["fh4AdjacentCausalCandidates"]
             need(result["observations"]["fh4"]["objectUndefinedFh4"] and result["observations"]["fh4"]["archiveUndefinedFh4"] and result["observations"]["fh4"]["finalDumpbinFh4"])
-        result["status"]="ACTUAL_FORMAT_OBSERVED_REVIEW_REQUIRED";code=0
+        stage="post-source";finalize_success(result,O["attest_source_paths"]);code=0
     except Exception:
         result["failedStage"]=stage;code=2
     for key in ("verboseShape","mapShape"):
@@ -124,7 +130,7 @@ def main():
     with (work/"format-evidence.json").open("xb") as f:f.write(raw)
     out=F["canonical"](Path(os.environ["GITHUB_OUTPUT"]));need(out.is_relative_to(runner) and out.parent.name=="_runner_file_commands")
     with out.open("a",encoding="ascii",newline="\n") as f:f.write("format_evidence_ready=true\nrun_id="+str(identity["runId"])+"\n")
-    O["attest_source_paths"]();return code
+    return code
 if __name__=="__main__":
     try:code=main()
     except Exception:print("LINK_FORMAT_FIXTURE_NOT_ADMITTED_OR_NONPASS");code=2

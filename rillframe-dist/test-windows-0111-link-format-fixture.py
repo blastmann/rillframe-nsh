@@ -25,6 +25,14 @@ class Fixture(unittest.TestCase):
         link=cmds[3][1];self.assertIn("/NOENTRY",link);self.assertIn("/VERBOSE:LIB",link);self.assertIn("/NODEFAULTLIB",link)
         self.assertTrue(any(str(a).endswith("fixture.map") for a in link));self.assertNotIn("nsh_platform_windows.dll",str(cmds))
         self.assertEqual(F["sha"]((HERE.parent/"crates/nsh-platform-windows/src/cxx_guard.cpp").read_bytes()),F["GUARD_SHA"])
+    def test_late_lineage_refusal_keeps_nonpass_before_upload(self):
+        row={"status":"NONPASS"};seen=[]
+        def refuse():seen.append(row["status"]);raise ValueError("lineage changed")
+        with self.assertRaises(ValueError):F["finalize_success"](row,refuse)
+        self.assertEqual(row,{"status":"NONPASS"});self.assertEqual(seen,["NONPASS"])
+        F["finalize_success"](row,lambda:seen.append(row["status"]));self.assertEqual(seen,["NONPASS","NONPASS"]);self.assertEqual(row["status"],"ACTUAL_FORMAT_OBSERVED_REVIEW_REQUIRED")
+        import inspect
+        source=inspect.getsource(F["main"]);self.assertLess(source.index('finalize_success(result,O["attest_source_paths"])'),source.index('format_evidence_ready=true'))
     def test_hardfalse_no_api_or_process(self):
         with patch.object(ctypes,"WinDLL",side_effect=AssertionError("no API"),create=True) as api,patch.object(subprocess,"Popen",side_effect=AssertionError("no process")) as spawn:
             with self.assertRaisesRegex(ValueError,"NOT_ADMITTED"):F["main"]()

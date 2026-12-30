@@ -28,9 +28,24 @@ def exact_cargo_home(env):
     resolver.require(p==Path("/home/runner/.cargo") and p.resolve(strict=True)==p and not p.is_symlink(),"QUICKJS_CARGO_HOME")
     return p
 
+def canonical_quickjs_root(root):
+    # Hosted workflow intentionally invokes the helper after cd upstream
+    # with --source .; canonicalize that exact current-directory spelling
+    # only. Absolute callers must already be canonical, never a symlink or
+    # a relative traversal alias. The write gate separately binds the exact
+    # hosted upstream root before this conversion.
+    resolver.require(isinstance(root,Path),"QUICKJS_SOURCE_PATH_TYPE")
+    if root==Path("."):
+        cwd=Path.cwd()
+        resolver.require(cwd.resolve(strict=True)==cwd and not cwd.is_symlink(),"QUICKJS_CURRENT_DIRECTORY")
+        return cwd
+    resolver.require(root.is_absolute() and root.resolve(strict=True)==root and not root.is_symlink(),"QUICKJS_NONCANONICAL_SOURCE_PATH")
+    return root
+
 def verify_lock(root, *, use_frozen=False, tracked_only=False, quickjs_path=False):
     resolver.require(type(use_frozen) is bool and type(tracked_only) is bool and type(quickjs_path) is bool and (not quickjs_path or use_frozen),
                      "PRODUCER_LOCK_MODE")
+    if quickjs_path:root=canonical_quickjs_root(root)
     resolver.require(git(root,"show","-s","--format=%H:%T","HEAD").strip()==
                      (resolver.SOURCE+":"+resolver.TREE).encode(),"PRODUCER_UPSTREAM_IDENTITY")
     baseline=git(root,"show","HEAD:Cargo.lock")
@@ -108,6 +123,7 @@ def stage_frozen(root, expected_sha):
 def stage_quickjs(root,expected_sha):
     profile=selected_profile(True)
     hosted_stage_gate(root,expected_sha,os.environ,quickjs_path=True)
+    root=canonical_quickjs_root(root)
     verify_lock(root,use_frozen=True)
     original=git(root,"show","HEAD:Cargo.lock")
     selected,proof=profile.select_lock(original)

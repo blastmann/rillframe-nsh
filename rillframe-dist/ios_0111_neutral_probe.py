@@ -5,6 +5,7 @@ import json
 import os
 from pathlib import Path
 import platform
+import plistlib
 import re
 import shutil
 import signal
@@ -23,6 +24,8 @@ FILES={
 TESTS={"testNativeNavigationState()", "testAVKitNativeControllerLifecycle()", "testSilentGeneratedAssetSeek()"}
 CAP=16<<20
 MIN_FREE=8<<30
+HISTORY="rillframe-dist/neutral-ios-probe-history/52762612152/neutral-ios-probe.json"
+HISTORY_SHA="ef5096bc52225221eb38ca03eb57957012bfd9c2eadfb85f2e35302001309920"
 def need(value):
     if not value:raise ValueError("neutral iOS probe contract")
 def sha(raw):return hashlib.sha256(raw).hexdigest()
@@ -61,6 +64,11 @@ def git_source(work,e,env):
         found[rel]={"gitBlob":oid,"bytes":len(raw),"sha256":sha(raw)}
     need(set(found)==FILES)
     return found
+def historical_compile(work):
+    raw=ordinary(work/HISTORY).read_bytes();need(len(raw)==2513 and sha(raw)==HISTORY_SHA)
+    old=parse(raw);need(raw==canonical(old) and old["recipe"]=={"attempt":1,"head":"039575c9b293c1077632dbe842fbf17a476a8762","runId":52762612152,"simulatorTestRequested":True,"tree":"9fb9ced162b356c7acf380c0442155e8974f0c60"})
+    need(old["status"]=="NONPASS" and old["phase"]=="simulator-test" and old["build"]["exitCode"]==0 and old["build"]["guard"] is None and old["test"]["exitCode"]==65 and old["testCases"] is None)
+    return {"runId":52762612152,"jobId":163306945352,"artifactId":18246935748,"receiptSha256":HISTORY_SHA,"compileExit":0,"simulatorTestExit":65,"overall":"NONPASS"}
 def selected_simulator(runtime_raw,device_raw):
     runtimes=parse(runtime_raw)["runtimes"];devices=parse(device_raw)["devices"]
     need(type(runtimes) is list and len(runtimes)<=100 and type(devices) is dict and len(devices)<=100)
@@ -138,6 +146,95 @@ def owned_command(args,work,env,logdir,name,seconds):
     o,e=digest(stdout),digest(stderr)
     if o["bytes"]+e["bytes"]>CAP:guard=guard or "OUTPUT_BOUND"
     return {"exitCode":rc,"guard":guard,"stdout":o,"stderr":e}
+# Finite diagnostic categories only. Raw lines, paths, UDIDs, names and
+# arbitrary domain text are never emitted. A category is a matched phrase,
+# not a guessed root cause or authority to sign/install anything.
+ERROR_PATTERNS={
+ "DESTINATION_UNAVAILABLE":r"unable to find a destination|could not find a destination|ineligible destinations|destination is not available",
+ "XCTESTRUN_MISSING":r"xctestrun.{0,120}(?:not found|does not exist|missing)|(?:cannot|could not|failed to) (?:find|locate|read).{0,80}xctestrun",
+ "SIMULATOR_BOOT":r"(?:failed|unable|could not) to boot|simulator failed to boot|boot operation failed",
+ "SIMULATOR_INSTALL":r"(?:failed|unable|could not) to install|installation failed|failed installing",
+ "TEST_RUNNER_LAUNCH":r"(?:failed|unable|could not) to launch|test runner.{0,80}(?:failed|crashed|exited)|test process.{0,80}(?:failed|crashed|exited)",
+ "SIGNING_REQUIREMENT":r"(?:requires|require|missing|invalid|failed|not valid|not signed|unsigned).{0,80}(?:code sign|signature|signing|provisioning)|(?:code sign|signing|signature|provisioning).{0,80}(?:failed|required|missing|invalid|not valid)",
+ "BUILD_PRODUCT_MISSING":r"(?:unable|failed|could not) to find.{0,80}(?:app|bundle|product|executable)|(?:app|bundle|product|executable).{0,80}(?:does not exist|not found|missing)",
+ "TEST_FAILURE":r"testing failed|test failed|assertion failed",
+ "TEST_SERVICE":r"testmanagerd|test manager service|lost connection|connection invalid|failed to establish a connection",
+ "TIMEOUT_MESSAGE":r"timed out|timeout expired",
+}
+DOMAINS=("IDETestOperationsObserverErrorDomain","IDEFoundationErrorDomain","NSPOSIXErrorDomain","NSCocoaErrorDomain","FBSOpenApplicationServiceErrorDomain","IXUserPresentableErrorDomain","MIInstallerErrorDomain","XCTRunnerErrorDomain","com.apple.CoreSimulator.SimError","com.apple.dt.CoreDeviceError")
+def diagnostic_bytes(raw):
+    need(type(raw) is bytes and len(raw)<=CAP)
+    matches=set();domains=set();error_hashes=[];error_count=0;complete=True
+    lines=raw.splitlines()
+    if len(lines)>10000:complete=False
+    for line in lines[:10000]:
+        if len(line)>16384:complete=False;continue
+        # Only raw failure-like lines; never echoed CODE_SIGNING_ALLOWED
+        # or incidental text from an ordinary command.
+        text=line.decode("utf8",errors="replace")
+        if not re.search(r"\b(?:error|failed|failure|unable|could not|not found|does not exist|timed out|ineligible|invalid|missing)\b",text,re.I):continue
+        error_count+=1
+        if len(error_hashes)<12:error_hashes.append(sha(line))
+        for name,pattern in ERROR_PATTERNS.items():
+            if re.search(pattern,text,re.I):matches.add(name)
+        for domain in DOMAINS:
+            for code in re.findall(r"(?<![A-Za-z0-9_.])"+re.escape(domain)+r"(?![A-Za-z0-9_.])[^\r\n]{0,80}?\bCode\s*=\s*(-?[0-9]{1,10})(?![0-9])",text):
+                n=int(code)
+                if -(1<<31)<=n<(1<<32):
+                    if len(domains)<128 or (domain,n) in domains:domains.add((domain,n))
+                    else:complete=False
+    if error_count and not matches:matches.add("OTHER_ERROR")
+    need(len(domains)<=128)
+    return {"projectionComplete":complete,"categories":sorted(matches),"knownDomainCodes":[{"domain":d,"code":c} for d,c in sorted(domains)],"errorLineCount":error_count,"firstErrorLineSha256":error_hashes}
+def command_diagnostic(dest,name,receipt):
+    need(name in ("destinations","test"))
+    rows={}
+    for stream in ("stdout","stderr"):
+        pin=receipt[stream]
+        if pin["sha256"] is None:rows[stream]={"status":"OVER_BOUND"};continue
+        raw=ordinary(dest/(name+"."+stream)).read_bytes();need(len(raw)==pin["bytes"] and sha(raw)==pin["sha256"] and len(raw)<=CAP)
+        rows[stream]={"status":"OBSERVED",**diagnostic_bytes(raw)}
+    return rows
+def destination_observation(raw,device):
+    need(type(raw) is bytes and len(raw)<=CAP and re.fullmatch(r"[A-Fa-f0-9]{8}(?:-[A-Fa-f0-9]{4}){3}-[A-Fa-f0-9]{12}",device))
+    lines=raw.decode("utf8",errors="replace").splitlines()
+    mode=None;available=0;unavailable=0;saw_available=False
+    for line in lines:
+        if re.search(r"^\s*Available destinations for ",line):mode="available";saw_available=True
+        elif re.search(r"^\s*Ineligible destinations for ",line):mode="ineligible"
+        if mode and re.search(r"\bid\s*:\s*"+re.escape(device)+r"(?![A-Fa-f0-9-])",line,re.I):
+            arch=re.search(r"\barch\s*:\s*([A-Za-z0-9_]+)",line)
+            if arch and arch[1]!="arm64":continue
+            if mode=="available" and re.search(r"platform\s*:\s*iOS Simulator(?:,|\s|})",line):available+=1
+            elif mode=="ineligible":unavailable+=1
+    return {"status":"OBSERVED" if saw_available else "NOT_PROVEN","exactSelectedAdvertised":available==1 and unavailable==0 if saw_available else None,"exactSelectedIneligible":unavailable>0 if saw_available else None}
+def test_products(dest):
+    products=dest/"DerivedData"/"Build"/"Products"
+    if not products.exists():return {"status":"NOT_PRESENT","xctestrun":[]}
+    ordinary(products,True);rows=[]
+    for p in sorted(products.glob("*.xctestrun")):
+        ordinary(p);n=p.stat().st_size;need(0<n<=2<<20 and len(rows)<8)
+        raw=p.read_bytes();doc=plistlib.loads(raw);need(type(doc) is dict)
+        # xctestrun includes runner paths: only byte identity and structural
+        # plist validity, never paths, keys or values.
+        rows.append({"bytes":n,"sha256":sha(raw)})
+    return {"status":"OBSERVED" if rows else "NOT_PRESENT","xctestrun":rows}
+def test_result_observation(raw):
+    tree=parse(raw);need(type(tree["testNodes"]) is list);cases=[];unknown=0;count=0
+    def walk(nodes,depth):
+        nonlocal unknown,count
+        need(depth<=12 and type(nodes) is list)
+        for row in nodes:
+            count+=1;need(count<=200 and type(row) is dict)
+            if row.get("nodeType")=="Test Case":
+                name=row.get("name")
+                if name not in TESTS:unknown+=1
+                else:
+                    result=row.get("result")
+                    cases.append({"name":name,"result":result if result in ("Passed","Failed","Skipped","Expected Failure") else "UNKNOWN"})
+            if "children" in row:walk(row["children"],depth+1)
+    walk(tree["testNodes"],0)
+    return {"status":"OBSERVED","knownCases":cases,"unknownCaseCount":unknown}
 def validate_tests(raw):
     tree=parse(raw);need(type(tree["testNodes"]) is list)
     cases={};count=0
@@ -155,9 +252,9 @@ def collect(work,runner,env):
     e=identity(env);need(platform.system()=="Darwin" and platform.machine()=="arm64")
     base={k:v for k,v in env.items() if k in ("HOME","USER","LOGNAME","LANG","LC_ALL","PATH","TMPDIR")}
     # No retained credentials, package access, developer account or keychain.
-    sources=git_source(work,e,base)
+    sources=git_source(work,e,base);prior=historical_compile(work)
     dest=runner/("neutral-ios-probe-"+str(e["runId"]));dest.mkdir(exist_ok=False);ordinary(dest,True)
-    obs={"schema":1,"scope":"public-neutral-ios-swiftui-avkit-only","recipe":e,"sourceInventory":sources,"runner":{"label":"macos-26","arch":"ARM64"},"status":"NONPASS","phase":"toolchain","toolchain":None,"simulator":None,"build":None,"test":None,"testCases":None,"actualPhysicalDevice":False,"actualProduct":False,"nshDependency":False,"developerSigningAuthorized":False,"releaseAuthorized":False}
+    obs={"schema":2,"scope":"public-neutral-ios-swiftui-avkit-only","recipe":e,"priorCompileNonpass":prior,"sourceInventory":sources,"runner":{"label":"macos-26","arch":"ARM64"},"status":"NONPASS","phase":"toolchain","toolchain":None,"simulator":None,"build":None,"testProducts":None,"destinations":None,"test":None,"testDiagnostic":None,"testResultObservation":None,"testPostflightVerified":False,"testCases":None,"actualPhysicalDevice":False,"actualProduct":False,"nshDependency":False,"developerSigningAuthorized":False,"releaseAuthorized":False}
     try:
         toolenv,tools=host(work,base);obs["toolchain"]=tools
         try:
@@ -173,14 +270,37 @@ def collect(work,runner,env):
         build=owned_command(plan["build"],work,toolenv,dest,"build",540)
         obs["build"]=build;need(build["exitCode"]==0 and build["guard"] is None)
         need(host(work,base)[1]==tools and git_source(work,e,base)==sources)
+        try:obs["testProducts"]=test_products(dest)
+        except (ValueError,OSError,TypeError,plistlib.InvalidFileException):obs["testProducts"]={"status":"NOT_PROVEN","xctestrun":[]}
         if plan["test"] is None:
             obs["phase"]="complete";obs["status"]="COMPILE_ONLY_SIMULATOR_NOT_RUN";return obs
+        # Read-only destination query in the same Xcode context before the
+        # unchanged simulator test invocation. No new boot or install here.
+        obs["phase"]="destination-check"
+        dc=owned_command(plan["build"][:-3]+["-showdestinations"],work,toolenv,dest,"destinations",45)
+        dd=command_diagnostic(dest,"destinations",dc);ob={"status":"NOT_PROVEN","exactSelectedAdvertised":None,"exactSelectedIneligible":None}
+        if dc["exitCode"]==0 and dc["guard"] is None:
+            raw=ordinary(dest/"destinations.stdout").read_bytes();need(len(raw)==dc["stdout"]["bytes"] and sha(raw)==dc["stdout"]["sha256"])
+            ob=destination_observation(raw,device)
+        obs["destinations"]={"command":dc,"diagnostic":dd,**ob}
+        need(dc["guard"] is None and ob["exactSelectedAdvertised"] is True)
         obs["phase"]="simulator-test"
         result=dest/"NeutralProbe.xcresult"
         test=owned_command(plan["test"],work,toolenv,dest,"test",360)
-        obs["test"]=test;need(test["exitCode"]==0 and test["guard"] is None)
-        obs["phase"]="test-results"
-        obs["testCases"]=validate_tests(query(["/usr/bin/xcrun","xcresulttool","get","test-results","tests","--path",str(result),"--compact"],work,toolenv,timeout=30))
+        obs["test"]=test;obs["testDiagnostic"]=command_diagnostic(dest,"test",test)
+        result_raw=None
+        if not result.exists():obs["testResultObservation"]={"status":"NOT_PRESENT"}
+        else:
+            try:
+                ordinary(result,True)
+                result_raw=query(["/usr/bin/xcrun","xcresulttool","get","test-results","tests","--path",str(result),"--compact"],work,toolenv,timeout=30)
+                obs["testResultObservation"]=test_result_observation(result_raw)
+            except (ValueError,OSError,KeyError,TypeError,subprocess.SubprocessError):obs["testResultObservation"]={"status":"NOT_PROVEN"}
+        try:obs["testPostflightVerified"]=host(work,base)[1]==tools and git_source(work,e,base)==sources
+        except (ValueError,OSError,KeyError,TypeError,subprocess.SubprocessError):pass
+        need(test["exitCode"]==0 and test["guard"] is None and obs["testPostflightVerified"] is True)
+        obs["phase"]="test-results";need(result_raw is not None)
+        obs["testCases"]=validate_tests(result_raw)
         need(host(work,base)[1]==tools and git_source(work,e,base)==sources)
         obs["phase"]="complete";obs["status"]="NEUTRAL_SIMULATOR_TEST_PASS_NOT_PRODUCT"
     except (ValueError,OSError,KeyError,TypeError,subprocess.SubprocessError):

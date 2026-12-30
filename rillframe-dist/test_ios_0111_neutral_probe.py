@@ -42,6 +42,37 @@ class Test(unittest.TestCase):
             self.assertIn("CODE_SIGNING_ALLOWED=NO",args);self.assertIn("CODE_SIGNING_REQUIRED=NO",args)
             self.assertIn("CODE_SIGN_IDENTITY=",args);self.assertNotIn("-allowProvisioningUpdates",args)
         with self.assertRaises(ValueError):M["command_plan"](project,dest,True,"host-or-remote")
+    def test_diagnostic_projection_does_not_disclose_raw_line(self):
+        raw=(b'CODE_SIGNING_ALLOWED=NO\n'
+             b'xcodebuild: error: Unable to find a destination matching /private/SECRET-id\n'
+             b'error: Failed to install app. Error Domain=MIInstallerErrorDomain Code=13 path=/secret/UDID\n'
+             b'error: unknown reason token=PRIVATE\n')
+        out=M["diagnostic_bytes"](raw)
+        self.assertEqual(out["categories"],["DESTINATION_UNAVAILABLE","SIMULATOR_INSTALL"])
+        self.assertEqual(out["knownDomainCodes"],[{"domain":"MIInstallerErrorDomain","code":13}])
+        self.assertEqual(out["errorLineCount"],3);self.assertEqual(len(out["firstErrorLineSha256"]),3)
+        for word in ("SECRET","UDID","PRIVATE","/private","/secret"):
+            self.assertNotIn(word,str(out))
+        self.assertEqual(M["diagnostic_bytes"](b'xcodebuild: error: unknown token')['categories'],['OTHER_ERROR'])
+    def test_destination_selected_only_in_available_section(self):
+        udid="11111111-2222-3333-4444-555555555555"
+        available=(f'Available destinations for the "NeutralProbe" scheme:\n {{ platform:iOS Simulator, arch:arm64, id:{udid}, name:iPhone }}\n').encode()
+        row=M["destination_observation"](available,udid);self.assertTrue(row['exactSelectedAdvertised']);self.assertNotIn(udid,str(row))
+        bad=(f'Ineligible destinations for the "NeutralProbe" scheme:\n {{ platform:iOS Simulator, id:{udid}, error:Unavailable }}\n').encode()
+        self.assertFalse(M["destination_observation"](available+bad,udid)['exactSelectedAdvertised'])
+        self.assertIsNone(M["destination_observation"](bad,udid)['exactSelectedAdvertised'])
+        intel=available.splitlines()[1].replace(b'arch:arm64',b'arch:x86_64')+b'\n'
+        self.assertTrue(M["destination_observation"](available+intel,udid)['exactSelectedAdvertised'])
+    def test_diagnostic_projection_bound_explicit(self):
+        out=M["diagnostic_bytes"](b'error: '+b'x'*17000+b'\n'+b'error: unknown\n')
+        self.assertFalse(out['projectionComplete']);self.assertEqual(out['errorLineCount'],1)
+        self.assertTrue(M["diagnostic_bytes"](b'error: unknown')['projectionComplete'])
+    def test_failure_result_is_observation_not_pass(self):
+        row={"testNodes":[{"children":[{"nodeType":"Test Case","name":"testNativeNavigationState()","result":"Failed"},{"nodeType":"Test Case","name":"secret name","result":"Passed"}]}]}
+        out=M["test_result_observation"](raw(row));self.assertEqual(out['knownCases'],[{'name':'testNativeNavigationState()','result':'Failed'}]);self.assertEqual(out['unknownCaseCount'],1);self.assertNotIn('secret',str(out))
+        with self.assertRaises(ValueError):M["validate_tests"](raw(row))
+    def test_exact_prior_compile_nonpass(self):
+        row=M["historical_compile"](Path(__file__).resolve().parents[1]);self.assertEqual(row['compileExit'],0);self.assertEqual(row['simulatorTestExit'],65);self.assertEqual(row['overall'],'NONPASS')
     def test_project_inventory_exact(self):
         root=Path(__file__).parent/"neutral-ios-probe"
         self.assertEqual({p.relative_to(root).as_posix() for p in root.rglob("*") if p.is_file()},M["FILES"])

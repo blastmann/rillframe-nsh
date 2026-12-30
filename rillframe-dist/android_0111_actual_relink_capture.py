@@ -13,7 +13,7 @@ TRACE_CAP=32<<20
 DRIVER_OUTPUT_CAP=4<<20
 MAX_OPEN_PATHS=20000
 MAX_PIDS=512
-UTILITIES={"tracer":"/usr/bin/strace","shell":"/bin/bash","dirname":"/usr/bin/dirname","readlink":"/usr/bin/readlink","realpath":"/usr/bin/realpath"}
+UTILITIES={"tracer":"/usr/bin/strace","env":"/usr/bin/env","shell":"/bin/bash","dirname":"/usr/bin/dirname","readlink":"/usr/bin/readlink","realpath":"/usr/bin/realpath"}
 
 def gate(env):
     need(env.get("GITHUB_ACTIONS")=="true" and env.get("RUNNER_ENVIRONMENT")=="github-hosted" and env.get("GITHUB_REPOSITORY")=="blastmann/rillframe-nsh" and env.get("GITHUB_REF")=="refs/heads/dot/android-0111-release-graph" and env.get("GITHUB_EVENT_NAME")=="workflow_dispatch" and env.get("GITHUB_RUN_ATTEMPT")=="1" and env.get("NSH_AUDIT_PART")=="android" and env.get("NSH_AUDIT_ROOT_WITNESS")=="1" and env.get("NSH_AUDIT_ROOT_RELINK")=="1" and env.get("NSH_ROOT_SCOPE_PREFLIGHT") not in ("1","true") and env.get("NSH_USE_FROZEN_FOUR_PATCH_LOCK")=="true" and re.fullmatch(r"[0-9a-f]{40}",env.get("GITHUB_SHA","")) is not None and env.get("EXPECTED_HEAD")==env["GITHUB_SHA"] and re.fullmatch(r"[0-9a-f]{40}",env.get("EXPECTED_TREE","")) is not None and re.fullmatch(r"[1-9][0-9]+",env.get("GITHUB_RUN_ID","")) is not None,"RELINK_ACTUAL_GATE")
@@ -334,7 +334,7 @@ class RootCapture:
         rust=exactpath(self.env["NSH_RELINK_RUST_SYSROOT"]);self.roots.append(("rust",rust))
         self.allowed={str(driver):"driver",str(held_driver.path):"driver"}
         for role,(p,q) in self.tools.items():
-            if role=="tracer":continue
+            if role in ("tracer","env"):continue
             for x in (p,q.path):
                 k=str(x);need(k not in self.allowed or self.allowed[k]==role,"RELINK_EXEC_ALIAS");self.allowed[k]=role
         self.lld={str(x) for x in self.tools["lld"][:1]}|{str(self.tools["lld"][1].path)}
@@ -510,7 +510,7 @@ def verified_trace(row,target,preflight,driver_pin,expected_exit=None):
     pin("driver",[driver_pin["pathTokenSha256"],driver_pin["resolvedPathTokenSha256"]])
     for label,q in zip(("clang","lld"),TOOLCHAIN):pin(label,[sha((SDK+"/"+q[k]).encode()) for k in ("name","resolved")])
     for label,q in preflight["utilities"].items():
-        if label!="tracer":pin(label,[q["pathTokenSha256"],q["resolvedPathTokenSha256"]])
+        if label not in ("tracer","env"):pin(label,[q["pathTokenSha256"],q["resolvedPathTokenSha256"]])
     ex=t["successfulExecs"];need(type(ex) is list and 3<=len(ex)<=MAX_PIDS*3,"RELINK_READER_EXEC_COUNT")
     for q in ex:fields(q,"pid pathTokenSha256 role".split(),"RELINK_READER_EXEC_ROW");need(integer(q["pid"],1,2**31-1) and q["pid"] in l and h64(q["pathTokenSha256"]) and q["pathTokenSha256"] in allowed and allowed[q["pathTokenSha256"]]==q["role"],"RELINK_READER_EXEC_BINDING")
     need([q["role"] for q in ex if q["pid"]==root]==["driver","clang"] and sum(q["role"]=="driver" for q in ex)==sum(q["role"]=="clang" for q in ex)==sum(q["role"]=="lld" for q in ex)==1 and next(q["pid"] for q in ex if q["role"]=="lld")!=root,"RELINK_READER_EXEC_CHAIN")

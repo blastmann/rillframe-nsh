@@ -460,3 +460,34 @@ and map reconciliation, and held input/access comparison for
 a candidate. No new product result is claimed. Re-run the tiny
 fixture first; only a genuine corrected fixture observation can
 inform the next controlled Android product build.
+
+### Corrected tiny fixture and exact wrapper lineage diagnostic
+
+Run 52757829770/job 163290685634 on 052400d6, artifact 18242649727
+(5,130-byte ZIP SHA-256
+`bf946540d79b6f1525fd1110a54eee2a4ea5abfea4028257e351914f562b25fa`)
+proved prehold OBSERVED (14 held, five exact alias bindings) and
+zero unknown trace rows after the exact urandom event. The tiny
+object, shared output, depfile and map digests equal the preceding
+tiny fixture. Actual first trace remained NONPASS at
+`RELINK_TRACE_CLANG_CHAIN`; no product or second link ran.
+
+Exact official NDK r30 [wrapper source](https://android.googlesource.com/toolchain/prebuilts/ndk/r30/+/92537cd408ece74f1a3d0fe608932c14221e796e/toolchains/llvm/prebuilt/linux-x86_64/bin/aarch64-linux-android28-clang)
+(201 bytes, SHA-256
+`c0e2e0373d192a8f9339e3148b2c56d41f60286ea5ff6ed3920c767be8090857`)
+matches the observed driver pin. The armv7 and x86_64 wrapper
+files likewise match their 204- and 200-byte pinned hashes.
+The wrapper has a bash env shebang, invokes dirname, and calls
+rather than explicitly execs clang. The existing parser assumes
+a much narrower root-driver/clang exec shape. Actual exact
+successful exec roles and parent topology were not retained in
+the failed receipt, so no broader chain is admitted here.
+
+This diagnostic-only successor holds the canonical already
+installed env interpreter in the existing same-host preflight,
+but does not admit it or change the existing trace writer/reader
+exec policy. The tiny fixture records finite role/path token,
+PID/parent/ordinal, trace file hashes and terminal status,
+without raw lines or process args. The diagnostic has no
+admission authority. It identifies actual topology for review;
+another full product build is not authorized by this observation.

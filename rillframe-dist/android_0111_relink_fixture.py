@@ -41,16 +41,25 @@ def trace_line_shape(line,allowed):
     if success_exec:
         try:role=allowed.get(success_exec.group(1).decode("ascii"),"UNKNOWN")
         except UnicodeError:pass
-    need(role in {"driver","clang","lld","shell","dirname","readlink","realpath","UNKNOWN"},"FIXTURE_TRACE_ROLE")
+    need(role in {"driver","clang","lld","env","shell","dirname","readlink","realpath","UNKNOWN"},"FIXTURE_TRACE_ROLE")
     return {"syscall":syscall,"rowSha256":sha(line),"rowBytes":len(line),"unfinished":b"<unfinished ...>" in line,"resumed":line.startswith(b"<... "),"successOpenGrammar":success_open,"successExecGrammar":bool(success_exec),"failedErrnoGrammar":refused,"positiveResult":re.search(rb"\s+=\s+[0-9]+",line) is not None,"fdAnnotation":re.search(rb"[0-9]+<[^>]+>",line) is not None,"absoluteFdAnnotation":re.search(rb"[0-9]+</",line) is not None,"ellipsis":b"..." in line,"knownExecRole":role}
 
 def trace_diagnostic(rows,allowed,entropy_cwd=None):
     # Retain only a bounded set of novel trace shapes; never raw rows.
     need(type(rows) is dict and 0<len(rows)<=C.MAX_PIDS and sum(map(len,rows.values()))<=C.TRACE_CAP,"FIXTURE_TRACE_BOUND")
-    counts={};examples={};entropy_rows=[]
+    counts={};examples={};entropy_rows=[];exec_rows=[];parents={};lineage=[]
     for pid,raw in sorted(rows.items()):
-        for line in raw.splitlines():
+        lines=raw.splitlines();lineage.append({"pid":pid,"bytes":len(raw),"sha256":sha(raw),"terminalExitZero":bool(lines and lines[-1]==b"+++ exited with 0 +++")})
+        for ordinal,line in enumerate(lines):
             if line==b"+++ exited with 0 +++":continue
+            e=C.EXEC.fullmatch(line)
+            if e:
+                need(len(exec_rows)<128,"FIXTURE_EXEC_DIAGNOSTIC_CAP");path=e.group(1).decode("ascii")
+                role=allowed.get(path,"UNKNOWN");need(role in {"driver","clang","lld","env","shell","dirname","readlink","realpath","UNKNOWN"},"FIXTURE_EXEC_ROLE")
+                exec_rows.append({"pid":pid,"ordinal":ordinal,"role":role,"pathTokenSha256":sha(path.encode()),"rowSha256":sha(line),"rowBytes":len(line)})
+            f=C.FORK.fullmatch(line)
+            if f:
+                child=int(f.group(1));need(child!=pid and child not in parents and len(parents)<C.MAX_PIDS,"FIXTURE_PARENT_DIAGNOSTIC");parents[child]=pid
             if entropy_cwd is not None and C.entropy_event(line,entropy_cwd) is not None:
                 need(len(entropy_rows)<32,"FIXTURE_ENTROPY_DIAGNOSTIC_CAP")
                 entropy_rows.append(sha(line));continue
@@ -60,7 +69,15 @@ def trace_diagnostic(rows,allowed,entropy_cwd=None):
             key=tuple((k,v) for k,v in sorted(q.items()) if k not in {"rowSha256","rowBytes"})
             counts[key]=counts.get(key,0)+1
             if key not in examples and len(examples)<32:examples[key]=q
-    return {"traceFileCount":len(rows),"traceBytes":sum(map(len,rows.values())),"traceFileSha256SetSha256":sha(pack(sorted(sha(x) for x in rows.values()))),"knownEntropyEventCount":len(entropy_rows),"knownEntropyEventRowsSha256":sha(pack(sorted(entropy_rows))),"unknownRowCount":sum(counts.values()),"unknownShapeCount":len(counts),"examples":[dict(q,count=counts[k]) for k,q in examples.items()]}
+    for q in lineage:q["parent"]=parents.get(q["pid"])
+    roots=sorted(set(rows)-set(parents));complete=len(roots)==1 and set(parents)<=set(rows) and all(q["terminalExitZero"] for q in lineage)
+    if complete:
+        for pid in parents:
+            seen=set();p=pid
+            while p!=roots[0]:
+                if p in seen or p not in parents:complete=False;break
+                seen.add(p);p=parents[p]
+    return {"execLineageDiagnostic":{"rootPids":roots,"lineage":lineage,"successfulExecs":exec_rows,"structuralLineageComplete":complete,"admitted":False},"traceFileCount":len(rows),"traceBytes":sum(map(len,rows.values())),"traceFileSha256SetSha256":sha(pack(sorted(sha(x) for x in rows.values()))),"knownEntropyEventCount":len(entropy_rows),"knownEntropyEventRowsSha256":sha(pack(sorted(entropy_rows))),"unknownRowCount":sum(counts.values()),"unknownShapeCount":len(counts),"examples":[dict(q,count=counts[k]) for k,q in examples.items()]}
 
 def fixture_gate(env):
     need(env.get("ANDROID_RELINK_FIXTURE_ONLY")=="true" and env.get("NSH_AUDIT_PART")=="android" and env.get("ImageOS")=="ubuntu24" and env.get("ImageVersion")=="20261129.29.1","FIXTURE_MODE")
@@ -75,7 +92,7 @@ def run_fixture(env):
     driver=Path(SDK)/DRIVERS[TARGET]["name"]
     row={"schema":1,"scope":"ACTUAL_OWNED_TINY_ANDROID_ROOT_DIAGNOSTIC_NOT_PRODUCT","recipe":env["GITHUB_SHA"],"tree":env["EXPECTED_TREE"],"run":env["GITHUB_RUN_ID"],"attempt":"1","target":TARGET,"preflightSha256":pfsha,"sourceSha256":sha(SOURCE),"productCargoInvoked":False,"secondLinkInvoked":False,"releaseAuthorized":False,"rightsApproved":False}
     with contextlib.ExitStack() as stack:
-        _,tools=C.tool_holds(stack,pf);C.check_tools(tools);held=Held(stack,driver,4096);need(actual_driver_pin(driver,held)==PINS[TARGET],"FIXTURE_DRIVER")
+        _,tools=C.tool_holds(stack,pf);C.check_tools(tools);held=Held(stack,driver,4096);need(actual_driver_pin(driver,held)==PINS[TARGET],"FIXTURE_DRIVER");row["driverPin"]=actual_driver_pin(driver,held)
         shold=Held(stack,src,4096);need(shold.digest==sha(SOURCE),"FIXTURE_SOURCE")
         rc,o,e=C.bounded_run([str(driver),"--no-default-config","-fPIC","-c",str(src),"-o",str(obj)],controlled,root/"compile",cap=1<<20,seconds=30)
         shold.recheck();held.recheck();C.check_tools(tools)
@@ -91,10 +108,12 @@ def run_fixture(env):
             capture.prehold_candidates();row["prehold"]={"status":"OBSERVED","heldCount":len(capture.preheld)}
         except (ValueError,OSError,UnicodeError) as exc:
             row["prehold"]={"status":"NONPASS","reason":C.safe_code(exc),"scopeDiagnostic":capture.failure,"heldCount":len(capture.preheld)}
-        allowed={str(driver):"driver",str(held.path):"driver"}
+        allowed={str(driver):"driver",str(held.path):"driver"};diagnostic_allowed=dict(allowed)
         for role,(p,h) in tools.items():
             if role=="tracer":continue
-            for q in (p,h.path):allowed[str(q)]=role
+            for q in (p,h.path):
+                diagnostic_allowed[str(q)]=role
+                if role!="env":allowed[str(q)]=role
         lld={str(tools["lld"][0]),str(tools["lld"][1].path)}
         # One tiny real first link even if prehold failed: diagnostic only.
         capture.recheck_aliases()
@@ -102,7 +121,7 @@ def run_fixture(env):
         capture.recheck_aliases();row["effectiveAliasBindings"]=capture.alias_observations()
         row["firstTrace"]=trace
         tracefiles=root/"trace"/"trace-files"
-        try:row["traceDiagnostic"]=trace_diagnostic(C.trace_rows(tracefiles,read=True),allowed,str(exactpath(Path.cwd())))
+        try:row["traceDiagnostic"]=trace_diagnostic(C.trace_rows(tracefiles,read=True),diagnostic_allowed,str(exactpath(Path.cwd())))
         except (ValueError,OSError,UnicodeError) as exc:row["traceDiagnostic"]={"status":"NONPASS","reason":C.safe_code(exc)}
         for h in (*capture.preheld.values(),*capture.dirs.values()):h.recheck()
         shold.recheck();ohold.recheck();held.recheck();C.check_tools(tools)

@@ -40,22 +40,14 @@ jobs:
           python3 -B test_workflow_gate.py
           python3 -B test_hosted_runner.py
           python3 -B test_fetch_inputs.py
+          python3 -B test_preflight_hosted.py
       - name: Preflight preinstalled KVM and official Android tools
         shell: bash
         run: |
           set -Eeuo pipefail
-          test -e /dev/kvm
-          # Ephemeral hosted runner only; do not touch any developer machine.
-          sudo chmod 660 /dev/kvm
-          sudo chown "$(id -u):$(id -g)" /dev/kvm
-          test -r /dev/kvm && test -w /dev/kvm
-          test -f "$ANDROID_HOME/platforms/android-35/android.jar"
-          test -x "$ANDROID_HOME/build-tools/35.0.1/aapt2"
-          test -x "$ANDROID_HOME/emulator/emulator"
-          test -f "$ANDROID_HOME/system-images/android-35/google_apis/x86_64/system.img"
-          "$ANDROID_HOME/emulator/emulator" -accel-check
+          cd rillframe-dist/neutral-nested-fixture
+          python3 -B preflight_hosted.py
           sha256sum "$ANDROID_HOME/emulator/emulator" "$ANDROID_HOME/platform-tools/adb" "$ANDROID_HOME/system-images/android-35/google_apis/x86_64/package.xml"
-          test "$(df --output=avail -B1 "$RUNNER_TEMP" | tail -1)" -ge 12884901888
           mkdir "$RUNNER_TEMP/neutral-fixture"
       - name: Fetch exact public candidate inputs
         env:

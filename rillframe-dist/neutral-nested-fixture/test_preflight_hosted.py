@@ -1,6 +1,8 @@
 """Synthetic preflight only; no device, sudo or SDK work."""
-import unittest
-from preflight_hosted import inventory,failures,SDK_FILES,GIB
+import unittest,stat
+from types import SimpleNamespace
+from unittest.mock import patch
+from preflight_hosted import inventory,failures,SDK_FILES,GIB,Ops,hosted_context,REPO
 E={"ANDROID_HOME":"/usr/local/lib/android/sdk","RUNNER_TEMP":"/tmp/neutral"}
 class Fake:
  def __init__(self,missing=(),kvm=True,rw=True,permit=True,accel=True,disk=13*GIB):
@@ -15,6 +17,23 @@ class Fake:
  def disk(self,p):return self.free
  def command(self,n):return True
 class Tests(unittest.TestCase):
+ def test_hosted_context_rejects_missing_selfhosted_and_nonlinux(self):
+  verified=dict(RUNNER_ENVIRONMENT="github-hosted",GITHUB_ACTIONS="true",GITHUB_REPOSITORY=REPO,GITHUB_EVENT_NAME="workflow_dispatch",GITHUB_REF="refs/heads/codex/nsh-0111-generic-nested-view",GITHUB_RUN_ATTEMPT="1")
+  self.assertTrue(hosted_context(verified,"linux"))
+  self.assertFalse(hosted_context({**verified,"RUNNER_ENVIRONMENT":"self-hosted"},"linux"))
+  self.assertFalse(hosted_context({k:v for k,v in verified.items() if k!="RUNNER_ENVIRONMENT"},"linux"))
+  self.assertFalse(hosted_context(verified,"win32"))
+ def test_kvm_lstat_refuses_link_and_regular_file(self):
+  for mode,expected in ((stat.S_IFCHR,True),(stat.S_IFLNK,False),(stat.S_IFREG,False)):
+   with patch("pathlib.Path.lstat",return_value=SimpleNamespace(st_mode=mode)):
+    self.assertEqual(Ops().kvm_present(),expected)
+    if not expected:
+     with patch("subprocess.run") as run:self.assertFalse(Ops().kvm_prepare());run.assert_not_called()
+ def test_kvm_identity_change_before_privileged_command(self):
+  old=SimpleNamespace(st_mode=stat.S_IFCHR,st_dev=1,st_ino=2,st_rdev=3)
+  replaced=SimpleNamespace(st_mode=stat.S_IFCHR,st_dev=1,st_ino=4,st_rdev=3)
+  with patch("pathlib.Path.lstat",side_effect=[old,old,replaced]),patch("os.getuid",return_value=1000,create=True),patch("os.getgid",return_value=1000,create=True),patch("subprocess.run") as run:
+   self.assertFalse(Ops().kvm_prepare());run.assert_not_called()
  def test_ready(self):
   f=Fake();self.assertEqual(failures(inventory(E,f)),[]);self.assertEqual(f.prepares,0);self.assertEqual(f.accels,1)
  def test_kvm_missing_and_multiple_sdk_missing(self):

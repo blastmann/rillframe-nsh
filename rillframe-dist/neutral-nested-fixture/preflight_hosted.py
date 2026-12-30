@@ -30,13 +30,19 @@ class Ops:
  def file(self,p):return p.is_file()
  def executable(self,p):return p.is_file() and os.access(p,os.X_OK)
  def kvm_present(self):
-  try:return stat.S_ISCHR(Path("/dev/kvm").stat().st_mode)
+  try:return stat.S_ISCHR(Path("/dev/kvm").lstat().st_mode)
   except OSError:return False
  def kvm_access(self):return os.access("/dev/kvm",os.R_OK|os.W_OK)
  def kvm_prepare(self):
   # Same scoped permissions as the approved previous workflow, only the
   # ephemeral Linux VM's existing /dev/kvm device. Never create one.
-  for args in (["sudo","chmod","660","/dev/kvm"],["sudo","chown",f"{os.getuid()}:{os.getgid()}","/dev/kvm"]):
+  # Revalidate an ordinary character device before each privileged command;
+  # lstat does not follow a symlink. Do not modify any other object.
+  if not self.kvm_present():return False
+  identity=Path("/dev/kvm").lstat()
+  for args in (["sudo","chmod","660","/dev/kvm"],["sudo","chown","--no-dereference",f"{os.getuid()}:{os.getgid()}","/dev/kvm"]):
+   current=Path("/dev/kvm").lstat()
+   if not stat.S_ISCHR(current.st_mode) or (current.st_dev,current.st_ino,current.st_rdev)!=(identity.st_dev,identity.st_ino,identity.st_rdev):return False
    if subprocess.run(args,capture_output=True,timeout=10).returncode:return False
   return True
  def accel(self,p):return subprocess.run([str(p),"-accel-check"],capture_output=True,timeout=10).returncode==0
@@ -82,9 +88,11 @@ def inventory(e,ops):
 def failures(rows):
  return [label for label,state,_ in rows if state=="FAIL" or state=="SKIPPED"]
 
+def hosted_context(e,platform):
+ return (platform.startswith("linux") and e.get("RUNNER_ENVIRONMENT")=="github-hosted" and e.get("GITHUB_ACTIONS")=="true" and e.get("GITHUB_REPOSITORY")==REPO and e.get("GITHUB_EVENT_NAME")=="workflow_dispatch" and e.get("GITHUB_REF")=="refs/heads/codex/nsh-0111-generic-nested-view" and e.get("GITHUB_RUN_ATTEMPT")=="1")
 def main():
  e=os.environ
- if not (sys.platform.startswith("linux") and e.get("GITHUB_ACTIONS")=="true" and e.get("GITHUB_REPOSITORY")==REPO and e.get("GITHUB_EVENT_NAME")=="workflow_dispatch" and e.get("GITHUB_REF")=="refs/heads/codex/nsh-0111-generic-nested-view" and e.get("GITHUB_RUN_ATTEMPT")=="1"):
+ if not hosted_context(e,sys.platform):
   raise SystemExit("Preflight rejected outside reviewed hosted workflow")
  rows=inventory(e,Ops())
  for label,status,detail in rows:print(f"PREFLIGHT {label} {status} {detail}",flush=True)

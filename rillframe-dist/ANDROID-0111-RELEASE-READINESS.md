@@ -54,3 +54,50 @@ Without `--candidate-output` all validation still runs and produces no package. 
 **Next official workflow** (separate future independent gate): existing registered `rillframe-promote.yml` in a validation-only ref, exact expected recipe/tree/attempt1, manual candidate flag default false, contents/actions read only and narrow OIDC+attestation writes for exactly the newly assembled candidate assets/manifest/checksums. Use the command above with exact reviewed public source/evidence input objects; rehash the already-built producer artifacts, never rebuild Linux to simulate common run. Verify the resulting candidate package attestations and receipts independently. Only then can a separately approved public formal-release invocation use the proposed `nsh-android-v0.11.1-r1` tag and write Release assets; no existing stable r6/Windows release or default substitution. Formal release finalizer and private split-lock importer must require exact authorized official release/matching provenance; this candidate manifest, test receipt or same-run historical intake cannot be treated as formal release approval. No actual cross-run candidate assembly, package attestation, rights, formal release or private native/device acceptance is claimed in this source candidate.
 
 The future paired fixture must use exact named GitHub steps: `Verify exact cross-run producer artifacts and assemble neutral APK` emits the pair marker once; `Prepare only reviewed missing official emulator and API35 image` emits one SDK restoration; `Execute exact neutral APK native acceptance` emits actual OWNER stage rows. The validator accepts only actual job/step/timestamp stdout, requires unique ordered START/OBSERVE/PASS critical rows, exact pre-drain and final natural-drain markers, empty owned process groups/ports and zero forced kills. Duplicate, late, contradictory or malformed critical rows are nonpass even if the whole log digest is resealed. Workflow command printouts and source-test marker lines are not native acceptance. Live GitHub retrieval is bounded during read (2 MiB API/attestation; 8 MiB job log), not after an unbounded capture.
+
+## New frozen Android candidate material checkpoint (not a paired release)
+
+Actual hosted Android run [52731933172](https://github.com/blastmann/rillframe-nsh/actions/runs/52731933172)
+job 163203373999 / attempt 1, recipe 480b82165cde7a72d417e2f90f26649954c49c60
+tree cc194d938a88f4336c463c8f5ad7b157d6644549, succeeded in 32m14s with
+the frozen four-patch lock SHA256 0b58cd784cf0d8ab668538f6f6a476515331dba3afc38f7dbc514fcbe74d14b4.
+Artifact 18233559457, 93,194,546 bytes SHA256 2d8165804169ad5e936acce2375dd46979d359bb3caf07dbe4aff5ad5676a99c.
+New AAR SHA256 2579ab1ffd509ea2097e3a43fb06583125ecac4b87527de262e1e8348c5bb124.
+The independent actual review verified all four exact producer attestations,
+three packaged ELF/raw link identities and all six actual held root witness
+objects. The durable [separate candidate checkpoint](android-0111-frozen-android-material-observation.json)
+SHA256 a0b78a165a1131b2d561e31208c66f0223e92498d9c5375eb52057583bb66a75
+retains the exact four subject pins, per-target graph/source/notice counts,
+actual root/map/ELF hashes, missing root-notice candidate rows and required gates.
+The checkpoint verifier takes only the exact already-built public artifact and
+this manifest, reads the actual material/notice/map bytes without rebuilding
+or packaging, and never grants release or consumer authority:
+
+```sh
+python3 -B rillframe-dist/android_0111_frozen_android_material_manifest.py \
+  --artifact <exact-18233559457-wrapper.zip> \
+  --manifest rillframe-dist/android-0111-frozen-android-material-observation.json
+```
+
+Actual declared graph counts 463/461/467, exact registry source archive candidates
+453/451/457 and ten workspace packages each. Source unresolved count zero is
+not corresponding-source or rights approval. Actual notice rows 818/814/826
+all source-byte matched, 309 distinct retained notice objects; 25 registry and
+10 workspace packages per ABI have no root notice candidate. This is not a
+finding that all those packages lack a legal grant or are linked. All six
+previously unresolved root path tokens now have actual held root source witness
+candidates; raw object bytes not retained, eight redacted map lines per ABI,
+linked closure/corresponding source/redistribution review/relink remain blocked.
+Actual Android selects crc32c/escape-simd/json-escape-simd patch notices;
+base-encode, typedmap and async-scoped are not selected in these Android
+graphs (Linux separate), mac/futf and DOM remain distinct from these four
+patches. Sonic-rs inherited SIMD attribution, QuickJS/native/embedded/generated
+data/fonts and exact relink materials require independent disposition.
+
+Existing historical pair dc2c5ed1…706c and its actual generic seven cases remain
+valid only for the previous AAR/CLI pins documented above. They do not validate
+this frozen Android AAR. The formal same-lock Linux CLI has not been built
+(reviewed explicit Linux driver discovery/witness pending), and the new exact
+paired native test has not run. Existing historical intake and cross-run
+promotion validators/pins remain unchanged by this checkpoint. No candidate
+package, formal release, consumer default or rights approval is implied.

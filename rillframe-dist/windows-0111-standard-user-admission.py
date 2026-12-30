@@ -4,7 +4,7 @@ from pathlib import Path
 HERE=Path(__file__).resolve().parent
 G=runpy.run_path(str(HERE/"windows-0111-standard-user-contract.py"))
 R=runpy.run_path(str(HERE/"windows-0111-standard-user-runtime.py"))
-POLICY_SHA256=None
+POLICY_SHA256='3220c5c89793cfff764cb1ec0a44ebf255a4f1581daee2d8d23400420aa57e11'
 PROPOSAL_SHA256="3220c5c89793cfff764cb1ec0a44ebf255a4f1581daee2d8d23400420aa57e11"
 REVIEWED_BASE="5dce6ba09749b736210b77038a2f54f0efb8b584"
 REVIEWED_TREE="e61b6cfec0cd8cfa86892e79f118a96f8f53ecce"

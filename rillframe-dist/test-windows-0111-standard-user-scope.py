@@ -1,4 +1,4 @@
-import ctypes as C,runpy,tempfile,unittest
+import ctypes as C,os,runpy,tempfile,unittest
 from contextlib import contextmanager
 from pathlib import Path
 from unittest.mock import patch
@@ -44,7 +44,7 @@ class Api:
 def security(*args):yield M["SA"](),b"dacl"
 class Tests(unittest.TestCase):
     def test_no_api_before_gate(self):
-        with patch.object(C,"WinDLL",side_effect=AssertionError("actual API"),create=True) as w:
+        with patch.dict(os.environ,{"RF_STANDARD_USER_PREFLIGHT_0111":"false"}),patch.object(C,"WinDLL",side_effect=AssertionError("actual API"),create=True) as w:
             with self.assertRaises(ValueError):M["ScopeAPIs"](None)
             w.assert_not_called()
     def test_exact_noninteractive_masks(self):

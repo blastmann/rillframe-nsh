@@ -27,14 +27,17 @@ class Policy(unittest.TestCase):
         self.assertEqual(R["verify_subset"](rows,proof),proof)
         q={"indexes":[0],"count":1,"sha256":H(G["canonical"]([rows[0]]).decode("ascii"))}
         with self.assertRaises(ValueError):R["verify_subset"](rows,q)
-    def test_actual_preflight_still_hardfalse_before_win32(self):
+    def test_actual_preflight_policy_only_and_inactive_caller_guard(self):
         e={"RF_STANDARD_USER_PREFLIGHT_0111":"true","RF_NATIVE_HOST_0111":"false","RF_NATIVE_0111":"false","RF_NATIVE_BASELINE_0111":"false","GITHUB_ACTIONS":"true","RUNNER_ENVIRONMENT":"github-hosted","RUNNER_OS":"Windows","GITHUB_REPOSITORY":G["REPO"],"GITHUB_EVENT_NAME":"workflow_dispatch","GITHUB_RUN_ATTEMPT":"1","GITHUB_REF":G["REF"],"GITHUB_WORKFLOW_REF":G["WORKFLOW"],"RF_EXPECTED_RECIPE_SHA":"d"*40,"GITHUB_SHA":"d"*40,"RF_EXPECTED_RECIPE_TREE":"e"*40,"GITHUB_RUN_ID":"123"}
         with patch.dict(os.environ,e,clear=True),patch.object(C,"WinDLL",side_effect=AssertionError("actual API"),create=True) as w:
-            with self.assertRaisesRegex(ValueError,"NOT_ADMITTED"):G["require_preflight_admission"](os.environ)
+            policy=G["require_preflight_admission"](os.environ)
+            self.assertEqual(policy,P["verify"]((HERE/"windows-0111-standard-user-policy-proposal.json").read_bytes()))
             caller=runpy.run_path(str(HERE/"windows-0111-standard-user-caller.py"))
-            with self.assertRaisesRegex(ValueError,"NOT_ADMITTED"):caller["main"]()
+            with patch.dict(os.environ,{"RF_STANDARD_USER_PREFLIGHT_0111":"false"}):
+                with self.assertRaises(ValueError):caller["main"]()
             obs=runpy.run_path(str(HERE/"observe-windows-0111-producer.py"))
-            with self.assertRaisesRegex(ValueError,"NOT_ADMITTED"):obs["standard_preflight"]()
+            self.assertEqual(obs["standard_preflight"](),policy)
+            with self.assertRaisesRegex(ValueError,"NOT_ADMITTED"):G["require_native_admission"](os.environ)
             with self.assertRaises(ValueError):obs["dispatch_options"](os.environ)
             w.assert_not_called()
     def test_workflow_separate_no_compiler_setup(self):

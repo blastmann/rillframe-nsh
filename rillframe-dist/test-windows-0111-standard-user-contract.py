@@ -32,11 +32,13 @@ class Contract(unittest.TestCase):
         for k in ("externalCallerVerified","cargoInvoked","candidateLoaded","nativeLoadAuthorized","releaseAuthorized","retentionAuthorized"):self.reject((k,),True)
     def test_identity_and_cleanup(self):
         for p,v in [(("account","newAccount"),False),(("account","credentialRedacted"),False),(("ownedUI","childStationIdentitySha256"),H("wrong")),(("ownedUI","originalUnchanged"),False),(("cleanup","accountAbsent"),False),(("cleanup","profileRemoved"),False),(("cleanup","allHandlesClosed"),False),(("job","naturalDrain"),False),(("job","forcedTermination"),True),(("job","totalProcesses"),2),(("job","activeProcesses"),1),(("job","rootExit"),False),(("outputs","stderrSize"),1),(("outputs","stdoutSha256"),H("wrong"))]:self.reject(p,v)
-    def test_hardfalse_even_exact_hosted(self):
+    def test_exact_hosted_policy_pure_and_native_still_blocked(self):
         e={"RF_STANDARD_USER_PREFLIGHT_0111":"true","RF_NATIVE_HOST_0111":"false","RF_NATIVE_0111":"false","RF_NATIVE_BASELINE_0111":"false","GITHUB_ACTIONS":"true","RUNNER_ENVIRONMENT":"github-hosted","RUNNER_OS":"Windows","GITHUB_REPOSITORY":M["REPO"],"GITHUB_EVENT_NAME":"workflow_dispatch","GITHUB_RUN_ATTEMPT":"1","GITHUB_REF":M["REF"],"GITHUB_WORKFLOW_REF":M["WORKFLOW"],"RF_EXPECTED_RECIPE_SHA":self.scope["recipeHead"],"GITHUB_SHA":self.scope["recipeHead"],"RF_EXPECTED_RECIPE_TREE":self.scope["recipeTree"],"GITHUB_RUN_ID":"123"}
         M["require_context"](e)
-        for name in ("require_preflight_admission","require_native_admission"):
-            with self.assertRaisesRegex(ValueError,"BACKEND_NOT_ADMITTED"):M[name](e)
+        policy=M["require_preflight_admission"](e)
+        self.assertEqual(policy["scope"],"windows-0111-hosted-standard-user-harmless-preflight-only")
+        self.assertFalse(policy["cargoAuthorized"]);self.assertFalse(policy["nativeLoadAuthorized"])
+        with self.assertRaisesRegex(ValueError,"BACKEND_NOT_ADMITTED"):M["require_native_admission"](e)
         for k,v in (("RF_NATIVE_BASELINE_0111","true"),("RF_NATIVE_0111","true"),("RUNNER_ENVIRONMENT","self-hosted"),("GITHUB_RUN_ATTEMPT","2")):
             with self.assertRaises(ValueError):M["require_context"](dict(e,**{k:v}))
 if __name__=="__main__":unittest.main()

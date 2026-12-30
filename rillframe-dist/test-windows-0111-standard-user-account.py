@@ -1,4 +1,4 @@
-import ctypes as C,runpy,unittest
+import ctypes as C,os,runpy,unittest
 from pathlib import Path
 from unittest.mock import patch
 M=runpy.run_path(str(Path(__file__).with_name("windows-0111-standard-user-account.py")))
@@ -29,7 +29,7 @@ class AccountTest(unittest.TestCase):
         for n in ("","../","a"*31,"A"*32):
             with self.assertRaises(E):M["account_name"](n)
     def test_no_actual_api_before_gate(self):
-        with patch.object(C,"WinDLL",side_effect=AssertionError("unexpected Win32"),create=True) as win:
+        with patch.dict(os.environ,{"RF_STANDARD_USER_PREFLIGHT_0111":"false"}),patch.object(C,"WinDLL",side_effect=AssertionError("unexpected Win32"),create=True) as win:
             with self.assertRaises(ValueError):M["AccountAPIs"]()
             win.assert_not_called()
     def test_zero_mutable_secret_even_exception(self):

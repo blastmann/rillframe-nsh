@@ -12,15 +12,23 @@ class Scope(unittest.TestCase):
     def setUp(self):
         self.raw=(HERE/G["POLICY_FILE"]).read_bytes()
         self.policy=G["verify_policy"](self.raw)
-    def test_exact_proposal_not_authority(self):
+    def test_exact_static_baseline_only_pin_and_prior_refusal(self):
         self.assertEqual(G["sha"](self.raw),G["PROPOSED_POLICY_SHA256"])
-        self.assertIsNone(G["POLICY_SHA256"])
-        with self.assertRaisesRegex(ValueError,"BASELINE_ONLY_OWNER_POLICY_NOT_ADMITTED"):G["require_hosted"](hosted())
+        self.assertEqual(G["POLICY_SHA256"],G["PROPOSED_POLICY_SHA256"])
+        self.assertEqual(G["require_hosted"](hosted()),self.policy)
+        with patch.dict(G["load_policy"].__globals__,{"POLICY_SHA256":None}):
+            with self.assertRaisesRegex(ValueError,"BASELINE_ONLY_OWNER_POLICY_NOT_ADMITTED"):G["require_hosted"](hosted())
         with patch.dict(os.environ,hosted(),clear=True):
-            with self.assertRaisesRegex(ValueError,"BASELINE_ONLY_OWNER_POLICY_NOT_ADMITTED"):O["baseline_only_preflight"]()
-            with self.assertRaisesRegex(ValueError,"BASELINE_ONLY_OWNER_POLICY_NOT_ADMITTED"):R["require_baseline_owner"]()
+            self.assertEqual(O["baseline_only_preflight"](),self.policy)
+            owner_sha,policy,owner_file=R["require_baseline_owner"]()
+            self.assertEqual(owner_sha,G["PROPOSED_POLICY_SHA256"])
+            self.assertEqual(policy,self.policy)
+            self.assertEqual(owner_file.name,G["POLICY_FILE"])
+            self.assertEqual(R["require_baseline_admission"]()[1]["nativeLoadAuthorized"],False)
+            # Full native route remains hardfalse even in baseline-only mode.
             with self.assertRaisesRegex(ValueError,"NOT_ADMITTED"):R["require_admission"]()
         self.assertIsNone(N["POLICY_SHA256"])
+        self.assertIsNone(R["BASELINE_PROPOSAL_SHA256"])
     def test_explicit_independent_static_pin_only_and_cross_mode_refusals(self):
         glob=G["load_policy"].__globals__
         with patch.dict(glob,{"POLICY_SHA256":G["PROPOSED_POLICY_SHA256"]}):

@@ -1,12 +1,12 @@
 """Separate immutable hosted restricted helper baseline-only owner gate.
 
 No Cargo, candidate DLL load, release, retention or full native fixture
-authority is granted by this policy; the admission pin is absent.
+authority is granted by this policy; this exact pin is baseline-only.
 """
 import hashlib,json,re
 from pathlib import Path
 HERE=Path(__file__).resolve().parent
-POLICY_SHA256=None
+POLICY_SHA256='a6a47c0fb6db1a9aedece175a1e9b84f220047f2b785ae0afcb0352e82f19619'
 PROPOSED_POLICY_SHA256='a6a47c0fb6db1a9aedece175a1e9b84f220047f2b785ae0afcb0352e82f19619'
 REVIEWED_PLAN_BASE="a94199c8c5f7492a59a5646fc0ed2df3f279a25f"
 REVIEWED_PLAN_TREE="e0210076dc8c0c64ee3e116ad27f567db2f40938"

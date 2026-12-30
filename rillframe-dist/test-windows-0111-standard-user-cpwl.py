@@ -33,6 +33,11 @@ class Tests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError,"CPAS_RETIRED_NOT_ADMITTED"):P["J"]["run_harmless"](*((None,)*12))
             obs=runpy.run_path(str(HERE/"observe-windows-0111-producer.py"))
             self.assertEqual(obs["standard_preflight"](),policy)
+            # The new explicit userenv review gate blocks direct launch and
+            # child entry even with actual CPWL admission, before any API.
+            with self.assertRaises(ValueError):P["run_cpwl"](*((None,)*16))
+            child=runpy.run_path(str(HERE/"windows-0111-standard-user-cpwl-child.py"))
+            with self.assertRaises(ValueError):child["main"]()
             with self.assertRaises(ValueError):obs["dispatch_options"](e)
             w.assert_not_called()
     def test_failure_receipt_closed_authority_privacy(self):
@@ -42,6 +47,35 @@ class Tests(unittest.TestCase):
         self.assertEqual(P["validate_failure"](row,expected),row);self.assertNotIn("private",str(row));self.assertFalse(row["accountCleanupVerified"])
         for k,v in (("accountCleanupVerified",True),("releaseAuthorized",True),("previousCpasNonpass",{}),("nonce","e"*32)):
             with self.assertRaises(ValueError):P["validate_failure"]({**row,k:v},expected)
+    def test_exact_main_source_inventory(self):
+        R=runpy.run_path(str(HERE/"windows-0111-standard-user-runtime.py"));root=Path("C:/Python312")
+        for name in ("windows-0111-standard-user-caller.py","windows-0111-standard-user-child.py","windows-0111-standard-user-cpwl-caller.py","windows-0111-standard-user-cpwl-child.py"):
+            module=SimpleNamespace(__file__=str(HERE/name))
+            self.assertEqual(set(R["imported_stdlib"](root,{"__main__":module})),set(R["REQUIRED_STARTUP"]))
+            with self.assertRaises(ValueError):R["imported_stdlib"](root,{"impostor":module})
+        for path in (HERE/"unreviewed.py",HERE.parent/"windows-0111-standard-user-cpwl-caller.py"):
+            with self.assertRaises((ValueError,OSError)):R["imported_stdlib"](root,{"__main__":SimpleNamespace(__file__=str(path))})
+    def test_prior_material_failure_propagation_and_cleanup(self):
+        O=runpy.run_path(str(HERE/"windows-0111-standard-user-owner.py"));R=O["RUNTIME"];S=O["STAGE"];trace=S["LifecycleTrace"]();trace.accountReady=True;trace.begin("material")
+        material=R["MaterialDiagnosticFailure"](R["material_trace"]("stdlib-inventory"));trace.capture(material)
+        resources=O["OwnerResources"]();resources.no_launch_if_fresh()
+        trace.knownFiles=trace.removedFiles=19;trace.knownDirectories=trace.removedDirectories=2;trace.knownWork=trace.removedWork=2
+        d=P["failure_detail"]({"lifecycle":trace,"resources":resources},ValueError("private cleanup exception"))
+        self.assertEqual(d["materialDiagnostic"],material.materialDiagnostic);self.assertEqual(d["ownerDiagnostic"]["firstFailure"]["phase"],"material");self.assertEqual(d["ownerDiagnostic"]["cleanupFailure"]["phase"],"account-dependent-close");self.assertFalse(d["ownerDiagnostic"]["resourcesComplete"])
+        self.assertNotIn("private",str(d))
+        t=P["Trace"]();t.begin("material");t.capture(ValueError("hidden"));e={"recipeHead":"a"*40,"recipeTree":"b"*40,"runId":52749966159,"nonce":"c"*32,"policySha256":"d"*64}
+        row=P["failure"](e,P["PreflightFailure"](t.report(),d));self.assertEqual(P["validate_failure"](row,e),row);self.assertEqual(row["schema"],2);self.assertFalse(row["accountCleanupVerified"])
+        with self.assertRaises(ValueError):P["validate_failure"]({**row,"cleanupDetail":{**d,"materialDiagnostic":None}},e)
+    def test_userenv_complete_observation_is_not_pin(self):
+        M=runpy.run_path(str(HERE/"windows-0111-standard-user-cpwl-userenv.py"))
+        c={"derSha256":[H("leaf")],"trustedRoot":True,"chainErrorStatus":0,"policyError":0,"providerError":0,"policyApiSuccess":True,"elementErrors":[[0,0,0]]}
+        sig={"status":"OBSERVED","winVerifyTrustStatus":0,"subjectMode":"embedded","wholeChainRevocationRequested":True,"noUI":True,"signer":c,"timestamps":[],"catalog":None}
+        row={"schema":1,"relative":"userenv.dll","status":"CANDIDATE_REVIEW_REQUIRED","stage":"complete","size":100,"sha256":H("userenv"),"identitySha256":H("id"),"mappedBackingVerified":True,"amd64":True,"signature":sig,"signatureSha256":P["sha"](G["canonical"](sig)),"signatureCoherent":True,"access":{"accessCheckApiSuccess":True,"accessStatus":True,"maximumAllowedMappedAccess":0x1200a9},"authority":False}
+        self.assertEqual(M["validate"](row),row)
+        self.assertIsNone(M["REVIEWED_USERENV_PIN"])
+        with self.assertRaises(ValueError):M["require_reviewed"](row)
+        for k,v in (("relative","other.dll"),("signatureSha256",H("wrong")),("mappedBackingVerified",False),("authority",True),("access",None)):
+            with self.assertRaises(ValueError):M["validate"]({**row,k:v})
     def test_actual_new_logon_token_exact(self):
         self.assertEqual(P["child_token"](self.token,self.actual),self.actual)
         for change in ({"logonSidSha256":self.token["logonSidSha256"]},{"userSidSha256":H("other")},{"sessionId":3},{"administratorsPresent":True},{"elevated":True},{"privilegeRowsSha256":H("other")}):

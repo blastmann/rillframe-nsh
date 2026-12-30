@@ -26,13 +26,15 @@ def path_scope(pyroot,paths):
 def imported_stdlib(pyroot,modules):
     # Current actual Python modules, not a guessed transitive import list.
     files=set(REQUIRED_STARTUP)
-    for module in list(modules.values()):
+    for module_name,module in list(modules.items()):
         file=getattr(module,"__file__",None)
         if file is None:continue
         p=Path(file)
-        # __main__ is owned source, runpy private helpers do not appear in
-        # sys.modules except this explicit exact entry source.
-        if p in (HERE/"windows-0111-standard-user-child.py",HERE/"windows-0111-standard-user-caller.py"):continue
+        # Only the exact admitted entry is owned source rather than stdlib.
+        # Other modules, even ones claiming the same path, are not excluded.
+        # The entry remains independently pinned/copied/held in source rows.
+        if module_name=="__main__" and p in (HERE/"windows-0111-standard-user-child.py",HERE/"windows-0111-standard-user-caller.py",HERE/"windows-0111-standard-user-cpwl-caller.py",HERE/"windows-0111-standard-user-cpwl-child.py"):
+            need(U["canonical"](p)==HERE/p.name and p.name in source_inventory_names());continue
         need(p.is_absolute())
         if p.suffix.casefold()==".pyd":
             need(p.is_relative_to(pyroot/"DLLs"));continue

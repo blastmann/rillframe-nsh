@@ -20,6 +20,7 @@ def read_claim(api,path):
         yield env
 def main():
     P["require_admission"]()
+    need(runpy.run_path(str(HERE/"windows-0111-standard-user-cpwl-userenv.py"))["REVIEWED_USERENV_PIN"] is not None)
     need(len(sys.argv)==2 and G["nonce"](sys.argv[1]))
     work=Path.cwd();need(HERE==work/"runtime"/"source" and Path(sys.executable)==work/"runtime"/"python"/"python.exe")
     R=runpy.run_path(str(HERE/"windows-0111-restricted-access-observation.py"));api=R["APIs"]()

@@ -157,7 +157,7 @@ def validate_capture_receipt(row,raw,claim_raw):
     env=json.loads(claim_raw);need(claim_raw==G["canonical"](env) and G["exact"](env,"schema claim claimIdentitySha256 resultIdentitySha256") and type(env["schema"]) is int and env["schema"]==1 and all(env[k]==row[k] for k in ("claimIdentitySha256","resultIdentitySha256")))
     validate_file_proof(raw,env["claim"]);return row
 
-PHASES=frozenset(("admission","account","stage","material","profile","ui","manifest","resources","account-cleanup","capture-prepare","job-create","job-limits","process-create","job-assign","birth","claim-bind","resume","capture","result","cleanup"))
+PHASES=frozenset(("admission","account","userenv-observation","stage","material","userenv-review","profile","ui","manifest","resources","account-cleanup","capture-prepare","job-create","job-limits","process-create","job-assign","birth","claim-bind","resume","capture","result","cleanup"))
 FLAGS=("ledgerStarted","jobCreated","processCreated","processHandlePresent","threadHandlePresent","processHandles","assigned","resumed","rootSignaled","cleanupDrainVerified","ledgerClosed","captureRemoved")
 class Trace:
     def __init__(self):
@@ -185,8 +185,9 @@ def validate_trace(row):
         if f is not None:need(G["exact"](f,"phase errorCode ctypesArgumentError") and f["phase"] in PHASES and (f["errorCode"] is None or type(f["errorCode"]) is int and 0<f["errorCode"]<=0xffffffff) and type(f["ctypesArgumentError"]) is bool and (not f["ctypesArgumentError"] or f["errorCode"] is None))
     need(row["firstFailure"] is not None or row["rollbackFailure"] is not None);return row
 
-def run_cpwl(ledger,api,stage,credential,name,identity,old,privileges,desktop,profile,temp,work,claim,policy,parent,trace):
+def run_cpwl(ledger,api,stage,credential,name,identity,old,privileges,desktop,profile,temp,work,claim,policy,parent,trace,userenv_observation=None):
     require_admission()
+    runpy.run_path(str(HERE/"windows-0111-standard-user-cpwl-userenv.py"))["require_reviewed"](userenv_observation)
     try:return _run_cpwl(ledger,api,stage,credential,name,identity,old,privileges,desktop,profile,temp,work,claim,policy,parent,trace)
     except Exception as problem:
         if trace.first is None and trace.rollback is None:trace.capture(problem)
@@ -291,20 +292,53 @@ def validate_pending(row,expected):
     c=row["fileCapture"];env={"schema":1,"claim":claim,"claimIdentitySha256":c["claimIdentitySha256"],"resultIdentitySha256":c["resultIdentitySha256"]};validate_capture_receipt(c,raw,G["canonical"](env))
     clean=row["cleanup"];need(G["exact"](clean,"accountDeletedExactSid accountAbsent profileOwned profileRemoved stageOwned stageRemoved stationClosed desktopClosed originalStationRestored originalDesktopRestored allHandlesClosed captureRemoved credentialWiped") and all(v is True for v in clean.values()))
     return row
+def validate_detail(row):
+    need(G["exact"](row,"ownerDiagnostic materialDiagnostic profileDiagnostic uiDiagnostic membershipProvisioning userenvObservation"))
+    stage=runpy.run_path(str(HERE/"windows-0111-standard-user-stage.py"))
+    runtime=runpy.run_path(str(HERE/"windows-0111-standard-user-runtime.py"))
+    if row["ownerDiagnostic"] is not None:stage["validate_lifecycle"](row["ownerDiagnostic"])
+    if row["materialDiagnostic"] is not None:runtime["validate_material_diagnostic"](row["materialDiagnostic"])
+    if row["ownerDiagnostic"] is not None and row["ownerDiagnostic"]["materialBeforeCleanup"] is not None:need(row["materialDiagnostic"]==row["ownerDiagnostic"]["materialBeforeCleanup"])
+    if row["profileDiagnostic"] is not None:S["validate_profile_diagnostic"](row["profileDiagnostic"])
+    if row["uiDiagnostic"] is not None:S["validate_ui_diagnostic"](row["uiDiagnostic"])
+    if row["membershipProvisioning"] is not None:A["validate_provisioning"](row["membershipProvisioning"],complete=row["membershipProvisioning"]["accountDeletedAbsent"])
+    if row["userenvObservation"] is not None:runpy.run_path(str(HERE/"windows-0111-standard-user-cpwl-userenv.py"))["validate"](row["userenvObservation"])
+    return row
+def failure_detail(details,problem):
+    row=dict.fromkeys(("ownerDiagnostic","materialDiagnostic","profileDiagnostic","uiDiagnostic","membershipProvisioning","userenvObservation"),None)
+    row["userenvObservation"]=details.get("userenv")
+    lifecycle=details.get("lifecycle");resources=details.get("resources");api=details.get("account")
+    if api is not None and getattr(api,"_provisioning",None) is not None:
+        row["membershipProvisioning"]=A["validate_provisioning"](api._provisioning)
+    cleanup_verified=row["membershipProvisioning"] is not None and row["membershipProvisioning"]["accountDeletedAbsent"] is True
+    if lifecycle is not None and lifecycle.accountReady:
+        if lifecycle.first is None and lifecycle.cleanup is None:
+            if resources._complete:lifecycle.begin("account-cleanup");lifecycle.capture(problem,cleanup=True)
+            else:lifecycle.capture(problem)
+        if not resources._complete:
+            lifecycle.begin("account-dependent-close");lifecycle.capture(problem,cleanup=True)
+        elif not cleanup_verified:
+            lifecycle.begin("account-cleanup");lifecycle.capture(problem,cleanup=True)
+        row["ownerDiagnostic"]=lifecycle.report(resources);row["materialDiagnostic"]=lifecycle.material
+    if row["materialDiagnostic"] is None and type(problem).__name__=="MaterialDiagnosticFailure":row["materialDiagnostic"]=problem.materialDiagnostic
+    for key,trace in (("profileDiagnostic",details.get("profile")),("uiDiagnostic",details.get("ui"))):
+        if trace is not None and (trace.first is not None or trace.rollback is not None):row[key]=trace.report()
+    return validate_detail(row)
 def run_preflight(policy,expected):
     require_admission()
-    cpwl_trace=Trace()
-    try:return _run_preflight(policy,expected,cpwl_trace)
+    cpwl_trace=Trace();details={}
+    try:return _run_preflight(policy,expected,cpwl_trace,details)
     except Exception as problem:
         if cpwl_trace.first is None and cpwl_trace.rollback is None:cpwl_trace.capture(problem)
-        # Preserve first actual CPWL failure despite outer dependent-account
-        # refusal; never claim exact cleanup from this generic failure path.
-        raise PreflightFailure(cpwl_trace.report()) from None
+        # Keep the original finite material/owner/profile/UI facts even if
+        # outer account cleanup refuses. No inferred cleanup from a Job flag.
+        raise PreflightFailure(cpwl_trace.report(),failure_detail(details,problem)) from None
 class PreflightFailure(Exception):
-    def __init__(self,diagnostic):
+    def __init__(self,diagnostic,detail=None):
         self.diagnostic=validate_trace(diagnostic)
+        self.detail=validate_detail(detail if detail is not None else dict.fromkeys(("ownerDiagnostic","materialDiagnostic","profileDiagnostic","uiDiagnostic","membershipProvisioning","userenvObservation"),None))
         super().__init__("STANDARD_USER_CPWL_NONPASS")
-def _run_preflight(policy,expected,cpwl_trace):
+def _run_preflight(policy,expected,cpwl_trace,details):
     # Deliberately separate owner/mint; reusable existing stage/profile
     # operations, never an automatic CPAS fallback.
     O=runpy.run_path(str(HERE/"windows-0111-standard-user-owner.py"));R=O["RUNTIME"];STAGE=O["STAGE"]
@@ -316,21 +350,27 @@ def _run_preflight(policy,expected,cpwl_trace):
     class Scope(S["ScopeAPIs"]):
         def require_dependents_closed(self):resources.child_closed()
     resources=Resources();api=Account();scope=Scope(api)
-    trace=STAGE["LifecycleTrace"]();profile_trace=S["ProfileTrace"]();ui_trace=S["UITrace"]()
+    trace=STAGE["LifecycleTrace"]();profile_trace=S["ProfileTrace"]();ui_trace=S["UITrace"]();details.update(lifecycle=trace,resources=resources,account=api,profile=profile_trace,ui=ui_trace)
     nonce=expected["nonce"];priv=tuple(policy["privilegeNames"]);need(priv==tuple(A["PRIVILEGE_NAMES"]) and policy["admissionSha256"]==expected["policySha256"])
     with api.a.current_token(query_only=True) as h:
         parent=U["token_user"](scope.ui,h)[0];need(re.fullmatch(r"S-1-5-21-(?:[0-9]+-){3}[0-9]+",parent))
     cpwl_trace.begin("account")
     with owned_account(api,nonce,priv) as (name,identity,token,old,credential):
         trace.accountReady=True;trace.begin("account-ready")
+        dependent_started=False;work_expected=U["canonical"](Path(os.environ["RUNNER_TEMP"]))/("rf-standard-preflight-"+nonce)
         try:
+            cpwl_trace.begin("userenv-observation")
+            userenv=runpy.run_path(str(HERE/"windows-0111-standard-user-cpwl-userenv.py"))
+            details["userenv"]=userenv["observe"](api.a,token)
             cpwl_trace.begin("stage")
             with O["owned_stage"](api.a,scope,resources,parent,identity[0],nonce,trace) as (work,temp):
                 with STAGE["runtime_stage"](api.a,scope.ui,resources,work,parent,identity[0],trace) as stage:
                     trace.begin("material");cpwl_trace.begin("material")
                     with R["held_runtime"](api.a,token,policy,Path(policy["pythonPath"]).parent,api.a.system_root(),stage) as (stdlib,source_rows):
                         manifest={"schema":2,"stdlib":stdlib,"modules":policy["modulePins"],"sources":source_rows,"provenance":"CURRENT_HOST_OWNED_READONLY_COPY_ONLY"}
-                        trace.begin("profile");cpwl_trace.begin("profile")
+                        cpwl_trace.begin("userenv-review")
+                        userenv["require_reviewed"](details["userenv"])
+                        dependent_started=True;trace.begin("profile");cpwl_trace.begin("profile")
                         with S["isolated_profile"](scope,name,identity,token,profile_trace) as (profile,physical):
                             try:
                                 with O["hold_dir"](api.a,profile) as actual:
@@ -342,26 +382,42 @@ def _run_preflight(policy,expected,cpwl_trace):
                                             with O["held_manifest"](api.a,resources,work,manifest,trace) as manifest_sha:
                                                 claim={"nonce":nonce,"token":old,"privilegeNames":list(priv),"runtimeManifestSha256":manifest_sha,"profileIdentitySha256":physical_digest(physical),**{k:ui[role][sub] for k,role,sub in (("stationIdentitySha256","window-station","identitySha256"),("desktopIdentitySha256","desktop","identitySha256"),("stationDescriptorSha256","window-station","descriptorSha256"),("desktopDescriptorSha256","desktop","descriptorSha256"))}}
                                                 trace.begin("job-call");trace.jobCalled=True
-                                                job=run_cpwl(resources._ledger,api,stage,credential,name,identity,old,priv,desktop,profile,temp,work,claim,{"pythonPath":str(stage.root/"python"/"python.exe"),"pythonSha256":policy["pythonSha256"],"sourceRoot":str(stage.root/"source"),"sourcePins":policy["sourcePins"]},parent,cpwl_trace)
+                                                job=run_cpwl(resources._ledger,api,stage,credential,name,identity,old,priv,desktop,profile,temp,work,claim,{"pythonPath":str(stage.root/"python"/"python.exe"),"pythonSha256":policy["pythonSha256"],"sourceRoot":str(stage.root/"source"),"sourcePins":policy["sourcePins"]},parent,cpwl_trace,details["userenv"])
                                         finally:resources.no_launch_if_fresh()
                             finally:resources.no_launch_if_fresh()
             cpwl_trace.begin("resources");resources.complete_resources();cpwl_trace.begin("account-cleanup")
-        finally:resources.no_launch_if_fresh()
+        except Exception as problem:
+            trace.capture(problem);raise
+        finally:
+            resources.no_launch_if_fresh()
+            # Same narrow proven CPAS pre-profile cleanup condition: only
+            # absence of the exact owned work root and no dependent profile.
+            # Does not authorize cleanup after any unknown child/profile.
+            if not dependent_started and not resources._complete and not work_expected.exists() and not work_expected.is_symlink():
+                scope.ui.no_thread_token();trace.begin("resources-complete");resources.complete_resources()
     require_credential_completion(credential,cpwl_trace.row["captureRemoved"])
     result={"schema":1,"status":"STANDARD_USER_CPWL_PENDING_EXTERNAL_CALLER",**expected,"restrictedBaseline":{"status":"NOT_PASS","runId":G["RESTRICTED_RUN"],"jobId":G["RESTRICTED_JOB"],"artifactId":G["RESTRICTED_ARTIFACT"],"receiptSha256":G["RESTRICTED_RECEIPT"]},"previousCpasNonpass":{"runId":52746097448,"status":"NOT_PASS","win32Error":1314,"receiptSha256":"1771d3ba6592c088359985a3837c89c2e0be3230b93ced9b2877bda25d38fde6"},"account":{"newAccount":True,"createdByOwner":True,"userSidSha256":identity[1],"localAccount":True,"nonexistingBefore":True,"builtinUsersOnly":True,"credentialRedacted":True},"token":old,"membershipProvisioning":api.provisioning_receipt(),"ownedUI":{**{k:claim[k] for k in ("stationIdentitySha256","desktopIdentitySha256","stationDescriptorSha256","desktopDescriptorSha256")},**dict.fromkeys(("ownedNonceMatched","noninteractive","explicitDesktop","originalUnchanged"),True)},"profileIdentitySha256":claim["profileIdentitySha256"],"runtimeManifest":manifest,**job,"cleanup":dict.fromkeys("accountDeletedExactSid accountAbsent profileOwned profileRemoved stageOwned stageRemoved stationClosed desktopClosed originalStationRestored originalDesktopRestored allHandlesClosed captureRemoved credentialWiped".split(),True),**dict.fromkeys("externalCallerVerified cargoInvoked candidateLoaded nativeLoadAuthorized releaseAuthorized retentionAuthorized".split(),False)}
     return validate_pending(result,expected)
 def validate_failure(row,expected):
     need(G["exact"](expected,"recipeHead recipeTree runId nonce policySha256") and G["commit"](expected["recipeHead"]) and G["commit"](expected["recipeTree"]) and G["uint"](expected["runId"],10**19-1) and expected["runId"]>0 and G["nonce"](expected["nonce"]) and G["digest"](expected["policySha256"]))
-    need(G["exact"](row,"schema status recipeHead recipeTree runId nonce policySha256 restrictedBaseline previousCpasNonpass jobDiagnostic accountCleanupVerified externalCallerVerified cargoInvoked candidateLoaded nativeLoadAuthorized releaseAuthorized retentionAuthorized") and type(row["schema"]) is int and row["schema"]==1 and row["status"]=="STANDARD_USER_CPWL_NONPASS" and all(type(row[k]) is type(v) and row[k]==v for k,v in expected.items()))
-    need(all(row[k] is False for k in ("accountCleanupVerified","externalCallerVerified","cargoInvoked","candidateLoaded","nativeLoadAuthorized","releaseAuthorized","retentionAuthorized")))
+    need(type(row) is dict and type(row.get("schema")) is int and row["schema"] in (1,2))
+    more=" cleanupDetail" if row["schema"]==2 else ""
+    need(G["exact"](row,"schema status recipeHead recipeTree runId nonce policySha256 restrictedBaseline previousCpasNonpass jobDiagnostic accountCleanupVerified externalCallerVerified cargoInvoked candidateLoaded nativeLoadAuthorized releaseAuthorized retentionAuthorized"+more) and row["status"]=="STANDARD_USER_CPWL_NONPASS" and all(type(row[k]) is type(v) and row[k]==v for k,v in expected.items()))
+    need(all(row[k] is False for k in ("externalCallerVerified","cargoInvoked","candidateLoaded","nativeLoadAuthorized","releaseAuthorized","retentionAuthorized")))
     need(row["restrictedBaseline"]=={"status":"NOT_PASS","runId":G["RESTRICTED_RUN"],"jobId":G["RESTRICTED_JOB"],"artifactId":G["RESTRICTED_ARTIFACT"],"receiptSha256":G["RESTRICTED_RECEIPT"]})
     need(row["previousCpasNonpass"]=={"runId":52746097448,"status":"NOT_PASS","win32Error":1314,"receiptSha256":"1771d3ba6592c088359985a3837c89c2e0be3230b93ced9b2877bda25d38fde6"})
     if row["jobDiagnostic"] is not None:validate_trace(row["jobDiagnostic"])
+    if row["schema"]==1:need(row["accountCleanupVerified"] is False)
+    else:
+        d=validate_detail(row["cleanupDetail"]);p=d["membershipProvisioning"]
+        need(type(row["accountCleanupVerified"]) is bool and row["accountCleanupVerified"]==(p is not None and p["accountDeletedAbsent"] is True))
     return row
 def failure(expected,problem):
     need(G["exact"](expected,"recipeHead recipeTree runId nonce policySha256"))
     diag=validate_trace(problem.diagnostic) if type(problem) is PreflightFailure else None
-    row={"schema":1,"status":"STANDARD_USER_CPWL_NONPASS",**expected,"restrictedBaseline":{"status":"NOT_PASS","runId":G["RESTRICTED_RUN"],"jobId":G["RESTRICTED_JOB"],"artifactId":G["RESTRICTED_ARTIFACT"],"receiptSha256":G["RESTRICTED_RECEIPT"]},"previousCpasNonpass":{"runId":52746097448,"status":"NOT_PASS","win32Error":1314,"receiptSha256":"1771d3ba6592c088359985a3837c89c2e0be3230b93ced9b2877bda25d38fde6"},"jobDiagnostic":diag,"accountCleanupVerified":False,"externalCallerVerified":False,"cargoInvoked":False,"candidateLoaded":False,"nativeLoadAuthorized":False,"releaseAuthorized":False,"retentionAuthorized":False}
+    detail=validate_detail(problem.detail) if type(problem) is PreflightFailure else validate_detail(dict.fromkeys(("ownerDiagnostic","materialDiagnostic","profileDiagnostic","uiDiagnostic","membershipProvisioning","userenvObservation"),None))
+    p=detail["membershipProvisioning"];cleanup_verified=p is not None and p["accountDeletedAbsent"] is True
+    row={"schema":2,"status":"STANDARD_USER_CPWL_NONPASS",**expected,"restrictedBaseline":{"status":"NOT_PASS","runId":G["RESTRICTED_RUN"],"jobId":G["RESTRICTED_JOB"],"artifactId":G["RESTRICTED_ARTIFACT"],"receiptSha256":G["RESTRICTED_RECEIPT"]},"previousCpasNonpass":{"runId":52746097448,"status":"NOT_PASS","win32Error":1314,"receiptSha256":"1771d3ba6592c088359985a3837c89c2e0be3230b93ced9b2877bda25d38fde6"},"jobDiagnostic":diag,"cleanupDetail":detail,"accountCleanupVerified":cleanup_verified,"externalCallerVerified":False,"cargoInvoked":False,"candidateLoaded":False,"nativeLoadAuthorized":False,"releaseAuthorized":False,"retentionAuthorized":False}
     return validate_failure(row,expected)
 if __name__=="__main__":
     try:require_admission()

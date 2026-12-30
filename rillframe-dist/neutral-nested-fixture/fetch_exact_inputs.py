@@ -2,13 +2,13 @@
 from pathlib import Path
 import hashlib,json,os,re,stat,sys,urllib.request,urllib.error,urllib.parse,zipfile
 BASE="https://api.github.com/repos/blastmann/rillframe-nsh"
-RUN=52573706370
-HEAD="10f34ceec9d04e99721d5d82ceaca77077493a40"
+RUN=52673869493
+HEAD="8fc0559353ab37abfd9d658bf4da084c2a85138a"
 ARTS={
- "android":(18167519368,"candidate-0.11.1-android-1",75581229,"b906e9f22d6d662122491d9bb1be30463d9f4e971c986bcae8d206569b21dc4e"),
- "cli":(18168830135,"candidate-0.11.1-linux-cli-1",44686272,"0bce625cbf0c29748bc5dc14872ea5d1a16a3f380ea1fdc9a39b875ef809f6f9"),
+ "android":(18210143284,"candidate-0.11.1-android-1",75583236,"98b6239ed348fb2bf6c53c525c554018aeb1be9b8fbb465afdc2ef621f8b5f40"),
+ "cli":(18209062158,"candidate-0.11.1-linux-cli-1",44686287,"ea0485f6730905ee108796c9dc5d8a5722ffbc0d70c6567e3dca1369981ba9d3"),
 }
-AAR_SHA="0e5cb397033d5b48c64aa9740333e3f93baa54cc215eb2eb944c977c8e1b0f0d"
+AAR_SHA="5313d6f41330bb9a7ab06ae71739fec860602ae07a2941bc72b9123846803b7e"
 STDLIB_SHA="1bcc74e8ce84e2c25eaafde10f1248349cce3062b6e36978cbeec610db1e930a"
 STDLIB_URL="https://repo.maven.apache.org/maven2/org/jetbrains/kotlin/kotlin-stdlib/2.1.20/kotlin-stdlib-2.1.20.jar"
 WHEEL_SHA="c7e46fcec401dd990405049d2e2f475e2b397779df2519b544b8aab515195282"
@@ -68,12 +68,12 @@ def extract(z,member,p,limit):
    total+=len(chunk);need(total<=limit,"member read cap");out.write(chunk)
  need(total==i.file_size,"member truncated")
 ANDROID_MEMBERS={
- "android/LICENSE-APACHE":10297,"android/candidate.json":15949,"android/nsh.aar":75718478,
+ "android/LICENSE-APACHE":10297,"android/candidate.json":16024,"android/nsh.aar":75720874,
 }
 CLI_MEMBERS={
  "cli/LICENSE-APACHE":10297,"cli/receipt.json":660,"cli/nsh":146509416,
 }
-CLI_SHA="7d0d050c448547e28d809be49bdca1ea127d5f1d92b1795683b43205ba2ac5a3"
+CLI_SHA="2dbee6b6378af849f93d63262dfb25f8bde29fbdb7dc17dc98ca21991b7a50cd"
 FFMPEG_MEMBER="imageio_ffmpeg/binaries/ffmpeg-linux-x86_64-v7.0.2"
 FFMPEG_SIZE=79826272
 FFMPEG_SHA="e7e7fb30477f717e6f55f9180a70386c62677ef8a4d4d1a5d948f4098aa3eb99"
@@ -89,6 +89,11 @@ def exact_file(p,length,digest,label):
  need(p.is_file() and not p.is_symlink() and p.stat().st_size==length and sha(p)==digest,label+" exact bytes")
 def verify_receipt(info):
  need(info.get("repository")=="longbridge/nsh" and info.get("tag")=="v0.11.1" and info.get("commit")=="9b9260cd8ce04e797729e424c6188f79715bce85" and info.get("tree")=="e496987694122c944f96afd6172b954a14aa07db" and info.get("recipe")==HEAD and info.get("run")==str(RUN) and info.get("attempt")=="1" and info.get("candidateOnly") is True,"producer inner receipt provenance")
+VIDEO_PATCH_SHA="c009625c99aa50c580d33c34b00e2d74e81c243e32f55a5d93d0f82ec1f639c0"
+CANDIDATE_RECEIPT_SHA="161dc709e4aa880d045965722a4428a01cd4d400cf6867dab18ad06e1fd607b4"
+CLI_RECEIPT_SHA="9821aeeba9651c44b269d137bb4f19c564937234aa1c99facdc1b53dd65477a4"
+def verify_lifecycle_receipt(info):
+ need(info.get("patchesSha256",{}).get("video.patch")==VIDEO_PATCH_SHA and "packaged-lifecycle-jvm" in info.get("checks",()) and "com/longbridge/nsh/ViewLifetime.class" in info.get("classes",()),"patched lifecycle receipt mismatch")
 def safe_error_label(e):
  return str(e) if isinstance(e,InputError) and re.fullmatch(r"[A-Za-z0-9 /_-]{1,96}",str(e)) else type(e).__name__
 def input_stage(label):print("INPUT_STAGE",label,flush=True)
@@ -97,8 +102,9 @@ def validate_inputs(root,android,cli,kotlin,wheel):
  exact_file(android,ARTS["android"][2],ARTS["android"][3],"Android ZIP")
  with zipfile.ZipFile(android) as z:
   exact_zip(z,ANDROID_MEMBERS,100<<20,"Android")
-  extract(z,"android/nsh.aar",root/"nsh.aar",ANDROID_MEMBERS["android/nsh.aar"]);info=json.loads(z.read("android/candidate.json"))
+  extract(z,"android/nsh.aar",root/"nsh.aar",ANDROID_MEMBERS["android/nsh.aar"]);raw=z.read("android/candidate.json");need(hashlib.sha256(raw).hexdigest()==CANDIDATE_RECEIPT_SHA,"Android receipt hash");info=json.loads(raw)
  verify_receipt(info)
+ verify_lifecycle_receipt(info)
  need(info["minSdk"]==28 and info["abis"]==["arm64-v8a","armeabi-v7a","x86_64"],"AAR receipt ABI")
  need(sha(root/"nsh.aar")==AAR_SHA and info["aarSha256"]==AAR_SHA and info["externalKotlinStdlib"]=={"version":"2.1.20","sha256":STDLIB_SHA},"AAR/stdlib pin")
  input_stage("android_aar")
@@ -110,7 +116,7 @@ def validate_inputs(root,android,cli,kotlin,wheel):
  exact_file(cli,ARTS["cli"][2],ARTS["cli"][3],"CLI ZIP")
  with zipfile.ZipFile(cli) as z:
   exact_zip(z,CLI_MEMBERS,150<<20,"CLI")
-  extract(z,"cli/nsh",root/"nsh",CLI_MEMBERS["cli/nsh"]);info=json.loads(z.read("cli/receipt.json"))
+  extract(z,"cli/nsh",root/"nsh",CLI_MEMBERS["cli/nsh"]);raw=z.read("cli/receipt.json");need(hashlib.sha256(raw).hexdigest()==CLI_RECEIPT_SHA,"CLI receipt hash");info=json.loads(raw)
  verify_receipt(info)
  need(info.get("target")=="linux" and info["cliVersion"]=="nsh 0.11.1 (9b9260c)" and info["cliSha256"]==CLI_SHA and sha(root/"nsh")==CLI_SHA,"CLI receipt")
  (root/"nsh").chmod(0o700)

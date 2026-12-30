@@ -27,3 +27,8 @@ python3 -B "$here/source_test.py" upstream
 python3 -B "$here/lifecycle_source.py" upstream
 javac --release 17 -encoding UTF-8 -classpath "$cp" -d "$work/test" "$here/LifecycleTest.java"
 java -classpath "$work/test:$cp" com.longbridge.nsh.LifecycleTest
+# Compile both pan-after-child cases. Running them requires an Android device.
+javac --release 17 -encoding UTF-8 -classpath "$cp" -d "$work/test" \
+  upstream/crates/nsh-platform-android/tests/java/com/longbridge/nsh/TouchRoutingRegression.java
+test -f "$work/test/com/longbridge/nsh/TouchRoutingRegression.class"
+echo "TouchRoutingRegression: compiled only, device NOT_RUN"

@@ -1,9 +1,10 @@
-name: NSH 0.11.1 Android blur and video validation
+name: NSH 0.11.1 Android blur, pan and video validation
 on:
   push:
     branches: [codex/nsh-0.11.1-android-blur-8834]
     paths:
       - 'candidate/backdrop-0111.patch'
+      - 'candidate/pan-0111.patch'
       - 'rillframe-dist/compat-0111/**'
       - '.github/workflows/nsh-0111-video.yml'
 permissions:
@@ -53,7 +54,10 @@ jobs:
           # longbridge/nsh#8834 on v0.11.1, without the later retry and corner APIs.
           echo "22ae096bdc659acc44f54cbe9b5874b86cb7bd39f7784c66f8f06bfc5fbf2e76  candidate/backdrop-0111.patch" | sha256sum --check
           git -C upstream apply --whitespace=error-all "$GITHUB_WORKSPACE/candidate/backdrop-0111.patch"
+          echo "5a8680835e61adbf56f44de80a45a7fb3703d907c3f7a01546103dc311cc142f  candidate/pan-0111.patch" | sha256sum --check
+          git -C upstream apply --whitespace=error-all "$GITHUB_WORKSPACE/candidate/pan-0111.patch"
           bash rillframe-dist/compat-0111/check.sh
           git -C upstream apply -R "$GITHUB_WORKSPACE/rillframe-dist/compat-0111/video.patch"
+          git -C upstream apply -R "$GITHUB_WORKSPACE/candidate/pan-0111.patch"
           git -C upstream apply -R "$GITHUB_WORKSPACE/candidate/backdrop-0111.patch"
           python3 -B candidate/source.py upstream

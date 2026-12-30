@@ -320,12 +320,13 @@ def reap_child(pid,identity,pending,tracked,prestop,signals):
  expected=pending.si_status if pending.si_code==os.CLD_EXITED else -pending.si_status if pending.si_code in (os.CLD_KILLED,os.CLD_DUMPED) else None
  need(rc==expected,"owner adopted identity changed")
  return rc
-def reap_owned_groups(processes,limit=64,tracked=None,prestop=None,signals=None):
+def reap_owned_groups(processes,limit=64,tracked=None,prestop=None,signals=None,deadline=None):
  # Only after all Popen leaders are waited. P_PGID selects this owner's
  # adopted children in the exact same process group; retain status first.
  exits=[]
  for p in processes:
   while True:
+   if deadline is not None and time.monotonic()>=deadline:return exits
    need(len(exits)<limit,"owner descendant reap bound")
    try:pending=os.waitid(os.P_PGID,p.pid,os.WEXITED|os.WNOHANG|os.WNOWAIT)
    except ChildProcessError:break
@@ -535,7 +536,7 @@ def natural_emulator_drain(em,tracked,prestop,signals,seconds=3):
  # most 3s from the existing 10s final-drain budget, never new forced time.
  start=time.monotonic();end=start+seconds;exits=[]
  while True:
-  exits.extend(reap_owned_groups([em],64-len(exits),tracked,prestop,signals))
+  exits.extend(reap_owned_groups([em],64-len(exits),tracked,prestop,signals,end))
   groups=group_presence([em])
   if groups==["absent"]:state="absent";break
   if groups!=["present"]:state="unknown";break
@@ -544,8 +545,20 @@ def natural_emulator_drain(em,tracked,prestop,signals,seconds=3):
    state="unknown";break
   if time.monotonic()>=end:state="live_residual" if any(ident[2]!="Z" for ident in members.values()) else "zombie_residual";break
   time.sleep(min(.2,max(0,end-time.monotonic())))
+  if time.monotonic()>=end:
+   # Fresh final witness after the wait; no further reap loop beyond grace.
+   groups=group_presence([em]);members={pid:ident for pid,ident in proc_snapshot().items() if ident[1]==em.pid}
+   if groups==["absent"] and not members:state="absent"
+   elif groups!=["present"] or not members or any((pid,ident[3]) not in tracked or proc_identity(pid)!=ident for pid,ident in members.items()):state="unknown"
+   else:state="live_residual" if any(ident[2]!="Z" for ident in members.values()) else "zombie_residual"
+   break
  receipt("teardown","OBSERVE",emulator_natural_grace=state,reaped_exit_codes=exits)
- return exits,min(seconds,max(0,time.monotonic()-start)),state
+ return exits,max(0,time.monotonic()-start),state
+def grace_result(result,state):
+ if state=="unknown":
+  receipt("teardown","FAIL",code="ADOPTED_IDENTITY")
+  return False
+ return result
 def execute(root,stage,probe_only=False,legacy_bind=False):
  stage("host_scope");need(not legacy_bind or probe_only,"ephemeral workflow required");need(os.environ.get("RUNNER_ENVIRONMENT")=="github-hosted" and os.environ.get("GITHUB_ACTIONS")=="true" and os.environ.get("GITHUB_REPOSITORY")=="blastmann/rillframe-nsh" and "GH_TOKEN" not in os.environ,"ephemeral workflow required")
  sdk=Path(os.environ["ANDROID_HOME"]); adb=str(sdk/"platform-tools/adb"); emu=str(sdk/"emulator/emulator")
@@ -660,9 +673,12 @@ def execute(root,stage,probe_only=False,legacy_bind=False):
   receipt("teardown","OBSERVE",prestop_children=list(prestop.values()))
   confirmed=graceful_emulator_stop(adb,e,processes,leaders);early_reaped=[];grace_seconds=0;grace_state=None
   if confirmed:
-   try:early_reaped,grace_seconds,grace_state=natural_emulator_drain(processes[1],tracked,prestop,signals)
+   grace_started=time.monotonic()
+   try:
+    early_reaped,grace_seconds,grace_state=natural_emulator_drain(processes[1],tracked,prestop,signals)
+    result=grace_result(result,grace_state)
    except (OwnerError,OSError) as exc:
-    result=False;grace_seconds=3;grace_state="unknown";receipt("teardown","FAIL",code=failure_code(exc))
+    result=False;grace_seconds=max(0,time.monotonic()-grace_started);grace_state="unknown";receipt("teardown","FAIL",code=failure_code(exc))
   for p in reversed(processes):
    if confirmed and p is processes[1] and grace_state!="live_residual":continue
    if signal_owned_group(p,signal.SIGTERM,tracked,leaders):signals.setdefault(p.pid,[]).append("TERM")

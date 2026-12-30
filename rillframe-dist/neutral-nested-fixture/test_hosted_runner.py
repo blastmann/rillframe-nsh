@@ -211,16 +211,31 @@ class RunnerTests(unittest.TestCase):
  def test_grace_reaps_before_group_absence_and_never_waives_abnormal(self):
   from run_hosted_fixture import natural_emulator_drain
   em=Mock(pid=43); ident=(7,43,"Z",101)
-  with patch("run_hosted_fixture.reap_owned_groups",side_effect=[[0],[-9]]) as reap,patch("run_hosted_fixture.group_presence",side_effect=[["present"],["absent"]]),patch("run_hosted_fixture.proc_snapshot",return_value={91:ident}),patch("run_hosted_fixture.proc_identity",return_value=ident),patch("run_hosted_fixture.time.monotonic",side_effect=[0,1,1,2]),patch("run_hosted_fixture.time.sleep"),redirect_stdout(io.StringIO()):
+  with patch("run_hosted_fixture.reap_owned_groups",side_effect=[[0],[-9]]) as reap,patch("run_hosted_fixture.group_presence",side_effect=[["present"],["absent"]]),patch("run_hosted_fixture.proc_snapshot",return_value={91:ident}),patch("run_hosted_fixture.proc_identity",return_value=ident),patch("run_hosted_fixture.time.monotonic",side_effect=[0,1,1,2,2.5]),patch("run_hosted_fixture.time.sleep"),redirect_stdout(io.StringIO()):
    exits,elapsed,state=natural_emulator_drain(em,{(91,101)},{},{})
-  self.assertEqual((exits,elapsed,state),([0,-9],2,"absent"));self.assertEqual(reap.call_count,2)
+  self.assertEqual((exits,elapsed,state),([0,-9],2.5,"absent"));self.assertEqual(reap.call_count,2)
   with patch("run_hosted_fixture.rows",return_value={}),patch("run_hosted_fixture.group_presence",return_value=["absent"]),patch("run_hosted_fixture.reap_owned_groups",return_value=[]),patch("run_hosted_fixture.group_members",return_value=([{}],{})),patch("run_hosted_fixture.own_children_absent",return_value=True),redirect_stdout(io.StringIO()):
    with self.assertRaises(OwnerError) as cm:final_drain(True,[Mock(pid=43,returncode=0)],0,early_reaped=exits,grace_seconds=elapsed)
   self.assertEqual(str(cm.exception),"DESCENDANT_ABNORMAL_EXIT")
  def test_grace_unknown_members_never_promoted(self):
-  from run_hosted_fixture import natural_emulator_drain
+  from run_hosted_fixture import natural_emulator_drain,grace_result
   with patch("run_hosted_fixture.reap_owned_groups",return_value=[]),patch("run_hosted_fixture.group_presence",return_value=["present"]),patch("run_hosted_fixture.proc_snapshot",return_value={91:(7,43,"S",101)}),redirect_stdout(io.StringIO()):
-   self.assertEqual(natural_emulator_drain(Mock(pid=43),set(),{},{} )[2],"unknown")
+   exits,elapsed,state=natural_emulator_drain(Mock(pid=43),set(),{},{} )
+  self.assertEqual(state,"unknown")
+  b=io.StringIO()
+  with patch("run_hosted_fixture.rows",return_value={}),patch("run_hosted_fixture.group_presence",return_value=["absent"]),patch("run_hosted_fixture.reap_owned_groups",return_value=[]),patch("run_hosted_fixture.group_members",return_value=([{}],{})),patch("run_hosted_fixture.own_children_absent",return_value=True),redirect_stdout(b):
+   self.assertFalse(final_drain(grace_result(True,state),[Mock(pid=43,returncode=0)],0,early_reaped=exits,grace_seconds=elapsed))
+  self.assertIn('"code":"ADOPTED_IDENTITY"',b.getvalue())
+  self.assertIn('result=grace_result(result,grace_state)',(Path(__file__).parent/"run_hosted_fixture.py").read_text())
+ def test_grace_overrun_full_elapsed_and_no_second_reap(self):
+  from run_hosted_fixture import natural_emulator_drain
+  ident=(7,43,"S",101)
+  with patch("run_hosted_fixture.reap_owned_groups",return_value=[]) as reap,patch("run_hosted_fixture.group_presence",return_value=["present"]),patch("run_hosted_fixture.proc_snapshot",return_value={91:ident}),patch("run_hosted_fixture.proc_identity",return_value=ident),patch("run_hosted_fixture.time.monotonic",side_effect=[0,4,4]),redirect_stdout(io.StringIO()):
+   self.assertEqual(natural_emulator_drain(Mock(pid=43),{(91,101)},{},{}),([],4,"live_residual"))
+  reap.assert_called_once()
+  with patch("run_hosted_fixture.time.monotonic",return_value=4),patch("run_hosted_fixture.os.waitid",create=True) as waitid:
+   self.assertEqual(reap_owned_groups([Mock(pid=43)],deadline=3),[])
+  waitid.assert_not_called()
  def test_drain_reaps_adopted_then_requires_group_absence(self):
   b=io.StringIO()
   with patch("run_hosted_fixture.rows",return_value={}),patch("run_hosted_fixture.group_presence",side_effect=[["present"],["absent"]]),patch("run_hosted_fixture.reap_owned_groups",side_effect=[[],[0]]),patch("run_hosted_fixture.group_members",side_effect=[([{"Z":1}],{}),([{}],{})]),patch("run_hosted_fixture.own_children_absent",side_effect=[False,True]),patch("run_hosted_fixture.time.sleep"),redirect_stdout(b):

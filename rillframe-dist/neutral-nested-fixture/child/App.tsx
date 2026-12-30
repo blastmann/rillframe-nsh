@@ -26,7 +26,12 @@ function IsolatedVideo() {
        message.sourceGeneration!==current.sourceGeneration) return;
     // Controls cannot change src. Fixture host correlates all commands
     // against the current native owner object, not trust generation alone.
-    if(message.kind==="pause" && typeof message.value==="boolean") paused.set(message.value);
+    if(message.kind==="pause" && typeof message.value==="boolean") {
+      paused.set(message.value);
+      // Diagnostic ack for the exact current fixture generation only. It proves
+      // the child control handler ran, not that native playback started.
+      event("controlAck",{version:1,kind:"pause",value:paused(),refPresent:video!==null});
+    }
     if(message.kind==="rate" && typeof message.value==="number" && Number.isFinite(message.value) && message.value>=0.25 && message.value<=4) rate.set(message.value);
     if(message.kind==="volume" && typeof message.value==="number" && Number.isFinite(message.value) && message.value>=0 && message.value<=1) volume.set(message.value);
     if(message.kind==="seek" && typeof message.value==="number" && Number.isFinite(message.value) && message.value>=0) video?.seek(message.value);

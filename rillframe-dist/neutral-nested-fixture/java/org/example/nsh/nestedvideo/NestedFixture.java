@@ -83,6 +83,9 @@ public final class NestedFixture extends Instrumentation {
     final AtomicInteger loads=new AtomicInteger(),videoErrors=new AtomicInteger(),fatalErrors=new AtomicInteger(),boot=new AtomicInteger(),progress=new AtomicInteger(),late=new AtomicInteger();
     final AtomicInteger starts=new AtomicInteger(),mediaErrors=new AtomicInteger(),otherErrors=new AtomicInteger(),invalidErrors=new AtomicInteger();
     final AtomicReference<Double> seconds=new AtomicReference<>(0d);
+    final AtomicInteger pauseFalseAcks=new AtomicInteger(),invalidControlAcks=new AtomicInteger(),numericProgress=new AtomicInteger(),
+        nonfiniteProgress=new AtomicInteger(),malformedProgress=new AtomicInteger(),wrongGeneration=new AtomicInteger(),bufferEvents=new AtomicInteger(),endEvents=new AtomicInteger(),focusPausedEvents=new AtomicInteger(),focusInterruptedEvents=new AtomicInteger();
+    final AtomicBoolean everAboveThreshold=new AtomicBoolean(),buffering=new AtomicBoolean(),pauseSent=new AtomicBoolean(),pauseSendAccepted=new AtomicBoolean(),parentWindowFocused=new AtomicBoolean(),ackRefPresent=new AtomicBoolean();
     volatile boolean current=true;
     NshView child;
     Lease(File b,String c,String s,long g,AdmissionResult a){bundle=b;ceiling=c;source=s;generation=g;admission=a;}
@@ -104,7 +107,7 @@ public final class NestedFixture extends Instrumentation {
           return;
         }
         if(!reply.isPost()) {reply.reject("invalid");return;}
-        if(!(m.get("sourceGeneration") instanceof Number)||((Number)m.get("sourceGeneration")).longValue()!=generation)return;
+        if(!(m.get("sourceGeneration") instanceof Number)||((Number)m.get("sourceGeneration")).longValue()!=generation){wrongGeneration.incrementAndGet();return;}
         if("hostAdmissionError".equals(m.get("kind"))){
           if(admission!=null&&admission.denied&&boot.get()==1&&m.size()==4&&((Number)m.get("sourceGeneration")).doubleValue()==generation&&
              "source-unavailable".equals(m.get("error"))&&admission.decisionId.equals(m.get("decisionId"))&&hostErrors.compareAndSet(0,1))return;
@@ -121,16 +124,56 @@ public final class NestedFixture extends Instrumentation {
             else otherErrors.incrementAndGet();
           }else invalidErrors.incrementAndGet();
         }
+        if("controlAck".equals(name)){
+          if(m.get("data") instanceof Map){
+            Map<?,?> ack=(Map<?,?>)m.get("data");
+            if(ack.size()==4&&ack.get("version") instanceof Number&&((Number)ack.get("version")).doubleValue()==1
+                &&"pause".equals(ack.get("kind"))&&Boolean.FALSE.equals(ack.get("value"))&&ack.get("refPresent") instanceof Boolean&&((Number)m.get("sourceGeneration")).doubleValue()==generation){pauseFalseAcks.incrementAndGet();ackRefPresent.set(Boolean.TRUE.equals(ack.get("refPresent")));}
+            else invalidControlAcks.incrementAndGet();
+          }else invalidControlAcks.incrementAndGet();
+        }
+        if("buffer".equals(name)){
+          bufferEvents.incrementAndGet();
+          if(m.get("data") instanceof Map)buffering.set(Boolean.TRUE.equals(((Map<?,?>)m.get("data")).get("isBuffering")));
+        }
+        if("end".equals(name))endEvents.incrementAndGet();
         if("progress".equals(name)){
           progress.incrementAndGet();
           if(m.get("data") instanceof Map){
             Object n=((Map<?,?>)m.get("data")).get("currentTime");
-            if(n instanceof Number)seconds.set(((Number)n).doubleValue());
-          }
+            if(n instanceof Number){
+              double value=((Number)n).doubleValue();
+              if(Double.isFinite(value)){numericProgress.incrementAndGet();if(value>0.25)everAboveThreshold.set(true);}
+              else nonfiniteProgress.incrementAndGet();
+              seconds.set(value); // Keep the existing acceptance predicate exactly.
+            }else malformedProgress.incrementAndGet();
+            if(Boolean.TRUE.equals(((Map<?,?>)m.get("data")).get("audioFocusPaused")))focusPausedEvents.incrementAndGet();
+            if(Boolean.TRUE.equals(((Map<?,?>)m.get("data")).get("audioFocusInterrupted")))focusInterruptedEvents.incrementAndGet();
+          }else malformedProgress.incrementAndGet();
         }
       });
     }
-    void control(String kind,Object value){child.send("fixture.control",Map.of("sourceGeneration",generation,"kind",kind,"value",value));}
+    void control(String kind,Object value){boolean accepted=child.send("fixture.control",Map.of("sourceGeneration",generation,"kind",kind,"value",value));if("pause".equals(kind)&&Boolean.FALSE.equals(value)){pauseSent.set(true);pauseSendAccepted.set(accepted);parentWindowFocused.set(activity.hasWindowFocus());}}
+  }
+  static int capped(int n){return Math.max(0,Math.min(255,n));}
+  static String progressBucket(double n){
+    if(!Double.isFinite(n))return "nonfinite";
+    if(n<0)return "negative";
+    if(n==0)return "zero";
+    return n<=0.25?"low":"advanced";
+  }
+  String progressAdvanceTerms(Lease l,Origin origin,String before,int beforeCount){
+    Surface owner=surface.get();
+    return "progress advance terms: before="+before+",after="+progressBucket(l.seconds.get())+
+      ",ackVersion="+(l.pauseFalseAcks.get()>0?1:0)+",pauseAck="+capped(l.pauseFalseAcks.get())+",invalidAck="+capped(l.invalidControlAcks.get())+
+      ",pauseSent="+l.pauseSent.get()+",sendAccepted="+l.pauseSendAccepted.get()+",windowFocus="+l.parentWindowFocused.get()+",ackRef="+l.ackRefPresent.get()+",wrongGeneration="+capped(l.wrongGeneration.get())+",beforeProgress="+capped(beforeCount)+",load="+capped(l.loads.get())+",start="+capped(l.starts.get())+",progress="+capped(l.progress.get())+
+      ",numeric="+capped(l.numericProgress.get())+",nonfinite="+capped(l.nonfiniteProgress.get())+",malformed="+capped(l.malformedProgress.get())+
+      ",buffer="+capped(l.bufferEvents.get())+",buffering="+l.buffering.get()+
+      ",end="+capped(l.endEvents.get())+",focusPaused="+capped(l.focusPausedEvents.get())+",focusInterrupted="+capped(l.focusInterruptedEvents.get())+
+      ",error="+capped(l.videoErrors.get())+",mediaError="+capped(l.mediaErrors.get())+",otherError="+capped(l.otherErrors.get())+
+      ",invalidError="+capped(l.invalidErrors.get())+",fatal="+capped(l.fatalErrors.get())+",late="+capped(l.late.get())+
+      ",hits="+capped(origin.hits.get())+",headers="+capped(origin.headersSent.get())+",delivered="+capped(origin.delivered.get())+
+      ",io="+capped(origin.ioFailures.get())+",everAbove="+l.everAboveThreshold.get()+",current="+(l.current&&owner!=null&&owner.lease==l)+",problem="+(problem.get()!=null);
   }
   void expectVideoDenial(String label,Lease lease)throws Exception{
     until(label,()->lease.videoErrors.get()>0,8000);
@@ -243,8 +286,14 @@ public final class NestedFixture extends Instrumentation {
       Lease first=installContent(a,1);
       check(first.admission!=null&&!first.admission.denied,"progressive preflight rejected");
       until("real progressive load",()->first.loads.get()>0,15000);
+      String progressBefore=progressBucket(first.seconds.get());
+      int progressBeforeCount=first.progress.get();
       onUi(()->first.control("pause",false));
-      until("progress advancing",()->first.seconds.get()>0.25,10000);
+      try{until("progress advancing",()->first.seconds.get()>0.25,10000);}
+      catch(AssertionError e){
+        if(!"progress advancing".equals(e.getMessage()))throw e;
+        throw new AssertionError(progressAdvanceTerms(first,a,progressBefore,progressBeforeCount),e);
+      }
       check(a.hits.get()>1&&a.wrong.get()==0&&first.hostErrors.get()==0&&first.rejectedAcks.get()==1,"progressive origin counters");
       passes.add("progressive_load_progress");
       AtomicReference<Integer> oldWidth=new AtomicReference<>();

@@ -235,6 +235,31 @@ class RunnerTests(unittest.TestCase):
   for bad in (terms.replace("hit=true","hit=private"),terms+",private=true",terms.replace("hls","private")):
    d=instrumentation_observation(Mock(stdout=prefix+bad+"\nINSTRUMENTATION_CODE: 0\n",stderr="",returncode=0))
    self.assertEqual(d["content_denial_terms"],{});self.assertNotIn("private",json.dumps(d))
+ def test_progress_advance_diagnostic_is_finite_and_never_passes(self):
+  from run_hosted_fixture import PROGRESS_TERM_FIELDS
+  values={k:("zero" if t=="bucket" else "1" if k in ("ackVersion","pauseAck","load","start","progress","numeric","hits") else "true" if k=="current" else "false" if t=="bool" else "0") for k,t in PROGRESS_TERM_FIELDS}
+  terms="progress advance terms: "+",".join(k+"="+values[k] for k,_ in PROGRESS_TERM_FIELDS)
+  prefix="INSTRUMENTATION_RESULT: stream=NestedFixture FAIL [] reason=AssertionError:"
+  badline=prefix+terms+"\nINSTRUMENTATION_CODE: 0\n"
+  d=instrumentation_observation(Mock(stdout=badline,stderr="",returncode=0))
+  self.assertEqual(d["failure_code"],"PROGRESS_ADVANCE");self.assertEqual(d["progress_advance_terms"]["pauseAck"],1);self.assertEqual(d["progress_advance_terms"]["after"],"zero")
+  self.assertEqual(d["known_observed_cases"],[])
+  with self.assertRaises(OwnerError):oracle(badline)
+  for bad in (terms+",private=true",terms.replace("hits=1","hits=999"),terms.replace("ackVersion=1","ackVersion=0"),terms.replace("after=zero","after=private")):
+   obs=instrumentation_observation(Mock(stdout=prefix+bad+"\nINSTRUMENTATION_CODE: 0\n",stderr="",returncode=0))
+   self.assertNotIn("progress_advance_terms",obs);self.assertNotIn("private",json.dumps(obs))
+  good=instrumentation_observation(Mock(stdout=GOOD,stderr="",returncode=0));self.assertNotIn("progress_advance_terms",good)
+  oracle(GOOD)
+ def test_progress_fixture_predicate_and_diagnostic_ack_preserved(self):
+  root=Path(__file__).resolve().parent
+  java=(root/"java/org/example/nsh/nestedvideo/NestedFixture.java").read_text()
+  child=(root/"child/App.tsx").read_text()
+  self.assertIn('until("real progressive load",()->first.loads.get()>0,15000)',java)
+  self.assertIn('onUi(()->first.control("pause",false))',java)
+  self.assertIn('until("progress advancing",()->first.seconds.get()>0.25,10000)',java)
+  self.assertIn('if(!"progress advancing".equals(e.getMessage()))throw e;',java)
+  self.assertIn('message.sourceGeneration!==current.sourceGeneration',child)
+  self.assertLess(child.index('paused.set(message.value)'),child.index('event("controlAck"'))
  def test_adopted_zombie_requires_stable_direct_identity(self):
   owner=Mock(pid=42);snap={90:(7,80,"Z",100),91:(7,81,"S",101),92:(9,82,"Z",102),93:(7,42,"Z",103)}
   wait=Mock(return_value=(90,0))

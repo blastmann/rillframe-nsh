@@ -138,6 +138,15 @@ for label in DENIAL_LABELS:
 for mode in ("hls","unknown","redirect","spoof"):
  FIXTURE_MESSAGES["content denial "+mode]="CONTENT_DENIAL_"+mode.upper()
 INSTRUMENT_PREFIX="INSTRUMENTATION_RESULT: stream=NestedFixture "
+PROGRESS_TERM_FIELDS=(("before","bucket"),("after","bucket"),("ackVersion","version"),("pauseAck","count"),("invalidAck","count"),("pauseSent","bool"),("sendAccepted","bool"),("windowFocus","bool"),("ackRef","bool"),("wrongGeneration","count"),("beforeProgress","count"),("load","count"),("start","count"),("progress","count"),("numeric","count"),("nonfinite","count"),("malformed","count"),("buffer","count"),("buffering","bool"),("end","count"),("focusPaused","count"),("focusInterrupted","count"),("error","count"),("mediaError","count"),("otherError","count"),("invalidError","count"),("fatal","count"),("late","count"),("hits","count"),("headers","count"),("delivered","count"),("io","count"),("everAbove","bool"),("current","bool"),("problem","bool"))
+def progress_advance_terms(msg):
+ patterns={"bucket":r"(nonfinite|negative|zero|low|advanced)","version":r"([01])","count":r"(0|[1-9][0-9]{0,2})","bool":r"(true|false)"}
+ match=re.fullmatch("progress advance terms: "+",".join(k+"="+patterns[t] for k,t in PROGRESS_TERM_FIELDS),msg)
+ if not match:return {}
+ terms={k:(v=="true" if t=="bool" else int(v) if t in ("count","version") else v) for (k,t),v in zip(PROGRESS_TERM_FIELDS,match.groups())}
+ if any(terms[k]>255 for k,t in PROGRESS_TERM_FIELDS if t=="count"):return {}
+ if terms["ackVersion"]!=(1 if terms["pauseAck"]>0 else 0):return {}
+ return terms
 def instrumentation_observation(r):
  out,rawout=describe_output(r.stdout);err,rawerr=describe_output(r.stderr)
  lines=r.stdout.splitlines() if out["bytes"]<=65536 else []
@@ -148,7 +157,7 @@ def instrumentation_observation(r):
  if any("INSTRUMENTATION_FAILED" in l for l in lines):labels.append("INSTRUMENTATION_FAILED")
  if any(l.startswith("INSTRUMENTATION_RESULT: shortMsg=") for l in lines):labels.append("SHORT_MSG")
  if any(l=="INSTRUMENTATION_RESULT: shortMsg=Process crashed." or l=="INSTRUMENTATION_RESULT: shortMsg=Process crashed" for l in lines):labels.append("PROCESS_CRASHED")
- observed=[];prefix_ok=False;kind="missing_or_duplicate";failure="UNKNOWN_OR_ABSENT";unknown_cases=0;retired_terms=[];content_terms={}
+ observed=[];prefix_ok=False;kind="missing_or_duplicate";failure="UNKNOWN_OR_ABSENT";unknown_cases=0;retired_terms=[];content_terms={};progress_terms={}
  if len(stream)==1:
   m=re.fullmatch(re.escape(INSTRUMENT_PREFIX)+r"(PASS|FAIL) \[([^\]]*)\](?: reason=(.*))?",stream[0])
   if m:
@@ -157,6 +166,9 @@ def instrumentation_observation(r):
    if kind=="FAIL" and m.group(3):
     t,sep,msg=m.group(3).partition(":")
     failure=FIXTURE_MESSAGES.get(msg,"OTHER_FIXTURE_FAILURE") if sep and t in ("AssertionError","IllegalStateException","RuntimeException") else "OTHER_FIXTURE_FAILURE"
+    if t=="AssertionError" and not parts:
+     progress_terms=progress_advance_terms(msg)
+     if progress_terms:failure="PROGRESS_ADVANCE"
     retired=re.fullmatch(r"retired A stale terms: progress=(true|false),loads=(true|false),errors=(true|false),late=(true|false),hits=(true|false)",msg) if t=="AssertionError" else None
     if retired:
      retired_terms=[k for k,v in zip(("progress","loads","errors","late","hits"),retired.groups()) if v=="true"]
@@ -166,11 +178,13 @@ def instrumentation_observation(r):
     if content:
      failure="CONTENT_DENIAL_"+content.group(1).upper()
      content_terms=dict(zip(keys,(v=="true" for v in content.groups()[1:])))
- return {"returncode":r.returncode,"stdout":out,"stderr":err,"raw_result_stream_count":len(stream),
+ result={"returncode":r.returncode,"stdout":out,"stderr":err,"raw_result_stream_count":len(stream),
          "instrumentation_code_count":len(codes),"instrumentation_codes":codes[:8],
          "status_line_count":statuses,"known_labels":labels,"fixture_kind":kind,
          "ordered_prefix":prefix_ok,"known_observed_cases":observed[:len(EXPECTED)],"unknown_case_count":unknown_cases,
          "failure_code":failure,"retired_a_stale_terms":retired_terms,"content_denial_terms":content_terms}
+ if progress_terms:result["progress_advance_terms"]=progress_terms
+ return result
 def oracle(stdout):
  # Android15 raw reporter emits one bundle line followed by one code line.
  # The fixture emits no status updates, only this final public marker.

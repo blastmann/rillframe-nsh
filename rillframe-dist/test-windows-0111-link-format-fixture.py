@@ -302,6 +302,27 @@ class Fixture(unittest.TestCase):
         self.assertEqual(events,[])
         with self.assertRaises(ValueError):obs.controlled_cleanup({**control,"row":{**pin,"signerDerSha256":["f"*64]}},active,lambda:True,time.monotonic()+45)
         self.assertEqual(events,[])
+    def test_failed_link_symbol_reference_and_count_redaction(self):
+        raw=(b'C:\\Users\\Secret\\fixture_guard.lib(0000000000000000-cxx_guard.o) : error LNK2019: unresolved external symbol "__declspec(dllimport) int __cdecl __std_terminate(void)" (__imp___std_terminate) referenced in function nsh_cxx_guard\r\n'
+             b'C:\\Users\\Secret\\fixture_entry.obj : error LNK2001: unresolved external symbol private_unknown_name\r\n'
+             b'fixture.dll : fatal error LNK1120: 2 unresolved externals\r\n')
+        row=F["failed_link_diagnostic"](raw,1120);cmd={"rootExitCode":1120,"stdoutSha256":F["sha"](raw),"stdoutBytes":len(raw)}
+        self.assertEqual(F["validate_failed_link_diagnostic"](row,cmd),row)
+        self.assertEqual(row["totalDiagnosticRows"],3);self.assertEqual(row["unparsedRows"],0);self.assertFalse(row["formatProof"]);self.assertFalse(row["causalProof"])
+        first,second,summary=row["rows"];self.assertEqual(first["referencingRole"],"GUARD_ARCHIVE");self.assertEqual(first["symbol"]["known"],["__std_terminate","__imp___std_terminate"]);self.assertEqual(first["function"]["known"],["nsh_cxx_guard"])
+        self.assertEqual(second["referencingRole"],"ENTRY_OBJECT");self.assertEqual(second["symbol"]["known"],[]);self.assertEqual(second["symbol"]["opaqueTokens"],[{"sha256":F["sha"](b"private_unknown_name"),"bytes":20}]);self.assertEqual(summary["unresolvedCount"],2)
+        encoded=F["canonical"](row);self.assertNotIn(b"Secret",encoded);self.assertNotIn(b"private_unknown_name",encoded);self.assertNotIn(b"__declspec",encoded)
+        for bad in ({**row,"formatProof":True},{**row,"causalProof":True},{**row,"rawSha256":"1"*64},{**row,"unparsedRows":4},{**row,"rootExitCode":0},{**row,"rows":[{**first,"symbol":{**first["symbol"],"known":["private_unknown_name"]}},second,summary]}):
+            with self.assertRaises(ValueError):F["validate_failed_link_diagnostic"](bad,cmd)
+    def test_failed_link_bounded_unknown_parse_and_before_gate(self):
+        raw=b'error LNK2019: unexpected localized or altered message private\r\n'*33
+        row=F["failed_link_diagnostic"](raw,1120);self.assertTrue(row["truncated"]);self.assertEqual(row["totalDiagnosticRows"],33);self.assertEqual(row["unparsedRows"],33);self.assertEqual(len(row["rows"]),32)
+        self.assertNotIn(b"private",F["canonical"](row))
+        F["validate_failed_link_diagnostic"](row,{"rootExitCode":1120,"stdoutSha256":F["sha"](raw),"stdoutBytes":len(raw)})
+        source=__import__("inspect").getsource(F["main"]);self.assertIn('if tag=="link" and obs["rootExitCode"]!=0 and body:',source)
+        self.assertLess(source.index('result["observations"]["failedLinkDiagnostic"]'),source.index('qualified_command_capture(tag,obs,body,expected_root)'))
+        self.assertLess(source.index('result["observations"]["failedLinkVerboseShape"]'),source.index('qualified_command_capture(tag,obs,body,expected_root)'))
+        with self.assertRaises(ValueError):F["failed_link_diagnostic"](raw,0)
     def test_hardfalse_no_api_or_process(self):
         self.assertEqual(F["POLICY_SHA256"],F["sha"](F["canonical"](F["policy"]())))
         G=F["G"];env={**dict.fromkeys(F["MODES"],"false"),"RF_LINK_FORMAT_FIXTURE_0111":"true","GITHUB_ACTIONS":"true","RUNNER_ENVIRONMENT":"github-hosted","RUNNER_OS":"Windows","GITHUB_REPOSITORY":G["REPO"],"GITHUB_REF":G["REF"],"GITHUB_WORKFLOW_REF":G["WORKFLOW"],"GITHUB_EVENT_NAME":"workflow_dispatch","GITHUB_RUN_ATTEMPT":"1"}

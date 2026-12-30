@@ -6,7 +6,7 @@ HERE=Path(__file__).resolve().parent;ROOT=HERE.parent
 G=runpy.run_path(str(HERE/"windows-0111-standard-user-contract.py"))
 T=runpy.run_path(str(HERE/"windows-0111-toolchain-observation.py"))
 F=runpy.run_path(str(HERE/"windows-0111-final-link-proof.py"));L=runpy.run_path(str(HERE/"windows-0111-linked-material-observation.py"))
-POLICY_SHA256="00574fa340f7e5d8dfe6496590f807d56a4a44909294511b1a8d8bbaf463a36d"
+POLICY_SHA256="8b8eb7d27124e5b851443ee68a78d479b7fbda1f503e3dd59f60dc7d40b780d5"
 # No compile authority follows from coherent signing or matching a different tool.
 # A later independently reviewed exact observation digest is the only compile gate.
 REVIEWED_LIBRARY_MANAGER_PIN="904af5efc998fc1d9f0bcdb028dc4c9d727c2c41df7f24d50f037c6c7dd4154f"
@@ -55,6 +55,69 @@ def validate_projection(row):
     return row
 TOOL_SUBSTAGES=("environment","discover","stable-projection","lib-canonical","vc-dir-canonical","access-api","signature-api","capture-helper","residual-source","residual-identity","residual-signature","residual-observation-stop",*(n+"-"+phase for n in ("cl.exe","link.exe","dumpbin.exe","lib.exe") for phase in (("hold","identity","signature","signature-pin") if n in ("link.exe","lib.exe") else ("hold","identity"))),*(n+"-"+phase for n in ("vcruntime.lib","msvcrt.lib") for phase in ("canonical","hold","identity")))
 TOOL_REASONS=("DISCOVERY_NONPASS","PATH_NOT_FOUND","OS_ERROR","VALIDATION_FAILED","UNEXPECTED_ERROR")
+MAX_FAILED_LINK_ROWS=32
+MAX_SYMBOL_TOKENS=16
+# Exact public runtime/compiler and fixture symbol vocabulary only. All
+# other tokens/fields are represented by digest and length, not raw text.
+RUNTIME_SYMBOLS=frozenset(("__CxxFrameHandler4","__CxxFrameHandler3","_CxxThrowException","__CxxThrowException","__std_terminate","__CxxExceptionFilter","__std_exception_copy","__std_exception_destroy","__std_type_info_destroy_list","__std_type_info_compare","__std_type_info_hash","__std_type_info_name","__current_exception","__current_exception_context","__C_specific_handler","__GSHandlerCheck","__GSHandlerCheck_EH","__GSHandlerCheck_EH4","__security_cookie","__security_check_cookie","_purecall","_fltused","memcpy","memmove","memset","memcmp","_except_handler4_common","__CxxRegisterExceptionObject","__CxxUnregisterExceptionObject","__CxxDetectRethrow","_invoke_watson","abort","terminate","_invalid_parameter_noinfo_noreturn","_invalid_parameter","__acrt_iob_func","__stdio_common_vfprintf","_Init_thread_header","_Init_thread_footer","_Init_thread_abort","??_7type_info@@6B@","??_R0H@8","_TI1H","__type_info_vftable","nsh_cxx_guard","nsh_cxx_guard_test_throw","rf_fixture_entry"))
+RUNTIME_SYMBOLS=RUNTIME_SYMBOLS|frozenset("__imp_"+name for name in RUNTIME_SYMBOLS)
+FIXTURE_FUNCTIONS=frozenset(("nsh_cxx_guard","nsh_cxx_guard_test_throw","rf_fixture_entry"))
+FAILED_LINK_CODE=re.compile(rb"\b(?:fatal\s+)?error\s+(LNK(?:2001|2019|1120))\b",re.I)
+FAILED_LINK_SYMBOL=re.compile(rb"^\s*:\s*unresolved external symbol\s+(.{1,512}?)(?:\s+referenced in function\s+(.{1,512}))?\s*$",re.I)
+FAILED_LINK_COUNT=re.compile(rb"^\s*:\s*([0-9]{1,5})\s+unresolved externals?\s*$",re.I)
+SYMBOL_TOKEN=re.compile(rb"[A-Za-z_?@$][A-Za-z0-9_?@$]*")
+def symbol_field(raw,known):
+    tokens=SYMBOL_TOKEN.findall(raw);hits=[];opaque=[]
+    for tok in tokens:
+        value=tok.decode("ascii")
+        if value in known:
+            if value not in hits:hits.append(value)
+        else:
+            row={"sha256":sha(tok),"bytes":len(tok)}
+            if row not in opaque:opaque.append(row)
+    return {"sha256":sha(raw),"bytes":len(raw),"known":hits[:MAX_SYMBOL_TOKENS],"opaqueTokens":opaque[:MAX_SYMBOL_TOKENS],"truncated":len(hits)>MAX_SYMBOL_TOKENS or len(opaque)>MAX_SYMBOL_TOKENS}
+def validate_symbol_field(row,known):
+    need(G["exact"](row,"sha256 bytes known opaqueTokens truncated") and G["digest"](row["sha256"]) and type(row["bytes"]) is int and 0<row["bytes"]<=512 and type(row["known"]) is list and len(row["known"])<=MAX_SYMBOL_TOKENS and all(type(v) is str and v in known for v in row["known"]) and len(set(row["known"]))==len(row["known"]) and type(row["opaqueTokens"]) is list and len(row["opaqueTokens"])<=MAX_SYMBOL_TOKENS and type(row["truncated"]) is bool and (not row["truncated"] or len(row["known"])==MAX_SYMBOL_TOKENS or len(row["opaqueTokens"])==MAX_SYMBOL_TOKENS))
+    for v in row["opaqueTokens"]:need(G["exact"](v,"sha256 bytes") and G["digest"](v["sha256"]) and type(v["bytes"]) is int and 0<v["bytes"]<=512)
+    need(len({(v["sha256"],v["bytes"]) for v in row["opaqueTokens"]})==len(row["opaqueTokens"]))
+def failed_link_diagnostic(raw,root_exit):
+    need(type(raw) is bytes and 0<len(raw)<=MAX_TEXT and G["uint"](root_exit) and root_exit!=0)
+    rows=[];total=0;unparsed=0
+    for line in raw.splitlines():
+        match=FAILED_LINK_CODE.search(line)
+        if not match:continue
+        code=match.group(1).decode("ascii").upper();total+=1;tail=line[match.end():]
+        role="GUARD_ARCHIVE" if b"fixture_guard.lib" in line[:match.start()].lower() else "ENTRY_OBJECT" if b"fixture_entry.obj" in line[:match.start()].lower() else "UNKNOWN"
+        item={"code":code,"lineSha256":sha(line),"lineBytes":len(line),"referencingRole":role,"symbol":None,"function":None,"unresolvedCount":None}
+        if code=="LNK1120":
+            count=FAILED_LINK_COUNT.fullmatch(tail)
+            if count and 0<int(count.group(1))<=65535:item["unresolvedCount"]=int(count.group(1))
+            else:unparsed+=1
+        else:
+            sym=FAILED_LINK_SYMBOL.fullmatch(tail)
+            if sym and (code=="LNK2001" or sym.group(2) is not None):
+                item["symbol"]=symbol_field(sym.group(1),RUNTIME_SYMBOLS)
+                if sym.group(2) is not None:item["function"]=symbol_field(sym.group(2),FIXTURE_FUNCTIONS)
+            else:unparsed+=1
+        if len(rows)<MAX_FAILED_LINK_ROWS:rows.append(item)
+    return {"scope":"FAILED_LINK_DIAGNOSTIC_ONLY","rootExitCode":root_exit,"rawSha256":sha(raw),"bytes":len(raw),"totalDiagnosticRows":total,"unparsedRows":unparsed,"truncated":total>len(rows),"rows":rows,"formatProof":False,"causalProof":False}
+def validate_failed_link_diagnostic(row,command):
+    need(G["exact"](row,"scope rootExitCode rawSha256 bytes totalDiagnosticRows unparsedRows truncated rows formatProof causalProof") and row["scope"]=="FAILED_LINK_DIAGNOSTIC_ONLY" and G["uint"](row["rootExitCode"]) and row["rootExitCode"]==command["rootExitCode"] and row["rootExitCode"]!=0 and row["rawSha256"]==command["stdoutSha256"] and G["digest"](row["rawSha256"]) and row["bytes"]==command["stdoutBytes"] and type(row["bytes"]) is int and 0<row["bytes"]<=MAX_TEXT and G["uint"](row["totalDiagnosticRows"],MAX_TEXT) and G["uint"](row["unparsedRows"],row["totalDiagnosticRows"]) and type(row["rows"]) is list and len(row["rows"])==min(row["totalDiagnosticRows"],MAX_FAILED_LINK_ROWS) and row["truncated"] is (row["totalDiagnosticRows"]>len(row["rows"])) and row["formatProof"] is row["causalProof"] is False)
+    unparsed=0
+    for item in row["rows"]:
+        need(G["exact"](item,"code lineSha256 lineBytes referencingRole symbol function unresolvedCount") and item["code"] in ("LNK1120","LNK2001","LNK2019") and G["digest"](item["lineSha256"]) and type(item["lineBytes"]) is int and 0<item["lineBytes"]<=row["bytes"] and item["referencingRole"] in ("GUARD_ARCHIVE","ENTRY_OBJECT","UNKNOWN"))
+        if item["code"]=="LNK1120":
+            need(item["symbol"] is item["function"] is None and (item["unresolvedCount"] is None or G["uint"](item["unresolvedCount"],65535) and item["unresolvedCount"]>0))
+            if item["unresolvedCount"] is None:unparsed+=1
+        else:
+            need(item["unresolvedCount"] is None)
+            if item["symbol"] is None:need(item["function"] is None);unparsed+=1
+            else:
+                validate_symbol_field(item["symbol"],RUNTIME_SYMBOLS)
+                if item["function"] is not None:validate_symbol_field(item["function"],FIXTURE_FUNCTIONS)
+                else:need(item["code"]=="LNK2001")
+    need(unparsed<=row["unparsedRows"]<=unparsed+row["totalDiagnosticRows"]-len(row["rows"]))
+    return row
 def tool_failure(substage, problem):
     need(substage in TOOL_SUBSTAGES)
     if substage=="discover" and isinstance(problem,T["PreflightFailure"]):
@@ -148,7 +211,7 @@ def require_residual_control(row):
     need(stable==reviewed_residual_control((HERE/"windows-0111-link-format-actual-nonpass-52792781786.json").read_bytes()))
     return row
 def policy():
-    return {"schema":1,"scope":"TINY_HOSTED_MSVC_LINK_FORMAT_ONLY","guardSha256":GUARD_SHA,"entrySha256":sha(ENTRY),"maxTextBytes":MAX_TEXT,"maxLineFormats":MAX_LINES,"compilerCommands":4,"dumpbinCommands":3,"libraryManagerPinRequired":True,"libraryManagerPin":REVIEWED_LIBRARY_MANAGER_PIN,"libraryManagerReceiptSha256":REVIEWED_LIBRARY_MANAGER_RECEIPT_SHA256,"fixtureCaptureSchema":4,"residualObservationOnly":RESIDUAL_OBSERVATION_ONLY,"residualControlPin":REVIEWED_RESIDUAL_CONTROL_PIN,"residualControlReceiptSha256":REVIEWED_RESIDUAL_CONTROL_RECEIPT_SHA256,"controlledAuxiliaryPolicy":{"commands":["guard","entry"],"role":"TINY_CL_EXACT_VCTIP_ONLY","jobTotal":3,"soleActive":1,"naturalGraceSeconds":5,"cleanupSeconds":5,"controlledExitCode":0xe0000111},"residualReceiptSha256":RESIDUAL_RECEIPT_SHA256,"residualImageSha256":RESIDUAL_IMAGE_SHA256,"residualImageSize":RESIDUAL_IMAGE_SIZE,"residualCandidateNames":list(RESIDUAL_CANDIDATE_NAMES),"candidateLoaded":False,"cargoInvoked":False,"releaseAuthorized":False}
+    return {"schema":1,"scope":"TINY_HOSTED_MSVC_LINK_FORMAT_ONLY","guardSha256":GUARD_SHA,"entrySha256":sha(ENTRY),"maxTextBytes":MAX_TEXT,"maxLineFormats":MAX_LINES,"compilerCommands":4,"dumpbinCommands":3,"libraryManagerPinRequired":True,"libraryManagerPin":REVIEWED_LIBRARY_MANAGER_PIN,"libraryManagerReceiptSha256":REVIEWED_LIBRARY_MANAGER_RECEIPT_SHA256,"fixtureCaptureSchema":4,"failedLinkDiagnosticSchema":1,"residualObservationOnly":RESIDUAL_OBSERVATION_ONLY,"residualControlPin":REVIEWED_RESIDUAL_CONTROL_PIN,"residualControlReceiptSha256":REVIEWED_RESIDUAL_CONTROL_RECEIPT_SHA256,"controlledAuxiliaryPolicy":{"commands":["guard","entry"],"role":"TINY_CL_EXACT_VCTIP_ONLY","jobTotal":3,"soleActive":1,"naturalGraceSeconds":5,"cleanupSeconds":5,"controlledExitCode":0xe0000111},"residualReceiptSha256":RESIDUAL_RECEIPT_SHA256,"residualImageSha256":RESIDUAL_IMAGE_SHA256,"residualImageSize":RESIDUAL_IMAGE_SIZE,"residualCandidateNames":list(RESIDUAL_CANDIDATE_NAMES),"candidateLoaded":False,"cargoInvoked":False,"releaseAuthorized":False}
 def require_admission(env):
     G["need"](POLICY_SHA256 is not None,"LINK_FORMAT_FIXTURE_NOT_ADMITTED")
     need(sha(canonical(policy()))==POLICY_SHA256 and env.get("RF_LINK_FORMAT_FIXTURE_0111")=="true" and all(env.get(k,"false")=="false" for k in MODES))
@@ -314,6 +377,11 @@ def main():
                         result["observations"]["commandFailure"]=validate_capture_failure(problem.receipt,tag,C);raise
                     body=obs.pop("stdout")
                     observations[tag]=validate_command_capture(obs,body,expected_root,tag)
+                    if tag=="link" and obs["rootExitCode"]!=0 and body:
+                        result["observations"]["failedLinkDiagnostic"]=validate_failed_link_diagnostic(failed_link_diagnostic(body,obs["rootExitCode"]),observations[tag])
+                        # Explicitly a failed-stream shape, never the successful
+                        # link/map format or direct causality observation.
+                        result["observations"]["failedLinkVerboseShape"]=validate_projection(projection(body))
                     qualified_command_capture(tag,obs,body,expected_root);raws[tag]=body
                     if tag in outputs:
                         p=F["canonical"](work/outputs[tag]);h=stack.enter_context(api.held(p,False));meta=T["public_file"](p,16<<20);need(h[2]==meta["sha256"])

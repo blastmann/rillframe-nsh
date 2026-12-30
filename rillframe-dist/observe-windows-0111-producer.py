@@ -21,15 +21,19 @@ COMBINED_TREE = "0ac582c5ae91db5cd29ac6fc92043eeb9ca89f7c"
 COMBINED_RESOLVER = "607078cd8b5ba2cbedfe30d7175ca630d510e0185664f36d47055a4ccd42fb31"
 COMBINED_REF = "refs/heads/dot/windows-0111-notice-candidate-intake"
 COMBINED_SCHEMA = "nsh-windows-0111-producer-observation-v4"
+WIRE_SCHEMA = "nsh-windows-0111-producer-observation-v5"
 FIRST_V4_RECIPE = "10a3c8518c06941464098bf2a3e75c780dad21cb"
 FIRST_V4_TREE = "c337d39c4be46bce58bbffed428f214068c82b76"
 PREVIOUS_RECIPE = "cd460f3c7c8a1dbd3b5e4c5cc5323cd35a042462"
 PREVIOUS_RECIPE_TREE = "dfd96d20f2c1b05634822cfbf5711029a9bccb5e"
 PROOF_PARENT = "bbac2528d82a42502b37558423834dc188b5f4ee"
 PROOF_PARENT_TREE = "4f6992670584a76d6466f2953bcb7e0e2d402d42"
+WIRE_PARENT = "755eb9f8219789f7309623e23fec46e06959013a"
+WIRE_PARENT_TREE = "8149dae1c057080d6ae2fb79697f193f9a40a3cc"
+WIRE_MATERIAL_FILES = {'rillframe-dist/FINAL-WINDOWS-0111-EVIDENCE-RUN-BOUNDARY.md': 'c9c7e5a9cb090c7ffdeac4c49dfb9bdf367d08a86387f282021d2940fecbe113', 'rillframe-dist/WINDOWS-0111-COMBINED-EVIDENCE-WIRING.md': '063cee05c8a8b4534d8c359eb7563ed8160d26f8ae242ab096eb0f136a602d73', 'rillframe-dist/WINDOWS-0111-RESTRICTED-PRELOAD-OBSERVATION.md': 'c6dc326cf659c844444d2981026b5e3c89b3fe0ce7aef7e6e88bcc40b229177c', '.github/workflows/rillframe-windows-desktop-release-r2.yml': '96e900c5866141186621bc7e97e589709214f36b9952dd1d5599213a236e023d', 'rillframe-dist/test-windows-0111-evidence-trust-wrapper.py': 'f72dfb3ea8a74910d7fab334e9fd569756bff01e3b7473ada374795735e4085b', 'rillframe-dist/test-windows-0111-held-signature-observation.py': '47ded9e259bb46054ddf930bf436193b455045a4ee5e86c8f249052e2a5428f0', 'rillframe-dist/test-windows-0111-linked-material-observation.py': 'ab0c0d983357d2c2db7e5fc9d093b58ec0a8e63bc48983bab689ee1ca3450b60', 'rillframe-dist/test-windows-0111-restricted-access-observation.py': 'b758bf71e0e020484c268b9ba58690cd20530fa0167b5c7fbdb315688d29bc82', 'rillframe-dist/test-windows-0111-trust-observation-helper.py': 'c02df628f886440633d38f6196f74e58426cbd01f012b3b1f1ad57259023b37e', 'rillframe-dist/windows-0111-evidence-trust-wrapper.py': '82152bbae7f82ab7992a84fd324539ed6f085ea849655ab4d288de27e192b2b4', 'rillframe-dist/windows-0111-held-signature-observation.py': 'db38285d102bb59c5666a70d1e92602c8613dc28decd170c034dd76cb6de812b', 'rillframe-dist/windows-0111-linked-material-observation.py': '58274b90a87e1110d17032e5dba8feb2d40b21392386149820c173764c753e42', 'rillframe-dist/windows-0111-restricted-access-observation.py': 'c064655b84e1f390eae1b0a1f0f6689e420c26e6e218a5dc16e91c74d50f2107', 'rillframe-dist/windows-0111-runtime-observation.py': 'bc2a6aa7c8a6d1b66b2bef4f263bf39f79233f6a9bcf862f4c3a8d116aab5a85', 'rillframe-dist/windows-0111-trust-observation-helper.py': '0c88824d087b2b329e7d0ba21a13ca7289b821699a62792c3585b0386b3eb9c3'}
 SELECTED_DOCUMENT = "ad1825dbcd50138767881cdd79dbec63706ee8e2e14b4f7f40c9b0fae76ba84d"
 SELECTED_ROWS = "2134899a5a050deffa328404b0880d3ce9fc92e43b2d6147616ba164ce026aca"
-COMBINED_PATHS = {".github/workflows/rillframe-windows-desktop-release-r2.yml", "rillframe-dist/observe-windows-0111-producer.py", "rillframe-dist/test-windows-0111-producer-observation.py", "rillframe-dist/check-windows-0111-source.py", "rillframe-dist/windows-0111-toolchain-observation.py", "rillframe-dist/test-windows-0111-toolchain-observation.py", "rillframe-dist/WINDOWS-0111-PRODUCER-OBSERVATION.md", "rillframe-dist/test-windows-0111-dom038.py", "rillframe-dist/combined-selected-graph.json", "rillframe-dist/producer-evidence-history/52674306841/cargo-review.json", "rillframe-dist/producer-evidence-history/52674306841/producer-evidence.json", "rillframe-dist/producer-evidence-history/52674306841/workspace-asset-candidates.json", "rillframe-dist/producer-evidence-history/52674306841/SHA256SUMS", "rillframe-dist/producer-evidence-history/52675322830/cargo-review.json", "rillframe-dist/producer-evidence-history/52675322830/producer-evidence.json", "rillframe-dist/producer-evidence-history/52675322830/workspace-asset-candidates.json", "rillframe-dist/producer-evidence-history/52675322830/SHA256SUMS", "rillframe-dist/windows-0111-runtime-trust-candidate-policy.py", "rillframe-dist/test-windows-0111-runtime-trust-candidate-policy.py", "rillframe-dist/WINDOWS-0111-RUNTIME-TRUST-AND-SOURCE-PROOF.md", "rillframe-dist/current14-actual-source-notice-proof.json"}
+COMBINED_PATHS = {".github/workflows/rillframe-windows-desktop-release-r2.yml", "rillframe-dist/observe-windows-0111-producer.py", "rillframe-dist/test-windows-0111-producer-observation.py", "rillframe-dist/check-windows-0111-source.py", "rillframe-dist/windows-0111-toolchain-observation.py", "rillframe-dist/test-windows-0111-toolchain-observation.py", "rillframe-dist/WINDOWS-0111-PRODUCER-OBSERVATION.md", "rillframe-dist/test-windows-0111-dom038.py", "rillframe-dist/combined-selected-graph.json", "rillframe-dist/producer-evidence-history/52674306841/cargo-review.json", "rillframe-dist/producer-evidence-history/52674306841/producer-evidence.json", "rillframe-dist/producer-evidence-history/52674306841/workspace-asset-candidates.json", "rillframe-dist/producer-evidence-history/52674306841/SHA256SUMS", "rillframe-dist/producer-evidence-history/52675322830/cargo-review.json", "rillframe-dist/producer-evidence-history/52675322830/producer-evidence.json", "rillframe-dist/producer-evidence-history/52675322830/workspace-asset-candidates.json", "rillframe-dist/producer-evidence-history/52675322830/SHA256SUMS", "rillframe-dist/windows-0111-runtime-trust-candidate-policy.py", "rillframe-dist/test-windows-0111-runtime-trust-candidate-policy.py", "rillframe-dist/WINDOWS-0111-RUNTIME-TRUST-AND-SOURCE-PROOF.md", "rillframe-dist/current14-actual-source-notice-proof.json", "rillframe-dist/windows-0111-held-signature-observation.py", "rillframe-dist/test-windows-0111-held-signature-observation.py", "rillframe-dist/FINAL-WINDOWS-0111-EVIDENCE-RUN-BOUNDARY.md", "rillframe-dist/windows-0111-restricted-access-observation.py", "rillframe-dist/test-windows-0111-restricted-access-observation.py", "rillframe-dist/WINDOWS-0111-RESTRICTED-PRELOAD-OBSERVATION.md", "rillframe-dist/windows-0111-trust-observation-helper.py", "rillframe-dist/test-windows-0111-trust-observation-helper.py", "rillframe-dist/windows-0111-evidence-trust-wrapper.py", "rillframe-dist/test-windows-0111-evidence-trust-wrapper.py", "rillframe-dist/windows-0111-linked-material-observation.py", "rillframe-dist/test-windows-0111-linked-material-observation.py", "rillframe-dist/windows-0111-runtime-observation.py", "rillframe-dist/WINDOWS-0111-COMBINED-EVIDENCE-WIRING.md"}
 COMBINED_SOURCE_FILES = {'Cargo.toml': '4b16d2259faf371bc93c13b2312d7be85efc8d8e812ae0bb03282a66f88beed6', 'Cargo.lock': '4417a2b850fec4fea659715cbe6a492040fde86a2d882fb7d459cb4b383f9a9f', 'crates/nsh-base/src/rich_editor/formats/html/tests.rs': '58da067b1bd6e0ba51b6e316216e88b3f88053a04138b9579afc3ff2787510eb', 'crates/nsh-base/src/text_view/html/tests.rs': '5b0afb98c67d77c5e2772c49df88e496323b68eceb873ff9f66c983c366bfb5e', 'crates/nsh-platform-windows/src/window.rs': '9ec9c397fb44acb7becae8455a160ef86b6bde8a8847cfa85a2b652762d4bba0', 'crates/nsh-platform-windows/src/keyboard.rs': 'bb2a4f3003d84b15ffa453fc14ade4bd2a38e2164231acddd6aa0f0c75e8404f', 'crates/nsh-platform-windows/build.rs': '32d44c5a0cb50f68951beefdc98130e73297dc83f02787ff3b405b161e5b6858', 'crates/nsh-platform-windows/src/cxx_guard.cpp': '80ef189f8abea60b17d2bcea028ce9a49a7e23584466f26555d89061a214c666', 'crates/nsh-platform-windows/src/cxx_guard.rs': '19fda5a1eacae7d5fc470ff4154be0647e86cf0fd5c0fa611c6e3020c745859f', 'rillframe-dist/unified-windows-0111-resolver-actual-receipt.json': '607078cd8b5ba2cbedfe30d7175ca630d510e0185664f36d47055a4ccd42fb31'}
 WINDOWS_MANIFEST = "75b743d503f4785cdeceea85daf82242b6f2f957abc4881f4c42f38e44e21ac5"
 CLI_MANIFEST = "3c04abd85e34bb7a546896879922016e4dca0a151e039d91001b93b08326f85d"
@@ -152,16 +156,28 @@ def validate_fixture_compiler_version(version, head):
          f"Fixture compiler identity differs; expected {expected}")
 
 
-def attest_source_paths():
+def attest_commit_paths(head):
+    need(type(head) is str and COMMIT.fullmatch(head),"Invalid receipt commit identity")
     need(run(["git", "rev-parse", SOURCE + "^{tree}"]) == SOURCE_TREE, "Previously validated source tree differs")
-    subprocess.run(["git", "merge-base", "--is-ancestor", SOURCE, "HEAD"], cwd=ROOT, check=True, timeout=30)
-    need(run(["git", "rev-parse", "HEAD^"]) == PROOF_PARENT and run(["git", "rev-parse", PROOF_PARENT+"^{tree}"]) == PROOF_PARENT_TREE and run(["git", "rev-parse", PROOF_PARENT+"^"]) == PREVIOUS_RECIPE and run(["git", "rev-parse", PREVIOUS_RECIPE+"^{tree}"]) == PREVIOUS_RECIPE_TREE and run(["git", "rev-parse", PREVIOUS_RECIPE+"^"]) == FIRST_V4_RECIPE and run(["git", "rev-parse", FIRST_V4_RECIPE+"^{tree}"]) == FIRST_V4_TREE and run(["git", "rev-parse", FIRST_V4_RECIPE+"^"]) == COMBINED and run(["git", "rev-parse", COMBINED+"^{tree}"]) == COMBINED_TREE,
+    subprocess.run(["git", "merge-base", "--is-ancestor", SOURCE, head], cwd=ROOT, check=True, timeout=30)
+    need(run(["git", "rev-parse", head+"^"]) == WIRE_PARENT and run(["git", "rev-parse", WIRE_PARENT+"^{tree}"]) == WIRE_PARENT_TREE and run(["git", "rev-parse", WIRE_PARENT+"^"]) == PROOF_PARENT and run(["git", "rev-parse", PROOF_PARENT+"^{tree}"]) == PROOF_PARENT_TREE and run(["git", "rev-parse", PROOF_PARENT+"^"]) == PREVIOUS_RECIPE and run(["git", "rev-parse", PREVIOUS_RECIPE+"^{tree}"]) == PREVIOUS_RECIPE_TREE and run(["git", "rev-parse", PREVIOUS_RECIPE+"^"]) == FIRST_V4_RECIPE and run(["git", "rev-parse", FIRST_V4_RECIPE+"^{tree}"]) == FIRST_V4_TREE and run(["git", "rev-parse", FIRST_V4_RECIPE+"^"]) == COMBINED and run(["git", "rev-parse", COMBINED+"^{tree}"]) == COMBINED_TREE,
          "Exact combined source parent/tree differs")
-    need(set(run(["git", "diff", "--name-only", COMBINED, "HEAD"]).splitlines()) == COMBINED_PATHS,
+    need(set(run(["git", "diff", "--name-only", COMBINED, head]).splitlines()) == COMBINED_PATHS,
          "Combined recipe candidate changes are not exact evidence-only allowlist")
     for path, expected in COMBINED_SOURCE_FILES.items():
-        raw = subprocess.check_output(["git", "show", "HEAD:"+path], cwd=ROOT, timeout=30)
-        need(digest(raw)==expected and digest((ROOT/path).read_bytes().replace(b"\r\n",b"\n")) == digest(raw.replace(b"\r\n",b"\n")), "Combined tracked source bytes differ")
+        raw = subprocess.check_output(["git", "show", head+":"+path], cwd=ROOT, timeout=30)
+        need(digest(raw)==expected, "Combined tracked source bytes differ")
+    for path,expected in WIRE_MATERIAL_FILES.items():
+        raw=subprocess.check_output(["git","show",head+":"+path],cwd=ROOT,timeout=30)
+        need(digest(raw)==expected,"Exact reviewed evidence material changed")
+
+
+def attest_source_paths():
+    head=run(["git","rev-parse","HEAD"])
+    attest_commit_paths(head)
+    for path in set(COMBINED_SOURCE_FILES)|set(WIRE_MATERIAL_FILES)|{"rillframe-dist/observe-windows-0111-producer.py","rillframe-dist/test-windows-0111-producer-observation.py"}:
+        raw=subprocess.check_output(["git","show",head+":"+path],cwd=ROOT,timeout=30)
+        need(digest((ROOT/path).read_bytes().replace(b"\r\n",b"\n"))==digest(raw.replace(b"\r\n",b"\n")),"Combined tracked working source differs")
     need(not run(["git", "status", "--porcelain", "--untracked-files=all"]), "Candidate checkout not clean")
     for path, expected in ((ROOT / "Cargo.lock", LOCK), (ROOT / "crates/nsh-platform-windows/Cargo.toml", WINDOWS_MANIFEST),
                            (ROOT / "crates/nsh-cli/Cargo.toml", CLI_MANIFEST),
@@ -290,19 +306,20 @@ def verify_v4_execution(receipt):
         need((partial is not None)==required and (runtime is not None)==required,"Earlier detailed runtime observation differs")
 
 
-def verify_evidence(directory, paths):
+def verify_evidence(directory, paths, *, expected_recipe=None):
     need(directory.is_dir() and not directory.is_symlink(), "Expected evidence directory")
     need({p.name for p in directory.iterdir()} == EVIDENCE_NAMES | {"SHA256SUMS"}, "Unexpected evidence members")
     raws = {name: ordinary(directory / name, MAX_JSON) for name in EVIDENCE_NAMES}
     sums = "".join(f"{digest(raws[name])}  {name}\n" for name in sorted(raws)).encode("ascii")
     need(ordinary(directory / "SHA256SUMS", 1024) == sums, "Evidence digest differs")
     receipt = exact_json(raws["producer-evidence.json"])
-    need(receipt["schema"] in ("nsh-windows-0111-producer-observation-v1", "nsh-windows-0111-producer-observation-v2", "nsh-windows-0111-producer-observation-v3", COMBINED_SCHEMA)
+    need(receipt["schema"] in ("nsh-windows-0111-producer-observation-v1", "nsh-windows-0111-producer-observation-v2", "nsh-windows-0111-producer-observation-v3", COMBINED_SCHEMA, WIRE_SCHEMA)
          and all(receipt[key] is False for key in NEGATIVE)
          and receipt["cargoReviewSha256"] == digest(raws["cargo-review.json"])
          and receipt["workspaceAssetsSha256"] == digest(raws["workspace-asset-candidates.json"]), "Evidence authority/hash differs")
     graph = exact_json(raws["cargo-review.json"])
-    v4 = receipt["schema"] == COMBINED_SCHEMA
+    v5 = receipt["schema"] == WIRE_SCHEMA
+    v4 = receipt["schema"] in (COMBINED_SCHEMA,WIRE_SCHEMA)
     expected_lock = LOCK if v4 else LEGACY_LOCK
     if v4:
         need(receipt["combinedSourceRevision"]==COMBINED and receipt["combinedSourceTree"]==COMBINED_TREE and receipt["combinedResolverReceiptSha256"]==COMBINED_RESOLVER and receipt["recipeRef"]==COMBINED_REF, "Combined receipt source differs")
@@ -392,6 +409,30 @@ def verify_evidence(directory, paths):
         if v3:need(partial is not None, "Missing earlier partial runtime observation")
     if (v3 or receipt["schema"].endswith("-v2")) and dll is not None and runtime["runtime_delta"](dll) and status == "IMPORT_REVIEW_REQUIRED":
         need(info is not None, "Missing exact runtime delta observation")
+    if v5:
+        need(type(expected_recipe) is tuple and len(expected_recipe)==2
+             and all(type(x) is str and COMMIT.fullmatch(x) for x in expected_recipe)
+             and (receipt["recipeHeadSha"],receipt["recipeTree"])==expected_recipe
+             and (run(["git","rev-parse","HEAD"]),run(["git","rev-parse","HEAD^{tree}"]))==expected_recipe
+             and receipt["wireParent"]==WIRE_PARENT and receipt["wireParentTree"]==WIRE_PARENT_TREE,
+             "Exact reviewed wire receipt head/tree differs")
+        # Full same-commit allowlist, independently reviewed evidence blobs,
+        # clean checkout and exact product source/lock; a same-parent sibling is
+        # insufficient even if its receipt is internally re-sealed.
+        attest_source_paths()
+        wire=runpy.run_path(str(HERE/"windows-0111-evidence-trust-wrapper.py"))
+        sig=receipt["heldSignatureObservation"];access=receipt["restrictedAccessObservation"];linked=receipt["linkedMaterialObservation"]
+        signature_attempted=preflight is not None and preflight["signature"]["status"]=="Valid"
+        pe_attempted=dll is not None
+        for mode,wrapped,attempted in (("signature",sig,signature_attempted),("access",access,pe_attempted),("linked",linked,pe_attempted)):
+            wire["validate_envelope"](mode,wrapped,receipt["recipeHeadSha"],str(receipt["runId"]),preflight,receipt["dllSha256"],graph["packages"],attempted=attempted)
+        if linked["status"]=="REVIEW_REQUIRED":
+            observed=linked["receipt"]
+            final=receipt["toolchainObservation"]
+            if final is not None:need(observed["linkLogSha256"]==final["linkLogSha256"] and observed["linkLogSize"]==final["linkLogSize"],"Linked log differs from toolchain")
+            if partial is not None:need(observed["mapSha256"]==partial["linkProvenance"]["mapSha256"] and observed["mapSize"]==partial["linkProvenance"]["mapSize"],"Linked map differs from runtime observation")
+    else:
+        need(not any(k in receipt for k in ("heldSignatureObservation","restrictedAccessObservation","linkedMaterialObservation","wireParent","wireParentTree")),"Unexpected historical trust/link fields")
     if v4:
         verify_v4_execution(receipt)
         final_tool=receipt["toolchainObservation"]
@@ -452,7 +493,8 @@ def main():
     need(rust.startswith(f"rustc {RUST} "), "Wrong producer Rust version")
     profile = tomllib.loads((ROOT / "Cargo.toml").read_text(encoding="utf-8"))["profile"]["release"]
     need(profile["lto"] == "fat" and profile["codegen-units"] == 1, "Producer release profile differs")
-    receipt = {"schema": COMBINED_SCHEMA, "runtimeObservation": None, "toolchainPreflight": None, "toolchainObservation": None, "toolchainPreflightFailure": None, "toolchainLinkFailure": None,
+    wire=runpy.run_path(str(HERE/"windows-0111-evidence-trust-wrapper.py"))
+    receipt = {"schema": WIRE_SCHEMA, "wireParent":WIRE_PARENT,"wireParentTree":WIRE_PARENT_TREE,"heldSignatureObservation":wire["envelope"](),"restrictedAccessObservation":wire["envelope"](),"linkedMaterialObservation":wire["envelope"](), "runtimeObservation": None, "toolchainPreflight": None, "toolchainObservation": None, "toolchainPreflightFailure": None, "toolchainLinkFailure": None,
                "runtimePowerShellPreflight": None, "runtimeObservationPartial": None, **identity, **dict.fromkeys(NEGATIVE, False),
                "r4RecipeReference": R4_RECIPE, "target": TARGET, "features": FEATURES.split(","), "rustc": rust,
                "expectedExports": list(EXPORTS), "headerSha256": HEADERS, "fixtureSourceSha256": FIXTURES,
@@ -484,6 +526,7 @@ def main():
         runtime["validate_system_runtime"](system_preflight, [])
         receipt["runtimePowerShellPreflight"] = system_preflight
         need(system_preflight["signature"]["status"] == "Valid", "System runtime preflight signature not valid")
+        receipt["heldSignatureObservation"]=wire["bounded_helper"]("signature",head,str(identity["runId"]),system_preflight,env,work)
         stage = "toolchain-preflight"
         toolchain = runpy.run_path(str(HERE/"windows-0111-toolchain-observation.py"))
         try:
@@ -524,6 +567,8 @@ def main():
         receipt["dll"] = pe["inspect"](initial, expected_exports=EXPORTS, observe_imports=True)
         receipt["dllSha256"] = digest(initial)
         need(receipt["dllSha256"] == receipt["dll"]["sha256"], "Static PE digest differs")
+        receipt["restrictedAccessObservation"]=wire["bounded_helper"]("access",head,str(identity["runId"]),system_preflight,env,work,candidate_path=dll,candidate_sha=receipt["dllSha256"])
+        receipt["linkedMaterialObservation"]=wire["linked_observation"](link_log,link_map,receipt["dllSha256"],graph,target,tool_paths,env,ordinary)
         runtime = runpy.run_path(str(HERE / "windows-0111-runtime-observation.py"))
         symbols=[]
         if runtime["runtime_delta"](receipt["dll"]):
@@ -572,7 +617,7 @@ def main():
     with (evidence / "SHA256SUMS").open("x", encoding="ascii", newline="\n") as out:
         for name in sorted(EVIDENCE_NAMES):
             out.write(f"{sha_file(evidence / name)}  {name}\n")
-    verify_evidence(evidence, paths)
+    verify_evidence(evidence, paths, expected_recipe=(head,tree))
     # Only exact metadata with authority flags false is ever uploaded, including
     # a bounded failure receipt if the graph was successfully observed first.
     with Path(os.environ["GITHUB_OUTPUT"]).open("a", encoding="ascii", newline="\n") as out:

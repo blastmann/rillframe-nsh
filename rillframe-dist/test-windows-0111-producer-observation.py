@@ -431,6 +431,47 @@ class Producer(unittest.TestCase):
             (root/"cargo-review.json").unlink();M["write_json"](root/"cargo-review.json",graph)
             receipt.update(M["hosted_identity"](ENV,SHA,TREE));receipt.update(schema=M["COMBINED_SCHEMA"],status="PROVENANCE_REVIEW_REQUIRED",normalCount=418,normalAndBuildCount=441,cargoReviewSha256=M["sha_file"](root/"cargo-review.json"),combinedGraphCandidates=M["combined_graph"](graph,resolver),fixtureBundles=dict.fromkeys(("generic","d3d11"),{"sha256":"a"*64,"size":1}),runtimePowerShellPreflight=system,runtimeObservationPartial=None,runtimeObservation=None,toolchainPreflight=preflight,toolchainObservation=final,toolchainPreflightFailure=None,toolchainLinkFailure=None,foreignAbi=dict.fromkeys(receipt["foreignAbi"],"NOT_RUN_UNREVIEWED_PROVENANCE"),nativeRust=dict.fromkeys((*SOURCE_TESTS["TESTS"], SOURCE_TESTS["D3D_FIXTURE_TEST"]),"NOT_RUN_UNREVIEWED_PROVENANCE"))
             self.seal(root,receipt);self.assertEqual(M["verify_evidence"](root,paths)["status"],"PROVENANCE_REVIEW_REQUIRED")
+            # Synthetic v5 receipt; the actual Git source attestation is tested
+            # separately in the exact reviewed checkout. No actual helper run.
+            wire={**receipt,"schema":M["WIRE_SCHEMA"],"wireParent":M["WIRE_PARENT"],"wireParentTree":M["WIRE_PARENT_TREE"],
+                  "heldSignatureObservation":{"status":"UNAVAILABLE_TIMEOUT","receipt":None},
+                  "restrictedAccessObservation":{"status":"UNAVAILABLE_HELPER","receipt":None},
+                  "linkedMaterialObservation":{"status":"UNAVAILABLE_OBSERVATION","receipt":None}}
+            def synthetic_git(command):
+                return {"HEAD":SHA,"HEAD^{tree}":TREE}[command[-1]]
+            attest=Mock()
+            with patch.dict(M["verify_evidence"].__globals__,{"run":synthetic_git,"attest_source_paths":attest}):
+                self.seal(root,wire)
+                self.assertEqual(M["verify_evidence"](root,paths,expected_recipe=(SHA,TREE))["schema"],M["WIRE_SCHEMA"])
+                attest.assert_called_once_with()
+                for expected in (None,("f"*40,TREE),(SHA,"f"*40)):
+                    with self.subTest(expected=expected),self.assertRaises(ValueError):M["verify_evidence"](root,paths,expected_recipe=expected)
+                for key,val in (("heldSignatureObservation",{"status":"NOT_RUN","receipt":None}),("restrictedAccessObservation",{"status":"NOT_RUN","receipt":None}),("linkedMaterialObservation",{"status":"NOT_RUN","receipt":None}),("wireParent","f"*40)):
+                    self.seal(root,{**wire,key:val})
+                    with self.subTest(wire=key),self.assertRaises(ValueError):M["verify_evidence"](root,paths,expected_recipe=(SHA,TREE))
+                self.seal(root,{**wire,"schema":M["COMBINED_SCHEMA"]})
+                with self.assertRaises(ValueError):M["verify_evidence"](root,paths)
+            # Resealed real historical sibling: graph+recipe+CLI identity are
+            # coherent, including its actual Git tree, but changed-path set is
+            # not the reviewed full wiring. Simulate only its checkout HEAD.
+            import subprocess
+            sibling="1380383e2abd6198f0c10e850c591a970507697b"
+            if subprocess.run(["git","cat-file","-e",sibling+"^{commit}"],cwd=HERE.parent,capture_output=True).returncode==0:
+                stree=M["run"](["git","rev-parse",sibling+"^{tree}"])
+                graphfile=root/"cargo-review.json";oldgraph=graphfile.read_bytes()
+                graphfile.unlink();M["write_json"](graphfile,{**graph,"sourceRevision":sibling,"sourceTree":stree})
+                forged={**wire,"recipeHeadSha":sibling,"recipeTree":stree,"cargoReviewSha256":M["sha_file"](graphfile),"cli":{**wire["cli"],"version":f"nsh 0.11.1 ({sibling[:7]})"}}
+                real_run=M["run"]
+                def sibling_head(command):
+                    if command==["git","rev-parse","HEAD"]:return sibling
+                    if command==["git","rev-parse","HEAD^{tree}"]:return stree
+                    return real_run(command)
+                try:
+                    self.seal(root,forged)
+                    with patch.dict(M["verify_evidence"].__globals__,{"run":sibling_head}):
+                        with self.assertRaisesRegex(ValueError,"allowlist"):M["verify_evidence"](root,paths,expected_recipe=(sibling,stree))
+                finally:graphfile.write_bytes(oldgraph)
+            self.seal(root,receipt)
             for field in ("peIntFh4","nativeLoadAuthorized","completeProvenanceVerified"):
                 bad=copy.deepcopy(receipt);bad["toolchainObservation"][field]=True;self.seal(root,bad)
                 with self.subTest(field=field),self.assertRaises(ValueError):M["verify_evidence"](root,paths)
@@ -446,6 +487,14 @@ class Producer(unittest.TestCase):
             for diagnostic in (None,{"stage":"PRIVATE:path","reason":"KEY_MISSING","completed":{"tools":{}}}, {"stage":"environment","reason":"KEY_MISSING","completed":{"tools":{},"locatorSha256":"a"*64}}):
                 self.seal(root,{**fail,"toolchainPreflightFailure":diagnostic})
                 with self.assertRaises(ValueError):M["verify_evidence"](root,paths)
+
+    def test_real_same_parent_sibling_rejected_when_present(self):
+        import subprocess
+        sibling="1380383e2abd6198f0c10e850c591a970507697b"
+        p=subprocess.run(["git","cat-file","-e",sibling+"^{commit}"],cwd=HERE.parent,capture_output=True)
+        if p.returncode!=0:self.skipTest("independent historical sibling not in this object store")
+        self.assertEqual(M["run"](["git","rev-parse",sibling+"^"]),M["WIRE_PARENT"])
+        with self.assertRaisesRegex(ValueError,"allowlist"):M["attest_commit_paths"](sibling)
 
     def test_workflow_uploads_only_named_evidence(self):
         workflow = (HERE.parent / M["WORKFLOW"]).read_text(encoding="utf-8")

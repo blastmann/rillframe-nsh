@@ -6,13 +6,14 @@ HERE=Path(__file__).resolve().parent;ROOT=HERE.parent
 G=runpy.run_path(str(HERE/"windows-0111-standard-user-contract.py"))
 T=runpy.run_path(str(HERE/"windows-0111-toolchain-observation.py"))
 F=runpy.run_path(str(HERE/"windows-0111-final-link-proof.py"));L=runpy.run_path(str(HERE/"windows-0111-linked-material-observation.py"))
-POLICY_SHA256="25bca0fa252d012834dc617d07aef6116b5ffdd35a2332224a7a31c0a22dec5f"
+POLICY_SHA256="00574fa340f7e5d8dfe6496590f807d56a4a44909294511b1a8d8bbaf463a36d"
 # No compile authority follows from coherent signing or matching a different tool.
 # A later independently reviewed exact observation digest is the only compile gate.
 REVIEWED_LIBRARY_MANAGER_PIN="904af5efc998fc1d9f0bcdb028dc4c9d727c2c41df7f24d50f037c6c7dd4154f"
 REVIEWED_LIBRARY_MANAGER_RECEIPT_SHA256="19293999dc811770bd33da4a401d4f9f7cf8cd632778bac497651676769c631b"
-RESIDUAL_OBSERVATION_ONLY=True
-REVIEWED_RESIDUAL_CONTROL_PIN=None
+RESIDUAL_OBSERVATION_ONLY=False
+REVIEWED_RESIDUAL_CONTROL_PIN="44ca2186268acc6cc224f3617117015f8c9d60f0294ff24d873d20638edd8fca"
+REVIEWED_RESIDUAL_CONTROL_RECEIPT_SHA256="d34572da4ae10243c5c51e8ee672775757e386575b6a77de589e077b931d10d2"
 RESIDUAL_RECEIPT_SHA256="d9f5754b57d4aef9ed08ea7b072ced7eba86bb498a789e8ff03ce28eff586ee7"
 RESIDUAL_IMAGE_SHA256="726bdba9ae9c4de7a1085825bed6bdb6daee5d41e117059d634cecd5da0839db"
 RESIDUAL_IMAGE_SIZE=521696
@@ -103,7 +104,7 @@ def reviewed_residual_failure(raw,C):
     r=json.loads(raw)
     need(canonical(r)==raw and r["schema"]==1 and r["scope"]=="TINY_HOSTED_MSVC_LINK_FORMAT_ONLY" and r["repository"]==G["REPO"] and r["recipeRef"]==G["REF"] and r["workflowPath"]==G["WORKFLOW"].removeprefix(G["REPO"]+"/").removesuffix("@"+G["REF"]) and r["recipeHeadSha"]=="ffff751b9c3e01dd3ebafd8757fca1e62890c16e" and r["recipeTree"]=="ffaa77fd01367298d2f49a3c448b1fb269e4746a" and r["runId"]==52790499373 and r["runAttempt"]==1 and r["policySha256"]=="275d5aa74763846a060d4c5049f3bb497115798f07752e704662ecf4538fa23c" and r["status"]=="NONPASS" and r["failedStage"]=="guard" and all(r[k] is False for k in ("candidateLoaded","cargoInvoked","fixtureExecuted","linkedClosureVerified","releaseAuthorized")))
     o=r["observations"];need(o["commands"]=={} and o["stableToolchainComparison"]["matches"] is True)
-    f=validate_capture_failure(o["commandFailure"],"guard",C)
+    need("controlledAttempt" not in o["commandFailure"]);f=validate_capture_failure({**o["commandFailure"],"controlledAttempt":None},"guard",C)
     need(f["substage"]=="deadline" and f["rootExitCode"]==0 and f["jobTotalProcesses"]==3 and f["jobActiveProcesses"]==1 and f["stdoutEof"] is f["stderrEof"] is f["jobAssigned"] is f["terminationRequired"] is True and f["stderrBytes"]==0 and f["stderrClass"]=="EMPTY" and f["naturalDrain"] is False)
     j=validate_job_observation(f["jobObservation"],o["toolchain"]["tools"]["cl.exe"]["sha256"])
     need(j["invalidIdentity"] is False and j["latestUnknownCount"]==0 and len(j["residualMembers"])==len(j["latestActiveIdentitySha256"])==1)
@@ -131,13 +132,23 @@ def exact_residual_file(tool_dir,api,stack):
 def observe_residual_signature(name,held,sig,H):
     need(H["coherent_signature"](sig))
     return validate_residual_candidate({"basename":name,"role":"OBSERVED_EXACT_TOOLSET_SIBLING","sha256":held[2],"size":RESIDUAL_IMAGE_SIZE,"heldIdentitySha256":held[1],"signatureSha256":sha(canonical(sig)),"signerDerSha256":sig["signer"]["derSha256"],"previousReceiptSha256":RESIDUAL_RECEIPT_SHA256})
-def stop_residual_observation(row):
+def stable_residual_candidate(row):
     validate_residual_candidate(row)
-    # This revision cannot authorize the fixture or an auxiliary termination,
-    # even after an exact matching name and a coherent signer.
-    G["need"](False,"TINY_RESIDUAL_OBSERVATION_ONLY")
+    return {k:v for k,v in row.items() if k!="heldIdentitySha256"}
+def reviewed_residual_control(raw):
+    need(type(raw) is bytes and len(raw)==3715 and sha(raw)==REVIEWED_RESIDUAL_CONTROL_RECEIPT_SHA256)
+    r=json.loads(raw)
+    need(canonical(r)==raw and r["schema"]==1 and r["scope"]=="TINY_HOSTED_MSVC_LINK_FORMAT_ONLY" and r["repository"]==G["REPO"] and r["recipeRef"]==G["REF"] and r["workflowPath"]==G["WORKFLOW"].removeprefix(G["REPO"]+"/").removesuffix("@"+G["REF"]) and r["recipeHeadSha"]=="51bf5bf90d4def2113470f27d0affdd5296bde89" and r["recipeTree"]=="0be882033d376b1d6d41024b78c39d5686ac2990" and r["runId"]==52792781786 and r["runAttempt"]==1 and r["policySha256"]=="25bca0fa252d012834dc617d07aef6116b5ffdd35a2332224a7a31c0a22dec5f" and r["status"]=="NONPASS" and r["failedStage"]=="tools" and all(r[k] is False for k in ("candidateLoaded","cargoInvoked","fixtureExecuted","linkedClosureVerified","releaseAuthorized")))
+    o=r["observations"];need(G["exact"](o,"libraryManager residualToolCandidate stableToolchainComparison toolFailure toolchain") and validate_tool_failure(o["toolFailure"])=={"substage":"residual-observation-stop","reason":"VALIDATION_FAILED","discovery":None} and o["stableToolchainComparison"]["matches"] is True)
+    row=stable_residual_candidate(o["residualToolCandidate"]);need(row["basename"]=="vctip.exe")
+    return row
+def require_residual_control(row):
+    stable=stable_residual_candidate(row)
+    G["need"](RESIDUAL_OBSERVATION_ONLY is False and G["digest"](REVIEWED_RESIDUAL_CONTROL_PIN) and sha(canonical(stable))==REVIEWED_RESIDUAL_CONTROL_PIN,"TINY_RESIDUAL_CONTROL_NOT_ADMITTED")
+    need(stable==reviewed_residual_control((HERE/"windows-0111-link-format-actual-nonpass-52792781786.json").read_bytes()))
+    return row
 def policy():
-    return {"schema":1,"scope":"TINY_HOSTED_MSVC_LINK_FORMAT_ONLY","guardSha256":GUARD_SHA,"entrySha256":sha(ENTRY),"maxTextBytes":MAX_TEXT,"maxLineFormats":MAX_LINES,"compilerCommands":4,"dumpbinCommands":3,"libraryManagerPinRequired":True,"libraryManagerPin":REVIEWED_LIBRARY_MANAGER_PIN,"libraryManagerReceiptSha256":REVIEWED_LIBRARY_MANAGER_RECEIPT_SHA256,"fixtureCaptureSchema":3,"residualObservationOnly":RESIDUAL_OBSERVATION_ONLY,"residualControlPin":REVIEWED_RESIDUAL_CONTROL_PIN,"residualReceiptSha256":RESIDUAL_RECEIPT_SHA256,"residualImageSha256":RESIDUAL_IMAGE_SHA256,"residualImageSize":RESIDUAL_IMAGE_SIZE,"residualCandidateNames":list(RESIDUAL_CANDIDATE_NAMES),"candidateLoaded":False,"cargoInvoked":False,"releaseAuthorized":False}
+    return {"schema":1,"scope":"TINY_HOSTED_MSVC_LINK_FORMAT_ONLY","guardSha256":GUARD_SHA,"entrySha256":sha(ENTRY),"maxTextBytes":MAX_TEXT,"maxLineFormats":MAX_LINES,"compilerCommands":4,"dumpbinCommands":3,"libraryManagerPinRequired":True,"libraryManagerPin":REVIEWED_LIBRARY_MANAGER_PIN,"libraryManagerReceiptSha256":REVIEWED_LIBRARY_MANAGER_RECEIPT_SHA256,"fixtureCaptureSchema":4,"residualObservationOnly":RESIDUAL_OBSERVATION_ONLY,"residualControlPin":REVIEWED_RESIDUAL_CONTROL_PIN,"residualControlReceiptSha256":REVIEWED_RESIDUAL_CONTROL_RECEIPT_SHA256,"controlledAuxiliaryPolicy":{"commands":["guard","entry"],"role":"TINY_CL_EXACT_VCTIP_ONLY","jobTotal":3,"soleActive":1,"naturalGraceSeconds":5,"cleanupSeconds":5,"controlledExitCode":0xe0000111},"residualReceiptSha256":RESIDUAL_RECEIPT_SHA256,"residualImageSha256":RESIDUAL_IMAGE_SHA256,"residualImageSize":RESIDUAL_IMAGE_SIZE,"residualCandidateNames":list(RESIDUAL_CANDIDATE_NAMES),"candidateLoaded":False,"cargoInvoked":False,"releaseAuthorized":False}
 def require_admission(env):
     G["need"](POLICY_SHA256 is not None,"LINK_FORMAT_FIXTURE_NOT_ADMITTED")
     need(sha(canonical(policy()))==POLICY_SHA256 and env.get("RF_LINK_FORMAT_FIXTURE_0111")=="true" and all(env.get(k,"false")=="false" for k in MODES))
@@ -182,8 +193,17 @@ def validate_job_observation(row,expected_root=None):
     need(all(G["digest"](v) for v in row["latestActiveIdentitySha256"]) and row["latestActiveIdentitySha256"]==sorted(set(row["latestActiveIdentitySha256"])) and set(row["latestActiveIdentitySha256"])<=set(ids))
     need(row["root"] is not None or not ids and row["sampleCount"]==0)
     return row
+def validate_control_output(row):
+    need(G["exact"](row,"sha256 size") and G["digest"](row["sha256"]) and type(row["size"]) is int and 0<row["size"]<=16<<20)
+    return row
+def validate_controlled_auxiliary(row,job,tag):
+    need(tag in ("guard","entry") and G["exact"](row,"scope identitySha256 imageSha256 basename size signatureSha256 exitCode output jobTotalProcesses jobActiveProcesses") and row["scope"]=="TINY_CL_EXACT_VCTIP_ONLY" and G["digest"](row["identitySha256"]) and row["imageSha256"]==RESIDUAL_IMAGE_SHA256 and row["basename"]=="vctip.exe" and type(row["size"]) is int and row["size"]==RESIDUAL_IMAGE_SIZE and row["signatureSha256"]=="6924ceb7bf428a0c0a6eb018c13f5e6010ecbfa72fa59deb9a5d7ebf9c6ac895" and type(row["exitCode"]) is int and row["exitCode"]==0xe0000111 and row["jobTotalProcesses"]==3 and type(row["jobActiveProcesses"]) is int and row["jobActiveProcesses"]==0)
+    validate_control_output(row["output"])
+    hits=[m for m in job["residualMembers"] if m["identitySha256"]==row["identitySha256"]]
+    need(len(hits)==1 and hits[0]["role"]=="TOOLSET_SIBLING" and hits[0]["imageSha256"]==row["imageSha256"] and hits[0]["size"]==row["size"] and not job["latestActiveIdentitySha256"] and job["latestUnknownCount"]==0 and job["invalidIdentity"] is False)
+    return row
 def validate_capture_failure(row,tag,C):
-    need(G["exact"](row,"command substage rootExitCode jobTotalProcesses jobActiveProcesses stdoutBytes stdoutSha256 stderrBytes stderrSha256 diagnosticCodes stderrClass jobObservation stdoutEof stderrEof jobAssigned naturalDrain terminationRequired") and row["command"]==tag and row["substage"] in C["FIXTURE_FAILURE_STAGES"] and row["naturalDrain"] is False)
+    need(G["exact"](row,"command substage rootExitCode jobTotalProcesses jobActiveProcesses stdoutBytes stdoutSha256 stderrBytes stderrSha256 diagnosticCodes stderrClass jobObservation controlledAttempt stdoutEof stderrEof jobAssigned naturalDrain terminationRequired") and row["command"]==tag and row["substage"] in C["FIXTURE_FAILURE_STAGES"] and row["naturalDrain"] is False)
     if row["substage"]=="setup-or-cleanup-unavailable":
         need(all(row[k] is None for k in set(row)-{"command","substage","naturalDrain"}))
         return row
@@ -193,15 +213,26 @@ def validate_capture_failure(row,tag,C):
         need(G["uint"](row[key+"Bytes"],65537) and G["digest"](row[key+"Sha256"]))
     need(all(type(row[k]) is bool for k in ("stdoutEof","stderrEof","jobAssigned","terminationRequired")));validate_diagnostic_codes(row["diagnosticCodes"]);need(row["stderrClass"] in ("EMPTY","MSVC_DIAGNOSTIC_CODE","UNCLASSIFIED"))
     if row["jobObservation"] is not None:validate_job_observation(row["jobObservation"])
+    if row["controlledAttempt"] is not None:
+        a=row["controlledAttempt"];need(tag in ("guard","entry") and G["exact"](a,"identitySha256 requestedExitCode signalAttempted signalSucceeded output") and G["digest"](a["identitySha256"]) and type(a["requestedExitCode"]) is int and a["requestedExitCode"]==0xe0000111 and a["signalAttempted"] is True and type(a["signalSucceeded"]) is bool and row["jobObservation"] is not None)
+        validate_control_output(a["output"]);need(any(m["identitySha256"]==a["identitySha256"] and m["imageSha256"]==RESIDUAL_IMAGE_SHA256 and m["size"]==RESIDUAL_IMAGE_SIZE for m in row["jobObservation"]["residualMembers"]))
     return row
-def validate_command_capture(obs,body,expected_root):
-    need(G["exact"](obs,"stdoutSha256 stdoutBytes stderrSha256 stderrBytes diagnosticCodes stderrClass jobObservation rootPid rootCreation rootExitCode jobTotalProcesses jobActiveProcesses stdoutEof stderrEof naturalDrain forcedTermination") and type(body) is bytes and G["uint"](obs["stdoutBytes"],65536) and len(body)==obs["stdoutBytes"] and sha(body)==obs["stdoutSha256"] and G["uint"](obs["stderrBytes"],65536) and G["digest"](obs["stderrSha256"]) and (obs["stderrBytes"]!=0 or obs["stderrSha256"]==sha(b"")) and G["uint"](obs["rootExitCode"]) and G["uint"](obs["jobTotalProcesses"],4096) and obs["jobTotalProcesses"]>0 and G["uint"](obs["jobActiveProcesses"],obs["jobTotalProcesses"]) and all(type(obs[k]) is bool for k in ("stdoutEof","stderrEof","naturalDrain","forcedTermination")) and type(obs["rootPid"]) is int and 0<obs["rootPid"]<=0xffffffff and type(obs["rootCreation"]) is str and 0<len(obs["rootCreation"])<=20 and obs["rootCreation"].isascii() and obs["rootCreation"].isdecimal() and 0<int(obs["rootCreation"])<1<<64)
-    validate_diagnostic_codes(obs["diagnosticCodes"]);need(obs["stderrClass"] in ("EMPTY","MSVC_DIAGNOSTIC_CODE","UNCLASSIFIED"));validate_job_observation(obs["jobObservation"],expected_root);need(obs["jobObservation"]["root"] is not None and obs["jobObservation"]["root"]["identitySha256"]==sha(f'{obs["rootPid"]}:{int(obs["rootCreation"])}'.encode("ascii")));return {k:v for k,v in obs.items() if k not in ("rootPid","rootCreation")}
+def validate_command_capture(obs,body,expected_root,tag=None):
+    need(G["exact"](obs,"stdoutSha256 stdoutBytes stderrSha256 stderrBytes diagnosticCodes stderrClass jobObservation rootPid rootCreation rootExitCode jobTotalProcesses jobActiveProcesses stdoutEof stderrEof naturalDrain forcedTermination controlledAuxiliaryDrain controlledAuxiliary") and type(body) is bytes and G["uint"](obs["stdoutBytes"],65536) and len(body)==obs["stdoutBytes"] and sha(body)==obs["stdoutSha256"] and G["uint"](obs["stderrBytes"],65536) and G["digest"](obs["stderrSha256"]) and (obs["stderrBytes"]!=0 or obs["stderrSha256"]==sha(b"")) and G["uint"](obs["rootExitCode"]) and G["uint"](obs["jobTotalProcesses"],4096) and obs["jobTotalProcesses"]>0 and G["uint"](obs["jobActiveProcesses"],obs["jobTotalProcesses"]) and all(type(obs[k]) is bool for k in ("stdoutEof","stderrEof","naturalDrain","forcedTermination","controlledAuxiliaryDrain")) and type(obs["rootPid"]) is int and 0<obs["rootPid"]<=0xffffffff and type(obs["rootCreation"]) is str and 0<len(obs["rootCreation"])<=20 and obs["rootCreation"].isascii() and obs["rootCreation"].isdecimal() and 0<int(obs["rootCreation"])<1<<64)
+    validate_diagnostic_codes(obs["diagnosticCodes"]);need(obs["stderrClass"] in ("EMPTY","MSVC_DIAGNOSTIC_CODE","UNCLASSIFIED"));validate_job_observation(obs["jobObservation"],expected_root);need(obs["jobObservation"]["root"] is not None and obs["jobObservation"]["root"]["identitySha256"]==sha(f'{obs["rootPid"]}:{int(obs["rootCreation"])}'.encode("ascii")))
+    if obs["controlledAuxiliaryDrain"]:
+        need(obs["naturalDrain"] is False and obs["forcedTermination"] is True and obs["jobTotalProcesses"]==3);validate_controlled_auxiliary(obs["controlledAuxiliary"],obs["jobObservation"],tag)
+    else:need(obs["controlledAuxiliary"] is None)
+    return {k:v for k,v in obs.items() if k not in ("rootPid","rootCreation")}
 def qualified_command_capture(tag,obs,body,expected_root):
-    validate_command_capture(obs,body,expected_root)
-    need(obs["rootExitCode"]==0 and obs["stderrBytes"]==0 and obs["stderrSha256"]==sha(b"") and obs["jobActiveProcesses"]==0 and obs["stdoutEof"] is obs["stderrEof"] is obs["naturalDrain"] is True and obs["forcedTermination"] is False and obs["stderrClass"]=="EMPTY" and obs["jobObservation"]["root"] is not None and obs["jobObservation"]["sampleCount"]>0 and not obs["jobObservation"]["invalidIdentity"] and not obs["jobObservation"]["latestActiveIdentitySha256"] and obs["jobObservation"]["latestUnknownCount"]==0)
-    # Silent compiler/archive success is only preliminarily eligible: the exact
-    # held output must additionally pass structural/member validation below.
+    validate_command_capture(obs,body,expected_root,tag)
+    need(obs["rootExitCode"]==0 and obs["stderrBytes"]==0 and obs["stderrSha256"]==sha(b"") and obs["jobActiveProcesses"]==0 and obs["stdoutEof"] is obs["stderrEof"] is True and obs["stderrClass"]=="EMPTY" and obs["jobObservation"]["root"] is not None and obs["jobObservation"]["sampleCount"]>0 and not obs["jobObservation"]["invalidIdentity"] and not obs["jobObservation"]["latestActiveIdentitySha256"] and obs["jobObservation"]["latestUnknownCount"]==0)
+    if obs["controlledAuxiliaryDrain"]:
+        need(obs["naturalDrain"] is False and obs["forcedTermination"] is True and obs["jobTotalProcesses"]==3)
+        validate_controlled_auxiliary(obs["controlledAuxiliary"],obs["jobObservation"],tag)
+    else:need(obs["naturalDrain"] is True and obs["forcedTermination"] is False and obs["controlledAuxiliary"] is None)
+    # Silence does not establish format grammar, and the exact output must be
+    # structurally checked under a held identity before the next command.
     need(bool(body) or tag in ("guard","entry","archive"))
     return True
 def file_raw(p,cap):
@@ -246,11 +277,16 @@ def main():
                             result["observations"]["libraryManager"]=row
                             require_library_manager_pin(row)
                     held[n]=h
-                tool_substage="residual-source";reviewed_residual_failure((HERE/"windows-0111-link-format-actual-nonpass-52790499373.json").read_bytes(),C);need(RESIDUAL_OBSERVATION_ONLY is True and REVIEWED_RESIDUAL_CONTROL_PIN is None)
+                tool_substage="residual-source";reviewed_residual_failure((HERE/"windows-0111-link-format-actual-nonpass-52790499373.json").read_bytes(),C);need(RESIDUAL_OBSERVATION_ONLY is False and G["digest"](REVIEWED_RESIDUAL_CONTROL_PIN))
                 tool_substage="residual-identity";name,p,h=exact_residual_file(link.parent,api,stack)
                 tool_substage="residual-signature";info=S["FILE_INFO"](__import__("ctypes").sizeof(S["FILE_INFO"]),str(p),h[0],None);sig=H["signature_projection"](trust.verify(1,info))
                 row=observe_residual_signature(name,h,sig,H);result["observations"]["residualToolCandidate"]=row
-                tool_substage="residual-observation-stop";stop_residual_observation(row)
+                tool_substage="residual-observation-stop";require_residual_control(row)
+                residual_path=p;residual_held=h;residual_row=row
+                def recheck_residual_signature():
+                    info=S["FILE_INFO"](__import__("ctypes").sizeof(S["FILE_INFO"]),str(residual_path),residual_held[0],None)
+                    actual=observe_residual_signature(residual_row["basename"],residual_held,H["signature_projection"](trust.verify(1,info)),H)
+                    need(actual==residual_row);return require_residual_control(actual)
                 for name in ("vcruntime.lib","msvcrt.lib"):
                     tool_substage=name+"-canonical";p=F["canonical"](vc_lib/name)
                     tool_substage=name+"-hold";h=stack.enter_context(api.held(p,False))
@@ -265,11 +301,19 @@ def main():
                 for tag,argv in commands(paths,lib,work,vc_lib):
                     stage=tag
                     expected_root=held[Path(argv[0]).name][2]
-                    try:obs=capture(tag,[str(x) for x in argv],work,env,api,expected_root)
+                    control=None;verified_control_output=None
+                    if tag in ("guard","entry"):
+                        def verify_control_output():
+                            nonlocal verified_control_output
+                            out=F["canonical"](work/outputs[tag]);h=stack.enter_context(api.held(out,False));data=file_raw(out,16<<20);need(h[2]==sha(data));verify_fixture_object(data)
+                            verified_control_output={"sha256":h[2],"size":len(data)}
+                            return verified_control_output
+                        control={"path":residual_path,"row":residual_row,"recheckSignature":recheck_residual_signature,"verifyOutput":verify_control_output}
+                    try:obs=capture(tag,[str(x) for x in argv],work,env,api,expected_root,control)
                     except C["FixtureCaptureFailure"] as problem:
                         result["observations"]["commandFailure"]=validate_capture_failure(problem.receipt,tag,C);raise
                     body=obs.pop("stdout")
-                    observations[tag]=validate_command_capture(obs,body,expected_root)
+                    observations[tag]=validate_command_capture(obs,body,expected_root,tag)
                     qualified_command_capture(tag,obs,body,expected_root);raws[tag]=body
                     if tag in outputs:
                         p=F["canonical"](work/outputs[tag]);h=stack.enter_context(api.held(p,False));meta=T["public_file"](p,16<<20);need(h[2]==meta["sha256"])
@@ -277,6 +321,8 @@ def main():
                         if tag in ("guard","entry"):verify_fixture_object(data)
                         elif tag=="archive":T["verify_coff_archive_member"](file_raw(work/outputs["guard"],16<<20),data,outputs["guard"])
                         else:verify_fixture_dll(data)
+                        if obs["controlledAuxiliaryDrain"]:
+                            need(verified_control_output==meta==obs["controlledAuxiliary"]["output"])
                         observations[tag]["output"]=meta
                     if tag=="link":
                         mp=F["canonical"](work/"fixture.map");h=stack.enter_context(api.held(mp,False));map_raw=file_raw(mp,MAX_TEXT);need(h[2]==sha(map_raw))

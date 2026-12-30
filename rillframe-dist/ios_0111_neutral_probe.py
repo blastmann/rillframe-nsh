@@ -204,9 +204,8 @@ def destination_observation(raw,device):
         elif re.search(r"^\s*Ineligible destinations for ",line):mode="ineligible"
         if mode and re.search(r"\bid\s*:\s*"+re.escape(device)+r"(?![A-Fa-f0-9-])",line,re.I):
             arch=re.search(r"\barch\s*:\s*([A-Za-z0-9_]+)",line)
-            if arch and arch[1]!="arm64":continue
-            if mode=="available" and re.search(r"platform\s*:\s*iOS Simulator(?:,|\s|})",line):available+=1
-            elif mode=="ineligible":unavailable+=1
+            if mode=="ineligible":unavailable+=1
+            elif mode=="available" and arch and arch[1]=="arm64" and re.search(r"platform\s*:\s*iOS Simulator(?:,|\s|})",line):available+=1
     return {"status":"OBSERVED" if saw_available else "NOT_PROVEN","exactSelectedAdvertised":available==1 and unavailable==0 if saw_available else None,"exactSelectedIneligible":unavailable>0 if saw_available else None}
 def test_products(dest):
     products=dest/"DerivedData"/"Build"/"Products"
@@ -248,6 +247,34 @@ def validate_tests(raw):
             if "children" in n:walk(n["children"],depth+1)
     walk(tree["testNodes"],0);need(set(cases)==TESTS)
     return dict(sorted(cases.items()))
+def postflight_checks(work,base,tools,e,sources):
+    tool_ok=source_ok=False
+    try:tool_ok=host(work,base)[1]==tools
+    except (ValueError,OSError,KeyError,TypeError,subprocess.SubprocessError):pass
+    try:source_ok=git_source(work,e,base)==sources
+    except (ValueError,OSError,KeyError,TypeError,subprocess.SubprocessError):pass
+    return tool_ok and source_ok
+def execute_test(plan,work,toolenv,dest,obs,postflight):
+    # A test failure, broken diagnostic stream, or malformed XCResult cannot
+    # bypass the same-job source/toolchain recheck. No false PASS on any error.
+    result=dest/"NeutralProbe.xcresult";result_raw=None
+    try:
+        test=owned_command(plan["test"],work,toolenv,dest,"test",360)
+        obs["test"]=test
+        try:obs["testDiagnostic"]=command_diagnostic(dest,"test",test)
+        except (ValueError,OSError,KeyError,TypeError,subprocess.SubprocessError):
+            obs["testDiagnostic"]={"status":"NOT_PROVEN"};raise
+        if not result.exists():obs["testResultObservation"]={"status":"NOT_PRESENT"}
+        else:
+            try:
+                ordinary(result,True)
+                result_raw=query(["/usr/bin/xcrun","xcresulttool","get","test-results","tests","--path",str(result),"--compact"],work,toolenv,timeout=30)
+                obs["testResultObservation"]=test_result_observation(result_raw)
+            except (ValueError,OSError,KeyError,TypeError,subprocess.SubprocessError):obs["testResultObservation"]={"status":"NOT_PROVEN"}
+    finally:
+        try:obs["testPostflightVerified"]=postflight() is True
+        except (ValueError,OSError,KeyError,TypeError,subprocess.SubprocessError):obs["testPostflightVerified"]=False
+    return result_raw
 def collect(work,runner,env):
     e=identity(env);need(platform.system()=="Darwin" and platform.machine()=="arm64")
     base={k:v for k,v in env.items() if k in ("HOME","USER","LOGNAME","LANG","LC_ALL","PATH","TMPDIR")}
@@ -285,20 +312,8 @@ def collect(work,runner,env):
         obs["destinations"]={"command":dc,"diagnostic":dd,**ob}
         need(dc["guard"] is None and ob["exactSelectedAdvertised"] is True)
         obs["phase"]="simulator-test"
-        result=dest/"NeutralProbe.xcresult"
-        test=owned_command(plan["test"],work,toolenv,dest,"test",360)
-        obs["test"]=test;obs["testDiagnostic"]=command_diagnostic(dest,"test",test)
-        result_raw=None
-        if not result.exists():obs["testResultObservation"]={"status":"NOT_PRESENT"}
-        else:
-            try:
-                ordinary(result,True)
-                result_raw=query(["/usr/bin/xcrun","xcresulttool","get","test-results","tests","--path",str(result),"--compact"],work,toolenv,timeout=30)
-                obs["testResultObservation"]=test_result_observation(result_raw)
-            except (ValueError,OSError,KeyError,TypeError,subprocess.SubprocessError):obs["testResultObservation"]={"status":"NOT_PROVEN"}
-        try:obs["testPostflightVerified"]=host(work,base)[1]==tools and git_source(work,e,base)==sources
-        except (ValueError,OSError,KeyError,TypeError,subprocess.SubprocessError):pass
-        need(test["exitCode"]==0 and test["guard"] is None and obs["testPostflightVerified"] is True)
+        result_raw=execute_test(plan,work,toolenv,dest,obs,lambda:postflight_checks(work,base,tools,e,sources))
+        test=obs["test"];need(test["exitCode"]==0 and test["guard"] is None and obs["testPostflightVerified"] is True)
         obs["phase"]="test-results";need(result_raw is not None)
         obs["testCases"]=validate_tests(result_raw)
         need(host(work,base)[1]==tools and git_source(work,e,base)==sources)

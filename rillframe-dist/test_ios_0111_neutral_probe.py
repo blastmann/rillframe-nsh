@@ -4,6 +4,7 @@ import xml.etree.ElementTree as ET
 from pathlib import Path
 import runpy
 import unittest
+from unittest.mock import patch
 M=runpy.run_path(str(Path(__file__).with_name("ios_0111_neutral_probe.py")))
 H="a"*40;T="b"*40
 def env():
@@ -63,6 +64,10 @@ class Test(unittest.TestCase):
         self.assertIsNone(M["destination_observation"](bad,udid)['exactSelectedAdvertised'])
         intel=available.splitlines()[1].replace(b'arch:arm64',b'arch:x86_64')+b'\n'
         self.assertTrue(M["destination_observation"](available+intel,udid)['exactSelectedAdvertised'])
+        no_arch=available.replace(b'arch:arm64, ',b'')
+        self.assertFalse(M["destination_observation"](no_arch,udid)['exactSelectedAdvertised'])
+        ineligible_with_arch=bad.replace(b'id:',b'arch:x86_64, id:')
+        self.assertFalse(M["destination_observation"](available+ineligible_with_arch,udid)['exactSelectedAdvertised'])
     def test_diagnostic_projection_bound_explicit(self):
         out=M["diagnostic_bytes"](b'error: '+b'x'*17000+b'\n'+b'error: unknown\n')
         self.assertFalse(out['projectionComplete']);self.assertEqual(out['errorLineCount'],1)
@@ -71,6 +76,28 @@ class Test(unittest.TestCase):
         row={"testNodes":[{"children":[{"nodeType":"Test Case","name":"testNativeNavigationState()","result":"Failed"},{"nodeType":"Test Case","name":"secret name","result":"Passed"}]}]}
         out=M["test_result_observation"](raw(row));self.assertEqual(out['knownCases'],[{'name':'testNativeNavigationState()','result':'Failed'}]);self.assertEqual(out['unknownCaseCount'],1);self.assertNotIn('secret',str(out))
         with self.assertRaises(ValueError):M["validate_tests"](raw(row))
+    def test_diagnostic_failure_still_runs_actual_postflight_control_flow(self):
+        glob=M["execute_test"].__globals__;calls=[];receipt={"exitCode":65,"guard":None};root=Path.cwd().resolve()
+        for error in (ValueError("hash mismatch"),OSError("read failure"),TypeError("malformed")):
+            obs={"testPostflightVerified":False}
+            def fail(*args):raise error
+            with patch.dict(glob,{"owned_command":lambda *args:receipt,"command_diagnostic":fail}):
+                with self.assertRaises(type(error)):
+                    M["execute_test"]({"test":["unused"]},root,{},root,obs,lambda:calls.append("postflight") or True)
+            self.assertEqual(obs["test"],receipt);self.assertEqual(obs["testDiagnostic"],{"status":"NOT_PROVEN"});self.assertTrue(obs["testPostflightVerified"])
+        self.assertEqual(calls,["postflight"]*3)
+        obs={"testPostflightVerified":True}
+        def broken_postflight():raise OSError("private")
+        with patch.dict(glob,{"owned_command":lambda *args:receipt,"command_diagnostic":lambda *args:{}}):
+            M["execute_test"]({"test":["unused"]},root,{},root,obs,broken_postflight)
+        self.assertFalse(obs["testPostflightVerified"])
+    def test_postflight_checks_both_even_if_toolchain_query_fails(self):
+        calls=[];glob=M["postflight_checks"].__globals__
+        def host(*args):calls.append("host");raise OSError("private")
+        def source(*args):calls.append("source");return {"exact":True}
+        with patch.dict(glob,{"host":host,"git_source":source}):
+            self.assertFalse(M["postflight_checks"](Path.cwd(),{},None,{}, {"exact":True}))
+        self.assertEqual(calls,["host","source"])
     def test_exact_prior_compile_nonpass(self):
         row=M["historical_compile"](Path(__file__).resolve().parents[1]);self.assertEqual(row['compileExit'],0);self.assertEqual(row['simulatorTestExit'],65);self.assertEqual(row['overall'],'NONPASS')
     def test_project_inventory_exact(self):

@@ -57,12 +57,22 @@ class Tests(unittest.TestCase):
             altered=dict(r);altered[k]=v
             with self.assertRaises(J["JobError"]):J["validate_job_diagnostic"](altered)
     def test_job_diagnostic_actual_exit_and_separate_cleanup(self):
-        t=J["JobTrace"]();t.row.update(ledgerStarted=True,jobCreated=True,processCreated=True,processHandles=True,assigned=True,resumed=True,rootSignaled=True,rootExit=0xc0000022,totalProcesses=1,activeProcesses=0,stdoutSize=0,stderrSize=0,stdoutEof=True,stderrEof=True)
+        t=J["JobTrace"]();t.row.update(ledgerStarted=True,jobCreated=True,processCreated=True,processHandlePresent=True,threadHandlePresent=True,processHandles=True,assigned=True,resumed=True,rootSignaled=True,rootExit=0xc0000022,totalProcesses=1,activeProcesses=0,stdoutSize=0,stderrSize=0,stdoutEof=True,stderrEof=True)
         t.begin("root-exit");t.capture(J["JobError"]("drain"))
         def denied(*args):C.set_last_error(6);return 0
         t.api("cleanup-handles",denied);t.capture(J["JobError"]("close"),cleanup=True)
         r=t.report();self.assertEqual(r["rootExit"],0xc0000022);self.assertEqual(r["firstFailure"]["phase"],"root-exit");self.assertEqual(r["rollbackFailure"]["win32Error"],6);self.assertFalse(r["ledgerClosed"])
         self.assertNotIn("private",str(r))
+    def test_successful_create_missing_process_handle_cannot_drain(self):
+        self.assertFalse(J["no_process_drain"](True,None));self.assertFalse(J["no_process_drain"](True,0))
+        self.assertTrue(J["no_process_drain"](False,None))
+        self.assertFalse(J["no_process_drain"](False,123))
+        t=J["JobTrace"]();t.row.update(ledgerStarted=True,jobCreated=True,processCreated=True,threadHandlePresent=True)
+        t.begin("process-handles");t.capture(J["JobError"]("create"))
+        t.begin("cleanup-holds");t.capture(J["JobError"]("drain"),cleanup=True)
+        r=t.report();self.assertFalse(r["cleanupDrainVerified"]);self.assertFalse(r["ledgerClosed"])
+        for updates in ({"cleanupDrainVerified":True},{"cleanupDrainVerified":True,"ledgerClosed":True},{"rootSignaled":True},{"cleanupKillAttempted":True},{"processHandles":True}):
+            with self.assertRaises(J["JobError"]):J["validate_job_diagnostic"]({**r,**updates})
     def test_stale_last_error_and_ctypes_arguments(self):
         t=J["JobTrace"]();C.set_last_error(777)
         t.api("process-create",lambda:0);t.capture(J["JobError"]("create"))

@@ -51,7 +51,7 @@ class JobLedger:
     def _no_launch(self):self._check();need(self._state=="fresh","owner");self._state="closed"
 
 JOB_PHASES=frozenset(("admission","owner","claim","policy","paths","environment","command","bind","ledger-start","hold-exe","hold-source","hold-manifest","pipe-create","pipe-duplicate","pipe-close","pipe-capacity","pipe-write","attribute-size","attribute-init","attribute-update","startup","job-create","job-limits","process-create","process-handles","job-assign","job-accounting","token","token-close","birth","identity","image","resume","capture-deadline","peek-stdout","peek-stderr","read-stdout","read-stderr","root-status","root-exit","proof","post-identity","cleanup-status","cleanup-kill","cleanup-wait","cleanup-accounting","cleanup-attributes","cleanup-pipes","cleanup-handles","cleanup-holds","cleanup-ledger"))
-JOB_FLAGS=("ledgerStarted","jobCreated","processCreated","processHandles","assigned","resumed","rootSignaled","naturalDrain","stdoutEof","stderrEof","cleanupKillAttempted","cleanupDrainVerified","ledgerClosed")
+JOB_FLAGS=("ledgerStarted","jobCreated","processCreated","processHandlePresent","threadHandlePresent","processHandles","assigned","resumed","rootSignaled","naturalDrain","stdoutEof","stderrEof","cleanupKillAttempted","cleanupDrainVerified","ledgerClosed")
 def validate_job_diagnostic(row):
     need(G["exact"](row,"schema firstFailure rollbackFailure rootExit totalProcesses activeProcesses stdoutSize stderrSize "+" ".join(JOB_FLAGS)) and type(row["schema"]) is int and row["schema"]==1,"proof")
     need(all(type(row[k]) is bool for k in JOB_FLAGS),"proof")
@@ -59,10 +59,12 @@ def validate_job_diagnostic(row):
         need(row[k] is None or G["uint"](row[k]),"proof")
     for k in ("stdoutSize","stderrSize"):need(row[k] is None or type(row[k]) is int and 0<=row[k]<=CAP+1,"proof")
     need((row["totalProcesses"] is None)==(row["activeProcesses"] is None) and (row["totalProcesses"] is None or row["activeProcesses"]<=row["totalProcesses"]),"proof")
-    for k,pre in (("jobCreated","ledgerStarted"),("processCreated","jobCreated"),("processHandles","processCreated"),("assigned","processHandles"),("resumed","assigned"),("rootSignaled","processHandles"),("cleanupKillAttempted","processCreated"),("ledgerClosed","ledgerStarted")):
+    for k,pre in (("jobCreated","ledgerStarted"),("processCreated","jobCreated"),("processHandlePresent","processCreated"),("threadHandlePresent","processCreated"),("processHandles","processCreated"),("assigned","processHandles"),("resumed","assigned"),("rootSignaled","processHandlePresent"),("cleanupKillAttempted","processHandlePresent"),("ledgerClosed","ledgerStarted")):
         need(not row[k] or row[pre],"proof")
+    need(row["processHandles"]==(row["processHandlePresent"] and row["threadHandlePresent"]),"proof")
     need(row["rootExit"] is None or row["rootSignaled"],"proof")
     need(not row["naturalDrain"] or row["resumed"] and row["rootSignaled"] and row["rootExit"]==0 and row["totalProcesses"]==1 and row["activeProcesses"]==0 and row["stdoutEof"] and row["stderrEof"],"proof")
+    need(not row["cleanupDrainVerified"] or not row["processCreated"] or row["processHandlePresent"] and row["rootSignaled"],"proof")
     need(not row["ledgerClosed"] or row["cleanupDrainVerified"],"proof")
     need((row["stdoutSize"] is None)==(row["stderrSize"] is None) and (row["stdoutSize"] is None or row["resumed"]),"proof")
     need(not(row["stdoutEof"] or row["stderrEof"]) or row["stdoutSize"] is not None,"proof")
@@ -99,6 +101,10 @@ def run_harmless(ledger,account_api,primary,account,expected_token,privileges,de
     except Exception as problem:
         if trace.first is None and trace.rollback is None:trace.capture(problem)
         raise
+def no_process_drain(process_created,proc):
+    # A successful CreateProcess return without a usable process handle
+    # cannot establish absence of a child or allow ledger/account cleanup.
+    return process_created is False and proc is None
 def _run_harmless(ledger,account_api,primary,account,expected_token,privileges,desktop_name,profile,temp,work,claim,policy,trace):
     G["require_preflight_admission"](os.environ) # hardfalse before all APIs
     trace.begin("owner")
@@ -191,7 +197,7 @@ def _run_harmless(ledger,account_api,primary,account,expected_token,privileges,d
         need(trace.api("job-limits",setjob,job,9,C.byref(limits),C.sizeof(limits)),"job")
         pi=PI();flags=0x4|0x400|0x80000 # suspended, Unicode env, extended startup
         need(trace.api("process-create",create,primary,str(exe),cmd,None,None,True,flags,envbuf,str(work),C.byref(si.startup),C.byref(pi)),"create")
-        trace.row["processCreated"]=True;trace.begin("process-handles");proc,thread=pi.process,pi.thread;need(bool(proc) and bool(thread),"create");trace.row["processHandles"]=True
+        trace.row["processCreated"]=True;trace.begin("process-handles");proc,thread=pi.process,pi.thread;trace.row["processHandlePresent"]=bool(proc);trace.row["threadHandlePresent"]=bool(thread);need(bool(proc) and bool(thread),"create");trace.row["processHandles"]=True
         need(trace.api("job-assign",assign,job,proc),"job");assigned=True;trace.row["assigned"]=True
         for h in std:release(h)
         counts=accounting();m=B();need(counts.total==1 and counts.active==1 and trace.api("job-accounting",member,proc,job,C.byref(m)) and m.value,"job")
@@ -234,19 +240,20 @@ def _run_harmless(ledger,account_api,primary,account,expected_token,privileges,d
         # Never mark closed from an unknown cleanup. Only our exact retained
         # process or Job may be terminated; no external process census/kill.
         try:
-            trace.begin("cleanup-status");drained=proc is None
-            if proc is not None:
+            trace.begin("cleanup-status");drained=no_process_drain(trace.row["processCreated"],proc)
+            if proc:
                 if not natural and trace.wait("cleanup-status",wait,proc,0)!=0:
                     trace.row["cleanupKillAttempted"]=True
                     need((trace.api("cleanup-kill",kill,job,125) if assigned else trace.api("cleanup-kill",killroot,proc,125)),"drain")
                 need(trace.wait("cleanup-wait",wait,proc,5000)==0,"drain")
-                if trace.row["processHandles"]:trace.row["rootSignaled"]=True
+                if trace.row["processHandlePresent"]:trace.row["rootSignaled"]=True
                 if assigned:need(accounting().active==0 and accounting().total==1,"drain")
                 drained=True
             trace.row["cleanupDrainVerified"]=drained
             if initialized:trace.begin("cleanup-attributes");delete(attr)
             trace.begin("cleanup-pipes")
-            for h in list(handles):release(h)
+            for h in list(handles):
+                need(h in handles and trace.api("cleanup-pipes",close,h),"close");handles.remove(h)
             for h in (thread,proc,job):
                 if h:need(trace.api("cleanup-handles",close,h),"close")
             trace.begin("cleanup-holds");need(drained,"drain");stack.close()

@@ -1,14 +1,14 @@
 #!/usr/bin/env python3
 """Dormant schema2 package candidate gate for the frozen Android/Linux pair.
 No publish, tag creation, release mutation, private lock or default operation.
-The exact final independently reviewed claim source pin is deliberately absent.
+Exact independently reviewed claim admits candidate assembly only; never publication.
 """
 import argparse,hashlib,re,tempfile
 from pathlib import Path
 import android_0111_cross_run_promotion as P
 import android_0111_frozen_pair_inputs as F
 
-APPROVED_FINAL_CLAIM_SHA=None
+APPROVED_FINAL_CLAIM_SHA="cdf5f92f16cb8cf744d207d1440b6350bbeef7792c57c3d9c96dcfd5cecadd02"
 need=P.need
 ROLLBACK={"policy":"retain-previous-official-android-cli-and-independent-windows-release","consumerLockMutation":False,"windowsSeparate":True}
 TARGETS={t:(kind,old) for kind,rows in P.ARCHES.items() for old,t in rows.items()}

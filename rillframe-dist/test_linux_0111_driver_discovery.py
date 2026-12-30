@@ -1,8 +1,8 @@
 import ast
 import re
 import unittest
-from unittest.mock import patch
-from pathlib import Path
+from unittest.mock import patch, MagicMock
+from pathlib import Path, PurePosixPath
 import linux_0111_driver_discovery as D
 
 def env():
@@ -109,5 +109,28 @@ class TestDiscovery(unittest.TestCase):
     def test_collect2_shape_does_not_relax_admission(self):
         for raw in (b"collect2\n",b"/usr/bin/../lib/gcc/x86_64-linux-gnu/13/collect2\n",b"/usr/lib/gcc/x86_64-linux-gnu/13.3/collect2\n"):
             with self.assertRaises(ValueError):D.single(raw,r"/usr/lib/gcc/x86_64-linux-gnu/[0-9]+/collect2","LINUX_DRIVER_COLLECT2")
+
+    def test_exact_observed_libexec_only_for_gcc13(self):
+        raw=(D.OBSERVED_COLLECT2_LIBEXEC+"\n").encode("ascii")
+        self.assertEqual((len(raw),D.sha(raw)),(46,D.OBSERVED_COLLECT2_LIBEXEC_SHA))
+        allowed=(Path("/usr/bin"),Path("/usr/lib/gcc/x86_64-linux-gnu"))
+        p,scope=D.collect2_candidate(raw,"13.3.0",allowed)
+        self.assertEqual((p,scope),(Path(D.OBSERVED_COLLECT2_LIBEXEC),(Path(D.OBSERVED_COLLECT2_LIBEXEC),)))
+        for ver in ("12.3.0","14.1.0","13","13.3.0-other"):
+            with self.assertRaises(ValueError):D.collect2_candidate(raw,ver,allowed)
+        for data in (b"/usr/libexec/gcc/x86_64-linux-gnu/14/collect2\n",b"/usr/libexec/gcc/x86_64-linux-gnu/13.3/collect2\n",
+                     b"usr/libexec/gcc/x86_64-linux-gnu/13/collect2\n",b"/usr/libexec/gcc/x86_64-linux-gnu/13/../13/collect2\n",
+                     b"/usr/libexec/gcc/x86_64-linux-gnu/13/collect2\r\n",b"collect2\n"):
+            with self.assertRaises(ValueError):D.collect2_candidate(data,"13.3.0",allowed)
+        self.assertEqual(D.collect2_candidate(b"/usr/lib/gcc/x86_64-linux-gnu/14/collect2\n","14.1.0",allowed),
+                         (Path("/usr/lib/gcc/x86_64-linux-gnu/14/collect2"),allowed))
+    def test_observed_libexec_alias_fails_before_open(self):
+        lexical=PurePosixPath(D.OBSERVED_COLLECT2_LIBEXEC)
+        p=MagicMock();p.is_absolute.return_value=True;p.__str__.return_value=str(lexical);p.parts=lexical.parts
+        p.resolve.return_value=lexical.parent/"foreign"
+        with patch.object(D,"Held") as held:
+            with self.assertRaisesRegex(ValueError,"LINUX_DRIVER_PATH_SCOPE"):D.identity(None,p,(lexical,))
+            p.resolve.assert_called_once_with(strict=True)
+            held.assert_not_called()
 
 if __name__=="__main__":unittest.main()

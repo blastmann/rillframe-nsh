@@ -99,8 +99,9 @@ def ordinary(path, allowed):
     need(any(real.is_relative_to(p) for p in allowed),"LINUX_DRIVER_PATH_SCOPE")
     return real
 
-def identity(stack,path,allowed):
+def identity(stack,path,allowed,*,exact=False):
     real=ordinary(path,allowed)
+    need(not exact or real==path,"LINUX_DRIVER_PATH_SCOPE")
     held=Held(stack,real,256<<20)
     st=real.stat()
     need(st.st_mode & 0o111 and not st.st_mode & (stat.S_ISUID|stat.S_ISGID),"LINUX_DRIVER_EXEC_MODE")
@@ -159,6 +160,23 @@ def linker_resolution(raw,ld):
     need(raw.startswith("/") and Path(raw).resolve(strict=True)==ld,"LINUX_DRIVER_LINKER_MISMATCH")
     return "GNU_REPORTED_LINKER_CANDIDATE_ONLY"
 
+
+OBSERVED_COLLECT2_LIBEXEC = "/usr/libexec/gcc/x86_64-linux-gnu/13/collect2"
+OBSERVED_COLLECT2_LIBEXEC_SHA = "c0b7638fa61ef43107d74ccefe76e6f9cd3c061bfee7d6ffd58a7b783012afed"
+def collect2_candidate(raw, gcc_version, allowed):
+    # The legacy exact path predicate is unchanged. One separately observed
+    # libexec spelling is accepted only for GCC major 13; no generic libexec
+    # prefix or guessed version, relative path, dot segment or alias.
+    if raw == (OBSERVED_COLLECT2_LIBEXEC+"\n").encode("ascii"):
+        need(sha(raw)==OBSERVED_COLLECT2_LIBEXEC_SHA and re.fullmatch(r"13\.[0-9]+(?:\.[0-9]+)?",gcc_version) is not None,
+             "LINUX_DRIVER_COLLECT2")
+        path=Path(OBSERVED_COLLECT2_LIBEXEC)
+        # Exact file as the allowlist root, not its parent; identity() must
+        # reject a resolved spelling other than this exact file before opening.
+        return path,(path,)
+    value=single(raw,r"/usr/lib/gcc/x86_64-linux-gnu/[0-9]+/collect2","LINUX_DRIVER_COLLECT2")
+    return Path(value),allowed
+
 def observe(env, progress=None):
     if progress is None:progress={}
     def stage(value):
@@ -189,8 +207,8 @@ def observe(env, progress=None):
         stage("cc-package");cc["package"]=gcc["package"]=source_package(dq,cc["resolved"])
         stage("collect2-query");raw,r=query(Path(cc["path"]),["-print-prog-name=collect2"],ch,deadline)
         progress["collect2Shape"]=collect2_shape(raw)
-        collect=single(raw,r"/usr/lib/gcc/x86_64-linux-gnu/[0-9]+/collect2","LINUX_DRIVER_COLLECT2")
-        stage("collect2-identity");collector,coh=identity(stack,Path(collect),allowed);collector["query"]=r;stage("collect2-package");collector["package"]=source_package(dq,collector["resolved"])
+        collect,collect_allowed=collect2_candidate(raw,gcc["fullVersion"],allowed)
+        stage("collect2-identity");collector,coh=identity(stack,collect,collect_allowed,exact=(collect_allowed==(collect,)));collector["query"]=r;stage("collect2-package");collector["package"]=source_package(dq,collector["resolved"])
         stage("ld-query");raw,r=query(Path(cc["path"]),["-print-prog-name=ld"],ch,deadline)
         value=single(raw,r"(?:ld|/usr/[A-Za-z0-9_./+-]+)","LINUX_DRIVER_LD_REPORT")
         stage("ld-resolution");mode=linker_resolution(value,lh.path)

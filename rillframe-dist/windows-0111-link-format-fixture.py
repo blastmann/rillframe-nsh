@@ -6,11 +6,17 @@ HERE=Path(__file__).resolve().parent;ROOT=HERE.parent
 G=runpy.run_path(str(HERE/"windows-0111-standard-user-contract.py"))
 T=runpy.run_path(str(HERE/"windows-0111-toolchain-observation.py"))
 F=runpy.run_path(str(HERE/"windows-0111-final-link-proof.py"));L=runpy.run_path(str(HERE/"windows-0111-linked-material-observation.py"))
-POLICY_SHA256="275d5aa74763846a060d4c5049f3bb497115798f07752e704662ecf4538fa23c"
+POLICY_SHA256="25bca0fa252d012834dc617d07aef6116b5ffdd35a2332224a7a31c0a22dec5f"
 # No compile authority follows from coherent signing or matching a different tool.
 # A later independently reviewed exact observation digest is the only compile gate.
 REVIEWED_LIBRARY_MANAGER_PIN="904af5efc998fc1d9f0bcdb028dc4c9d727c2c41df7f24d50f037c6c7dd4154f"
 REVIEWED_LIBRARY_MANAGER_RECEIPT_SHA256="19293999dc811770bd33da4a401d4f9f7cf8cd632778bac497651676769c631b"
+RESIDUAL_OBSERVATION_ONLY=True
+REVIEWED_RESIDUAL_CONTROL_PIN=None
+RESIDUAL_RECEIPT_SHA256="d9f5754b57d4aef9ed08ea7b072ced7eba86bb498a789e8ff03ce28eff586ee7"
+RESIDUAL_IMAGE_SHA256="726bdba9ae9c4de7a1085825bed6bdb6daee5d41e117059d634cecd5da0839db"
+RESIDUAL_IMAGE_SIZE=521696
+RESIDUAL_CANDIDATE_NAMES=("vctip.exe","mspdbsrv.exe","mspdbcmf.exe","c1.exe","c1xx.exe","c2.exe","cl.exe","link.exe","lib.exe","dumpbin.exe")
 GUARD_SHA="80ef189f8abea60b17d2bcea028ce9a49a7e23584466f26555d89061a214c666"
 ENTRY=b'extern "C" int nsh_cxx_guard(void (*body)(void*), void* context);\nextern "C" __declspec(dllexport) int rf_fixture_entry(void (*body)(void*), void* context) { return nsh_cxx_guard(body, context); }\n'
 MAX_TEXT=256<<10;MAX_LINES=128;MAX_SHAPE=512
@@ -46,7 +52,7 @@ def validate_projection(row):
     for line in row["lineFormats"]:
         need(G["exact"](line,"rawSha256 bytes shape shapeTruncated") and G["digest"](line["rawSha256"]) and G["uint"](line["bytes"],MAX_TEXT) and type(line["shape"]) is str and len(line["shape"])<=MAX_SHAPE and type(line["shapeTruncated"]) is bool and all(m.group(0).casefold() in SAFE for m in WORD.finditer(line["shape"])))
     return row
-TOOL_SUBSTAGES=("environment","discover","stable-projection","lib-canonical","vc-dir-canonical","access-api","signature-api","capture-helper",*(n+"-"+phase for n in ("cl.exe","link.exe","dumpbin.exe","lib.exe") for phase in (("hold","identity","signature","signature-pin") if n in ("link.exe","lib.exe") else ("hold","identity"))),*(n+"-"+phase for n in ("vcruntime.lib","msvcrt.lib") for phase in ("canonical","hold","identity")))
+TOOL_SUBSTAGES=("environment","discover","stable-projection","lib-canonical","vc-dir-canonical","access-api","signature-api","capture-helper","residual-source","residual-identity","residual-signature","residual-observation-stop",*(n+"-"+phase for n in ("cl.exe","link.exe","dumpbin.exe","lib.exe") for phase in (("hold","identity","signature","signature-pin") if n in ("link.exe","lib.exe") else ("hold","identity"))),*(n+"-"+phase for n in ("vcruntime.lib","msvcrt.lib") for phase in ("canonical","hold","identity")))
 TOOL_REASONS=("DISCOVERY_NONPASS","PATH_NOT_FOUND","OS_ERROR","VALIDATION_FAILED","UNEXPECTED_ERROR")
 def tool_failure(substage, problem):
     need(substage in TOOL_SUBSTAGES)
@@ -92,8 +98,46 @@ def require_library_manager_pin(row):
     expected=reviewed_library_manager_observation((HERE/"windows-0111-link-format-actual-nonpass-52782743722.json").read_bytes())
     need(row==expected and sha(canonical(expected))==REVIEWED_LIBRARY_MANAGER_PIN)
     return row
+def reviewed_residual_failure(raw,C):
+    need(type(raw) is bytes and len(raw)==4342 and sha(raw)==RESIDUAL_RECEIPT_SHA256)
+    r=json.loads(raw)
+    need(canonical(r)==raw and r["schema"]==1 and r["scope"]=="TINY_HOSTED_MSVC_LINK_FORMAT_ONLY" and r["repository"]==G["REPO"] and r["recipeRef"]==G["REF"] and r["workflowPath"]==G["WORKFLOW"].removeprefix(G["REPO"]+"/").removesuffix("@"+G["REF"]) and r["recipeHeadSha"]=="ffff751b9c3e01dd3ebafd8757fca1e62890c16e" and r["recipeTree"]=="ffaa77fd01367298d2f49a3c448b1fb269e4746a" and r["runId"]==52790499373 and r["runAttempt"]==1 and r["policySha256"]=="275d5aa74763846a060d4c5049f3bb497115798f07752e704662ecf4538fa23c" and r["status"]=="NONPASS" and r["failedStage"]=="guard" and all(r[k] is False for k in ("candidateLoaded","cargoInvoked","fixtureExecuted","linkedClosureVerified","releaseAuthorized")))
+    o=r["observations"];need(o["commands"]=={} and o["stableToolchainComparison"]["matches"] is True)
+    f=validate_capture_failure(o["commandFailure"],"guard",C)
+    need(f["substage"]=="deadline" and f["rootExitCode"]==0 and f["jobTotalProcesses"]==3 and f["jobActiveProcesses"]==1 and f["stdoutEof"] is f["stderrEof"] is f["jobAssigned"] is f["terminationRequired"] is True and f["stderrBytes"]==0 and f["stderrClass"]=="EMPTY" and f["naturalDrain"] is False)
+    j=validate_job_observation(f["jobObservation"],o["toolchain"]["tools"]["cl.exe"]["sha256"])
+    need(j["invalidIdentity"] is False and j["latestUnknownCount"]==0 and len(j["residualMembers"])==len(j["latestActiveIdentitySha256"])==1)
+    member=j["residualMembers"][0]
+    need(member["role"]=="TOOLSET_SIBLING" and member["identitySha256"]==j["latestActiveIdentitySha256"][0] and member["imageSha256"]==RESIDUAL_IMAGE_SHA256 and member["size"]==RESIDUAL_IMAGE_SIZE)
+    return member
+def validate_residual_candidate(row):
+    need(G["exact"](row,"basename role sha256 size heldIdentitySha256 signatureSha256 signerDerSha256 previousReceiptSha256") and row["basename"] in RESIDUAL_CANDIDATE_NAMES and row["role"]=="OBSERVED_EXACT_TOOLSET_SIBLING" and row["sha256"]==RESIDUAL_IMAGE_SHA256 and type(row["size"]) is int and row["size"]==RESIDUAL_IMAGE_SIZE and G["digest"](row["heldIdentitySha256"]) and G["digest"](row["signatureSha256"]) and row["previousReceiptSha256"]==RESIDUAL_RECEIPT_SHA256 and type(row["signerDerSha256"]) is list and 1<=len(row["signerDerSha256"])<=32 and all(G["digest"](v) for v in row["signerDerSha256"]))
+    return row
+def exact_residual_file(tool_dir,api,stack):
+    # Fixed names only. No glob, PATH search, arbitrary filesystem walk or
+    # executable invocation. Match exact previously observed bytes and size.
+    need(tool_dir==F["canonical"](tool_dir))
+    hits=[]
+    for name in RESIDUAL_CANDIDATE_NAMES:
+        p=tool_dir/name
+        try:st=p.lstat()
+        except FileNotFoundError:continue
+        need(p==F["canonical"](p) and p.parent==tool_dir and p.is_file())
+        if st.st_size!=RESIDUAL_IMAGE_SIZE:continue
+        h=stack.enter_context(api.held(p,False));meta=T["public_file"](p,T["MAX_TOOL"]);need(meta["sha256"]==h[2] and meta["size"]==st.st_size)
+        if meta["sha256"]==RESIDUAL_IMAGE_SHA256:hits.append((name,p,h))
+    need(len(hits)==1)
+    return hits[0]
+def observe_residual_signature(name,held,sig,H):
+    need(H["coherent_signature"](sig))
+    return validate_residual_candidate({"basename":name,"role":"OBSERVED_EXACT_TOOLSET_SIBLING","sha256":held[2],"size":RESIDUAL_IMAGE_SIZE,"heldIdentitySha256":held[1],"signatureSha256":sha(canonical(sig)),"signerDerSha256":sig["signer"]["derSha256"],"previousReceiptSha256":RESIDUAL_RECEIPT_SHA256})
+def stop_residual_observation(row):
+    validate_residual_candidate(row)
+    # This revision cannot authorize the fixture or an auxiliary termination,
+    # even after an exact matching name and a coherent signer.
+    G["need"](False,"TINY_RESIDUAL_OBSERVATION_ONLY")
 def policy():
-    return {"schema":1,"scope":"TINY_HOSTED_MSVC_LINK_FORMAT_ONLY","guardSha256":GUARD_SHA,"entrySha256":sha(ENTRY),"maxTextBytes":MAX_TEXT,"maxLineFormats":MAX_LINES,"compilerCommands":4,"dumpbinCommands":3,"libraryManagerPinRequired":True,"libraryManagerPin":REVIEWED_LIBRARY_MANAGER_PIN,"libraryManagerReceiptSha256":REVIEWED_LIBRARY_MANAGER_RECEIPT_SHA256,"fixtureCaptureSchema":3,"candidateLoaded":False,"cargoInvoked":False,"releaseAuthorized":False}
+    return {"schema":1,"scope":"TINY_HOSTED_MSVC_LINK_FORMAT_ONLY","guardSha256":GUARD_SHA,"entrySha256":sha(ENTRY),"maxTextBytes":MAX_TEXT,"maxLineFormats":MAX_LINES,"compilerCommands":4,"dumpbinCommands":3,"libraryManagerPinRequired":True,"libraryManagerPin":REVIEWED_LIBRARY_MANAGER_PIN,"libraryManagerReceiptSha256":REVIEWED_LIBRARY_MANAGER_RECEIPT_SHA256,"fixtureCaptureSchema":3,"residualObservationOnly":RESIDUAL_OBSERVATION_ONLY,"residualControlPin":REVIEWED_RESIDUAL_CONTROL_PIN,"residualReceiptSha256":RESIDUAL_RECEIPT_SHA256,"residualImageSha256":RESIDUAL_IMAGE_SHA256,"residualImageSize":RESIDUAL_IMAGE_SIZE,"residualCandidateNames":list(RESIDUAL_CANDIDATE_NAMES),"candidateLoaded":False,"cargoInvoked":False,"releaseAuthorized":False}
 def require_admission(env):
     G["need"](POLICY_SHA256 is not None,"LINK_FORMAT_FIXTURE_NOT_ADMITTED")
     need(sha(canonical(policy()))==POLICY_SHA256 and env.get("RF_LINK_FORMAT_FIXTURE_0111")=="true" and all(env.get(k,"false")=="false" for k in MODES))
@@ -202,6 +246,11 @@ def main():
                             result["observations"]["libraryManager"]=row
                             require_library_manager_pin(row)
                     held[n]=h
+                tool_substage="residual-source";reviewed_residual_failure((HERE/"windows-0111-link-format-actual-nonpass-52790499373.json").read_bytes(),C);need(RESIDUAL_OBSERVATION_ONLY is True and REVIEWED_RESIDUAL_CONTROL_PIN is None)
+                tool_substage="residual-identity";name,p,h=exact_residual_file(link.parent,api,stack)
+                tool_substage="residual-signature";info=S["FILE_INFO"](__import__("ctypes").sizeof(S["FILE_INFO"]),str(p),h[0],None);sig=H["signature_projection"](trust.verify(1,info))
+                row=observe_residual_signature(name,h,sig,H);result["observations"]["residualToolCandidate"]=row
+                tool_substage="residual-observation-stop";stop_residual_observation(row)
                 for name in ("vcruntime.lib","msvcrt.lib"):
                     tool_substage=name+"-canonical";p=F["canonical"](vc_lib/name)
                     tool_substage=name+"-hold";h=stack.enter_context(api.held(p,False))

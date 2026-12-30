@@ -205,6 +205,43 @@ class Fixture(unittest.TestCase):
         self.assertLess(root,source.index("require_before_deadline(deadline)",root,resume));self.assertLess(root,resume)
         sample=source.index("observer.sample()");ready=source.index("complete=True;return result",sample)
         self.assertLess(sample,source.index("require_before_deadline(deadline)",sample,ready));self.assertLess(sample,ready)
+    def test_exact_residual_historical_identity_and_observation_only_stop(self):
+        C=runpy.run_path(str(HERE/"windows-0111-owned-fixture-capture.py"));raw=(HERE/"windows-0111-link-format-actual-nonpass-52790499373.json").read_bytes()
+        row=F["reviewed_residual_failure"](raw,C);self.assertEqual(row["imageSha256"],F["RESIDUAL_IMAGE_SHA256"]);self.assertEqual(row["size"],521696)
+        with self.assertRaises(ValueError):F["reviewed_residual_failure"](raw+b" ",C)
+        H=runpy.run_path(str(HERE/"windows-0111-native-host-preflight.py"))
+        sig={"status":"OBSERVED","winVerifyTrustStatus":0,"subjectMode":"embedded","wholeChainRevocationRequested":True,"noUI":True,"signer":{"derSha256":["1"*64,"2"*64],"trustedRoot":True,"chainErrorStatus":0,"policyError":0,"providerError":0,"policyApiSuccess":True,"elementErrors":[[0,0,0],[0,0,0]]},"timestamps":[],"catalog":None}
+        held=(None,"3"*64,F["RESIDUAL_IMAGE_SHA256"]);name=F["RESIDUAL_CANDIDATE_NAMES"][0]
+        candidate=F["observe_residual_signature"](name,held,sig,H);self.assertEqual(candidate["basename"],name);self.assertEqual(candidate["signatureSha256"],F["sha"](F["canonical"](sig)))
+        for bad in ({**candidate,"basename":"other.exe"},{**candidate,"sha256":"4"*64},{**candidate,"size":521697},{**candidate,"previousReceiptSha256":"5"*64},{**candidate,"path":"secret"}):
+            with self.assertRaises(ValueError):F["validate_residual_candidate"](bad)
+        with self.assertRaises(ValueError):F["observe_residual_signature"](name,held,{**sig,"status":"NONPASS"},H)
+        with self.assertRaisesRegex(ValueError,"TINY_RESIDUAL_OBSERVATION_ONLY"):F["stop_residual_observation"](candidate)
+        self.assertIsNone(F["policy"]()["residualControlPin"])
+        source=__import__("inspect").getsource(F["main"])
+        self.assertLess(source.index('stop_residual_observation(row)'),source.index('stage="source"'))
+        self.assertLess(source.index('stop_residual_observation(row)'),source.index('for tag,argv in commands('))
+    def test_exact_residual_fixed_name_and_unique_digest_only(self):
+        import tempfile
+        from contextlib import contextmanager,ExitStack
+        with tempfile.TemporaryDirectory() as tmp:
+            root=Path(tmp).resolve();size=F["RESIDUAL_IMAGE_SIZE"];target=F["RESIDUAL_IMAGE_SHA256"];names=F["RESIDUAL_CANDIDATE_NAMES"]
+            class API:
+                @contextmanager
+                def held(self,p,d):
+                    yield (None,"3"*64,target if p.name in (names[0],names[1]) else "4"*64)
+            def public(p,limit):return {"size":p.stat().st_size,"sha256":target if p.name in (names[0],names[1]) else "4"*64}
+            (root/"not-fixed.exe").write_bytes(b"x"*size)
+            (root/names[2]).write_bytes(b"x"*size)
+            with patch.dict(F["T"],{"public_file":public}):
+                with ExitStack() as stack:
+                    with self.assertRaises(ValueError):F["exact_residual_file"](root,API(),stack)
+                (root/names[0]).write_bytes(b"x"*size)
+                with ExitStack() as stack:
+                    self.assertEqual(F["exact_residual_file"](root,API(),stack)[0],names[0])
+                (root/names[1]).write_bytes(b"x"*size)
+                with ExitStack() as stack:
+                    with self.assertRaises(ValueError):F["exact_residual_file"](root,API(),stack)
     def test_hardfalse_no_api_or_process(self):
         self.assertEqual(F["POLICY_SHA256"],F["sha"](F["canonical"](F["policy"]())))
         G=F["G"];env={**dict.fromkeys(F["MODES"],"false"),"RF_LINK_FORMAT_FIXTURE_0111":"true","GITHUB_ACTIONS":"true","RUNNER_ENVIRONMENT":"github-hosted","RUNNER_OS":"Windows","GITHUB_REPOSITORY":G["REPO"],"GITHUB_REF":G["REF"],"GITHUB_WORKFLOW_REF":G["WORKFLOW"],"GITHUB_EVENT_NAME":"workflow_dispatch","GITHUB_RUN_ATTEMPT":"1"}

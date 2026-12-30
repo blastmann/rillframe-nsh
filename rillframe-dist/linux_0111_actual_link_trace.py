@@ -53,26 +53,32 @@ def parse_processes(files,allowed):
     for pid,raw in files.items():
         need(type(pid) is int and 0<pid<=2**31-1 and type(raw) is bytes and raw.endswith(b"\n"),"ACTUAL_TRACE_PID")
         lines=raw.splitlines();need(lines and lines[-1]==b"+++ exited with 0 +++","ACTUAL_TRACE_EXIT")
-        execs=[];children=[];waited=[];explicit=False
+        execs=[];children=[];waited=[];explicit=False;activity_before_exec=False
         for line in lines[:-1]:
             need(0<len(line)<=TRACE_CAP,"ACTUAL_TRACE_LINE_CAP")
+            need(not explicit,"ACTUAL_TRACE_AFTER_EXIT")
             m=EXEC.fullmatch(line)
             if m:
                 p=m.group(1).decode("ascii")
                 if m.group(2)!=b"0":failed+=1;need(failed<=128,"ACTUAL_TRACE_FAILED_CAP");continue
+                need(not activity_before_exec,"ACTUAL_TRACE_EXEC_ORDER")
                 need(p in allowed,"ACTUAL_TRACE_UNKNOWN_EXEC")
                 execs.append((p,allowed[p]));need(len(execs)<=3,"ACTUAL_TRACE_EXEC_COUNT");continue
             m=FORK.fullmatch(line)
             if m:
+                activity_before_exec |= not bool(execs)
                 child=int(m.group(3));thread=b"CLONE_THREAD" in m.group(2)
                 need(child!=pid and child not in parents,"ACTUAL_TRACE_PARENT")
                 parents[child]=(pid,thread);children.append((child,thread));continue
-            if re.fullmatch(rb"(?:clone3|clone)\(.*\)\s+= -1 ENOSYS \(Function not implemented\)",line):continue
+            if re.fullmatch(rb"(?:clone3|clone)\(.*\)\s+= -1 ENOSYS \(Function not implemented\)",line):
+                activity_before_exec |= not bool(execs);continue
             m=WAIT.fullmatch(line)
             if m:
-                child=int(m.group(2));need(m.group(1) in (b"-1",m.group(2)),"ACTUAL_TRACE_WAIT_PID")
+                activity_before_exec |= not bool(execs)
+                child=int(m.group(2));need(child in [p for p,t in children if not t],"ACTUAL_TRACE_WAIT_ORDER");need(m.group(1) in (b"-1",m.group(2)),"ACTUAL_TRACE_WAIT_PID")
                 waited.append(child);continue
-            if re.fullmatch(rb"wait4\((-1|[1-9][0-9]{0,9}), .*WNOHANG.*\)\s+= 0",line):continue
+            if re.fullmatch(rb"wait4\((-1|[1-9][0-9]{0,9}), .*WNOHANG.*\)\s+= 0",line):
+                activity_before_exec |= not bool(execs);continue
             if re.fullmatch(rb"exit(?:_group)?\(0\)\s+= \?",line):
                 need(not explicit,"ACTUAL_TRACE_EXIT_DUPLICATE");explicit=True;continue
             raise ValueError("ACTUAL_TRACE_GRAMMAR")
@@ -164,7 +170,10 @@ def run_actual(argv,audit,preflight):
 
 def validate_effective(row,direct,preflight):
     need(type(row) is dict and set(row)=={"schema","scope","target","preflightSha256","driverArgvSha256","tracerCommandSha256","tracerPid","tracerExit","groupAbsent","heldPreAndPost","actualEffectiveLinkerProven","trace","rawTraceRetained","relink","rightsApproved","releaseAuthorized","rootWitnessSha256","linkedOutput"},"ACTUAL_TRACE_RECEIPT_SHAPE")
-    need(row["schema"]==1 and row["scope"]=="ACTUAL_LINUX_ROOT_EFFECTIVE_EXEC_NOT_RELINK" and row["target"]==TARGET
+    def hash64(x):return type(x) is str and re.fullmatch(r"[0-9a-f]{64}",x) is not None
+    def pid32(x):return type(x) is int and 0<x<=2**31-1
+    need(type(row["schema"]) is int and row["schema"]==1 and hash64(row["tracerCommandSha256"])
+         and pid32(row["tracerPid"]) and type(row["tracerExit"]) is int and row["scope"]=="ACTUAL_LINUX_ROOT_EFFECTIVE_EXEC_NOT_RELINK" and row["target"]==TARGET
          and row["preflightSha256"]==PREFLIGHT_SHA and row["driverArgvSha256"]==direct["argvSha256"]
          and row["rootWitnessSha256"]==sha(pack(direct)) and row["linkedOutput"]==direct["linkedOutput"]
          and direct["rootExit"]==0 and row["tracerExit"]==0 and row["groupAbsent"] is True and row["heldPreAndPost"] is True
@@ -179,13 +188,13 @@ def validate_effective(row,direct,preflight):
             tokens[token]=value
     t=row["trace"];need(type(t) is dict and set(t)=={"rootPid","collect2Pid","linkerPid","processCount","threadCount","lineage","successfulExecs","failedExecCount","effectiveLinkerRole","effectiveLinkerPin"},"ACTUAL_TRACE_RECEIPT_TRACE_SHAPE")
     rp,cp,lp=(t[k] for k in ("rootPid","collect2Pid","linkerPid"))
-    need(all(type(p) is int and 0<p<=2**31-1 for p in (rp,cp,lp)) and len({rp,cp,lp})==3 and t["processCount"]==3
+    need(all(type(p) is int and 0<p<=2**31-1 for p in (rp,cp,lp)) and len({rp,cp,lp})==3 and type(t["processCount"]) is int and t["processCount"]==3
          and type(t["threadCount"]) is int and 0<=t["threadCount"]<=MAX_PIDS-3 and type(t["failedExecCount"]) is int and 0<=t["failedExecCount"]<=128,"ACTUAL_TRACE_RECEIPT_PID")
-    def hash64(x):return type(x) is str and re.fullmatch(r"[0-9a-f]{64}",x) is not None
     lineage={}
+    need(type(t["lineage"]) is list and len(t["lineage"])==t["threadCount"]+3,"ACTUAL_TRACE_RECEIPT_LINEAGE")
     for q in t["lineage"]:
         need(type(q) is dict and set(q)=={"pid","parent","thread","bytes","sha256"} and type(q["pid"]) is int and 0<q["pid"]<=2**31-1
-             and q["pid"] not in lineage and type(q["thread"]) is bool and type(q["bytes"]) is int and 0<q["bytes"]<=TRACE_CAP and hash64(q["sha256"]),"ACTUAL_TRACE_RECEIPT_LINEAGE")
+             and q["pid"] not in lineage and q["pid"]!=row["tracerPid"] and type(q["thread"]) is bool and type(q["bytes"]) is int and 0<q["bytes"]<=TRACE_CAP and hash64(q["sha256"]),"ACTUAL_TRACE_RECEIPT_LINEAGE")
         lineage[q["pid"]]=q
     need(len(lineage)==t["threadCount"]+3 and sum(q["bytes"] for q in lineage.values())<=TRACE_CAP
          and set(p for p,q in lineage.items() if not q["thread"])=={rp,cp,lp}
@@ -198,7 +207,7 @@ def validate_effective(row,direct,preflight):
     observed=t["successfulExecs"];need(type(observed) is list and len(observed) in (3,4),"ACTUAL_TRACE_RECEIPT_EXECS")
     roles=[]
     for q in observed:
-        need(type(q) is dict and set(q)=={"pid","pathTokenSha256","role","bytes","sha256","resolvedPathTokenSha256"} and q["pathTokenSha256"] in tokens,"ACTUAL_TRACE_RECEIPT_EXEC")
+        need(type(q) is dict and set(q)=={"pid","pathTokenSha256","role","bytes","sha256","resolvedPathTokenSha256"} and pid32(q["pid"]) and hash64(q["pathTokenSha256"]) and q["pathTokenSha256"] in tokens,"ACTUAL_TRACE_RECEIPT_EXEC")
         pin=tokens[q["pathTokenSha256"]];need({k:q[k] for k in pin}==pin,"ACTUAL_TRACE_RECEIPT_EXEC_PIN")
         roles.append(q["role"])
     need(tuple(roles) in (("driver","collect2","gnu-linker"),("driver","collect2","rust-lld"),("driver","collect2","rust-lld-wrapper","rust-lld"))

@@ -226,7 +226,7 @@ def prepare(args,part,target,source,outdir,audit,mapfile,env):
         helper=original.parent/"linux_0111_actual_link_trace.py"
         proof=original.parent/"candidates/android-cli-0111-four-patches/linux-trace-preflight.json"
         raw=proof.read_bytes();need(len(raw)==6754 and sha(raw)=="558061caf11fe1afaf0f940bed9a0989743bdcbe86444d962c1d0bf49d9b9716","ACTUAL_TRACE_PREFLIGHT_SHA")
-        helper_bytes=helper.read_bytes();need(sha(helper_bytes)=="a5a97f9601446e52530a61b3431fc950b95af96b04a45246e3dafa6c56e7ac37","ACTUAL_TRACE_HELPER_SHA")
+        helper_bytes=helper.read_bytes();need(sha(helper_bytes)=="dbbd580624c615fe094e1d7c1ac3659785e4b4ac3708765f8a9c2d15e379a920","ACTUAL_TRACE_HELPER_SHA")
         for name,data in (("android_0111_root_link_witness.py",original.read_bytes()),("linux_0111_actual_link_trace.py",helper_bytes),("linux-trace-preflight.json",raw)):
             with (root/name).open("xb") as f:f.write(data)
     argv=list(args)

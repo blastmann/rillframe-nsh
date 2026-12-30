@@ -35,6 +35,13 @@ class ProductTrace(unittest.TestCase):
         with self.assertRaises(ValueError):A.parse_processes(r,allowed())
         r=gnu();r[13]=r[13].replace(b"exited with 0",b"exited with 1")
         with self.assertRaises(ValueError):A.parse_processes(r,allowed())
+    def test_order_before_exec_and_after_exit(self):
+        for raw in (end().splitlines()[0]+b"\n"+gnu()[11].replace(end(),b"+++ exited with 0 +++\n"),
+                    execrow(A.ROOT)+b"exit_group(0) = ?\n"+b"vfork() = 12\n"+wait(12)+b"+++ exited with 0 +++\n",
+                    b"vfork() = 12\n"+execrow(A.ROOT)+wait(12)+end(),
+                    execrow(A.ROOT)+wait(12)+b"vfork() = 12\n"+end()):
+            r=gnu();r[11]=raw
+            with self.assertRaises(ValueError):A.parse_processes(r,allowed())
     def test_unknown_thread_exec(self):
         r=gnu();r[13]=execrow("/usr/bin/ld")+b"clone(flags=CLONE_THREAD) = 14\n"+end();r[14]=execrow("/usr/bin/ld")+end()
         with self.assertRaises(ValueError):A.parse_processes(r,allowed())
@@ -46,8 +53,14 @@ class ProductTrace(unittest.TestCase):
              "trace":A.parse_processes(gnu(),allowed()),"rawTraceRetained":False,"relink":False,"rightsApproved":False,"releaseAuthorized":False,
              "rootWitnessSha256":A.sha(A.pack(direct)),"linkedOutput":direct["linkedOutput"]}
         self.assertEqual(A.validate_effective(row,direct,PROOF),row)
-        for k,v in (("driverArgvSha256","f"*64),("heldPreAndPost",False),("linkedOutput",{})):
+        for k,v in (("driverArgvSha256","f"*64),("heldPreAndPost",False),("linkedOutput",{}),("tracerCommandSha256","/synthetic/private-token"),("tracerPid",{}),("tracerPid",11),("tracerPid",True),("tracerPid",0),("tracerPid",2**31),("tracerExit",False),("schema",True)):
             with self.assertRaises(ValueError):A.validate_effective({**row,k:v},direct,PROOF)
+        for key,value in (("processCount",3.0),("processCount",True),("lineage",{})):
+            bad=json.loads(json.dumps(row));bad["trace"][key]=value
+            with self.assertRaises(ValueError):A.validate_effective(bad,direct,PROOF)
+        for value in (11.0,True,{}):
+            bad=json.loads(json.dumps(row));bad["trace"]["successfulExecs"][0]["pid"]=value
+            with self.assertRaises(ValueError):A.validate_effective(bad,direct,PROOF)
         bad=json.loads(json.dumps(row));bad["trace"]["effectiveLinkerPin"]["sha256"]="f"*64
         with self.assertRaises(ValueError):A.validate_effective(bad,direct,PROOF)
 

@@ -40,6 +40,10 @@ on:
         description: Permit pinned Rust 1.99.1 setup only if absent in the harmless trace preflight
         type: boolean
         default: false
+      build_linux_frozen_cli_only:
+        description: Frozen Linux CLI only with actual explicit root effective linker observation (no release)
+        type: boolean
+        default: false
       expected_head:
         required: true
         type: string
@@ -51,7 +55,7 @@ permissions:
   actions: read
 jobs:
   observe:
-    if: github.repository == 'blastmann/rillframe-nsh' && github.ref == 'refs/heads/dot/android-0111-release-graph' && github.run_attempt == 1 && inputs.candidate == true && inputs.android_only == true && inputs.resolve_reviewed_candidate_locks_only == false && inputs.root_scope_preflight_only == false && inputs.observe_linux_driver_only == false && inputs.observe_linux_effective_audit_only == false && inputs.prepare_linux_trace_rust == false
+    if: github.repository == 'blastmann/rillframe-nsh' && github.ref == 'refs/heads/dot/android-0111-release-graph' && github.run_attempt == 1 && inputs.candidate == true && inputs.android_only == true && inputs.resolve_reviewed_candidate_locks_only == false && inputs.root_scope_preflight_only == false && inputs.observe_linux_driver_only == false && inputs.observe_linux_effective_audit_only == false && inputs.prepare_linux_trace_rust == false && inputs.build_linux_frozen_cli_only == false
     strategy:
       fail-fast: false
       matrix:
@@ -284,7 +288,7 @@ jobs:
           if-no-files-found: error
           retention-days: 7
   resolve_reviewed_candidate_locks:
-    if: github.repository == 'blastmann/rillframe-nsh' && github.ref == 'refs/heads/dot/android-0111-release-graph' && github.run_attempt == 1 && inputs.resolve_reviewed_candidate_locks_only == true && inputs.candidate == false && inputs.android_only == false && inputs.root_codegen_witness == false && inputs.use_frozen_four_patch_lock == false && inputs.root_scope_preflight_only == false && inputs.observe_linux_driver_only == false && inputs.observe_linux_effective_audit_only == false && inputs.prepare_linux_trace_rust == false
+    if: github.repository == 'blastmann/rillframe-nsh' && github.ref == 'refs/heads/dot/android-0111-release-graph' && github.run_attempt == 1 && inputs.resolve_reviewed_candidate_locks_only == true && inputs.candidate == false && inputs.android_only == false && inputs.root_codegen_witness == false && inputs.use_frozen_four_patch_lock == false && inputs.root_scope_preflight_only == false && inputs.observe_linux_driver_only == false && inputs.observe_linux_effective_audit_only == false && inputs.prepare_linux_trace_rust == false && inputs.build_linux_frozen_cli_only == false
     runs-on: ubuntu-24.04
     timeout-minutes: 50
     permissions:
@@ -397,7 +401,7 @@ jobs:
           if-no-files-found: error
           retention-days: 7
   root_scope_preflight:
-    if: github.repository == 'blastmann/rillframe-nsh' && github.ref == 'refs/heads/dot/android-0111-release-graph' && github.run_attempt == 1 && inputs.root_scope_preflight_only == true && inputs.candidate == false && inputs.android_only == false && inputs.root_codegen_witness == false && inputs.resolve_reviewed_candidate_locks_only == false && inputs.use_frozen_four_patch_lock == false && inputs.observe_linux_driver_only == false && inputs.observe_linux_effective_audit_only == false && inputs.prepare_linux_trace_rust == false
+    if: github.repository == 'blastmann/rillframe-nsh' && github.ref == 'refs/heads/dot/android-0111-release-graph' && github.run_attempt == 1 && inputs.root_scope_preflight_only == true && inputs.candidate == false && inputs.android_only == false && inputs.root_codegen_witness == false && inputs.resolve_reviewed_candidate_locks_only == false && inputs.use_frozen_four_patch_lock == false && inputs.observe_linux_driver_only == false && inputs.observe_linux_effective_audit_only == false && inputs.prepare_linux_trace_rust == false && inputs.build_linux_frozen_cli_only == false
     runs-on: ubuntu-24.04
     timeout-minutes: 12
     permissions:
@@ -456,7 +460,7 @@ jobs:
           retention-days: 7
 
   linux_driver_discovery:
-    if: github.repository == 'blastmann/rillframe-nsh' && github.ref == 'refs/heads/dot/android-0111-release-graph' && github.run_attempt == 1 && inputs.candidate == true && inputs.android_only == false && inputs.root_codegen_witness == false && inputs.resolve_reviewed_candidate_locks_only == false && inputs.use_frozen_four_patch_lock == false && inputs.root_scope_preflight_only == false && inputs.observe_linux_driver_only == true && inputs.observe_linux_effective_audit_only == false && inputs.prepare_linux_trace_rust == false
+    if: github.repository == 'blastmann/rillframe-nsh' && github.ref == 'refs/heads/dot/android-0111-release-graph' && github.run_attempt == 1 && inputs.candidate == true && inputs.android_only == false && inputs.root_codegen_witness == false && inputs.resolve_reviewed_candidate_locks_only == false && inputs.use_frozen_four_patch_lock == false && inputs.root_scope_preflight_only == false && inputs.observe_linux_driver_only == true && inputs.observe_linux_effective_audit_only == false && inputs.prepare_linux_trace_rust == false && inputs.build_linux_frozen_cli_only == false
     runs-on: ubuntu-24.04
     timeout-minutes: 2
     permissions:
@@ -507,7 +511,7 @@ jobs:
           retention-days: 7
 
   linux_effective_audit_preflight:
-    if: github.repository == 'blastmann/rillframe-nsh' && github.ref == 'refs/heads/dot/android-0111-release-graph' && github.run_attempt == 1 && inputs.candidate == true && inputs.android_only == false && inputs.root_codegen_witness == false && inputs.resolve_reviewed_candidate_locks_only == false && inputs.use_frozen_four_patch_lock == false && inputs.root_scope_preflight_only == false && inputs.observe_linux_driver_only == false && inputs.observe_linux_effective_audit_only == true
+    if: github.repository == 'blastmann/rillframe-nsh' && github.ref == 'refs/heads/dot/android-0111-release-graph' && github.run_attempt == 1 && inputs.candidate == true && inputs.android_only == false && inputs.root_codegen_witness == false && inputs.resolve_reviewed_candidate_locks_only == false && inputs.use_frozen_four_patch_lock == false && inputs.root_scope_preflight_only == false && inputs.observe_linux_driver_only == false && inputs.observe_linux_effective_audit_only == true && inputs.build_linux_frozen_cli_only == false
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     permissions:
@@ -588,5 +592,192 @@ jobs:
         with:
           name: linux-0111-effective-audit-preflight-only-${{ github.run_attempt }}
           path: linux-trace-evidence/trace-preflight.json
+          if-no-files-found: error
+          retention-days: 7
+
+  linux_frozen_cli:
+    if: github.repository == 'blastmann/rillframe-nsh' && github.ref == 'refs/heads/dot/android-0111-release-graph' && github.run_attempt == 1 && inputs.candidate == true && inputs.android_only == false && inputs.root_codegen_witness == true && inputs.resolve_reviewed_candidate_locks_only == false && inputs.use_frozen_four_patch_lock == true && inputs.root_scope_preflight_only == false && inputs.observe_linux_driver_only == false && inputs.observe_linux_effective_audit_only == false && inputs.build_linux_frozen_cli_only == true
+    runs-on: ubuntu-24.04
+    timeout-minutes: 150
+    permissions:
+      contents: read
+      actions: read
+      id-token: write
+      attestations: write
+    env:
+      EXPECTED_HEAD: ${{ inputs.expected_head }}
+      EXPECTED_TREE: ${{ inputs.expected_tree }}
+      CANDIDATE: ${{ inputs.candidate }}
+      ANDROID_ONLY: ${{ inputs.android_only }}
+      ROOT_CODEGEN: ${{ inputs.root_codegen_witness }}
+      RESOLVER_ONLY: ${{ inputs.resolve_reviewed_candidate_locks_only }}
+      FROZEN_LOCK: ${{ inputs.use_frozen_four_patch_lock }}
+      ROOT_SCOPE: ${{ inputs.root_scope_preflight_only }}
+      LINUX_DRIVER_ONLY: ${{ inputs.observe_linux_driver_only }}
+      LINUX_TRACE_ONLY: ${{ inputs.observe_linux_effective_audit_only }}
+      TRACE_RUST_SETUP: ${{ inputs.prepare_linux_trace_rust }}
+      LINUX_FROZEN_CLI_ONLY: ${{ inputs.build_linux_frozen_cli_only }}
+      NSH_USE_FROZEN_FOUR_PATCH_LOCK: ${{ inputs.use_frozen_four_patch_lock }}
+      NSH_AUDIT_PART: linux-cli
+      RUSTUP_TOOLCHAIN: '1.99.1'
+      CARGO_BUILD_JOBS: '4'
+      CARGO_INCREMENTAL: '0'
+      CARGO_PROFILE_DEV_DEBUG: '0'
+      CARGO_PROFILE_TEST_DEBUG: '0'
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+          sparse-checkout-cone-mode: false
+          sparse-checkout: |
+            candidate/cli.py
+            candidate/source.py
+            rillframe-dist/android_0111_link_observer.py
+            rillframe-dist/android_0111_root_link_witness.py
+            rillframe-dist/android_0111_root_driver_pins.py
+            rillframe-dist/test_android_0111_root_link_witness.py
+            rillframe-dist/android_0111_material_observation.py
+            rillframe-dist/test_android_0111_material_observation.py
+            rillframe-dist/android_0111_four_patch_resolver.py
+            rillframe-dist/android_0111_frozen_four_patch_lock.py
+            rillframe-dist/test_android_0111_frozen_four_patch_lock.py
+            rillframe-dist/android_0111_producer_lock.py
+            rillframe-dist/test_android_0111_producer_lock.py
+            rillframe-dist/linux_0111_driver_discovery.py
+            rillframe-dist/test_linux_0111_driver_discovery.py
+            rillframe-dist/linux_0111_trace_preflight.py
+            rillframe-dist/test_linux_0111_trace_preflight.py
+            rillframe-dist/linux_0111_effective_linker_audit.py
+            rillframe-dist/test_linux_0111_effective_linker_audit.py
+            rillframe-dist/linux_0111_actual_link_trace.py
+            rillframe-dist/test_linux_0111_actual_link_trace.py
+            rillframe-dist/linux_0111_frozen_cli.py
+            rillframe-dist/test_linux_0111_frozen_cli.py
+            rillframe-dist/candidates/android-cli-0111-four-patches
+            rillframe-dist/android-0111-material-observation.yml.in
+            .github/workflows/rillframe-promote.yml
+      - name: Gate exact reviewed Linux-only mode, image, sources and preinstalled tracer
+        id: linux_frozen_gate
+        shell: bash
+        run: |
+          set -euo pipefail
+          [[ "$RUNNER_ENVIRONMENT" = github-hosted && "$GITHUB_REPOSITORY" = blastmann/rillframe-nsh && "$GITHUB_EVENT_NAME" = workflow_dispatch && "$GITHUB_REF" = refs/heads/dot/android-0111-release-graph && "$GITHUB_RUN_ATTEMPT" = 1 ]]
+          [[ "$EXPECTED_HEAD" =~ ^[0-9a-f]{40}$ && "$EXPECTED_TREE" =~ ^[0-9a-f]{40}$ ]]
+          [[ "$GITHUB_SHA" = "$EXPECTED_HEAD" && "$(git rev-parse HEAD)" = "$EXPECTED_HEAD" && "$(git rev-parse HEAD^{tree})" = "$EXPECTED_TREE" ]]
+          [[ -z "$(git status --porcelain --untracked-files=no)" ]]
+          cmp rillframe-dist/android-0111-material-observation.yml.in .github/workflows/rillframe-promote.yml
+          [[ "$ImageOS" = ubuntu24 && "$ImageVersion" = 20261129.29.1 && "$(uname -m)" = x86_64 ]]
+          [[ "$CANDIDATE" = true && "$ANDROID_ONLY" = false && "$ROOT_CODEGEN" = true && "$RESOLVER_ONLY" = false && "$FROZEN_LOCK" = true && "$ROOT_SCOPE" = false && "$LINUX_DRIVER_ONLY" = false && "$LINUX_TRACE_ONLY" = false && "$LINUX_FROZEN_CLI_ONLY" = true && "$NSH_USE_FROZEN_FOUR_PATCH_LOCK" = true && "$NSH_AUDIT_PART" = linux-cli ]]
+          [[ "$TRACE_RUST_SETUP" = true || "$TRACE_RUST_SETUP" = false ]]
+          (cd rillframe-dist && python3 -B -m unittest test_linux_0111_driver_discovery test_linux_0111_trace_preflight test_linux_0111_effective_linker_audit test_linux_0111_actual_link_trace test_linux_0111_frozen_cli test_android_0111_root_link_witness test_android_0111_material_observation -q)
+          [[ -f /usr/bin/strace && -x /usr/bin/strace ]] || { echo "TRACE_PREINSTALLED_TRACER_ABSENT_OR_MALFORMED"; exit 1; }
+          rust_root=/home/runner/.rustup/toolchains/1.99.1-x86_64-unknown-linux-gnu
+          rustc="$rust_root/bin/rustc"
+          for ancestor in /home/runner/.rustup /home/runner/.rustup/toolchains; do
+            if [[ -e "$ancestor" || -L "$ancestor" ]]; then
+              [[ -d "$ancestor" && ! -L "$ancestor" ]] || { echo "TRACE_RUST_ANCESTOR_MALFORMED"; exit 1; }
+            fi
+          done
+          if [[ -e "$rust_root" || -L "$rust_root" || -e "$rustc" || -L "$rustc" ]]; then
+            [[ -d "$rust_root" && ! -L "$rust_root" && -d "$rust_root/bin" && ! -L "$rust_root/bin" && -f "$rustc" && -x "$rustc" && ! -L "$rustc" ]] || { echo "TRACE_EXISTING_RUST_MALFORMED"; exit 1; }
+            echo "rust_missing=false" >> "$GITHUB_OUTPUT"
+          else
+            [[ "$TRACE_RUST_SETUP" = true ]] || { echo "TRACE_EXACT_RUST_ABSENT_NO_SETUP_AUTHORITY"; exit 1; }
+            echo "rust_missing=true" >> "$GITHUB_OUTPUT"
+          fi
+      - if: steps.linux_frozen_gate.outputs.rust_missing == 'true' && inputs.prepare_linux_trace_rust == true
+        uses: actions-rust-lang/setup-rust-toolchain@a188e68d0fd2bd36ad51dccb2b07ba6e75105f30
+        with:
+          toolchain: 1.99.1
+          cache: false
+          build-warnings: ''
+      - name: Install exact existing producer Linux dependencies
+        run: sudo apt-get update && sudo apt-get install -y libgtk-4-dev libasound2-dev libwayland-dev pkg-config clang libclang-dev
+      - name: Re-observe exact tools and harmless trace after dependency setup, before Cargo
+        shell: bash
+        run: |
+          set -euo pipefail
+          umask 077
+          mkdir evidence
+          # The harmless fixture has its own exact read-only selector. Only this
+          # child sees these mode fields; actual job opt-in stays independent.
+          ROOT_CODEGEN=false FROZEN_LOCK=false LINUX_TRACE_ONLY=true timeout 45s python3 -B rillframe-dist/linux_0111_trace_preflight.py > evidence/linux-trace-preflight.json
+          test -s evidence/linux-trace-preflight.json
+          test "$(wc -c < evidence/linux-trace-preflight.json)" -le 32768
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          repository: longbridge/nsh
+          ref: 9b9260cd8ce04e797729e424c6188f79715bce85
+          path: upstream
+          persist-credentials: false
+      - run: python3 -B candidate/source.py upstream
+      - name: Verify exact frozen lock and one selected Linux graph (no resolution)
+        shell: bash
+        run: |
+          set -euo pipefail
+          umask 077
+          selected=0b58cd784cf0d8ab668538f6f6a476515331dba3afc38f7dbc514fcbe74d14b4
+          helper="$GITHUB_WORKSPACE/rillframe-dist/android_0111_producer_lock.py"
+          export NSH_0111_ORIGINAL_LOCK_TEST="$GITHUB_WORKSPACE/upstream/Cargo.lock"
+          (cd rillframe-dist && python3 -B -m unittest test_android_0111_frozen_four_patch_lock test_android_0111_producer_lock -q)
+          cd upstream
+          python3 -B "$helper" --source . --stage-frozen --expected-candidate-sha "$selected"
+          echo "$selected  Cargo.lock" | sha256sum -c -
+          python3 -B "$helper" --source . --verify-frozen
+          export NSH_AUDIT_ROOT_WITNESS=1 NSH_LINUX_EFFECTIVE_AUDIT=1
+          export NSH_AUDIT_ROOT_DRIVER_PINS="$(PYTHONPATH="$GITHUB_WORKSPACE/rillframe-dist" python3 -B -c 'import json; import linux_0111_frozen_cli as f; print(json.dumps({f.TARGET:f.reviewed_spec()["pin"]},sort_keys=True,separators=(",",":")))')"
+          PYTHONPATH="$GITHUB_WORKSPACE/rillframe-dist" python3 -B -c 'import os; from pathlib import Path; from linux_0111_frozen_cli import require_reviewed_linux_driver; require_reviewed_linux_driver(Path.cwd(),os.environ)'
+          timeout 600s cargo fetch --locked
+          echo "$selected  Cargo.lock" | sha256sum -c -
+          python3 -B "$helper" --source . --verify-frozen
+          metadata="$(mktemp "$RUNNER_TEMP/nsh-frozen-linux-metadata.XXXXXXXX")"
+          (ulimit -f 65536; timeout 120s cargo metadata --locked --offline --format-version 1 --filter-platform x86_64-unknown-linux-gnu > "$metadata")
+          python3 -B "$helper" --source . --verify-metadata "$metadata" --target x86_64-unknown-linux-gnu
+          rm -- "$metadata"
+          echo "$selected  Cargo.lock" | sha256sum -c -
+          python3 -B "$helper" --source . --verify-frozen
+      - name: Build one frozen Linux CLI and observe actual root effective linker
+        shell: bash
+        run: |
+          set -euo pipefail
+          umask 077
+          mkdir "$RUNNER_TEMP/nsh-0111-link-observation"
+          export NSH_AUDIT_DIR="$RUNNER_TEMP/nsh-0111-link-observation"
+          export NSH_AUDIT_SOURCE="$GITHUB_WORKSPACE/upstream"
+          export NSH_AUDIT_ROOT_WITNESS=1 NSH_LINUX_EFFECTIVE_AUDIT=1
+          export CARGO_NET_OFFLINE=true
+          export NSH_AUDIT_ROOT_DRIVER_PINS="$(PYTHONPATH="$GITHUB_WORKSPACE/rillframe-dist" python3 -B -c 'import json; import linux_0111_frozen_cli as f; print(json.dumps({f.TARGET:f.reviewed_spec()["pin"]},sort_keys=True,separators=(",",":")))')"
+          # No Cargo build until this mode's independently reviewed actual pins
+          # and frozen source contract are checked in the current hosted runner.
+          PYTHONPATH="$GITHUB_WORKSPACE/rillframe-dist" python3 -B -c 'import os; from pathlib import Path; from linux_0111_frozen_cli import require_reviewed_linux_driver; require_reviewed_linux_driver(Path("upstream").resolve(strict=True),os.environ)'
+          [[ -x rillframe-dist/android_0111_link_observer.py ]]
+          export RUSTC_WRAPPER="$GITHUB_WORKSPACE/rillframe-dist/android_0111_link_observer.py"
+          python3 -B candidate/cli.py upstream out/linux --frozen-four-patch-lock
+          unset RUSTC_WRAPPER
+          python3 -B rillframe-dist/android_0111_material_observation.py --part linux-cli --source upstream --map-dir "$NSH_AUDIT_DIR" --product out/linux/nsh --out evidence/material-observation.json --frozen-four-patch-lock
+          receipt="$NSH_AUDIT_DIR/x86_64-unknown-linux-gnu.effective-linker.json"
+          [[ -f "$receipt" && ! -L "$receipt" && -s "$receipt" && "$(wc -c < "$receipt")" -le 1048576 ]]
+          (set -o noclobber; cat "$receipt" > evidence/linux-effective-linker.json)
+          # Explicit sanitized subjects; no private raw exec trace or response.
+          # The existing bounded public map projection is retained alongside its digest.
+          sha256sum out/linux/nsh out/linux/receipt.json evidence/material-observation.json evidence/linux-effective-linker.json evidence/linux-trace-preflight.json > evidence/subject-checksums.txt
+      - name: Attest exact frozen Linux candidate and sanitized proofs (not release)
+        uses: actions/attest-build-provenance@977bb373ede98d70efdf65b84cb5f73e068dcc2a
+        with:
+          subject-checksums: evidence/subject-checksums.txt
+      - name: Retain exact Linux candidate and bounded public material observations
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+        with:
+          name: linux-0111-material-observation-frozen-four-patch-${{ github.run_attempt }}
+          path: |
+            out/linux/nsh
+            out/linux/LICENSE-APACHE
+            out/linux/receipt.json
+            evidence/material-observation.json
+            evidence/x86_64-unknown-linux-gnu.map.gz
+            evidence/linux-effective-linker.json
+            evidence/linux-trace-preflight.json
+            evidence/subject-checksums.txt
+            evidence/notice-candidates/
           if-no-files-found: error
           retention-days: 7

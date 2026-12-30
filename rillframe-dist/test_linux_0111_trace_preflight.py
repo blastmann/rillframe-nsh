@@ -41,6 +41,7 @@ class TraceFixtureTests(unittest.TestCase):
         wf=(root/".github/workflows/rillframe-promote.yml").read_bytes()
         self.assertEqual(wf,(root/"rillframe-dist/android-0111-material-observation.yml.in").read_bytes())
         old,new=wf.decode().split("  linux_effective_audit_preflight:\n",1)
+        new=new.split("\n  linux_frozen_cli:\n",1)[0]
         self.assertEqual(old.count("inputs.observe_linux_effective_audit_only == false && inputs.prepare_linux_trace_rust == false"),4)
         self.assertIn("inputs.observe_linux_driver_only == false && inputs.observe_linux_effective_audit_only == true",new)
         self.assertIn("steps.trace_gate.outputs.rust_missing == 'true' && inputs.prepare_linux_trace_rust == true",new)
@@ -52,6 +53,35 @@ class TraceFixtureTests(unittest.TestCase):
         self.assertLess(new.index("TRACE_EXACT_RUST_ABSENT_NO_SETUP_AUTHORITY"),new.index("rust_missing=true"))
         self.assertNotIn("apt-get",new);self.assertNotIn("cargo build",new)
         self.assertIn("path: linux-trace-evidence/trace-preflight.json",new)
+    def test_linux_frozen_workflow_exclusive(self):
+        import itertools,re
+        root=T.Path(T.__file__).resolve().parents[1]
+        wf=(root/".github/workflows/rillframe-promote.yml").read_text()
+        self.assertIn("build_linux_frozen_cli_only:\n        description:",wf)
+        self.assertIn("type: boolean\n        default: false",wf.split("build_linux_frozen_cli_only:",1)[1].split("expected_head:",1)[0])
+        guards=dict(re.findall(r"^  ([a-z_]+):\n    if: (github\.repository[^\n]+)$",wf,re.M))
+        self.assertEqual(len(guards),6)
+        fields={name:dict(re.findall(r"inputs\.([a-z_]+) == (true|false)",guard)) for name,guard in guards.items()}
+        names=sorted(set().union(*(x.keys() for x in fields.values())))
+        self.assertEqual(len(names),10)
+        admitted=[]
+        for combination in itertools.product(("true","false"),repeat=len(names)):
+            values=dict(zip(names,combination));matched=[name for name,requires in fields.items() if all(values[k]==v for k,v in requires.items())]
+            self.assertLessEqual(len(matched),1)
+            if values["build_linux_frozen_cli_only"]=="true":
+                self.assertTrue(not matched or matched==["linux_frozen_cli"])
+                if matched:admitted.append(values)
+            else:self.assertNotIn("linux_frozen_cli",matched)
+        self.assertEqual(len(admitted),2) # only optional pinned Rust setup differs
+        section=wf.split("\n  linux_frozen_cli:\n",1)[1]
+        self.assertEqual(section.count("python3 -B candidate/cli.py upstream out/linux --frozen-four-patch-lock"),1)
+        self.assertNotIn("candidate/android.py",section);self.assertNotIn("sdkmanager",section);self.assertNotIn("--licenses",section)
+        self.assertLess(section.index("require_reviewed_linux_driver(Path.cwd()"),section.index("timeout 600s cargo fetch --locked"))
+        self.assertLess(section.index("cargo metadata --locked --offline"),section.index("python3 -B candidate/cli.py"))
+        self.assertIn("export CARGO_NET_OFFLINE=true",section)
+        self.assertNotIn("contents: write",section);self.assertNotIn("path: out/",section)
+        self.assertNotIn("linux-effective-exec-raw",section)
+
     @unittest.skipUnless(sys.platform=="linux","requires POSIX executable/symlink semantics")
     def test_setup_guard_real_harmless_synthetic_paths(self):
         root=T.Path(T.__file__).resolve().parents[1]

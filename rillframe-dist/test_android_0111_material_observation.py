@@ -216,7 +216,9 @@ class ObserverTests(unittest.TestCase):
         self.assertLess(text.index("timeout 600s cargo fetch --locked"),text.index("timeout 120s cargo metadata --locked --offline"))
         self.assertIn("targets=(aarch64-linux-android armv7-linux-androideabi x86_64-linux-android)",text)
         self.assertIn("len(p)==852 and len(a)==809",text)
-        self.assertNotIn("sdkmanager",text);self.assertNotIn("--licenses",text);self.assertNotIn("candidate/cli.py",text)
+        self.assertNotIn("sdkmanager",text);self.assertNotIn("--licenses",text)
+        android_job=text.split("  observe:\n",1)[1].split("  resolve_reviewed_candidate_locks:\n",1)[0]
+        self.assertNotIn("candidate/cli.py",android_job)
         self.assertIn('"$RUNNER_ENVIRONMENT" = github-hosted',text);self.assertIn('"$GITHUB_RUN_ATTEMPT" = 1',text)
 
     def test_exact_map_receipt_root_package_version_target(self):

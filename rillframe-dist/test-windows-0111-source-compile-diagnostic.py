@@ -78,6 +78,21 @@ class Tests(unittest.TestCase):
         with patch.dict(g,{"SOURCE_FIRST_POLICY_SHA256":D["sha"](D["canonical"](p))}):
             for e in ({},{D["MODE"]:"true","RF_STANDARD_USER_NATIVE_0111":"true"},{"RF_STANDARD_USER_NATIVE_0111":"true","RF_NATIVE_0111":"true"}):
                 with self.assertRaises(ValueError):D["require_source_first_admission"](e)
+    def test_active_source_first_exact_layout_pure(self):
+        p=D["source_first_policy"]();g=D["require_source_first_admission"].__globals__
+        with tempfile.TemporaryDirectory() as td:
+            env={"RF_STANDARD_USER_NATIVE_0111":"true",D["MODE"]:"false","GITHUB_ACTIONS":"true","RUNNER_ENVIRONMENT":"github-hosted","RUNNER_OS":"Windows","GITHUB_REPOSITORY":O["REPO"],"GITHUB_REF":O["COMBINED_REF"],"GITHUB_WORKFLOW_REF":O["REPO"]+"/"+O["WORKFLOW"]+"@"+O["COMBINED_REF"],"GITHUB_EVENT_NAME":"workflow_dispatch","GITHUB_RUN_ATTEMPT":"1","GITHUB_SHA":"a"*40,"RF_EXPECTED_RECIPE_SHA":"a"*40,"RF_EXPECTED_RECIPE_TREE":"b"*40,"GITHUB_RUN_ID":"123","RUNNER_TEMP":td}
+            raw=b"synthetic exact layout bytes";step={"receiptSha256":D["sha"](raw)}
+            def layout(scope,runner,current):
+                self.assertEqual(scope,{"recipeHead":"a"*40,"recipeTree":"b"*40,"runId":123});self.assertEqual(current,env)
+                return raw,step
+            native_value=D["N"]["native_policy"]();native=dict(D["N"],native_policy=lambda:native_value,require_admission=lambda current: self.assertEqual(current,env))
+            with patch.dict(g,{"N":native}),patch.object(runpy,"run_path",return_value={"layout_step":layout}):
+                accepted,identity,actual,external=D["require_source_first_admission"](env)
+                self.assertEqual(accepted,p);self.assertEqual(actual,raw);self.assertEqual(external,step);self.assertEqual(identity["runId"],123)
+                for name in D["OTHERS"]:
+                    if name!="RF_STANDARD_USER_NATIVE_0111":
+                        with self.assertRaises(ValueError):D["require_source_first_admission"](env|{name:"true"})
     def test_source_first_reject_ambient_wrapper_or_layout(self):
         D["reject_ambient_source_first"]({"RUSTC":"exact","CARGO_TARGET_DIR":"exact"})
         for name in ("RUSTC_WRAPPER","Rustc_Workspace_Wrapper","__CARGO_DEFAULT_LIB_METADATA","cargo_build_build_dir","CARGO_UNSTABLE_BUILD_DIR_NEW_LAYOUT"):

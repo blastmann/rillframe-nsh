@@ -1,0 +1,131 @@
+"""Dormant bounded MSVC format-only fixture; no Cargo, candidate or DLL load."""
+import hashlib,json,os,re,runpy,subprocess,sys
+from contextlib import ExitStack
+from pathlib import Path
+HERE=Path(__file__).resolve().parent;ROOT=HERE.parent
+G=runpy.run_path(str(HERE/"windows-0111-standard-user-contract.py"))
+T=runpy.run_path(str(HERE/"windows-0111-toolchain-observation.py"))
+F=runpy.run_path(str(HERE/"windows-0111-final-link-proof.py"));L=runpy.run_path(str(HERE/"windows-0111-linked-material-observation.py"))
+POLICY_SHA256=None
+GUARD_SHA="80ef189f8abea60b17d2bcea028ce9a49a7e23584466f26555d89061a214c666"
+ENTRY=b'extern "C" int nsh_cxx_guard(void (*body)(void*), void* context);\nextern "C" __declspec(dllexport) int rf_fixture_entry(void (*body)(void*), void* context) { return nsh_cxx_guard(body, context); }\n'
+MAX_TEXT=256<<10;MAX_LINES=128;MAX_SHAPE=512
+MODES=("RF_NATIVE_0111","RF_NATIVE_HOST_0111","RF_NATIVE_BASELINE_0111","RF_STANDARD_USER_PREFLIGHT_0111","RF_STANDARD_USER_CPWL_0111","RF_STANDARD_USER_NATIVE_0111")
+# Only exact public synthetic names and documented structural words survive.
+# All other text becomes an opaque placeholder, including arbitrary paths,
+# object/symbol spellings, usernames, addresses and unknown encodings.
+SAFE=frozenset("Searching Loaded Found Referenced in Finished searching library libraries Publics by Value Lib Object Static symbols Address Rva Base f i fixture_guard lib fixture_entry obj fixture o cxx_guard fixture elf dll vcruntime msvcrt vcruntime140_1 vcruntime140 nsh_cxx_guard nsh_cxx_guard_test_throw rf_fixture_entry __CxxFrameHandler4 __imp___CxxFrameHandler4".casefold().split())
+RELEVANT=re.compile(rb"(?:\b(?:Loaded|Found|Referenced)\b|fixture_guard|fixture_entry|nsh_cxx_guard|__CxxFrameHandler4|vcruntime|Publics by Value|Static symbols)",re.I)
+WORD=re.compile(r"[A-Za-z_0-9]+")
+def need(ok):G["need"](ok,"LINK_FORMAT_FIXTURE_NONPASS")
+def sha(raw):return hashlib.sha256(raw).hexdigest()
+def canonical(x):return G["canonical"](x)
+def projection(raw):
+    need(type(raw) is bytes and 0<len(raw)<=MAX_TEXT)
+    rows=[];matched=0;counts={k:0 for k in ("Searching","Loaded","Found","Referenced")}
+    for line in raw.splitlines():
+        for tag in counts:
+            if re.match(rb"^\s*"+tag.encode()+rb"\b",line,re.I):counts[tag]+=1
+        if not RELEVANT.search(line):continue
+        matched+=1
+        if len(rows)>=MAX_LINES:continue
+        # The output is a *shape*, not reconstruction of an unobserved log.
+        # Preserve punctuation needed to distinguish colon/member and
+        # parentheses; all other tokens are fixed-safe words or opaque.
+        txt=line.decode("ascii",errors="replace");txt=WORD.sub(lambda m:m.group(0) if m.group(0).casefold() in SAFE else "#" if m.group(0).isdigit() else "~",txt)
+        txt=re.sub(r"[^A-Za-z_0-9~# ./\\:()\[\]-]","?",txt)
+        rows.append({"rawSha256":sha(line),"bytes":len(line),"shape":txt[:MAX_SHAPE],"shapeTruncated":len(txt)>MAX_SHAPE})
+    return {"rawSha256":sha(raw),"bytes":len(raw),"lineFormats":rows,"relevantLines":matched,"truncated":matched>len(rows),"recognizedVerbCounts":counts}
+def validate_projection(row):
+    need(G["exact"](row,"rawSha256 bytes lineFormats relevantLines truncated recognizedVerbCounts") and G["digest"](row["rawSha256"]) and G["uint"](row["bytes"],MAX_TEXT) and row["bytes"]>0 and type(row["lineFormats"]) is list and len(row["lineFormats"])<=MAX_LINES and G["uint"](row["relevantLines"],MAX_TEXT) and row["relevantLines"]>=len(row["lineFormats"]) and row["truncated"] is (row["relevantLines"]>len(row["lineFormats"])) and G["exact"](row["recognizedVerbCounts"],"Searching Loaded Found Referenced"))
+    need(all(G["uint"](v,MAX_TEXT) for v in row["recognizedVerbCounts"].values()))
+    for line in row["lineFormats"]:
+        need(G["exact"](line,"rawSha256 bytes shape shapeTruncated") and G["digest"](line["rawSha256"]) and G["uint"](line["bytes"],MAX_TEXT) and type(line["shape"]) is str and len(line["shape"])<=MAX_SHAPE and type(line["shapeTruncated"]) is bool and all(m.group(0).casefold() in SAFE for m in WORD.finditer(line["shape"])))
+    return row
+def policy():
+    return {"schema":1,"scope":"TINY_HOSTED_MSVC_LINK_FORMAT_ONLY","guardSha256":GUARD_SHA,"entrySha256":sha(ENTRY),"maxTextBytes":MAX_TEXT,"maxLineFormats":MAX_LINES,"compilerCommands":4,"dumpbinCommands":3,"candidateLoaded":False,"cargoInvoked":False,"releaseAuthorized":False}
+def require_admission(env):
+    G["need"](POLICY_SHA256 is not None,"LINK_FORMAT_FIXTURE_NOT_ADMITTED")
+    need(sha(canonical(policy()))==POLICY_SHA256 and env.get("RF_LINK_FORMAT_FIXTURE_0111")=="true" and all(env.get(k,"false")=="false" for k in MODES))
+    need(env.get("GITHUB_ACTIONS")=="true" and env.get("RUNNER_ENVIRONMENT")=="github-hosted" and env.get("RUNNER_OS")=="Windows" and env.get("GITHUB_REPOSITORY")==G["REPO"] and env.get("GITHUB_REF")==G["REF"] and env.get("GITHUB_WORKFLOW_REF")==G["WORKFLOW"] and env.get("GITHUB_EVENT_NAME")=="workflow_dispatch" and env.get("GITHUB_RUN_ATTEMPT")=="1")
+    return policy()
+def commands(paths,lib,work,vc_lib):
+    # All inputs are exact owned paths or independently held installed tools
+    # and import library. No user source, Rust, Cargo, PATH fallback or run.
+    cl,link,dump=(paths[n] for n in T["TOOLS"])
+    guard=work/"0000000000000000-cxx_guard.o";entry=work/"fixture_entry.obj";archive=work/"fixture_guard.lib";out=work/"fixture.dll";mapped=work/"fixture.map"
+    flags=["/c","/MD","/EHs","/EHc-","/Gy","/GS-","/Zl","/Od"]
+    return [("guard",[cl,*flags,"/Fo:"+str(guard),work/"fixture_guard.cpp"]),("entry",[cl,*flags,"/Fo:"+str(entry),work/"fixture_entry.cpp"]),("archive",[lib,"/MACHINE:X64","/OUT:"+str(archive),guard]),("link",[link,"/DLL","/NOENTRY","/MACHINE:X64","/NODEFAULTLIB","/INCREMENTAL:NO","/OPT:REF","/VERBOSE:LIB","/MAP:"+str(mapped),"/OUT:"+str(out),entry,archive,vc_lib/"vcruntime.lib",vc_lib/"msvcrt.lib"]),("object-symbols",[dump,"/SYMBOLS",guard]),("archive-symbols",[dump,"/SYMBOLS",archive]),("imports",[dump,"/IMPORTS",out])]
+def file_raw(p,cap):
+    meta=T["public_file"](p,cap);raw=p.read_bytes();need(meta=={"sha256":sha(raw),"size":len(raw)});return raw
+
+def main():
+    require_admission(os.environ);need(os.name=="nt")
+    O=runpy.run_path(str(HERE/"observe-windows-0111-producer.py"));head=O["run"](["git","rev-parse","HEAD"]);tree=O["run"](["git","rev-parse","HEAD^{tree}"]);identity=O["hosted_identity"](os.environ,head,tree);O["attest_source_paths"]()
+    runner=F["canonical"](Path(os.environ["RUNNER_TEMP"]).resolve(strict=True));work=runner/("nsh-0111-link-format-"+str(identity["runId"]));need(not work.exists() and not (runner/"nsh-desktop-cargo").exists());work.mkdir(exist_ok=False)
+    stage="tools";result={"schema":1,"scope":"TINY_HOSTED_MSVC_LINK_FORMAT_ONLY",**identity,"status":"NONPASS","failedStage":None,"candidateLoaded":False,"cargoInvoked":False,"fixtureExecuted":False,"releaseAuthorized":False,"linkedClosureVerified":False,"policySha256":POLICY_SHA256,"observations":{}}
+    try:
+        env={k:v for k,v in os.environ.items() if k.casefold() not in {"cl","_cl_","link","_link_","lib","libpath","include"}};env.update(TEMP=str(work),TMP=str(work))
+        paths,tc=T["discover"](work,env);H=runpy.run_path(str(HERE/"windows-0111-native-host-preflight.py"));N=runpy.run_path(str(HERE/"windows-0111-standard-user-native-runtime.py"));need(H["stable_toolchain_projection"](tc)==N["native_policy"]()["stableToolchain"])
+        link=paths["link.exe"];lib=F["canonical"](link.parent/"lib.exe");vc_lib=F["canonical"](link.parents[3]/"lib/x64");need(lib.parent==link.parent)
+        api=F["api_scope"]();S=runpy.run_path(str(HERE/"windows-0111-held-signature-observation.py"));trust=S["APIs"]();capture=runpy.run_path(str(HERE/"windows-0111-owned-native.py"))["capture_native_proof"]
+        with ExitStack() as stack:
+            held={};link_signer=None
+            for n,p in {**paths,"lib.exe":lib}.items():
+                h=stack.enter_context(api.held(p,False));meta=T["public_file"](p,T["MAX_TOOL"]);need(h[2]==meta["sha256"])
+                if n in paths:need(meta=={k:tc["tools"][n][k] for k in ("sha256","size")})
+                if n in ("link.exe","lib.exe"):
+                    info=S["FILE_INFO"](__import__("ctypes").sizeof(S["FILE_INFO"]),str(p),h[0],None);sig=H["signature_projection"](trust.verify(1,info));need(H["coherent_signature"](sig))
+                    if n=="link.exe":
+                        need(sha(canonical(sig))==N["native_policy"]()["tools"][n]["signatureSha256"]);link_signer=sig["signer"]["derSha256"]
+                    else:
+                        need(link_signer is not None and sig["signer"]["derSha256"]==link_signer)
+                        result["observations"]["libraryManager"]={**meta,"signatureSha256":sha(canonical(sig)),"sameExactHeldLinkSigner":True}
+                held[n]=h
+            for name in ("vcruntime.lib","msvcrt.lib"):p=F["canonical"](vc_lib/name);h=stack.enter_context(api.held(p,False));meta=T["public_file"](p,64<<20);need(h[2]==meta["sha256"]);result["observations"][name]=meta
+            result["observations"]["toolchain"]=tc
+            stage="source";source=F["canonical"](ROOT/"crates/nsh-platform-windows/src/cxx_guard.cpp");h=stack.enter_context(api.held(source,False));raw=file_raw(source,4096);need(h[2]==sha(raw)==GUARD_SHA)
+            for name,b in (("fixture_guard.cpp",raw),("fixture_entry.cpp",ENTRY)):
+                with (work/name).open("xb") as f:f.write(b)
+                h=stack.enter_context(api.held(work/name,False));need(h[2]==sha(b))
+            # Subsequent exact outputs are held before use. All commands are
+            # bounded owned Job children; no invocation of the resulting DLL.
+            outputs={"guard":"0000000000000000-cxx_guard.o","entry":"fixture_entry.obj","archive":"fixture_guard.lib","link":"fixture.dll"};observations={};raws={};result["observations"]["commands"]=observations
+            for tag,argv in commands(paths,lib,work,vc_lib):
+                stage=tag;obs=capture([str(x) for x in argv],work,env,timeout=45,observed=True);body=obs.pop("stdout").encode("utf-8");need(len(body)==obs["stdoutBytes"] and sha(body)==obs["stdoutSha256"] and obs["stderrBytes"]==0 and obs["rootExitCode"]==0 and obs["jobActiveProcesses"]==0 and obs["naturalDrain"] is True)
+                observations[tag]={k:v for k,v in obs.items() if k not in ("rootPid","rootCreation")};raws[tag]=body
+                if tag in outputs:
+                    p=F["canonical"](work/outputs[tag]);h=stack.enter_context(api.held(p,False));meta=T["public_file"](p,16<<20);need(h[2]==meta["sha256"]);observations[tag]["output"]=meta
+                if tag=="link":
+                    mp=F["canonical"](work/"fixture.map");h=stack.enter_context(api.held(mp,False));map_raw=file_raw(mp,MAX_TEXT);need(h[2]==sha(map_raw))
+            result["observations"]["commands"]=observations
+            stage="projection";obj=file_raw(work/"0000000000000000-cxx_guard.o",16<<20);archive=file_raw(work/"fixture_guard.lib",16<<20)
+            result["observations"]["archiveMember"]=T["verify_coff_archive_member"](obj,archive,"0000000000000000-cxx_guard.o")
+            result["observations"]["verboseShape"]=projection(raws["link"]);result["observations"]["mapShape"]=projection(map_raw)
+            result["observations"]["existingVerboseProjection"]=F["project_verbose"](raws["link"]);result["observations"]["existingMapProjection"]=F["project_map"](map_raw)
+            allowed={work/"fixture_guard.lib",vc_lib/"vcruntime.lib",vc_lib/"msvcrt.lib"}
+            def read_archive(path,limit):
+                need(path in allowed);return L["archive_hash"](path,min(limit,64<<20))
+            result["observations"]["existingLinkedProjection"]=L["observation"](raws["link"],map_raw,observations["link"]["output"]["sha256"],[],{"build-target":work,"msvc-x64-libraries":vc_lib},archive_reader=read_archive)
+            result["observations"]["fh4"]=T["parse_outputs"](raws["object-symbols"],raws["archive-symbols"],raws["imports"],raws["link"],link)
+            result["observations"]["fh4"]["actualLinkerInvocationObserved"]=False # rustc log predicate has no scope in this direct fixture
+            result["observations"]["directOwnedLinkInvocationObserved"]=True
+            projected=result["observations"]["existingLinkedProjection"];known=observations["archive"]["output"]["sha256"]
+            result["observations"]["existingParserMatchedKnownArchive"]=any(row["status"]=="ARCHIVE_BYTES_OBSERVED" and row["archive"]["sha256"]==known for row in projected["records"])
+            result["observations"]["existingParserFh4CausalRows"]=result["observations"]["existingVerboseProjection"]["fh4AdjacentCausalCandidates"]
+            need(result["observations"]["fh4"]["objectUndefinedFh4"] and result["observations"]["fh4"]["archiveUndefinedFh4"] and result["observations"]["fh4"]["finalDumpbinFh4"])
+        result["status"]="ACTUAL_FORMAT_OBSERVED_REVIEW_REQUIRED";code=0
+    except Exception:
+        result["failedStage"]=stage;code=2
+    for key in ("verboseShape","mapShape"):
+        if key in result["observations"]:validate_projection(result["observations"][key])
+    need(result["status"] in ("NONPASS","ACTUAL_FORMAT_OBSERVED_REVIEW_REQUIRED") and all(result[k] is False for k in ("candidateLoaded","cargoInvoked","fixtureExecuted","releaseAuthorized","linkedClosureVerified")))
+    raw=canonical(result);need(0<len(raw)<=256<<10);runpy.run_path(str(HERE/"windows-desktop-source-paths.py"))["require_no_private_paths"](raw)
+    with (work/"format-evidence.json").open("xb") as f:f.write(raw)
+    out=F["canonical"](Path(os.environ["GITHUB_OUTPUT"]));need(out.is_relative_to(runner) and out.parent.name=="_runner_file_commands")
+    with out.open("a",encoding="ascii",newline="\n") as f:f.write("format_evidence_ready=true\nrun_id="+str(identity["runId"])+"\n")
+    O["attest_source_paths"]();return code
+if __name__=="__main__":
+    try:code=main()
+    except Exception:print("LINK_FORMAT_FIXTURE_NOT_ADMITTED_OR_NONPASS");code=2
+    raise SystemExit(code)

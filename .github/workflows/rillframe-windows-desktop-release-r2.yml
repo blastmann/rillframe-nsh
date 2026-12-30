@@ -37,6 +37,11 @@ on:
         type: boolean
         default: false
         required: true
+      observe_0111_link_format_fixture:
+        description: Tiny separate MSVC archive/link/map format evidence only (no Cargo or candidate native load)
+        type: boolean
+        default: false
+        required: true
       expected_recipe_sha:
         description: Exact independently reviewed producer recipe commit
         type: string
@@ -66,6 +71,7 @@ jobs:
       RF_NATIVE_0111: ${{ inputs.observe_0111_native }}
       RF_NATIVE_BASELINE_0111: ${{ inputs.observe_0111_native_baseline }}
       RF_STANDARD_USER_CPWL_0111: ${{ inputs.observe_0111_standard_user_cpwl }}
+      RF_LINK_FORMAT_FIXTURE_0111: ${{ inputs.observe_0111_link_format_fixture }}
       RF_STANDARD_USER_NATIVE_0111: ${{ inputs.observe_0111_standard_user_native }}
       RF_STANDARD_USER_PREFLIGHT_0111: ${{ inputs.observe_0111_standard_user_preflight }}
       RF_EXPECTED_RECIPE_SHA: ${{ inputs.expected_recipe_sha }}
@@ -91,6 +97,8 @@ jobs:
           if ($env:RF_STANDARD_USER_CPWL_0111 -eq 'true' -and ($env:RF_NATIVE_0111 -ne 'false' -or $env:RF_NATIVE_HOST_0111 -ne 'false' -or $env:RF_NATIVE_BASELINE_0111 -ne 'false')) { throw 'Separate CPWL only' }
           if ($env:RF_STANDARD_USER_NATIVE_0111 -notin @('true','false')) { throw 'Invalid standard native mode' }
           if ($env:RF_STANDARD_USER_NATIVE_0111 -eq 'true' -and ($env:RF_STANDARD_USER_CPWL_0111 -ne 'false' -or $env:RF_NATIVE_0111 -ne 'false' -or $env:RF_NATIVE_HOST_0111 -ne 'false' -or $env:RF_NATIVE_BASELINE_0111 -ne 'false')) { throw 'Separate standard native only' }
+          if ($env:RF_LINK_FORMAT_FIXTURE_0111 -notin @('true','false')) { throw 'Invalid link fixture mode' }
+          if ($env:RF_LINK_FORMAT_FIXTURE_0111 -eq 'true' -and ($env:RF_STANDARD_USER_NATIVE_0111 -ne 'false' -or $env:RF_STANDARD_USER_CPWL_0111 -ne 'false' -or $env:RF_NATIVE_0111 -ne 'false' -or $env:RF_NATIVE_HOST_0111 -ne 'false' -or $env:RF_NATIVE_BASELINE_0111 -ne 'false')) { throw 'Separate tiny link format fixture only' }
           $head = git rev-parse HEAD
           if ($LASTEXITCODE -ne 0 -or $head -cne $env:GITHUB_SHA -or $head -cne $env:RF_EXPECTED_RECIPE_SHA) { throw 'Recipe head differs' }
           $tree = git rev-parse 'HEAD^{tree}'
@@ -143,8 +151,23 @@ jobs:
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           python -B rillframe-dist/test-windows-0111-standard-user-native-runtime.py
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          python -B -c "import runpy,os; o=runpy.run_path('rillframe-dist/observe-windows-0111-producer.py'); o['attest_source_paths'](); o['standard_preflight']() if os.environ.get('RF_STANDARD_USER_CPWL_0111')=='true' else (o['native_preflight'](),o['baseline_only_preflight']())"
+          python -B rillframe-dist/test-windows-0111-link-format-fixture.py
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          python -B -c "import runpy,os; o=runpy.run_path('rillframe-dist/observe-windows-0111-producer.py'); o['attest_source_paths'](); None if os.environ.get('RF_LINK_FORMAT_FIXTURE_0111')=='true' else (o['standard_preflight']() if os.environ.get('RF_STANDARD_USER_CPWL_0111')=='true' else (o['native_preflight'](),o['baseline_only_preflight']()))"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Separate tiny MSVC link format fixture only
+        if: inputs.observe_0111_link_format_fixture
+        timeout-minutes: 8
+        id: link_format_fixture
+        run: python -I -S -B rillframe-dist/windows-0111-link-format-fixture.py
+      - name: Upload sanitized tiny MSVC format evidence only
+        if: always() && inputs.observe_0111_link_format_fixture && steps.link_format_fixture.outputs.format_evidence_ready == 'true' && steps.link_format_fixture.outputs.run_id == github.run_id
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+        with:
+          name: nsh-windows-0111-tiny-link-format-only
+          path: ${{ runner.temp }}/nsh-0111-link-format-${{ github.run_id }}/format-evidence.json
+          if-no-files-found: error
+          retention-days: 7
       - name: Separate harmless CPWL standard-user preflight
         if: inputs.observe_0111_standard_user_cpwl
         timeout-minutes: 8
@@ -172,14 +195,14 @@ jobs:
           if-no-files-found: error
           retention-days: 7
       - uses: actions-rust-lang/setup-rust-toolchain@a188e68d0fd2bd36ad51dccb2b07ba6e75105f30
-        if: '!inputs.observe_0111_standard_user_preflight && !inputs.observe_0111_standard_user_cpwl'
+        if: '!inputs.observe_0111_standard_user_preflight && !inputs.observe_0111_standard_user_cpwl && !inputs.observe_0111_link_format_fixture'
         with:
           toolchain: 1.99.1-x86_64-pc-windows-msvc
           cache: false
           override: false
           build-warnings: ''
       - name: Use exact compiler
-        if: '!inputs.observe_0111_standard_user_preflight && !inputs.observe_0111_standard_user_cpwl'
+        if: '!inputs.observe_0111_standard_user_preflight && !inputs.observe_0111_standard_user_cpwl && !inputs.observe_0111_link_format_fixture'
         shell: pwsh
         run: |
           $rustc = rustup which rustc
@@ -199,7 +222,7 @@ jobs:
           if-no-files-found: error
           retention-days: 7
       - name: Observe locked graph, same-source CLI and Windows DLL/ABI evidence
-        if: '!inputs.observe_0111_native_host && !inputs.observe_0111_standard_user_preflight && !inputs.observe_0111_standard_user_cpwl'
+        if: '!inputs.observe_0111_native_host && !inputs.observe_0111_standard_user_preflight && !inputs.observe_0111_standard_user_cpwl && !inputs.observe_0111_link_format_fixture'
         id: observe
         env:
           RF_STANDARD_LAYOUT_OUTCOME: ${{ steps.native_layout.outcome }}

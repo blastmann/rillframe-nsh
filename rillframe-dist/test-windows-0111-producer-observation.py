@@ -508,7 +508,7 @@ class Producer(unittest.TestCase):
         self.assertNotIn("nsh_platform_windows.dll", workflow)
         for name in M["EVIDENCE_NAMES"] | {"SHA256SUMS"}:
             self.assertIn("/evidence/" + name, workflow)
-        self.assertEqual(workflow.count("actions/upload-artifact@"), 8)
+        self.assertEqual(workflow.count("actions/upload-artifact@"), 9)
         self.assertEqual(workflow.count("/standard-user-preflight.json"),0)
         self.assertEqual(workflow.count("/standard-user-cpwl-preflight.json"),1)
         self.assertIn("observe_0111_standard_user_cpwl:",workflow)
@@ -526,7 +526,7 @@ class Producer(unittest.TestCase):
             self.assertEqual(workflow.count("/standard-user-foreign-evidence/"+name),1)
         self.assertNotIn("/standard-user-foreign-evidence/*",workflow)
         self.assertIn("observe_0111_native_host:",workflow)
-        self.assertIn("if: '!inputs.observe_0111_native_host && !inputs.observe_0111_standard_user_preflight && !inputs.observe_0111_standard_user_cpwl'",workflow)
+        self.assertIn("if: '!inputs.observe_0111_native_host && !inputs.observe_0111_standard_user_preflight && !inputs.observe_0111_standard_user_cpwl && !inputs.observe_0111_link_format_fixture'",workflow)
         self.assertEqual(workflow.count("/evidence/host-pins.json"),1)
         self.assertIn("observe_0111_native:",workflow)
         self.assertIn("inputs.observe_0111_native && steps.observe.outputs.native_evidence_ready == 'true'",workflow)

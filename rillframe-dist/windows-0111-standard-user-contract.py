@@ -32,6 +32,7 @@ def uint(s,maxvalue=0xffffffff):return type(s) is int and 0<=s<=maxvalue
 def canonical(x):return json.dumps(x,sort_keys=True,separators=(",",":"),ensure_ascii=True,allow_nan=False).encode("ascii")+b"\n"
 def exact(x,keys):return type(x) is dict and set(x)==set(keys.split())
 def require_context(env):
+    need(env.get("RF_LINK_FORMAT_FIXTURE_0111","false")=="false","Separate tiny fixture is not a standard-user mode")
     expect={"RF_NATIVE_HOST_0111":"false","RF_NATIVE_0111":"false","RF_NATIVE_BASELINE_0111":"false","GITHUB_ACTIONS":"true","RUNNER_ENVIRONMENT":"github-hosted","RUNNER_OS":"Windows","GITHUB_REPOSITORY":REPO,"GITHUB_EVENT_NAME":"workflow_dispatch","GITHUB_RUN_ATTEMPT":"1","GITHUB_REF":REF,"GITHUB_WORKFLOW_REF":WORKFLOW}
     old=env.get("RF_STANDARD_USER_PREFLIGHT_0111","false");new=env.get("RF_STANDARD_USER_CPWL_0111","false")
     native=env.get("RF_STANDARD_USER_NATIVE_0111","false")

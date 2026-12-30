@@ -7,6 +7,11 @@ on:
         type: boolean
         default: false
         required: true
+      observe_0111_native:
+        description: Request separately reviewed hosted synthetic native evidence (never release)
+        type: boolean
+        default: false
+        required: true
       expected_recipe_sha:
         description: Exact independently reviewed producer recipe commit
         type: string
@@ -32,6 +37,7 @@ jobs:
       RUST_MIN_STACK: "268435456"
       CARGO_INCREMENTAL: "0"
       LIBCLANG_PATH: C:\Program Files\LLVM\bin
+      RF_NATIVE_0111: ${{ inputs.observe_0111_native }}
       RF_EXPECTED_RECIPE_SHA: ${{ inputs.expected_recipe_sha }}
       RF_EXPECTED_RECIPE_TREE: ${{ inputs.expected_recipe_tree }}
     steps:
@@ -70,7 +76,13 @@ jobs:
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           python -B rillframe-dist/test-windows-0111-v6-validation.py
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          python -B -c "import runpy; runpy.run_path('rillframe-dist/observe-windows-0111-producer.py')['attest_source_paths']()"
+          python -B rillframe-dist/test-windows-0111-restricted-native-candidate.py
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          python -B rillframe-dist/test-windows-0111-same-run-native.py
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          python -B rillframe-dist/test-windows-0111-native-evidence.py
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          python -B -c "import runpy; runpy.run_path('rillframe-dist/observe-windows-0111-producer.py')['attest_source_paths'](); runpy.run_path('rillframe-dist/observe-windows-0111-producer.py')['native_preflight']()"
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       - uses: actions-rust-lang/setup-rust-toolchain@a188e68d0fd2bd36ad51dccb2b07ba6e75105f30
         with:
@@ -97,5 +109,13 @@ jobs:
             ${{ runner.temp }}/nsh-0111-producer-${{ github.run_id }}/evidence/cargo-review.json
             ${{ runner.temp }}/nsh-0111-producer-${{ github.run_id }}/evidence/workspace-asset-candidates.json
             ${{ runner.temp }}/nsh-0111-producer-${{ github.run_id }}/evidence/SHA256SUMS
+          if-no-files-found: error
+          retention-days: 7
+      - name: Upload separate sanitized native evidence only
+        if: always() && inputs.observe_0111_native && steps.observe.outputs.native_evidence_ready == 'true' && steps.observe.outputs.run_id == github.run_id
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+        with:
+          name: nsh-windows-0111-native-observation-only
+          path: ${{ runner.temp }}/nsh-0111-producer-${{ github.run_id }}/native-evidence/native-evidence.json
           if-no-files-found: error
           retention-days: 7

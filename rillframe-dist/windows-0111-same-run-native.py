@@ -23,8 +23,9 @@ AUTH_FIELDS=("publishEligible","noticePolicyApproved","linkedBomVerified","relea
 HEX=re.compile(r"[0-9a-f]{64}\Z")
 MAX_CARGO_JSON=16<<20
 MAX_EXE=256<<20
-NATIVE_POLICY_SHA256=None
-NATIVE_REVIEWED_PLAN_BASE=None
+OWNER=runpy.run_path(str(HERE/"windows-0111-native-owner-admission.py"))
+NATIVE_POLICY_SHA256=OWNER["POLICY_SHA256"]
+NATIVE_REVIEWED_PLAN_BASE=OWNER["REVIEWED_PLAN_BASE"]
 RETENTION_POLICY_SHA256=None
 
 def need(ok,label):
@@ -153,7 +154,7 @@ def verify_source_results(raw,names):
     summaries=[l for l in raw.splitlines() if l.startswith("test result:")]
     expected={f"test {n} ... ok" for n in names}
     need(len(tests)==len(expected) and set(tests)==expected and len(summaries)==1 and re.fullmatch(rf"test result: ok\. {len(names)} passed; 0 failed; 0 ignored; 0 measured; [0-9]+ filtered out; finished in [0-9]+(?:\.[0-9]+)?s",summaries[0]),"actual source native exact test results differ")
-    return {"passed":len(names),"failed":0,"ignored":0,"stdoutSha256":sha(raw.encode()),"scope":"SOURCE_TEST_EXECUTABLE_NOT_CANDIDATE_DLL"}
+    return {"passed":len(names),"failed":0,"ignored":0,"names":list(names),"stdoutSha256":sha(raw.encode()),"scope":"SOURCE_TEST_EXECUTABLE_NOT_CANDIDATE_DLL"}
 
 def verify_listing(raw):
     SOURCE_TESTS["verify_listing"](raw)
@@ -171,6 +172,7 @@ def compile_source_child(plan_path,policy_path,root,target,cargo,work):
     """Actual future child is itself in existing parent's owned Job."""
     need(NATIVE_POLICY_SHA256 is not None,"SAME_RUN_NATIVE_OWNER_POLICY_NOT_ADMITTED")
     plan=read_canonical(plan_path);policy=read_canonical(policy_path);require_native_admission(policy,plan)
+    need(OWNER["require_hosted"](os.environ)==policy,"held source child owner policy")
     root=Path(root);target=Path(target);work=Path(work);cargo=recipe_file(cargo)
     need(Path(os.environ["CARGO_TARGET_DIR"])==target and target==work/"cargo" and file_meta(cargo)["sha256"]==policy["cargoSha256"],"source compile pinned target/tool")
     need(sha((root/"Cargo.lock").read_bytes().replace(b"\r\n",b"\n"))==LOCK,"source compile immutable lock")
@@ -288,6 +290,7 @@ def hosted_d3d_capability_child(plan_path,policy_path):
     """Future isolated source-hosted WARP capability, not hardware proof."""
     need(NATIVE_POLICY_SHA256 is not None,"SAME_RUN_NATIVE_OWNER_POLICY_NOT_ADMITTED")
     plan=read_canonical(plan_path);policy=read_canonical(policy_path);require_native_admission(policy,plan)
+    need(OWNER["require_hosted"](os.environ)==policy,"held source child owner policy")
     need(policy["allowHostedD3dFixture"] is True and digest(policy["d3d11Sha256"]),"exact hosted D3D capability policy")
     a=runpy.run_path(str(HERE/"windows-0111-restricted-access-observation.py"))["APIs"]()
     d3d=a.system_root()/"d3d11.dll"
@@ -399,6 +402,7 @@ def _source_capture_commands(policy,plan,root,target,work,env,tool_paths,progres
 def run_same_run_native(receipt,graph_raw,policy,*,root,work,target,dll,staged,cli,bundles,env,tool_paths):
     """Prospective exact insertion in same existing observer; no second DLL link."""
     need(NATIVE_POLICY_SHA256 is not None,"SAME_RUN_NATIVE_OWNER_POLICY_NOT_ADMITTED")
+    need(OWNER["require_hosted"](os.environ)==policy,"exact immutable native owner policy")
     plan=build_same_run_plan(receipt,graph_raw);owner_sha=require_native_admission(policy,plan)
     validate_runtime_owner_policy(policy,receipt)
     need(policy["linkerSha256"]==receipt["toolchainPreflight"]["tools"]["link.exe"]["sha256"],"owner policy exact observed linker")
@@ -424,7 +428,7 @@ def run_same_run_native(receipt,graph_raw,policy,*,root,work,target,dll,staged,c
                 try:
                     data=make_foreign_stage(work,case,api)
                     profile,temp=data/"profile",data/"temp";system=api.system_root().parent
-                    child_env={"SystemRoot":str(system),"WINDIR":str(system),"PATH":str(system/"System32"),"USERPROFILE":str(profile),"TEMP":str(temp),"TMP":str(temp),"PYTHONNOUSERSITE":"1"}
+                    child_env={**{k:os.environ[k] for k in ("RF_NATIVE_0111","GITHUB_ACTIONS","RUNNER_ENVIRONMENT","RUNNER_OS","GITHUB_REPOSITORY","GITHUB_EVENT_NAME","GITHUB_RUN_ATTEMPT","GITHUB_REF","GITHUB_WORKFLOW_REF","RF_EXPECTED_RECIPE_SHA","GITHUB_SHA","RF_EXPECTED_RECIPE_TREE","GITHUB_RUN_ID")},"SystemRoot":str(system),"WINDIR":str(system),"PATH":str(system/"System32"),"USERPROFILE":str(profile),"TEMP":str(temp),"TMP":str(temp),"PYTHONNOUSERSITE":"1"}
                     rows=module_policy_for_case(policy,plan,api,staged,python)
                     role_rows={r["role"]:r for r in rows if r["role"] in ("candidate","runtime")}
                     with api.held(Path(bundles["generic"]),False) as generic:

@@ -29,6 +29,13 @@ V6_RECIPE_PARENT = "9d14a84ef12fd6baf649f461b7e30db6990883c2"
 V6_RECIPE_PARENT_TREE = "fcf93b3e1a1243bd71ec1e025de28e1cda53d98b"
 # Filled with exact reviewed non-self material hashes below before sealing.
 V6_MATERIAL_FILES = {'.github/workflows/rillframe-windows-desktop-release-r2.yml': '0a3fe4b7385a43c602e2e557db949bccea2d6375cd6d4492c0c4b660fb4db6d4', 'rillframe-dist/WINDOWS-0111-DIRECT-LINK-AND-STAGE-CANDIDATE.md': '1848c9f1a17b02d0a47ac873e05e9acf858fd3915211f7c73ded54e6e4b55aa6', 'rillframe-dist/observe-windows-desktop-prelink.py': 'cf1c3353b80619d0518ae005333df9ac86a6de1c5d4e2266ecf793bb972f1f1b', 'rillframe-dist/producer-evidence-history/52686722349/SHA256SUMS': '68c4bdc4bca4d5d61bef7ae3fef5c4a50bd27bb31fd9d39d2624577cc7ec922c', 'rillframe-dist/producer-evidence-history/52686722349/cargo-review.json': '975e9b34f9def9ff3e6e0cf7a53c391b91665a3106b2caa4f92101e7a0719cff', 'rillframe-dist/producer-evidence-history/52686722349/producer-evidence.json': 'e433c833bd2229964c0b6f95ae9763bc6fb493710160242aaa5423166bf0519f', 'rillframe-dist/producer-evidence-history/52686722349/workspace-asset-candidates.json': '4172b2c8e3738e1472fa2cfec3dac729e3bf3187d0736d423598ed26cf9c0c2c', 'rillframe-dist/project-windows-desktop-link-witness.py': 'e83459973f6b15a4a3e030d20434c724caeed66c2062aa556d578c24a41310f1', 'rillframe-dist/test-windows-0111-final-link-proof.py': '747045d756db98bdaa5f8cebdcda54ef6d41158095a32fcbd66e977f8c69ab42', 'rillframe-dist/test-windows-0111-v6-validation.py': 'c7788a322866cfe9cb75c9642df8a46ec1936eb0b40c2b10da7d7f06dc0dc149', 'rillframe-dist/windows-0111-evidence-trust-wrapper.py': '0ec6ad0b47e5dfdd45b23aef9d70754aed3a4384f36b3a23a1e62cf83b2a4e8f', 'rillframe-dist/windows-0111-final-link-proof.py': '86b7d06c3fc4cf9d5853586bc4197655559f3dbed203f22e277876b829117c34', 'rillframe-dist/windows-0111-restricted-access-observation.py': 'bb508a0fa7e612c0d42be66b704e3ead4a88af5fd4462956b0c811428159813c', 'rillframe-dist/windows-0111-trust-observation-helper.py': '332427644ab2bf71f05f27bb58bf1e06844562b5ce529a94e221cba39b599d9d', 'rillframe-dist/windows-0111-v6-validation.py': 'c48a9ed5fc6dd0e8cab3f5d40911e0057e3541accc3595a0be15479e32ffcd8b', 'rillframe-dist/windows-desktop-prelink-proxy.rs': '12cb60e13db14ca28e66dd5c104e6b4fc4ca92fdf008d1d29a0da07f0af8ae25'}
+NATIVE_BASE="07568d71014e3fb762fe3631897e46b4b29b2b39"
+NATIVE_BASE_TREE="f1868ea9ea9cc322a7852909f15b87e959c36d11"
+NATIVE_V6_BASE="1136e3b663c667f6d435c6e45f96b9700baf1c7c"
+NATIVE_V6_BASE_TREE="5fbbe3e641edf5de7bb0147661db736fb634ee4b"
+NATIVE_MATERIAL_FILES = {'.github/workflows/rillframe-windows-desktop-release-r2.yml': '1dd8a6eca995c8c92edad0c57d23477d6e000ccfba7396e164018f88a4bd8490', 'rillframe-dist/test-windows-0111-producer-observation.py': '7a08e75064b80b5d9ad66905069f2697fe0c1ea1c4cb0f9489eea4440130a128', 'rillframe-dist/windows-0111-restricted-native-candidate.py': 'e54773667bfd00066ab95d56542d4bb96f4fc90ce8b5254153a127b89acab95d', 'rillframe-dist/windows-0111-same-run-native.py': '4e8cdf6b6a4935a52ba6eea1c611773a3071f8fcfd1d30f4ed7d63c01f6353e9', 'rillframe-dist/windows-0111-native-evidence.py': '008149173d7c012adc274ef3a6921f0b3cc535bb546f0e2077e4f79630070825', 'rillframe-dist/windows-0111-native-owner-admission.py': '0740d715f75086bb78bd6538840dfe4738b636ff763934eb7d2db30f3da6ff03', 'rillframe-dist/test-windows-0111-native-evidence.py': '65bc88131117f29b65033865e97c6478577c7f944d434109637908771fb488e6', 'rillframe-dist/windows-0111-same-run-native-plan.md': '36649e7dcc323d01901b241c0092f9adf8baeaf788ea7d83567c1757c974928a'}
+NATIVE_HELD_FILES = {'rillframe-dist/windows-0111-owned-native.py': '0152faed67128554b10931ba092d29071e5ed28541f56e78e76a9336d47237a0'}
+NATIVE_PATHS = set(NATIVE_MATERIAL_FILES)|{"rillframe-dist/observe-windows-0111-producer.py"}
 V6_PATHS = set(V6_MATERIAL_FILES) | {'rillframe-dist/observe-windows-0111-producer.py'}
 
 FIRST_V4_RECIPE = "10a3c8518c06941464098bf2a3e75c780dad21cb"
@@ -169,6 +176,13 @@ def validate_fixture_compiler_version(version, head):
 
 def attest_commit_paths(head):
     need(type(head) is str and COMMIT.fullmatch(head),"Invalid receipt commit identity")
+    if run(["git","rev-parse",head+"^"])==NATIVE_BASE:
+        attest_commit_paths(NATIVE_V6_BASE)
+        need(run(["git","rev-parse",NATIVE_BASE+"^"])==NATIVE_V6_BASE and run(["git","rev-parse",NATIVE_BASE+"^{tree}"])==NATIVE_BASE_TREE and run(["git","rev-parse",NATIVE_V6_BASE+"^{tree}"])==NATIVE_V6_BASE_TREE,"Exact native predecessor")
+        need(set(run(["git","diff","--name-only",NATIVE_BASE,head]).splitlines())==NATIVE_PATHS,"Exact native wiring paths")
+        for path,expected in NATIVE_MATERIAL_FILES.items():
+            need(digest(subprocess.check_output(["git","show",head+":"+path],cwd=ROOT,timeout=30))==expected,"Exact native material")
+        return
     if head!=V6_PARENT and run(["git","rev-parse",head+"^"])==V6_RECIPE_PARENT:
         attest_commit_paths(V6_PARENT)
         need(run(["git","rev-parse",V6_PARENT+"^{tree}"])==V6_PARENT_TREE and run(["git","rev-parse",V6_RECIPE_PARENT+"^"])==V6_PARENT and run(["git","rev-parse",V6_RECIPE_PARENT+"^{tree}"])==V6_RECIPE_PARENT_TREE,"V6 base tree differs")
@@ -194,8 +208,9 @@ def attest_commit_paths(head):
 def attest_source_paths():
     head=run(["git","rev-parse","HEAD"])
     attest_commit_paths(head)
-    v6=(head!=V6_PARENT and run(["git","rev-parse",head+"^"])==V6_RECIPE_PARENT)
-    for path in set(COMBINED_SOURCE_FILES)|set(WIRE_MATERIAL_FILES)|({*V6_PATHS} if v6 else set())|{"rillframe-dist/observe-windows-0111-producer.py","rillframe-dist/test-windows-0111-producer-observation.py"}:
+    native=(run(["git","rev-parse",head+"^"])==NATIVE_BASE)
+    v6=native or (head!=V6_PARENT and run(["git","rev-parse",head+"^"])==V6_RECIPE_PARENT)
+    for path in set(COMBINED_SOURCE_FILES)|set(WIRE_MATERIAL_FILES)|({*V6_PATHS} if v6 else set())|({*NATIVE_PATHS} if native else set())|{"rillframe-dist/observe-windows-0111-producer.py","rillframe-dist/test-windows-0111-producer-observation.py"}:
         raw=subprocess.check_output(["git","show",head+":"+path],cwd=ROOT,timeout=30)
         need(digest((ROOT/path).read_bytes().replace(b"\r\n",b"\n"))==digest(raw.replace(b"\r\n",b"\n")),"Combined tracked working source differs")
     need(not run(["git", "status", "--porcelain", "--untracked-files=all"]), "Candidate checkout not clean")
@@ -484,12 +499,23 @@ def verify_evidence(directory, paths, *, expected_recipe=None):
     return receipt
 
 
+def native_preflight():
+    requested=os.environ.get("RF_NATIVE_0111","false")
+    need(requested in ("true","false"),"Invalid native dispatch option")
+    if requested=="false":return None
+    # Reject absent/unreviewed immutable owner policy before Cargo or scratch.
+    owner=runpy.run_path(str(HERE/"windows-0111-native-owner-admission.py"))
+    return owner["require_hosted"](os.environ)
+
+
 def main():
     need(os.name == "nt", "Hosted Windows producer only")
     head = run(["git", "rev-parse", "HEAD"])
     tree = run(["git", "rev-parse", "HEAD^{tree}"])
     identity = hosted_identity(os.environ, head, tree)
     attest_source_paths()
+    native_policy=native_preflight()
+    native_result=None; native_failure=False
     paths = runpy.run_path(str(HERE / "windows-desktop-source-paths.py"))
     pe = runpy.run_path(str(HERE / "windows-0111-pe-review.py"))
     native = runpy.run_path(str(HERE / "windows-0111-owned-native.py"))
@@ -645,6 +671,23 @@ def main():
             receipt["status"] = "PROVENANCE_REVIEW_REQUIRED"
             receipt["foreignAbi"] = {name: "NOT_RUN_UNREVIEWED_PROVENANCE" for name, _, _ in FOREIGN}
             receipt["nativeRust"] = {name: "NOT_RUN_UNREVIEWED_PROVENANCE" for name in (*source_tests["TESTS"], source_tests["D3D_FIXTURE_TEST"])}
+        if native_policy is not None:
+            # A separate native result must never modify the old v6 hold.
+            try:
+                from contextlib import ExitStack
+                owner=runpy.run_path(str(HERE/"windows-0111-native-owner-admission.py"))
+                native_module=runpy.run_path(str(HERE/"windows-0111-same-run-native.py"))
+                api=runpy.run_path(str(HERE/"windows-0111-restricted-access-observation.py"))["APIs"]()
+                with ExitStack() as held:
+                    for path in ("windows-0111-native-owner-policy.json","windows-0111-native-owner-admission.py","windows-0111-same-run-native.py","windows-0111-native-evidence.py","windows-0111-owned-native.py",*native_policy["restrictedSourcePins"]):
+                        file=(HERE/path).resolve(strict=True)
+                        need(file.parent==HERE and file.name==path,"Native held source path")
+                        h=held.enter_context(api.held(file,False))
+                        expected=(owner["POLICY_SHA256"] if path=="windows-0111-native-owner-policy.json" else native_policy["restrictedSourcePins"].get(path) or (NATIVE_MATERIAL_FILES|NATIVE_HELD_FILES)["rillframe-dist/"+path])
+                        need(h[2]==expected,"Native held source identity")
+                    native_result=native_module["run_same_run_native"](receipt,ordinary(audit,MAX_JSON),native_policy,root=ROOT,work=work,target=target,dll=dll,staged=staged,cli=cli,bundles=bundles,env=env,tool_paths=tool_paths)
+            except (OSError,ValueError,RuntimeError,KeyError,subprocess.SubprocessError):
+                native_failure=True
         stage = "post-observation-integrity"
         need(sha_file(dll) == sha_file(staged) == receipt["dllSha256"], "Observed/staged DLL changed")
         attest_source_paths()
@@ -666,6 +709,22 @@ def main():
     # a bounded failure receipt if the graph was successfully observed first.
     with Path(os.environ["GITHUB_OUTPUT"]).open("a", encoding="ascii", newline="\n") as out:
         out.write(f"evidence_ready=true\nrun_id={identity['runId']}\n")
+    # Separate artifact, never part of historical four-member v6.
+    if native_policy is not None and failure is None:
+        try:
+            proof=runpy.run_path(str(HERE/"windows-0111-native-evidence.py"))
+            native_doc=(proof["envelope"](receipt,ordinary(audit,MAX_JSON),native_policy,native_result) if native_result is not None else proof["failed_envelope"](receipt,ordinary(audit,MAX_JSON),native_policy))
+            native_doc["historicalV6RawSha256"]=sha_file(evidence/"producer-evidence.json")
+            native_dir=work/"native-evidence";native_dir.mkdir(exist_ok=False)
+            write_json(native_dir/"native-evidence.json",native_doc)
+            native_raw=ordinary(native_dir/"native-evidence.json",MAX_JSON)
+            paths["require_no_private_paths"](native_raw)
+            proof["verify_envelope"](exact_json(native_raw),ordinary(evidence/"producer-evidence.json",MAX_JSON),ordinary(audit,MAX_JSON),native_policy)
+            with Path(os.environ["GITHUB_OUTPUT"]).open("a",encoding="ascii",newline="\n") as out:out.write("native_evidence_ready=true\n")
+            native_failure=native_doc["status"]!="NATIVE_RESULTS_PENDING_EXTERNAL_CALLER"
+        except (OSError,ValueError,RuntimeError,KeyError):native_failure=True
+    if native_policy is not None and (native_failure or native_result is None):
+        raise ValueError("Same-run native observation NONPASS (historical v6 separately retained)")
     print(json.dumps({"status": receipt["status"], "normalCount": receipt["normalCount"],
                       "normalAndBuildCount": receipt["normalAndBuildCount"], "publishEligible": False,
                       "failedStage": receipt["failedStage"]}))

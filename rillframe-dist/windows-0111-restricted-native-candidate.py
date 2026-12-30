@@ -13,7 +13,10 @@ def require(ok,message):
     if not ok:raise ValueError(message)
 def digest(x):return type(x) is str and HEX.fullmatch(x) is not None
 def require_admission():
-    raise ValueError("WINDOWS_0111_RESTRICTED_NATIVE_CANDIDATE_NOT_ADMITTED")
+    owner=runpy.run_path(str(HERE/"windows-0111-native-owner-admission.py"))
+    require(owner["POLICY_SHA256"] is not None,"WINDOWS_0111_RESTRICTED_NATIVE_CANDIDATE_NOT_ADMITTED")
+    policy=owner["require_hosted"](os.environ)
+    return owner["POLICY_SHA256"],policy
 def canonical(path):
     p=Path(path)
     require(p.is_absolute() and p.resolve()==p and not any(getattr(x.lstat(),"st_file_attributes",0)&0x400 or x.is_symlink() for x in (p,*p.parents)),"noncanonical candidate path")
@@ -572,6 +575,8 @@ def child_bootstrap(nonce):
     stdio=[getstd(n) for n in (0xfffffff6,0xfffffff5,0xfffffff4)]
     require(len(set(stdio))==3 and all(h and ft(h)==3 for h in stdio),"child explicit stdin/stdout/stderr pipe scope")
     claim=validate_claim(sys.stdin.buffer.read(MAX_CONTROL+1),nonce,consume=True)
+    owner_sha,policy=require_admission()
+    require(claim["proofs"]["ownerAdmission"]==owner_sha and claim["sourcePins"]==policy["restrictedSourcePins"] and claim["recipeHead"]==os.environ["RF_EXPECTED_RECIPE_SHA"] and claim["recipeTree"]==os.environ["RF_EXPECTED_RECIPE_TREE"] and str(claim["runId"])==os.environ["GITHUB_RUN_ID"],"restricted child immutable owner proof")
     ns=runpy.run_path(str(HERE/"windows-0111-restricted-access-observation.py"));api=ns["APIs"]()
     pe=runpy.run_path(str(HERE/"windows-0111-pe-review.py"))
     k=C.WinDLL("kernel32.dll",winmode=0x800,use_last_error=True)
@@ -673,6 +678,8 @@ def run_one_candidate(template,expected_exe,exe_sha,exe_identity,env,cwd,owned_p
     # in a future version; no Boolean or hash itself self-authorizes.
     dynamic={"nonce","childPid","childCreation","childTokenIdentitySha256","childEffectiveStateSha256","parentPid","parentCreation","parentImageSha256"}
     require(type(template) is dict and set(template)==CLAIM_KEYS-dynamic,"exact parent claim template")
+    owner_sha,policy=require_admission()
+    require(template["proofs"]["ownerAdmission"]==owner_sha and template["sourcePins"]==policy["restrictedSourcePins"],"restricted parent immutable owner proof")
     nonce=secrets.token_hex(16)
     # Validate all immutable fields before even creating a suspended child;
     # placeholder process state below is only structural, never evidence.

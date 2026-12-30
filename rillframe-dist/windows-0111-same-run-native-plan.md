@@ -1,6 +1,6 @@
 # Windows 0.11.1 same-build native candidate (prospective; NOT ADMITTED)
 
-This source-only tranche preserves the exact prior v6 observer and registered workflow. It adds a separately reviewable execution body, not a new registered action or a current permission to run. The prior v6 receipt and its four metadata members stay immutable.
+The cohesive precursor preserved the exact prior v6 observer and registered workflow. This successor wires its separately reviewable execution body into the same existing workflow, not a new registered action or current permission to run. The prior v6 receipt and its four metadata members stay immutable.
 
 ## One future controlled execution
 
@@ -13,3 +13,12 @@ This source-only tranche preserves the exact prior v6 observer and registered wo
 7. Raw candidate package retention is separately hardblocked even after a native test pass. Actual loaded/causally-linked native and generated source materials, exact notices/BOM, source correspondence/relink, applicable rights, attestation and explicit distribution review must be completed first. No public DLL/Release/default/promotion is authorized here.
 
 No actual hosted/local compile, native DLL load, Windows API, SDK use, dispatch, release, signing, consumer default change or product test was performed by this source tranche.
+
+
+## Existing workflow wiring successor
+
+The existing dispatch has one new required Boolean defaulting false, observe_0111_native. The metadata-only observation and its four-member artifact retain the historical schema; the native mode is separately requested, checked against the same hosted first-attempt exact head/tree/ref and rejected before scratch/Cargo when the immutable owner policy is absent. Native output, if any, is a separate JSON-only artifact tied to the exact raw and canonical producer receipt and graph. The observer runs the native body at the reviewed C-header/status insertion point, then verifies original DLL integrity, original v6 receipt and the separate native envelope. Nonpass native output does not invalidate or relabel the original metadata; the actual command exits nonzero on native nonpass. No overall PASS is emitted by any in-process source/capture helper. External GitHub job/observe-step identity, exact artifact bytes and independent caller exit are still required to finalize pending markers.
+
+The same immutable policy file is loaded by both parent and restricted child via windows-0111-native-owner-admission.py. The policy digest is pinned separately from the scripts whose contents it binds, so no self-hash cycle. Current pins are absent; a future reviewed source successor must add the exact canonical policy, set the shared digest and reviewed predecessor, and extend exact lineage pins to that single reviewed change. Native parent/child compare owner proof, exact source digests and public hosted recipe/run identity from a minimal child environment; no credentials or arbitrary environment forwarding into restricted child. The existing candidate DLL and the CLI and both bundles are held across native work; the current owner policy, runner/validator/helper sources and fixture executable source are held before execution. Native receipt validates source27, separate WARP capability and D3D source test, all three foreign child marker/nonce/Job/digest bindings, and preserves explicit staged failures. The new workflow branch and artifact are not authority by themselves.
+
+Only two artifacts could be retained in the current candidate workflow: the original four sanitized v6 metadata members, and one sanitized separate native receipt. Raw binaries remain forbidden. A later **separately reviewed** same-run retention gate must explicitly review actual causal link, complete selected native/generated/font/data material and notices/source/relink rights, exact package members and source archive/relink kit, actual provenance attestation and distribution policy. Only then can that same produced DLL/CLI be assembled into a versioned candidate package (not the stable r4 alias). This source tranche does not create or upload that package.

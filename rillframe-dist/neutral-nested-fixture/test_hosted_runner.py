@@ -148,14 +148,16 @@ class RunnerTests(unittest.TestCase):
   for value in ("package:"+PKG+" uid:999","package:"+PKG+" uid:101123","package:"+PKG+" uid:10123\npackage:other uid:10124","package:other uid:10123"):
    with self.assertRaises(OwnerError):installed_uid(Mock(returncode=0,stdout=value,stderr=""))
   with self.assertRaises(OwnerError):installed_uid(Mock(returncode=1,stdout=good.stdout,stderr=""))
+  with self.assertRaises(OwnerError):installed_uid(Mock(returncode=0,stdout=good.stdout,stderr=" \n"))
   path="/data/app/~~"+"a"*22+"==/"+PKG+"-"+"b"*22+"==/base.apk"
   self.assertEqual(installed_path(Mock(returncode=0,stdout="package:"+path+"\n",stderr="")),path)
+  with self.assertRaises(OwnerError):installed_path(Mock(returncode=0,stdout="package:"+path+"\n",stderr=" \n"))
   for value in (path+"\npackage:"+path.replace("base.apk","split.apk"),"/data/local/tmp/base.apk",path.replace("a"*22,"a"*18+";cmd"),path.replace(PKG,"other")):
    with self.assertRaises(OwnerError):installed_path(Mock(returncode=0,stdout="package:"+value,stderr=""))
  def test_exact_installed_sha_no_fallback(self):
   path="/data/app/~~"+"a"*22+"==/"+PKG+"-"+"b"*22+"==/base.apk";h="a"*64
   self.assertTrue(installed_sha(Mock(returncode=0,stdout=h+"  "+path+"\n",stderr=""),path,h))
-  for rc,out,err in ((0,"b"*64+"  "+path,""),(1,h+"  "+path,"Permission denied"),(0,h+"  /wrong",""),(0,h+"  "+path,"unexpected")):
+  for rc,out,err in ((0,"b"*64+"  "+path,""),(1,h+"  "+path,"Permission denied"),(0,h+"  /wrong",""),(0,h+"  "+path,"unexpected"),(0,h+"  "+path," \n")):
    with self.assertRaises(OwnerError):installed_sha(Mock(returncode=rc,stdout=out,stderr=err),path,h)
  def test_host_sha_current_fixture_receipt_required(self):
   import hashlib

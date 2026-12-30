@@ -149,16 +149,16 @@ def identity_observation(check,r):
  receipt("apk_installed_identity","OBSERVE",check=check,returncode=r.returncode,stdout=out,stderr=err)
 def installed_uid(r):
  m=re.fullmatch(r"package:"+re.escape(PKG)+r" uid:([0-9]{5})",r.stdout.strip())
- need(r.returncode==0 and not r.stderr.strip() and m and 10000<=int(m.group(1))<=19999,"fixture installed package identity")
+ need(r.returncode==0 and r.stderr=="" and m and 10000<=int(m.group(1))<=19999,"fixture installed package identity")
  return int(m.group(1))
 def installed_path(r):
  # Exactly one base APK and safe shell chars; reject splits and arbitrary path.
  m=re.fullmatch(r"package:(/data/app/~~[A-Za-z0-9_-]{22}==/"+re.escape(PKG)+r"-[A-Za-z0-9_-]{22}==/base\.apk)",r.stdout.strip())
- need(r.returncode==0 and not r.stderr.strip() and m,"fixture installed path")
+ need(r.returncode==0 and r.stderr=="" and m,"fixture installed path")
  return m.group(1)
 def installed_sha(r,path,expected):
  m=re.fullmatch(r"([0-9a-f]{64}) [ *]"+re.escape(path),r.stdout.strip())
- need(r.returncode==0 and not r.stderr.strip() and m and m.group(1)==expected,"fixture installed SHA")
+ need(r.returncode==0 and r.stderr=="" and m and m.group(1)==expected,"fixture installed SHA")
  return True
 def process_kind(pid):
  # Only finite kinds of the observed port owners, no raw process names.

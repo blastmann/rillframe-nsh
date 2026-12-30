@@ -106,6 +106,7 @@ def owned_stage(api,scope,resources,parent_sid,user_sid,nonce,trace=None):
     except Exception as problem:
         trace.capture(problem);raise
     finally:
+        previous=dict(trace.current)
         try:
             trace.begin("work-drain");resources.no_launch_if_fresh();resources.child_closed()
             # Only exact two owned empty directories, no recursive deletion.
@@ -124,6 +125,7 @@ def owned_stage(api,scope,resources,parent_sid,user_sid,nonce,trace=None):
                 trace.begin("work-absent",i);need(not p.exists() and not p.is_symlink());trace.removedWork+=1
         except Exception as problem:
             trace.capture(problem,cleanup=True);raise
+        else:trace.current=previous
 
 
 @contextmanager
@@ -142,6 +144,7 @@ def held_manifest(api,resources,work,manifest,trace=None):
     except Exception as problem:
         trace.capture(problem);raise
     finally:
+        previous=dict(trace.current)
         try:
             trace.begin("manifest-remove")
             resources.no_launch_if_fresh();resources.child_closed();need(physical is not None)
@@ -159,6 +162,7 @@ def held_manifest(api,resources,work,manifest,trace=None):
             need(not path.exists() and not path.is_symlink())
         except Exception as problem:
             trace.capture(problem,cleanup=True);raise
+        else:trace.current=previous
 
 def run_preflight(policy,expected):
     # Actual immutable activation is absent. Future reviewed successor must

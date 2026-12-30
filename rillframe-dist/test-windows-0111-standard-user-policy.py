@@ -212,7 +212,7 @@ class Policy(unittest.TestCase):
         trace.begin("work-remove",0);trace.capture(ValueError("private path"),cleanup=True)
         trace.begin("account-dependent-close");trace.capture(ValueError("masked"),cleanup=True)
         report=trace.report(SimpleNamespace(_complete=False,_ledger=SimpleNamespace(_state="closed")))
-        self.assertEqual(report["firstFailure"],{"phase":"runtime-file-copy","role":"file","index":0,"reportedError":5})
+        self.assertEqual(report["firstFailure"],{"phase":"runtime-file-copy","role":"file","index":0,"reportedError":5,"hold":None})
         self.assertEqual(report["cleanupFailure"]["phase"],"work-remove");self.assertEqual(report["materialBeforeCleanup"],primary.materialDiagnostic)
         err=account["ProvisioningFailure"](ValueError("STANDARD_USER_PREFLIGHT_OWNER_NONPASS"),history["membershipProvisioning"]);err.ownerDiagnostic=report
         scope={k:history[k] for k in ("recipeHead","recipeTree","runId","nonce","policySha256")}
@@ -231,6 +231,77 @@ class Policy(unittest.TestCase):
         self.assertIsNone(report["firstFailure"]);self.assertEqual(report["cleanupFailure"]["phase"],"runtime-release")
         bad=copy.deepcopy(report);bad["firstFailure"]=bad["cleanupFailure"]
         with self.assertRaises(ValueError):st["validate_lifecycle"](bad)
+    def test_bound_native_record_exact_cross_namespace_callback(self):
+        from ctypes import wintypes as W
+        st=runpy.run_path(str(HERE/"windows-0111-standard-user-stage.py"))
+        a=runpy.run_path(str(HERE/"windows-0111-restricted-access-observation.py"));b=runpy.run_path(str(HERE/"windows-0111-restricted-access-observation.py"));ref=a["FILE_ID"];foreign=b["FILE_ID"]
+        self.assertIsNot(ref,foreign);self.assertEqual((C.sizeof(ref),C.alignment(ref)),(52,4))
+        called=[];fn=C.CFUNCTYPE(W.BOOL,W.HANDLE,C.POINTER(ref))(lambda h,p:called.append(True) or 1)
+        with self.assertRaises(C.ArgumentError):fn(1,C.byref(foreign()))
+        self.assertEqual(called,[])
+        actual=st["bound_file_id"](fn);self.assertIs(type(actual),ref);self.assertTrue(fn(1,C.byref(actual)));self.assertEqual(called,[True])
+        class Wrong(C.Structure):_fields_=[("attributes",W.DWORD)]
+        wrong=C.CFUNCTYPE(W.BOOL,W.HANDLE,C.POINTER(Wrong))(lambda h,p:1)
+        with self.assertRaises(ValueError):st["bound_file_id"](wrong)
+    def test_exact_hold_subpredicate_no_relaxation(self):
+        from ctypes import wintypes as W
+        from contextlib import contextmanager
+        from types import SimpleNamespace
+        st=runpy.run_path(str(HERE/"windows-0111-standard-user-stage.py"));ns=runpy.run_path(str(HERE/"windows-0111-restricted-access-observation.py"))
+        record=ns["FILE_ID"];raw=b"\x02\x00\x0c\x00\x02\x00\x00\x00ABCD";acl=C.create_string_buffer(raw)
+        for fail,part in ((None,"physical-identity"),("canonical","canonical-path"),("owner","owner"),("dacl","dacl-bytes"),("type","file-shape")):
+            trace=st["LifecycleTrace"]();trace.accountReady=True;trace.begin("runtime-dir-hold",0)
+            obj=object.__new__(st["RuntimeStage"]);obj.trace=trace;obj.parent="S-1-5-21-1-2-3-4"
+            def id_callback(handle,ptr):
+                ptr.contents.attributes=0 if fail=="type" else 0x10;ptr.contents.links=1;return 1
+            class Api:
+                ident=C.CFUNCTYPE(W.BOOL,W.HANDLE,C.POINTER(record))(id_callback)
+                def final(self,h,buf,n,flags):
+                    buf.value=(chr(92)*2+"?"+chr(92)+str(HERE)) if fail!="canonical" else "wrong";return len(buf.value)
+                def security(self,h,otype,flags,owner,*args):
+                    C.cast(owner,C.POINTER(C.c_void_p))[0]=1;C.cast(args[-1],C.POINTER(C.c_void_p))[0]=3;return 0
+                @contextmanager
+                def known_sid(self,_):yield C.c_void_p(2)
+                def sid_hash(self,p):return str(p.value) if fail=="owner" else "same"
+                def free(self,p):return None
+                def file_identity(self,h,directory):return (1,2,3,0,0,0)
+            def sd_control(sd,control,revision):
+                C.cast(control,C.POINTER(W.WORD))[0]=0x1000;return True
+            def sd_dacl(sd,present,pointer,defaulted):
+                C.cast(present,C.POINTER(W.BOOL))[0]=1;C.cast(pointer,C.POINTER(C.c_void_p))[0]=C.addressof(acl);C.cast(defaulted,C.POINTER(W.BOOL))[0]=0;return True
+            obj.a=Api();obj.probe=SimpleNamespace(sd_control=sd_control,sd_dacl=sd_dacl)
+            expected=b"other" if fail=="dacl" else raw
+            if fail is None:self.assertEqual(obj.identity(1,HERE,True,expected),(1,2,3,0,0,0))
+            else:
+                with self.assertRaises(ValueError) as e:obj.identity(1,HERE,True,expected)
+                trace.capture(e.exception)
+                report=trace.report(SimpleNamespace(_complete=False,_ledger=SimpleNamespace(_state="closed")))
+                detail=report["firstFailure"]["hold"];self.assertEqual(detail["part"],part);self.assertTrue(detail["boundRecord"])
+                bad=copy.deepcopy(report);bad["firstFailure"]["hold"]["path"]="private"
+                with self.assertRaises(ValueError):st["validate_lifecycle"](bad)
+    def test_propagated_primary_not_cleanup_after_successful_release(self):
+        from types import SimpleNamespace
+        st=runpy.run_path(str(HERE/"windows-0111-standard-user-stage.py"));g=st["runtime_stage"].__wrapped__.__globals__
+        trace=st["LifecycleTrace"]();trace.accountReady=True;events=[]
+        class Resources:
+            def no_launch_if_fresh(self):pass
+            def child_closed(self):pass
+        class FakeStage:
+            def __init__(self,api,probe,root,parent,user,holds,trace):holds.callback(events.append,"released")
+            def directories(self,root):pass
+            def clean(self):events.append("cleaned")
+        primary=ValueError("private")
+        with patch.dict(g,{"RuntimeStage":FakeStage}),patch.dict(g["G"],{"require_preflight_admission":lambda _:None}),patch.dict(g["U"],{"canonical":lambda p:p}):
+            try:
+                with st["runtime_stage"](None,None,Resources(),HERE/"nonexistent-work",None,None,trace):
+                    trace.begin("runtime-dir-hold",0);raise primary
+            except ValueError as e:
+                self.assertIs(e,primary);trace.capture(e)
+        self.assertEqual(events,["released","cleaned"])
+        report=trace.report(SimpleNamespace(_complete=False,_ledger=SimpleNamespace(_state="closed")))
+        self.assertEqual(report["firstFailure"]["phase"],"runtime-dir-hold");self.assertIsNone(report["cleanupFailure"])
+        # A same object presented with a later cleanup phase must not invent a failure.
+        trace.begin("runtime-release");trace.capture(primary);self.assertIsNone(trace.cleanup)
     def test_workflow_separate_no_compiler_setup(self):
         raw=(HERE.parent/".github/workflows/rillframe-windows-desktop-release-r2.yml").read_text()
         self.assertIn("observe_0111_standard_user_preflight:\n        description:",raw)

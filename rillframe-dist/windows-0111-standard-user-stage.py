@@ -22,6 +22,27 @@ def dacl(parent,user,directory):
     need(all(type(x) is str and re.fullmatch(r"S-1-5-21-(?:[0-9]+-){3}[0-9]+",x) for x in (parent,user)) and parent!=user and type(directory) is bool)
     flags="OICI" if directory else ""
     return f"O:{parent}D:P(A;{flags};FA;;;{parent})(A;{flags};0x1200a9;;;{user})"
+FILE_ID_OFFSETS=(0,4,12,20,28,32,36,40,44,48)
+def bound_file_id(ident):
+    # runpy creates a fresh ctypes Structure class each time. Obtain the
+    # already-bound callback's exact pointee, never cast a foreign struct.
+    args=tuple(ident.argtypes or ());need(len(args)==2 and args[0] is W.HANDLE and ident.restype is W.BOOL)
+    pointer=args[1];record=getattr(pointer,"_type_",None);reference=A["FILE_ID"]
+    need(type(record) is type(reference) and issubclass(record,C.Structure) and pointer is C.POINTER(record) and record.__name__=="FILE_ID")
+    need(record._fields_==reference._fields_ and C.sizeof(record)==C.sizeof(reference)==52 and C.alignment(record)==C.alignment(reference)==4 and tuple(getattr(record,n).offset for n,_ in reference._fields_)==FILE_ID_OFFSETS)
+    return record()
+HOLD_PARTS=frozenset(("path","open","bound-record","file-info","file-shape","canonical-path","security-info","owner","dacl-shape","dacl-bytes","physical-identity"))
+HOLD_PHASES=frozenset(("runtime-dir-hold","runtime-file-identity","runtime-file-final-hold","runtime-release","runtime-remove-directory","runtime-remove-file"))
+def hold_detail(directory):
+    return {"part":"path","directory":directory,"boundRecord":None,"attributes":None,"links":None,"typeMatched":None,"canonicalMatched":None,"securityStatus":None,"ownerPresent":None,"descriptorPresent":None,"ownerMatched":None,"daclProtected":None,"daclPresent":None,"daclDefaulted":None,"daclAceCount":None,"daclMatched":None,"reportedError":None}
+def validate_hold_detail(row):
+    need(type(row) is dict and set(row)==set(hold_detail(True)) and row["part"] in HOLD_PARTS and type(row["directory"]) is bool)
+    for k in ("boundRecord","typeMatched","canonicalMatched","ownerPresent","descriptorPresent","ownerMatched","daclProtected","daclPresent","daclDefaulted","daclMatched"):
+        need(row[k] is None or type(row[k]) is bool)
+    for k in ("attributes","links","securityStatus","daclAceCount","reportedError"):
+        need(row[k] is None or G["uint"](row[k],65535 if k=="daclAceCount" else 0xffffffff))
+    need(row["reportedError"] is None or row["reportedError"]>0)
+    return row
 LIFECYCLE_PHASES={
  "account-ready":None,"work-scope":None,"work-descriptor":"work","work-create":"work","work-hold":"work","work-dacl":"work","work-retain":"work",
  "runtime-scope":None,"runtime-dir-descriptor":"directory","runtime-dir-create":"directory","runtime-dir-hold":"directory",
@@ -33,14 +54,16 @@ LIFECYCLE_CLEANUP={"runtime-file-close","material-release","profile-cleanup","ui
 LIFECYCLE_LIMITS={"work":2,"directory":MAX_DIRS,"file":MAX_FILES}
 LIFECYCLE_API_PHASES={"work-create","work-dacl","runtime-dir-create","runtime-file-create","runtime-file-copy","runtime-file-close","runtime-remove-directory","runtime-remove-file","work-remove","manifest-remove"}
 def validate_lifecycle(row):
-    need(G["exact"](row,"schema firstFailure cleanupFailure materialBeforeCleanup accountReady jobCalled resourcesComplete ledger knownWork removedWork knownDirectories removedDirectories knownFiles removedFiles") and type(row["schema"]) is int and row["schema"]==1)
+    need(G["exact"](row,"schema firstFailure cleanupFailure materialBeforeCleanup accountReady jobCalled resourcesComplete ledger knownWork removedWork knownDirectories removedDirectories knownFiles removedFiles") and type(row["schema"]) is int and row["schema"] in (1,2))
     need(all(type(row[k]) is bool for k in ("accountReady","jobCalled","resourcesComplete")) and row["accountReady"] is True and row["ledger"] in ("fresh","starting","closed") and G["uint"](row["knownWork"],2) and G["uint"](row["removedWork"],row["knownWork"]) and G["uint"](row["knownDirectories"],MAX_DIRS) and G["uint"](row["removedDirectories"],row["knownDirectories"]) and G["uint"](row["knownFiles"],MAX_FILES) and G["uint"](row["removedFiles"],row["knownFiles"]))
     need(not row["resourcesComplete"] or row["ledger"]=="closed" and row["knownWork"]==row["removedWork"] and row["knownDirectories"]==row["removedDirectories"] and row["knownFiles"]==row["removedFiles"])
     need(row["jobCalled"] or row["ledger"]!="starting")
     for key in ("firstFailure","cleanupFailure"):
         x=row[key]
         if x is None:continue
-        need(G["exact"](x,"phase role index reportedError") and x["phase"] in LIFECYCLE_PHASES)
+        need(G["exact"](x,"phase role index reportedError"+(" hold" if row["schema"]==2 else "")) and x["phase"] in LIFECYCLE_PHASES)
+        if row["schema"]==2 and x["hold"] is not None:
+            need(x["phase"] in HOLD_PHASES);validate_hold_detail(x["hold"])
         need((x["phase"] in LIFECYCLE_CLEANUP)==(key=="cleanupFailure"))
         role=LIFECYCLE_PHASES[x["phase"]];need(x["role"]==role and (x["index"] is None if role is None else G["uint"](x["index"],LIFECYCLE_LIMITS[role]-1)))
         need(x["reportedError"] is None or x["phase"] in LIFECYCLE_API_PHASES and G["uint"](x["reportedError"]) and x["reportedError"]>0)
@@ -50,21 +73,23 @@ def validate_lifecycle(row):
     return row
 class LifecycleTrace:
     def __init__(self):
-        self.current=None;self.first=None;self.cleanup=None;self.material=None;self.accountReady=False;self.jobCalled=False;self.knownWork=0;self.removedWork=0;self.knownDirectories=0;self.removedDirectories=0;self.knownFiles=0;self.removedFiles=0
+        self.current=None;self.first=None;self.cleanup=None;self.first_problem=None;self.cleanup_problem=None;self.material=None;self.accountReady=False;self.jobCalled=False;self.knownWork=0;self.removedWork=0;self.knownDirectories=0;self.removedDirectories=0;self.knownFiles=0;self.removedFiles=0
         self.begin("account-ready")
     def begin(self,phase,index=None):
-        self.current={"phase":phase,"role":LIFECYCLE_PHASES[phase],"index":index,"reportedError":None}
+        self.current={"phase":phase,"role":LIFECYCLE_PHASES[phase],"index":index,"reportedError":None,"hold":None}
     def api_error(self,code):
         if self.current["phase"] in LIFECYCLE_API_PHASES and G["uint"](code) and code>0:self.current["reportedError"]=code
     def capture(self,problem,cleanup=False):
         cleanup=cleanup or self.current["phase"] in LIFECYCLE_CLEANUP
-        if cleanup:
-            if self.cleanup is None:self.cleanup=dict(self.current)
-        elif self.first is None and self.cleanup is None:self.first=dict(self.current)
+        repeated=problem is self.first_problem or problem is self.cleanup_problem
+        if not repeated:
+            if cleanup:
+                if self.cleanup is None:self.cleanup=dict(self.current);self.cleanup_problem=problem
+            elif self.first is None and self.cleanup is None:self.first=dict(self.current);self.first_problem=problem
         if not cleanup and self.material is None and type(problem).__name__=="MaterialDiagnosticFailure" and problem.materialDiagnostic["stage"]!="runtime-cleanup":
             self.material=problem.materialDiagnostic
     def report(self,resources):
-        return validate_lifecycle({"schema":1,"firstFailure":self.first,"cleanupFailure":self.cleanup,"materialBeforeCleanup":self.material,"accountReady":self.accountReady,"jobCalled":self.jobCalled,"resourcesComplete":resources._complete,"ledger":resources._ledger._state,"knownWork":self.knownWork,"removedWork":self.removedWork,"knownDirectories":self.knownDirectories,"removedDirectories":self.removedDirectories,"knownFiles":self.knownFiles,"removedFiles":self.removedFiles})
+        return validate_lifecycle({"schema":2,"firstFailure":self.first,"cleanupFailure":self.cleanup,"materialBeforeCleanup":self.material,"accountReady":self.accountReady,"jobCalled":self.jobCalled,"resourcesComplete":resources._complete,"ledger":resources._ledger._state,"knownWork":self.knownWork,"removedWork":self.removedWork,"knownDirectories":self.knownDirectories,"removedDirectories":self.removedDirectories,"knownFiles":self.knownFiles,"removedFiles":self.removedFiles})
 class RuntimeStage:
     def __init__(self,api,probe,root,parent,user,holds,trace=None):
         self.a=api;self.probe=probe;self.root=root;self.parent=parent;self.user=user;self.holds=holds;self.trace=trace;self.owned=[];self.names=set();self.dirs=set();self.bytes=0;self.files=0
@@ -85,20 +110,51 @@ class RuntimeStage:
             need(0<n.value<=2048)
             yield S["SA"](C.sizeof(S["SA"]),sd,False),S["dacl_bytes"](self.probe,sd)
         finally:need(self.a.free(sd) is None)
+    def hold_detail(self,directory):
+        row=hold_detail(directory)
+        if self.trace is not None and self.trace.current["phase"] in HOLD_PHASES:self.trace.current["hold"]=row
+        return row
     def identity(self,h,p,directory,expected):
-        info=A["FILE_ID"]();need(self.a.ident(h,C.byref(info)) and not info.attributes&0x400 and bool(info.attributes&0x10)==directory and (directory or info.links==1))
-        final=C.create_unicode_buffer(32768);need(0<self.a.final(h,final,len(final),0)<len(final) and final.value.casefold()==(chr(92)*2+"?"+chr(92)+str(p)).casefold())
-        actual=P();owner=P();code=self.a.security(h,1,5,C.byref(owner),None,None,None,C.byref(actual))
+        detail=self.hold_detail(directory);detail["part"]="bound-record"
+        try:info=bound_file_id(self.a.ident)
+        except Exception:
+            detail["boundRecord"]=False;raise
+        detail["boundRecord"]=True;detail["part"]="file-info";C.set_last_error(0);ok=self.a.ident(h,C.byref(info));err=C.get_last_error()&0xffffffff
+        if not ok:detail["reportedError"]=err or None
+        need(ok);detail["part"]="file-shape";detail["attributes"]=int(info.attributes);detail["links"]=int(info.links)
+        detail["typeMatched"]=bool(not info.attributes&0x400 and bool(info.attributes&0x10)==directory and (directory or info.links==1));need(detail["typeMatched"])
+        detail["part"]="canonical-path";final=C.create_unicode_buffer(32768);C.set_last_error(0);n=self.a.final(h,final,len(final),0);err=C.get_last_error()&0xffffffff
+        if n==0:detail["reportedError"]=err or None
+        detail["canonicalMatched"]=bool(0<n<len(final) and final.value.casefold()==(chr(92)*2+"?"+chr(92)+str(p)).casefold());need(detail["canonicalMatched"])
+        detail["part"]="security-info";actual=P();owner=P();code=self.a.security(h,1,5,C.byref(owner),None,None,None,C.byref(actual))
+        detail["securityStatus"]=int(code);detail["ownerPresent"]=bool(owner.value);detail["descriptorPresent"]=bool(actual.value)
         try:
             need(code==0 and actual.value and owner.value)
-            with self.a.known_sid(self.parent) as parent:need(self.a.sid_hash(owner)==self.a.sid_hash(parent))
-            need(S["dacl_bytes"](self.probe,actual)==expected)
+            detail["part"]="owner"
+            with self.a.known_sid(self.parent) as parent:detail["ownerMatched"]=self.a.sid_hash(owner)==self.a.sid_hash(parent)
+            need(detail["ownerMatched"])
+            detail["part"]="dacl-shape";control=W.WORD();revision=D();present=B();defaulted=B();acl=P()
+            C.set_last_error(0);ok=self.probe.sd_control(actual,C.byref(control),C.byref(revision));err=C.get_last_error()&0xffffffff
+            if not ok:detail["reportedError"]=err or None
+            else:detail["daclProtected"]=bool(control.value&0x1000)
+            need(ok and detail["daclProtected"] is True)
+            C.set_last_error(0);ok=self.probe.sd_dacl(actual,C.byref(present),C.byref(acl),C.byref(defaulted));err=C.get_last_error()&0xffffffff
+            if not ok:detail["reportedError"]=err or None
+            else:detail["daclPresent"]=bool(present.value);detail["daclDefaulted"]=bool(defaulted.value)
+            need(ok and present.value and acl.value and not defaulted.value)
+            header=C.string_at(acl,8);size=int.from_bytes(header[2:4],"little");count=int.from_bytes(header[4:6],"little");detail["daclAceCount"]=count
+            # Same S.dacl_bytes predicate on this one actual descriptor;
+            # no second API attempt or weaker projected DACL acceptance.
+            need(8<size<=512 and count==2)
+            observed=C.string_at(acl,size);detail["part"]="dacl-bytes";detail["daclMatched"]=observed==expected;need(detail["daclMatched"])
         finally:
             if code==0 and actual.value:need(self.a.free(actual) is None)
+        detail["part"]="physical-identity"
         return self.a.file_identity(h,directory)
     @contextmanager
     def held_directory(self,p,expected=None):
-        p=U["canonical"](p);h=self.a.open(str(p),0x20000,1,None,3,0x200000|0x2000000,None)
+        detail=self.hold_detail(True);p=U["canonical"](p);detail["part"]="open";C.set_last_error(0);h=self.a.open(str(p),0x20000,1,None,3,0x200000|0x2000000,None);err=C.get_last_error()&0xffffffff
+        if h in (None,P(-1).value):detail["reportedError"]=err or None
         need(h not in (None,P(-1).value))
         def observe():
             if expected is not None:return self.identity(h,p,True,expected)
@@ -197,9 +253,11 @@ def runtime_stage(api,probe,resources,work,parent,user,trace=None):
         except Exception as problem:
             trace.capture(problem);raise
         finally:
+            previous=dict(trace.current)
             try:
                 trace.begin("runtime-drain");resources.no_launch_if_fresh();resources.child_closed()
                 trace.begin("runtime-release");holds.close()
                 stage.clean()
             except Exception as problem:
                 trace.capture(problem,cleanup=True);raise
+            else:trace.current=previous

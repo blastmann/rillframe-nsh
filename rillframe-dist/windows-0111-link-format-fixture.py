@@ -1,12 +1,12 @@
 """Dormant bounded MSVC format-only fixture; no Cargo, candidate or DLL load."""
-import hashlib,json,os,re,runpy,subprocess,sys
+import hashlib,json,os,re,runpy,struct,subprocess,sys
 from contextlib import ExitStack
 from pathlib import Path
 HERE=Path(__file__).resolve().parent;ROOT=HERE.parent
 G=runpy.run_path(str(HERE/"windows-0111-standard-user-contract.py"))
 T=runpy.run_path(str(HERE/"windows-0111-toolchain-observation.py"))
 F=runpy.run_path(str(HERE/"windows-0111-final-link-proof.py"));L=runpy.run_path(str(HERE/"windows-0111-linked-material-observation.py"))
-POLICY_SHA256="824159f8d32dbfa9094ef9863d9d123c70e064219e355fdebe245435299938e5"
+POLICY_SHA256="eea233661148fb11abe96febeb17e3a4078cd7bc1cb0ad6577b55732b2759083"
 # No compile authority follows from coherent signing or matching a different tool.
 # A later independently reviewed exact observation digest is the only compile gate.
 REVIEWED_LIBRARY_MANAGER_PIN="904af5efc998fc1d9f0bcdb028dc4c9d727c2c41df7f24d50f037c6c7dd4154f"
@@ -93,7 +93,7 @@ def require_library_manager_pin(row):
     need(row==expected and sha(canonical(expected))==REVIEWED_LIBRARY_MANAGER_PIN)
     return row
 def policy():
-    return {"schema":1,"scope":"TINY_HOSTED_MSVC_LINK_FORMAT_ONLY","guardSha256":GUARD_SHA,"entrySha256":sha(ENTRY),"maxTextBytes":MAX_TEXT,"maxLineFormats":MAX_LINES,"compilerCommands":4,"dumpbinCommands":3,"libraryManagerPinRequired":True,"libraryManagerPin":REVIEWED_LIBRARY_MANAGER_PIN,"libraryManagerReceiptSha256":REVIEWED_LIBRARY_MANAGER_RECEIPT_SHA256,"candidateLoaded":False,"cargoInvoked":False,"releaseAuthorized":False}
+    return {"schema":1,"scope":"TINY_HOSTED_MSVC_LINK_FORMAT_ONLY","guardSha256":GUARD_SHA,"entrySha256":sha(ENTRY),"maxTextBytes":MAX_TEXT,"maxLineFormats":MAX_LINES,"compilerCommands":4,"dumpbinCommands":3,"libraryManagerPinRequired":True,"libraryManagerPin":REVIEWED_LIBRARY_MANAGER_PIN,"libraryManagerReceiptSha256":REVIEWED_LIBRARY_MANAGER_RECEIPT_SHA256,"fixtureCaptureSchema":2,"candidateLoaded":False,"cargoInvoked":False,"releaseAuthorized":False}
 def require_admission(env):
     G["need"](POLICY_SHA256 is not None,"LINK_FORMAT_FIXTURE_NOT_ADMITTED")
     need(sha(canonical(policy()))==POLICY_SHA256 and env.get("RF_LINK_FORMAT_FIXTURE_0111")=="true" and all(env.get(k,"false")=="false" for k in MODES))
@@ -105,7 +105,47 @@ def commands(paths,lib,work,vc_lib):
     cl,link,dump=(paths[n] for n in T["TOOLS"])
     guard=work/"0000000000000000-cxx_guard.o";entry=work/"fixture_entry.obj";archive=work/"fixture_guard.lib";out=work/"fixture.dll";mapped=work/"fixture.map"
     flags=["/c","/MD","/EHs","/EHc-","/Gy","/GS-","/Zl","/Od"]
-    return [("guard",[cl,*flags,"/Fo:"+str(guard),work/"fixture_guard.cpp"]),("entry",[cl,*flags,"/Fo:"+str(entry),work/"fixture_entry.cpp"]),("archive",[lib,"/MACHINE:X64","/OUT:"+str(archive),guard]),("link",[link,"/DLL","/NOENTRY","/MACHINE:X64","/NODEFAULTLIB","/INCREMENTAL:NO","/OPT:REF","/VERBOSE:LIB","/MAP:"+str(mapped),"/OUT:"+str(out),entry,archive,vc_lib/"vcruntime.lib",vc_lib/"msvcrt.lib"]),("object-symbols",[dump,"/SYMBOLS",guard]),("archive-symbols",[dump,"/SYMBOLS",archive]),("imports",[dump,"/IMPORTS",out])]
+    return [("guard",[cl,*flags,"/Fo"+str(guard),work/"fixture_guard.cpp"]),("entry",[cl,*flags,"/Fo"+str(entry),work/"fixture_entry.cpp"]),("archive",[lib,"/MACHINE:X64","/OUT:"+str(archive),guard]),("link",[link,"/DLL","/NOENTRY","/MACHINE:X64","/NODEFAULTLIB","/INCREMENTAL:NO","/OPT:REF","/VERBOSE:LIB","/MAP:"+str(mapped),"/OUT:"+str(out),entry,archive,vc_lib/"vcruntime.lib",vc_lib/"msvcrt.lib"]),("object-symbols",[dump,"/SYMBOLS",guard]),("archive-symbols",[dump,"/SYMBOLS",archive]),("imports",[dump,"/IMPORTS",out])]
+def verify_fixture_object(raw):
+    need(type(raw) is bytes and 20<=len(raw)<=16<<20)
+    machine,sections=struct.unpack_from("<HH",raw)
+    header=20
+    if (machine,sections)==(0,0xffff):
+        need(len(raw)>=56 and struct.unpack_from("<H",raw,4)[0]>=2 and raw[12:28]==bytes.fromhex("c7a1bad1eebaa94baf20faf66aa4dcb8"))
+        machine=struct.unpack_from("<H",raw,6)[0];sections=struct.unpack_from("<I",raw,44)[0];header=56
+    else:need(struct.unpack_from("<H",raw,16)[0]==0)
+    need(machine==0x8664 and 0<sections and header+40*sections<=len(raw))
+    return True
+def verify_fixture_dll(raw):
+    need(type(raw) is bytes and 64<=len(raw)<=16<<20 and raw[:2]==b"MZ")
+    off=struct.unpack_from("<I",raw,0x3c)[0];need(64<=off<=len(raw)-44 and raw[off:off+4]==b"PE\0\0")
+    machine,sections,_,_,_,optional,chars=struct.unpack_from("<HHIIIHH",raw,off+4)
+    need(machine==0x8664 and sections>0 and chars&0x2000 and optional>=112 and off+24+optional+sections*40<=len(raw) and struct.unpack_from("<H",raw,off+24)[0]==0x20b and struct.unpack_from("<I",raw,off+40)[0]==0)
+    return True
+def validate_diagnostic_codes(row):
+    need(G["exact"](row,"codes truncated") and type(row["codes"]) is list and len(row["codes"])<=16 and all(type(v) is str and re.fullmatch("(?:LNK|C|D)[0-9]{4}",v) for v in row["codes"]) and row["codes"]==sorted(set(row["codes"])) and type(row["truncated"]) is bool and (not row["truncated"] or len(row["codes"])==16))
+    return row
+def validate_capture_failure(row,tag,C):
+    need(G["exact"](row,"command substage rootExitCode jobTotalProcesses jobActiveProcesses stdoutBytes stdoutSha256 stderrBytes stderrSha256 diagnosticCodes stdoutEof stderrEof jobAssigned naturalDrain terminationRequired") and row["command"]==tag and row["substage"] in C["FIXTURE_FAILURE_STAGES"] and row["naturalDrain"] is False)
+    if row["substage"]=="setup-or-cleanup-unavailable":
+        need(all(row[k] is None for k in set(row)-{"command","substage","naturalDrain"}))
+        return row
+    for key in ("rootExitCode","jobTotalProcesses","jobActiveProcesses"):
+        need(row[key] is None or G["uint"](row[key],0xffffffff))
+    for key in ("stdout","stderr"):
+        need(G["uint"](row[key+"Bytes"],65537) and G["digest"](row[key+"Sha256"]))
+    need(all(type(row[k]) is bool for k in ("stdoutEof","stderrEof","jobAssigned","terminationRequired")));validate_diagnostic_codes(row["diagnosticCodes"])
+    return row
+def validate_command_capture(obs,body):
+    need(G["exact"](obs,"stdoutSha256 stdoutBytes stderrSha256 stderrBytes diagnosticCodes rootPid rootCreation rootExitCode jobTotalProcesses jobActiveProcesses stdoutEof stderrEof naturalDrain forcedTermination") and type(body) is bytes and G["uint"](obs["stdoutBytes"],65536) and len(body)==obs["stdoutBytes"] and sha(body)==obs["stdoutSha256"] and G["uint"](obs["stderrBytes"],65536) and G["digest"](obs["stderrSha256"]) and (obs["stderrBytes"]!=0 or obs["stderrSha256"]==sha(b"")) and G["uint"](obs["rootExitCode"]) and G["uint"](obs["jobTotalProcesses"],4096) and obs["jobTotalProcesses"]>0 and G["uint"](obs["jobActiveProcesses"],obs["jobTotalProcesses"]) and all(type(obs[k]) is bool for k in ("stdoutEof","stderrEof","naturalDrain","forcedTermination")) and type(obs["rootPid"]) is int and 0<obs["rootPid"]<=0xffffffff and type(obs["rootCreation"]) is str and 0<len(obs["rootCreation"])<=20 and obs["rootCreation"].isascii() and obs["rootCreation"].isdecimal() and 0<int(obs["rootCreation"])<1<<64)
+    validate_diagnostic_codes(obs["diagnosticCodes"]);return {k:v for k,v in obs.items() if k not in ("rootPid","rootCreation")}
+def qualified_command_capture(tag,obs,body):
+    validate_command_capture(obs,body)
+    need(obs["rootExitCode"]==0 and obs["stderrBytes"]==0 and obs["stderrSha256"]==sha(b"") and obs["jobActiveProcesses"]==0 and obs["stdoutEof"] is obs["stderrEof"] is obs["naturalDrain"] is True and obs["forcedTermination"] is False)
+    # Silent compiler/archive success is only preliminarily eligible: the exact
+    # held output must additionally pass structural/member validation below.
+    need(bool(body) or tag in ("guard","entry","archive"))
+    return True
 def file_raw(p,cap):
     meta=T["public_file"](p,cap);raw=p.read_bytes();need(meta=={"sha256":sha(raw),"size":len(raw)});return raw
 
@@ -130,7 +170,7 @@ def main():
         tool_substage="vc-dir-canonical";vc_lib=F["canonical"](link.parents[3]/"lib/x64")
         tool_substage="access-api";api=F["api_scope"]()
         tool_substage="signature-api";S=runpy.run_path(str(HERE/"windows-0111-held-signature-observation.py"));trust=S["APIs"]()
-        tool_substage="capture-helper";capture=runpy.run_path(str(HERE/"windows-0111-owned-native.py"))["capture_native_proof"]
+        tool_substage="capture-helper";C=runpy.run_path(str(HERE/"windows-0111-owned-fixture-capture.py"));capture=C["capture_fixture_proof"]
         with ExitStack() as stack:
             try:
                 held={};link_signer=None
@@ -160,10 +200,20 @@ def main():
                 # bounded owned Job children; no invocation of the resulting DLL.
                 outputs={"guard":"0000000000000000-cxx_guard.o","entry":"fixture_entry.obj","archive":"fixture_guard.lib","link":"fixture.dll"};observations={};raws={};result["observations"]["commands"]=observations
                 for tag,argv in commands(paths,lib,work,vc_lib):
-                    stage=tag;obs=capture([str(x) for x in argv],work,env,timeout=45,observed=True);body=obs.pop("stdout").encode("utf-8");need(len(body)==obs["stdoutBytes"] and sha(body)==obs["stdoutSha256"] and obs["stderrBytes"]==0 and obs["rootExitCode"]==0 and obs["jobActiveProcesses"]==0 and obs["naturalDrain"] is True)
-                    observations[tag]={k:v for k,v in obs.items() if k not in ("rootPid","rootCreation")};raws[tag]=body
+                    stage=tag
+                    try:obs=capture(tag,[str(x) for x in argv],work,env)
+                    except C["FixtureCaptureFailure"] as problem:
+                        result["observations"]["commandFailure"]=validate_capture_failure(problem.receipt,tag,C);raise
+                    body=obs.pop("stdout")
+                    observations[tag]=validate_command_capture(obs,body)
+                    qualified_command_capture(tag,obs,body);raws[tag]=body
                     if tag in outputs:
-                        p=F["canonical"](work/outputs[tag]);h=stack.enter_context(api.held(p,False));meta=T["public_file"](p,16<<20);need(h[2]==meta["sha256"]);observations[tag]["output"]=meta
+                        p=F["canonical"](work/outputs[tag]);h=stack.enter_context(api.held(p,False));meta=T["public_file"](p,16<<20);need(h[2]==meta["sha256"])
+                        data=file_raw(p,16<<20);need(sha(data)==h[2])
+                        if tag in ("guard","entry"):verify_fixture_object(data)
+                        elif tag=="archive":T["verify_coff_archive_member"](file_raw(work/outputs["guard"],16<<20),data,outputs["guard"])
+                        else:verify_fixture_dll(data)
+                        observations[tag]["output"]=meta
                     if tag=="link":
                         mp=F["canonical"](work/"fixture.map");h=stack.enter_context(api.held(mp,False));map_raw=file_raw(mp,MAX_TEXT);need(h[2]==sha(map_raw))
                 result["observations"]["commands"]=observations

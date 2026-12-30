@@ -107,6 +107,52 @@ class Fixture(unittest.TestCase):
         self.assertIn('stage="post-source";finalize_success(result,O["attest_source_paths"])',source)
         self.assertLess(source.index('result["observations"]["fh4"]'),source.index('stage="post-source"'))
         self.assertLess(source.index('stage="post-source"'),source.index('format_evidence_ready=true'))
+    def test_fixture_only_capture_entry_and_legacy_no_fixture_argument(self):
+        C=runpy.run_path(str(HERE/"windows-0111-owned-fixture-capture.py"));G=F["G"]
+        env={**dict.fromkeys(F["MODES"],"false"),"RF_LINK_FORMAT_FIXTURE_0111":"true","GITHUB_ACTIONS":"true","RUNNER_ENVIRONMENT":"github-hosted","RUNNER_OS":"Windows","GITHUB_REPOSITORY":G["REPO"],"GITHUB_REF":G["REF"],"GITHUB_WORKFLOW_REF":G["WORKFLOW"],"GITHUB_EVENT_NAME":"workflow_dispatch","GITHUB_RUN_ATTEMPT":"1"}
+        calls=[]
+        def mock(*args,**kwargs):calls.append(kwargs);return "mock"
+        with patch.dict(C["capture_fixture_proof"].__globals__,{"_capture":mock}):
+            for bad in ({**env,"RF_NATIVE_0111":"true"},{**env,"RF_LINK_FORMAT_FIXTURE_0111":"false"},{**env,"GITHUB_RUN_ATTEMPT":"2"}):
+                with self.assertRaises(ValueError):C["capture_fixture_proof"]("guard",[str(HERE/"cl.exe")],HERE,bad)
+            with self.assertRaises(ValueError):C["capture_fixture_proof"]("guard",[str(HERE/"link.exe")],HERE,env)
+            self.assertEqual(calls,[])
+            self.assertEqual(C["capture_fixture_proof"]("guard",[str(HERE/"cl.exe")],HERE,env),"mock")
+            self.assertEqual(calls[-1],{"fixture_tag":"guard"})
+            self.assertNotIn("capture_native_proof",C)
+        self.assertEqual(F["sha"]((HERE/"windows-0111-owned-native.py").read_bytes()),"0152faed67128554b10931ba092d29071e5ed28541f56e78e76a9336d47237a0")
+        with patch.dict(C["capture_fixture_proof"].__globals__,{"_capture":lambda *a,**k:(_ for _ in ()).throw(OSError("private"))}):
+            with self.assertRaises(C["FixtureCaptureFailure"]) as failure:C["capture_fixture_proof"]("guard",[str(HERE/"cl.exe")],HERE,env)
+            self.assertEqual(failure.exception.receipt["substage"],"setup-or-cleanup-unavailable")
+            self.assertIsNone(failure.exception.receipt["stdoutBytes"]);self.assertEqual(F["validate_capture_failure"](failure.exception.receipt,"guard",C),failure.exception.receipt)
+    def test_capture_failure_finite_hashes_and_quiet_object_gate(self):
+        C=runpy.run_path(str(HERE/"windows-0111-owned-fixture-capture.py"))
+        row=C["fixture_failure_receipt"]("guard","deadline",b"private path: fatal error D8003",b"secret: warning C1000",None,None,None,False,False,True,True)
+        self.assertEqual(F["validate_capture_failure"](row,"guard",C),row);self.assertNotIn(b"private",F["canonical"](row));self.assertNotIn(b"secret",F["canonical"](row));self.assertEqual(row["diagnosticCodes"],{"codes":["C1000","D8003"],"truncated":False})
+        for bad in ({**row,"naturalDrain":True},{**row,"command":"link"},{**row,"rootExitCode":True},{**row,"stderrBytes":65538}):
+            with self.assertRaises(ValueError):F["validate_capture_failure"](bad,"guard",C)
+        blank=F["sha"](b"")
+        obs={"stdoutSha256":blank,"stdoutBytes":0,"stderrSha256":blank,"stderrBytes":0,"diagnosticCodes":{"codes":[],"truncated":False},"rootPid":1,"rootCreation":"1","rootExitCode":0,"jobTotalProcesses":1,"jobActiveProcesses":0,"stdoutEof":True,"stderrEof":True,"naturalDrain":True,"forcedTermination":False}
+        self.assertTrue(F["qualified_command_capture"]("guard",obs,b""))
+        for bad in ({**obs,"rootExitCode":2},{**obs,"stderrBytes":1},{**obs,"jobActiveProcesses":1},{**obs,"stdoutEof":False},{**obs,"rootPid":0},{**obs,"forcedTermination":True}):
+            with self.assertRaises(ValueError):F["qualified_command_capture"]("guard",bad,b"")
+        with self.assertRaises(ValueError):F["qualified_command_capture"]("link",obs,b"")
+        import struct
+        obj=bytearray(60);struct.pack_into("<HH",obj,0,0x8664,1)
+        self.assertTrue(F["verify_fixture_object"](bytes(obj)))
+        for bad in (b"",b"MZ"+b"0"*58,bytes(obj[:59])):
+            with self.assertRaises(ValueError):F["verify_fixture_object"](bad)
+        dll=bytearray(256);dll[:2]=b"MZ";struct.pack_into("<I",dll,0x3c,64);dll[64:68]=b"PE\0\0";struct.pack_into("<HHIIIHH",dll,68,0x8664,1,0,0,0,112,0x2000);struct.pack_into("<H",dll,88,0x20b)
+        self.assertTrue(F["verify_fixture_dll"](bytes(dll)))
+        struct.pack_into("<I",dll,104,1)
+        with self.assertRaises(ValueError):F["verify_fixture_dll"](bytes(dll))
+        source=__import__("inspect").getsource(F["main"])
+        self.assertLess(source.index("qualified_command_capture(tag,obs,body)"),source.index("verify_fixture_object(data)"))
+        self.assertLess(source.index("verify_fixture_object(data)"),source.index('observations[tag]["output"]=meta'))
+        self.assertIn('T["verify_coff_archive_member"](file_raw(work/outputs["guard"]',source)
+        self.assertIn('verify_fixture_dll(data)',source)
+        argv=F["commands"]({n:HERE/n for n in F["T"]["TOOLS"]},HERE/"lib.exe",HERE,HERE)[0][1]
+        self.assertIn("/Fo"+str(HERE/"0000000000000000-cxx_guard.o"),argv)
     def test_hardfalse_no_api_or_process(self):
         self.assertEqual(F["POLICY_SHA256"],F["sha"](F["canonical"](F["policy"]())))
         G=F["G"];env={**dict.fromkeys(F["MODES"],"false"),"RF_LINK_FORMAT_FIXTURE_0111":"true","GITHUB_ACTIONS":"true","RUNNER_ENVIRONMENT":"github-hosted","RUNNER_OS":"Windows","GITHUB_REPOSITORY":G["REPO"],"GITHUB_REF":G["REF"],"GITHUB_WORKFLOW_REF":G["WORKFLOW"],"GITHUB_EVENT_NAME":"workflow_dispatch","GITHUB_RUN_ATTEMPT":"1"}

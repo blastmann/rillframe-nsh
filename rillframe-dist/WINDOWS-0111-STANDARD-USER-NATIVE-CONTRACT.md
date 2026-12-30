@@ -314,3 +314,7 @@ or disabled, no normal-token fallback, no policy relaxation by guessed
 privilege. Child uses the same strict actual reader, no new native load.
 Only actual future independently reviewed hosted harmless preflight can
 establish the real token facts.
+
+### Exact observed lower-privilege token profile (run 52731874708)
+
+The historical attempt remains NONPASS: only its earlier exact five-privilege predicate failed. The actual primary medium-integrity, non-elevated normal Users-only token recorded just SeChangeNotifyPrivilege attributes 3 and SeIncreaseWorkingSetPrivilege attributes 0; no other privileges, Administrator SID, or restriction. Exact disposable account add/remove/deletion was verified. Prospective harmless admission requires precisely these two names and exact attributes, with every additional, absent, duplicate or changed flag rejected, and independently verifies the actual parent/suspended child token digest. No token adjustment, enable/disable, fallback or broader permissions. All other identity, group, session, integrity, profile, desktop, Job and cleanup requirements remain. This source-only profile is not a successful child/native/producer result; a changed runner fails closed.

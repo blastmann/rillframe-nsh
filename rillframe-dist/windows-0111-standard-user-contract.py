@@ -20,6 +20,8 @@ SOURCE="fdb1e991146ce5cd8cdb0c43b82997183abb104a"
 SOURCE_TREE="0ac582c5ae91db5cd29ac6fc92043eeb9ca89f7c"
 LOCK="4417a2b850fec4fea659715cbe6a492040fde86a2d882fb7d459cb4b383f9a9f"
 NATIVE_POLICY_SHA256=None
+# Prospective exact lower-privilege hosted profile observed in run 52731874708.
+PRIVILEGE_ROWS=(("SeChangeNotifyPrivilege",3),("SeIncreaseWorkingSetPrivilege",0))
 
 def need(ok,reason):
     if not ok:raise ValueError(reason)
@@ -49,7 +51,7 @@ def validate_token(row,account_sid_hash):
     need(exact(row,"userSidSha256 logonSidSha256 sessionId tokenType integrityRid elevationType elevated administratorsPresent administratorsEnabled administratorsDenyOnly builtinUsersEnabled restrictingSidCount privilegeRowsSha256 privilegePolicyVerified"),"token row shape")
     need(row["userSidSha256"]==account_sid_hash and digest(account_sid_hash) and digest(row["logonSidSha256"]) and row["logonSidSha256"]!=account_sid_hash and uint(row["sessionId"]) and row["sessionId"]>0,"token SID/session")
     need(type(row["tokenType"]) is int and row["tokenType"]==1 and type(row["integrityRid"]) is int and row["integrityRid"]==0x2000 and type(row["elevationType"]) is int and row["elevationType"]==1,"ordinary full standard token only")
-    need(all(row[k] is False for k in ("elevated","administratorsPresent","administratorsEnabled","administratorsDenyOnly")) and row["builtinUsersEnabled"] is True and type(row["restrictingSidCount"]) is int and row["restrictingSidCount"]==0 and digest(row["privilegeRowsSha256"]) and row["privilegePolicyVerified"] is True,"actual nonadmin ordinary token required")
+    need(all(row[k] is False for k in ("elevated","administratorsPresent","administratorsEnabled","administratorsDenyOnly")) and row["builtinUsersEnabled"] is True and type(row["restrictingSidCount"]) is int and row["restrictingSidCount"]==0 and row["privilegeRowsSha256"]==hashlib.sha256(canonical(PRIVILEGE_ROWS)).hexdigest() and row["privilegePolicyVerified"] is True,"actual nonadmin ordinary token required")
     return row
 
 def validate_preflight(row,expected):

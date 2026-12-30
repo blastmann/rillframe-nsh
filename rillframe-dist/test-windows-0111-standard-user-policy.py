@@ -11,8 +11,10 @@ class Policy(unittest.TestCase):
         raw=(HERE/"windows-0111-standard-user-policy-proposal.json").read_bytes()
         doc=P["verify"](raw);self.assertEqual(hashlib.sha256(raw).hexdigest(),P["PROPOSAL_SHA256"])
         self.assertEqual(doc["restrictedBaseline"]["status"],"NOT_PASS");self.assertEqual(len(doc["modulePins"]),78)
+        self.assertEqual(doc["privilegeRows"],[{"name":"SeChangeNotifyPrivilege","attributes":3},{"name":"SeIncreaseWorkingSetPrivilege","attributes":0}])
+        self.assertEqual(doc["previousExactPrivilegeNonpass"]["status"],"NOT_PASS")
         self.assertEqual(doc["membershipProvisioning"],{"scope":"FRESH_OWNED_ACCOUNT_EXACT_BUILTIN_USERS_ADD_REMOVE","groupSid":"S-1-5-32-545","freshAccountOnly":True,"noOtherGroups":True,"requireActualEmpty":True})
-        for k,v in (("scope","native"),("nativeLoadAuthorized",True),("modulePins",doc["modulePins"][:-1]),("sourcePins",{}),("stdlibProvenance","upstream-approved")):
+        for k,v in (("scope","native"),("nativeLoadAuthorized",True),("modulePins",doc["modulePins"][:-1]),("sourcePins",{}),("privilegeRows",[{"name":"SeChangeNotifyPrivilege","attributes":2},{"name":"SeIncreaseWorkingSetPrivilege","attributes":0}]),("stdlibProvenance","upstream-approved")):
             altered=copy.deepcopy(doc);altered[k]=v
             with self.assertRaises(ValueError):P["verify"](G["canonical"](altered))
     def test_stdlib_subset_not_resealed_or_vacuous(self):

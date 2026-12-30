@@ -1,4 +1,4 @@
-import copy,ctypes as C,os,runpy,unittest
+import copy,ctypes as C,hashlib,json,os,runpy,unittest
 from contextlib import contextmanager
 from pathlib import Path
 from unittest.mock import patch
@@ -198,16 +198,16 @@ class ProvisioningTest(unittest.TestCase):
         with self.assertRaises(M["MembershipFailure"]):api.provision_users_only(api._createdName,I)
         self.assertEqual(events,["add"]);api.delete_exact(api._createdName,I);self.assertEqual(events,["add","remove","delete"])
 class TokenDiagnosticTest(unittest.TestCase):
-    def make(self,privileges=None,session=2,integrity=8192,admin=False):
+    def make(self,privileges=None,session=2,integrity=8192,admin=False,elevated=0,elevation_type=1):
         ns=runpy.run_path(str(Path(__file__).with_name("windows-0111-restricted-access-observation.py")))
         names=tuple(sorted(M["PRIVILEGE_NAMES"]))
         indexes={p:i+100 for i,p in enumerate(names)};bykey={v:k for k,v in indexes.items()}
-        privileged=privileges if privileges is not None else [(0,v,0) for v in indexes.values()]
+        privileged=privileges if privileges is not None else [(0,indexes[n],f) for n,f in M["PRIVILEGE_ROWS"]]
         class API:
             def token_info(self,t,cls):
                 if cls in (1,25):
                     b=C.create_string_buffer(C.sizeof(ns["SID_ATTR"]));ns["SID_ATTR"].from_buffer(b).sid=1 if cls==1 else 2;return b
-                value={12:session,8:1,18:1,20:0}[cls];b=C.create_string_buffer(4);M["D"].from_buffer(b).value=value;return b
+                value={12:session,8:1,18:elevation_type,20:elevated}[cls];b=C.create_string_buffer(4);M["D"].from_buffer(b).value=value;return b
             def group_rows(self,t,cls):
                 if cls==11:return []
                 rows=[("c"*64,4),("b"*64,0xc0000000)]
@@ -229,8 +229,24 @@ class TokenDiagnosticTest(unittest.TestCase):
         account=("S-1-5-21-1-2-3-4","1"*64)
         def sid_text(ptr):return account if ptr==1 else ("S-1-16-"+str(integrity),"2"*64)
         return (API(),ns,lookup,lookup_name,sid_text,1,account,names,2)
-    def test_exact_old_token_pass(self):
+    def test_exact_observed_token_pass(self):
         row=M["read_token_row"](*self.make());self.assertEqual(row["integrityRid"],8192);self.assertTrue(row["privilegePolicyVerified"])
+    def test_actual_prior_nonpass_replay_and_new_profile(self):
+        raw=(Path(__file__).with_name("producer-evidence-history")/"52731874708/standard-user-preflight.json").read_bytes()
+        self.assertEqual(hashlib.sha256(raw).hexdigest(),"3233f1f821bffabb5a1f24c8ac8547caee18c7f1568504522daadcd5028458f8")
+        previous=json.loads(raw);self.assertEqual(previous["status"],"STANDARD_USER_PREFLIGHT_NONPASS")
+        old=M["validate_token_diagnostic"](previous["tokenDiagnostic"]);self.assertEqual(old["failedPredicates"],["exact-privilege-policy"])
+        self.assertEqual(old["privilegeRows"],[{"name":n,"attributes":f,"lookupError":None} for n,f in M["PRIVILEGE_ROWS"]])
+        self.assertEqual(M["derive_token_predicates"]({**old,"schema":2,"expectedPrivilegeNames":list(M["PRIVILEGE_NAMES"]),"privilegePolicyMatched":True}),[])
+        self.assertTrue(M["read_token_row"](*self.make())["privilegePolicyVerified"])
+    def test_missing_extra_duplicate_or_different_flags_denied(self):
+        for rows in ([(0,100,3)],[(0,100,3),(0,101,0),(0,999,0)],[(0,100,3),(0,101,2)],[(0,100,2),(0,101,0)],[(0,100,3),(0,100,3)],[(0,100,3),(0,101,0x80000000)]):
+            with self.subTest(rows=rows),self.assertRaises(M["TokenDiagnosticFailure"]) as e:M["read_token_row"](*self.make(privileges=rows))
+            self.assertEqual(e.exception.tokenDiagnostic["failedPredicates"],["exact-privilege-policy"])
+    def test_elevation_and_admin_still_denied(self):
+        for args,expected in (({"admin":True},["administrators-absent"]),({"elevated":1},["not-elevated"]),({"elevation_type":2},["default-elevation-type"])):
+            with self.subTest(args=args),self.assertRaises(M["TokenDiagnosticFailure"]) as e:M["read_token_row"](*self.make(**args))
+            self.assertEqual(e.exception.tokenDiagnostic["failedPredicates"],expected)
     def test_actual_expected_privileges_mismatch_not_relaxed(self):
         args=self.make(privileges=[(0,999,2)])
         with self.assertRaises(M["TokenDiagnosticFailure"]) as e:M["read_token_row"](*args)

@@ -8,7 +8,7 @@ G=J["G"]
 H=lambda x:hashlib.sha256(x.encode()).hexdigest()
 class Tests(unittest.TestCase):
     def setUp(self):
-        token={"userSidSha256":H("user"),"logonSidSha256":H("logon"),"sessionId":2,"tokenType":1,"integrityRid":8192,"elevationType":1,"elevated":False,"administratorsPresent":False,"administratorsEnabled":False,"administratorsDenyOnly":False,"builtinUsersEnabled":True,"restrictingSidCount":0,"privilegeRowsSha256":H("priv"),"privilegePolicyVerified":True}
+        token={"userSidSha256":H("user"),"logonSidSha256":H("logon"),"sessionId":2,"tokenType":1,"integrityRid":8192,"elevationType":1,"elevated":False,"administratorsPresent":False,"administratorsEnabled":False,"administratorsDenyOnly":False,"builtinUsersEnabled":True,"restrictingSidCount":0,"privilegeRowsSha256":hashlib.sha256(G["canonical"](G["PRIVILEGE_ROWS"])).hexdigest(),"privilegePolicyVerified":True}
         self.claim={"nonce":"a"*32,"token":token,"privilegeNames":[],"profileIdentitySha256":H("profile"),"stationIdentitySha256":H("st"),"desktopIdentitySha256":H("de"),"stationDescriptorSha256":H("std"),"desktopDescriptorSha256":H("ded"),"runtimeManifestSha256":H("manifest")}
         self.proof={k:v for k,v in self.claim.items() if k!="privilegeNames"};self.proof.update(marker="STANDARD_USER_PREFLIGHT_CHILD",profileEnvironmentMatched=True,stdlibSubset={"indexes":[0],"count":1,"sha256":H("stdlib")},moduleSubset={"indexes":[0],"count":1,"sha256":H("module")})
     def test_raw_proof_exact(self):self.assertEqual(J["validate_proof"](G["canonical"](self.proof),self.claim),self.proof)

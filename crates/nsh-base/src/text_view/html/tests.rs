@@ -977,3 +977,47 @@ fn a_very_wide_row_leaves_the_others_short() {
     let read = cells(&format!("<table><tr>{wide}</tr>{rows}</table>"));
     assert_eq!(read.iter().map(Vec::len).sum::<usize>(), 5_100);
 }
+
+
+// Regression fixtures for the 0.38 DOM/tendril family migration. Keep the
+// existing malformed/deep/table/entity/custom-tag tests as independent oracles.
+#[test]
+fn dom_migration_implicit_table_and_entity_links() {
+    let malformed = "<!doctype html><p>one &copy;<p>two &#x4e2d;<table><tr><td><a href='/a?x=1&amp;y=2'>link</a><td>z</table>";
+    let repaired = "<!doctype html><p>one &copy;</p><p>two &#x4e2d;</p><table><tbody><tr><td><a href='/a?x=1&amp;y=2'>link</a></td><td>z</td></tr></tbody></table>";
+    assert_eq!(doc(malformed), doc(repaired));
+    assert_eq!(doc("<p>one &amp; &#x4e2d;</p>"), [p(vec![t("one & \u{4e2d}")])]);
+}
+
+#[test]
+fn dom_migration_custom_tag_self_close_and_entity() {
+    let parser = Parser::new().extension(MarkdownExtension::tag("callout", "Callout"));
+    let self_closed = parse(&parser, "<Callout kind=\"tip\"/><p>next &amp; more</p>").blocks;
+    let explicit = parse(&parser, "<callout kind=\"tip\"></callout><p>next &amp; more</p>").blocks;
+    assert_eq!(self_closed, explicit);
+    assert_eq!(explicit, [
+        Block::Custom(CustomNode::new("callout").with_attribute("kind", "tip")),
+        p(vec![t("next & more")]),
+    ]);
+}
+
+#[test]
+fn dom_migration_retains_body_until_owner_drops() {
+    let parser = Parser::new();
+    let (dom, body_node) = body(&parser, "<p><a href='/a'>link</a></p>");
+    assert_eq!(element_name(&body_node), Some("body"));
+    let paragraph = children(&body_node).into_iter().next().unwrap();
+    let link = children(&paragraph).into_iter().next().unwrap();
+    assert_eq!(element_name(&paragraph), Some("p"));
+    assert_eq!(element_name(&link), Some("a"));
+    let parent = link.parent.take().unwrap();
+    assert!(Rc::ptr_eq(&parent.upgrade().unwrap(), &paragraph));
+    link.parent.set(Some(parent));
+    assert_eq!(attr(&link, "href").as_deref(), Some("/a"));
+    // Both old and reviewed candidate rcdom Drop implementations take the
+    // children of referenced descendants iteratively, so keep the owner alive
+    // until reading is finished (and ensure this contract does not drift).
+    drop(dom);
+    assert!(body_node.children.borrow().is_empty());
+    assert!(paragraph.children.borrow().is_empty());
+}

@@ -6,7 +6,7 @@ HERE=Path(__file__).resolve().parent;ROOT=HERE.parent
 G=runpy.run_path(str(HERE/"windows-0111-standard-user-contract.py"))
 T=runpy.run_path(str(HERE/"windows-0111-toolchain-observation.py"))
 F=runpy.run_path(str(HERE/"windows-0111-final-link-proof.py"));L=runpy.run_path(str(HERE/"windows-0111-linked-material-observation.py"))
-POLICY_SHA256="eea233661148fb11abe96febeb17e3a4078cd7bc1cb0ad6577b55732b2759083"
+POLICY_SHA256="275d5aa74763846a060d4c5049f3bb497115798f07752e704662ecf4538fa23c"
 # No compile authority follows from coherent signing or matching a different tool.
 # A later independently reviewed exact observation digest is the only compile gate.
 REVIEWED_LIBRARY_MANAGER_PIN="904af5efc998fc1d9f0bcdb028dc4c9d727c2c41df7f24d50f037c6c7dd4154f"
@@ -93,7 +93,7 @@ def require_library_manager_pin(row):
     need(row==expected and sha(canonical(expected))==REVIEWED_LIBRARY_MANAGER_PIN)
     return row
 def policy():
-    return {"schema":1,"scope":"TINY_HOSTED_MSVC_LINK_FORMAT_ONLY","guardSha256":GUARD_SHA,"entrySha256":sha(ENTRY),"maxTextBytes":MAX_TEXT,"maxLineFormats":MAX_LINES,"compilerCommands":4,"dumpbinCommands":3,"libraryManagerPinRequired":True,"libraryManagerPin":REVIEWED_LIBRARY_MANAGER_PIN,"libraryManagerReceiptSha256":REVIEWED_LIBRARY_MANAGER_RECEIPT_SHA256,"fixtureCaptureSchema":2,"candidateLoaded":False,"cargoInvoked":False,"releaseAuthorized":False}
+    return {"schema":1,"scope":"TINY_HOSTED_MSVC_LINK_FORMAT_ONLY","guardSha256":GUARD_SHA,"entrySha256":sha(ENTRY),"maxTextBytes":MAX_TEXT,"maxLineFormats":MAX_LINES,"compilerCommands":4,"dumpbinCommands":3,"libraryManagerPinRequired":True,"libraryManagerPin":REVIEWED_LIBRARY_MANAGER_PIN,"libraryManagerReceiptSha256":REVIEWED_LIBRARY_MANAGER_RECEIPT_SHA256,"fixtureCaptureSchema":3,"candidateLoaded":False,"cargoInvoked":False,"releaseAuthorized":False}
 def require_admission(env):
     G["need"](POLICY_SHA256 is not None,"LINK_FORMAT_FIXTURE_NOT_ADMITTED")
     need(sha(canonical(policy()))==POLICY_SHA256 and env.get("RF_LINK_FORMAT_FIXTURE_0111")=="true" and all(env.get(k,"false")=="false" for k in MODES))
@@ -104,7 +104,7 @@ def commands(paths,lib,work,vc_lib):
     # and import library. No user source, Rust, Cargo, PATH fallback or run.
     cl,link,dump=(paths[n] for n in T["TOOLS"])
     guard=work/"0000000000000000-cxx_guard.o";entry=work/"fixture_entry.obj";archive=work/"fixture_guard.lib";out=work/"fixture.dll";mapped=work/"fixture.map"
-    flags=["/c","/MD","/EHs","/EHc-","/Gy","/GS-","/Zl","/Od"]
+    flags=["/nologo","/c","/MD","/EHs","/EHc-","/Gy","/GS-","/Zl","/Od"]
     return [("guard",[cl,*flags,"/Fo"+str(guard),work/"fixture_guard.cpp"]),("entry",[cl,*flags,"/Fo"+str(entry),work/"fixture_entry.cpp"]),("archive",[lib,"/MACHINE:X64","/OUT:"+str(archive),guard]),("link",[link,"/DLL","/NOENTRY","/MACHINE:X64","/NODEFAULTLIB","/INCREMENTAL:NO","/OPT:REF","/VERBOSE:LIB","/MAP:"+str(mapped),"/OUT:"+str(out),entry,archive,vc_lib/"vcruntime.lib",vc_lib/"msvcrt.lib"]),("object-symbols",[dump,"/SYMBOLS",guard]),("archive-symbols",[dump,"/SYMBOLS",archive]),("imports",[dump,"/IMPORTS",out])]
 def verify_fixture_object(raw):
     need(type(raw) is bytes and 20<=len(raw)<=16<<20)
@@ -125,8 +125,21 @@ def verify_fixture_dll(raw):
 def validate_diagnostic_codes(row):
     need(G["exact"](row,"codes truncated") and type(row["codes"]) is list and len(row["codes"])<=16 and all(type(v) is str and re.fullmatch("(?:LNK|C|D)[0-9]{4}",v) for v in row["codes"]) and row["codes"]==sorted(set(row["codes"])) and type(row["truncated"]) is bool and (not row["truncated"] or len(row["codes"])==16))
     return row
+def validate_job_observation(row,expected_root=None):
+    need(G["exact"](row,"root residualMembers latestActiveIdentitySha256 latestUnknownCount unavailableIdentityCount sampleCount invalidIdentity allLifetimeMembersObserved") and type(row["residualMembers"]) is list and len(row["residualMembers"])<=8 and type(row["latestActiveIdentitySha256"]) is list and len(row["latestActiveIdentitySha256"])<=8 and G["uint"](row["latestUnknownCount"],8) and G["uint"](row["unavailableIdentityCount"],8) and row["latestUnknownCount"]<=row["unavailableIdentityCount"] and G["uint"](row["sampleCount"],512) and type(row["invalidIdentity"]) is bool and row["allLifetimeMembersObserved"] is False)
+    def member(m,root):
+        need(G["exact"](m,"identitySha256 role imageSha256 size") and G["digest"](m["identitySha256"]) and G["digest"](m["imageSha256"]) and type(m["size"]) is int and 0<m["size"]<=128<<20 and m["role"] in (("ROOT",) if root else ("TOOLSET_SIBLING","OTHER_OWNED_IMAGE")))
+    if row["root"] is not None:
+        member(row["root"],True)
+        if expected_root is not None:need(row["root"]["imageSha256"]==expected_root)
+    ids=[]
+    for m in row["residualMembers"]:member(m,False);ids.append(m["identitySha256"])
+    need(len(set(ids))==len(ids) and len(ids)+row["unavailableIdentityCount"]<=8 and (row["root"] is None or row["root"]["identitySha256"] not in ids))
+    need(all(G["digest"](v) for v in row["latestActiveIdentitySha256"]) and row["latestActiveIdentitySha256"]==sorted(set(row["latestActiveIdentitySha256"])) and set(row["latestActiveIdentitySha256"])<=set(ids))
+    need(row["root"] is not None or not ids and row["sampleCount"]==0)
+    return row
 def validate_capture_failure(row,tag,C):
-    need(G["exact"](row,"command substage rootExitCode jobTotalProcesses jobActiveProcesses stdoutBytes stdoutSha256 stderrBytes stderrSha256 diagnosticCodes stdoutEof stderrEof jobAssigned naturalDrain terminationRequired") and row["command"]==tag and row["substage"] in C["FIXTURE_FAILURE_STAGES"] and row["naturalDrain"] is False)
+    need(G["exact"](row,"command substage rootExitCode jobTotalProcesses jobActiveProcesses stdoutBytes stdoutSha256 stderrBytes stderrSha256 diagnosticCodes stderrClass jobObservation stdoutEof stderrEof jobAssigned naturalDrain terminationRequired") and row["command"]==tag and row["substage"] in C["FIXTURE_FAILURE_STAGES"] and row["naturalDrain"] is False)
     if row["substage"]=="setup-or-cleanup-unavailable":
         need(all(row[k] is None for k in set(row)-{"command","substage","naturalDrain"}))
         return row
@@ -134,14 +147,15 @@ def validate_capture_failure(row,tag,C):
         need(row[key] is None or G["uint"](row[key],0xffffffff))
     for key in ("stdout","stderr"):
         need(G["uint"](row[key+"Bytes"],65537) and G["digest"](row[key+"Sha256"]))
-    need(all(type(row[k]) is bool for k in ("stdoutEof","stderrEof","jobAssigned","terminationRequired")));validate_diagnostic_codes(row["diagnosticCodes"])
+    need(all(type(row[k]) is bool for k in ("stdoutEof","stderrEof","jobAssigned","terminationRequired")));validate_diagnostic_codes(row["diagnosticCodes"]);need(row["stderrClass"] in ("EMPTY","MSVC_DIAGNOSTIC_CODE","UNCLASSIFIED"))
+    if row["jobObservation"] is not None:validate_job_observation(row["jobObservation"])
     return row
-def validate_command_capture(obs,body):
-    need(G["exact"](obs,"stdoutSha256 stdoutBytes stderrSha256 stderrBytes diagnosticCodes rootPid rootCreation rootExitCode jobTotalProcesses jobActiveProcesses stdoutEof stderrEof naturalDrain forcedTermination") and type(body) is bytes and G["uint"](obs["stdoutBytes"],65536) and len(body)==obs["stdoutBytes"] and sha(body)==obs["stdoutSha256"] and G["uint"](obs["stderrBytes"],65536) and G["digest"](obs["stderrSha256"]) and (obs["stderrBytes"]!=0 or obs["stderrSha256"]==sha(b"")) and G["uint"](obs["rootExitCode"]) and G["uint"](obs["jobTotalProcesses"],4096) and obs["jobTotalProcesses"]>0 and G["uint"](obs["jobActiveProcesses"],obs["jobTotalProcesses"]) and all(type(obs[k]) is bool for k in ("stdoutEof","stderrEof","naturalDrain","forcedTermination")) and type(obs["rootPid"]) is int and 0<obs["rootPid"]<=0xffffffff and type(obs["rootCreation"]) is str and 0<len(obs["rootCreation"])<=20 and obs["rootCreation"].isascii() and obs["rootCreation"].isdecimal() and 0<int(obs["rootCreation"])<1<<64)
-    validate_diagnostic_codes(obs["diagnosticCodes"]);return {k:v for k,v in obs.items() if k not in ("rootPid","rootCreation")}
-def qualified_command_capture(tag,obs,body):
-    validate_command_capture(obs,body)
-    need(obs["rootExitCode"]==0 and obs["stderrBytes"]==0 and obs["stderrSha256"]==sha(b"") and obs["jobActiveProcesses"]==0 and obs["stdoutEof"] is obs["stderrEof"] is obs["naturalDrain"] is True and obs["forcedTermination"] is False)
+def validate_command_capture(obs,body,expected_root):
+    need(G["exact"](obs,"stdoutSha256 stdoutBytes stderrSha256 stderrBytes diagnosticCodes stderrClass jobObservation rootPid rootCreation rootExitCode jobTotalProcesses jobActiveProcesses stdoutEof stderrEof naturalDrain forcedTermination") and type(body) is bytes and G["uint"](obs["stdoutBytes"],65536) and len(body)==obs["stdoutBytes"] and sha(body)==obs["stdoutSha256"] and G["uint"](obs["stderrBytes"],65536) and G["digest"](obs["stderrSha256"]) and (obs["stderrBytes"]!=0 or obs["stderrSha256"]==sha(b"")) and G["uint"](obs["rootExitCode"]) and G["uint"](obs["jobTotalProcesses"],4096) and obs["jobTotalProcesses"]>0 and G["uint"](obs["jobActiveProcesses"],obs["jobTotalProcesses"]) and all(type(obs[k]) is bool for k in ("stdoutEof","stderrEof","naturalDrain","forcedTermination")) and type(obs["rootPid"]) is int and 0<obs["rootPid"]<=0xffffffff and type(obs["rootCreation"]) is str and 0<len(obs["rootCreation"])<=20 and obs["rootCreation"].isascii() and obs["rootCreation"].isdecimal() and 0<int(obs["rootCreation"])<1<<64)
+    validate_diagnostic_codes(obs["diagnosticCodes"]);need(obs["stderrClass"] in ("EMPTY","MSVC_DIAGNOSTIC_CODE","UNCLASSIFIED"));validate_job_observation(obs["jobObservation"],expected_root);return {k:v for k,v in obs.items() if k not in ("rootPid","rootCreation")}
+def qualified_command_capture(tag,obs,body,expected_root):
+    validate_command_capture(obs,body,expected_root)
+    need(obs["rootExitCode"]==0 and obs["stderrBytes"]==0 and obs["stderrSha256"]==sha(b"") and obs["jobActiveProcesses"]==0 and obs["stdoutEof"] is obs["stderrEof"] is obs["naturalDrain"] is True and obs["forcedTermination"] is False and obs["stderrClass"]=="EMPTY" and obs["jobObservation"]["root"] is not None and obs["jobObservation"]["sampleCount"]>0 and not obs["jobObservation"]["invalidIdentity"] and not obs["jobObservation"]["latestActiveIdentitySha256"] and obs["jobObservation"]["latestUnknownCount"]==0)
     # Silent compiler/archive success is only preliminarily eligible: the exact
     # held output must additionally pass structural/member validation below.
     need(bool(body) or tag in ("guard","entry","archive"))
@@ -201,12 +215,13 @@ def main():
                 outputs={"guard":"0000000000000000-cxx_guard.o","entry":"fixture_entry.obj","archive":"fixture_guard.lib","link":"fixture.dll"};observations={};raws={};result["observations"]["commands"]=observations
                 for tag,argv in commands(paths,lib,work,vc_lib):
                     stage=tag
-                    try:obs=capture(tag,[str(x) for x in argv],work,env)
+                    expected_root=held[Path(argv[0]).name][2]
+                    try:obs=capture(tag,[str(x) for x in argv],work,env,api,expected_root)
                     except C["FixtureCaptureFailure"] as problem:
                         result["observations"]["commandFailure"]=validate_capture_failure(problem.receipt,tag,C);raise
                     body=obs.pop("stdout")
-                    observations[tag]=validate_command_capture(obs,body)
-                    qualified_command_capture(tag,obs,body);raws[tag]=body
+                    observations[tag]=validate_command_capture(obs,body,expected_root)
+                    qualified_command_capture(tag,obs,body,expected_root);raws[tag]=body
                     if tag in outputs:
                         p=F["canonical"](work/outputs[tag]);h=stack.enter_context(api.held(p,False));meta=T["public_file"](p,16<<20);need(h[2]==meta["sha256"])
                         data=file_raw(p,16<<20);need(sha(data)==h[2])

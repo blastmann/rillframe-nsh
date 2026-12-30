@@ -114,15 +114,15 @@ class Fixture(unittest.TestCase):
         def mock(*args,**kwargs):calls.append(kwargs);return "mock"
         with patch.dict(C["capture_fixture_proof"].__globals__,{"_capture":mock}):
             for bad in ({**env,"RF_NATIVE_0111":"true"},{**env,"RF_LINK_FORMAT_FIXTURE_0111":"false"},{**env,"GITHUB_RUN_ATTEMPT":"2"}):
-                with self.assertRaises(ValueError):C["capture_fixture_proof"]("guard",[str(HERE/"cl.exe")],HERE,bad)
-            with self.assertRaises(ValueError):C["capture_fixture_proof"]("guard",[str(HERE/"link.exe")],HERE,env)
+                with self.assertRaises(ValueError):C["capture_fixture_proof"]("guard",[str(HERE/"cl.exe")],HERE,bad,None,"a"*64)
+            with self.assertRaises(ValueError):C["capture_fixture_proof"]("guard",[str(HERE/"link.exe")],HERE,env,None,"a"*64)
             self.assertEqual(calls,[])
-            self.assertEqual(C["capture_fixture_proof"]("guard",[str(HERE/"cl.exe")],HERE,env),"mock")
-            self.assertEqual(calls[-1],{"fixture_tag":"guard"})
+            self.assertEqual(C["capture_fixture_proof"]("guard",[str(HERE/"cl.exe")],HERE,env,None,"a"*64),"mock")
+            self.assertEqual(calls[-1],{"fixture_tag":"guard","api":None,"expected_root":"a"*64})
             self.assertNotIn("capture_native_proof",C)
         self.assertEqual(F["sha"]((HERE/"windows-0111-owned-native.py").read_bytes()),"0152faed67128554b10931ba092d29071e5ed28541f56e78e76a9336d47237a0")
         with patch.dict(C["capture_fixture_proof"].__globals__,{"_capture":lambda *a,**k:(_ for _ in ()).throw(OSError("private"))}):
-            with self.assertRaises(C["FixtureCaptureFailure"]) as failure:C["capture_fixture_proof"]("guard",[str(HERE/"cl.exe")],HERE,env)
+            with self.assertRaises(C["FixtureCaptureFailure"]) as failure:C["capture_fixture_proof"]("guard",[str(HERE/"cl.exe")],HERE,env,None,"a"*64)
             self.assertEqual(failure.exception.receipt["substage"],"setup-or-cleanup-unavailable")
             self.assertIsNone(failure.exception.receipt["stdoutBytes"]);self.assertEqual(F["validate_capture_failure"](failure.exception.receipt,"guard",C),failure.exception.receipt)
     def test_capture_failure_finite_hashes_and_quiet_object_gate(self):
@@ -132,11 +132,12 @@ class Fixture(unittest.TestCase):
         for bad in ({**row,"naturalDrain":True},{**row,"command":"link"},{**row,"rootExitCode":True},{**row,"stderrBytes":65538}):
             with self.assertRaises(ValueError):F["validate_capture_failure"](bad,"guard",C)
         blank=F["sha"](b"")
-        obs={"stdoutSha256":blank,"stdoutBytes":0,"stderrSha256":blank,"stderrBytes":0,"diagnosticCodes":{"codes":[],"truncated":False},"rootPid":1,"rootCreation":"1","rootExitCode":0,"jobTotalProcesses":1,"jobActiveProcesses":0,"stdoutEof":True,"stderrEof":True,"naturalDrain":True,"forcedTermination":False}
-        self.assertTrue(F["qualified_command_capture"]("guard",obs,b""))
+        root={"identitySha256":"1"*64,"role":"ROOT","imageSha256":"a"*64,"size":100};job={"root":root,"residualMembers":[],"latestActiveIdentitySha256":[],"latestUnknownCount":0,"unavailableIdentityCount":0,"sampleCount":1,"invalidIdentity":False,"allLifetimeMembersObserved":False}
+        obs={"stdoutSha256":blank,"stdoutBytes":0,"stderrSha256":blank,"stderrBytes":0,"diagnosticCodes":{"codes":[],"truncated":False},"stderrClass":"EMPTY","jobObservation":job,"rootPid":1,"rootCreation":"1","rootExitCode":0,"jobTotalProcesses":1,"jobActiveProcesses":0,"stdoutEof":True,"stderrEof":True,"naturalDrain":True,"forcedTermination":False}
+        self.assertTrue(F["qualified_command_capture"]("guard",obs,b"","a"*64))
         for bad in ({**obs,"rootExitCode":2},{**obs,"stderrBytes":1},{**obs,"jobActiveProcesses":1},{**obs,"stdoutEof":False},{**obs,"rootPid":0},{**obs,"forcedTermination":True}):
-            with self.assertRaises(ValueError):F["qualified_command_capture"]("guard",bad,b"")
-        with self.assertRaises(ValueError):F["qualified_command_capture"]("link",obs,b"")
+            with self.assertRaises(ValueError):F["qualified_command_capture"]("guard",bad,b"","a"*64)
+        with self.assertRaises(ValueError):F["qualified_command_capture"]("link",obs,b"","a"*64)
         import struct
         obj=bytearray(60);struct.pack_into("<HH",obj,0,0x8664,1)
         self.assertTrue(F["verify_fixture_object"](bytes(obj)))
@@ -147,12 +148,51 @@ class Fixture(unittest.TestCase):
         struct.pack_into("<I",dll,104,1)
         with self.assertRaises(ValueError):F["verify_fixture_dll"](bytes(dll))
         source=__import__("inspect").getsource(F["main"])
-        self.assertLess(source.index("qualified_command_capture(tag,obs,body)"),source.index("verify_fixture_object(data)"))
+        self.assertLess(source.index("qualified_command_capture(tag,obs,body,expected_root)"),source.index("verify_fixture_object(data)"))
         self.assertLess(source.index("verify_fixture_object(data)"),source.index('observations[tag]["output"]=meta'))
         self.assertIn('T["verify_coff_archive_member"](file_raw(work/outputs["guard"]',source)
         self.assertIn('verify_fixture_dll(data)',source)
         argv=F["commands"]({n:HERE/n for n in F["T"]["TOOLS"]},HERE/"lib.exe",HERE,HERE)[0][1]
         self.assertIn("/Fo"+str(HERE/"0000000000000000-cxx_guard.o"),argv)
+    def test_residual_observation_unknown_reuse_and_exact_root(self):
+        C=runpy.run_path(str(HERE/"windows-0111-owned-fixture-capture.py"))
+        rid=C["identity_token"](1,2);other=C["identity_token"](3,4)
+        self.assertTrue(C["same_live_member"](rid,rid))
+        with self.assertRaises(ValueError):C["same_live_member"](rid,C["identity_token"](1,3))
+        root={"identitySha256":rid,"role":"ROOT","imageSha256":"a"*64,"size":100}
+        residual={"identitySha256":other,"role":"OTHER_OWNED_IMAGE","imageSha256":"b"*64,"size":200}
+        row={"root":root,"residualMembers":[residual],"latestActiveIdentitySha256":[other],"latestUnknownCount":0,"unavailableIdentityCount":0,"sampleCount":1,"invalidIdentity":False,"allLifetimeMembersObserved":False}
+        self.assertEqual(F["validate_job_observation"](row,"a"*64),row)
+        for bad in ({**row,"root":{**root,"role":"TOOLSET_SIBLING"}},{**row,"root":{**root,"imageSha256":"c"*64}},{**row,"residualMembers":[residual,residual]},{**row,"latestActiveIdentitySha256":[rid]},{**row,"latestUnknownCount":1},{**row,"sampleCount":513},{**row,"allLifetimeMembersObserved":True}):
+            with self.assertRaises(ValueError):F["validate_job_observation"](bad,"a"*64)
+        blank=F["sha"](b"")
+        obs={"stdoutSha256":blank,"stdoutBytes":0,"stderrSha256":blank,"stderrBytes":0,"diagnosticCodes":{"codes":[],"truncated":False},"stderrClass":"EMPTY","jobObservation":row,"rootPid":1,"rootCreation":"2","rootExitCode":0,"jobTotalProcesses":3,"jobActiveProcesses":1,"stdoutEof":True,"stderrEof":True,"naturalDrain":True,"forcedTermination":False}
+        with self.assertRaises(ValueError):F["qualified_command_capture"]("guard",obs,b"","a"*64)
+        # Unavailable transient identity is explicit, but natural zero with no
+        # remaining unknown never claims all lifetime members observed.
+        drained={**row,"latestActiveIdentitySha256":[],"unavailableIdentityCount":1,"sampleCount":2}
+        self.assertTrue(F["qualified_command_capture"]("guard",{**obs,"jobActiveProcesses":0,"jobObservation":drained},b"","a"*64))
+        with self.assertRaises(ValueError):F["qualified_command_capture"]("guard",{**obs,"jobActiveProcesses":0,"jobObservation":{**drained,"latestUnknownCount":1}},b"","a"*64)
+        self.assertEqual(C["stderr_class"](b"unknown private text"),"UNCLASSIFIED")
+        self.assertEqual(C["stderr_class"](b"fatal error C1234"),"MSVC_DIAGNOSTIC_CODE")
+        source=__import__("inspect").getsource(C["_capture"]);self.assertIn("root_exit_deadline=deadline",source);self.assertNotIn("now+5",source);self.assertIn("next_sample=now+.1",source)
+    def test_actual_residual_sample_transient_missing_and_reused_pid(self):
+        C=runpy.run_path(str(HERE/"windows-0111-owned-fixture-capture.py"))
+        class Ids(ctypes.Structure):
+            _fields_=[("assigned",ctypes.c_uint32),("listed",ctypes.c_uint32),("pids",ctypes.c_size_t*8)]
+        obs=object.__new__(C["ActiveJobObserver"]);obs.IdList=Ids;obs.job=1;obs.root={"identitySha256":"1"*64,"role":"ROOT","imageSha256":"a"*64,"size":100};obs.root_pid=1
+        obs.entries={};obs.latest=[];obs.latest_unknown=0;obs.samples=0;obs.failed=False;obs.unavailable=set();obs.previous=set();obs.departed=set();obs.h=[]
+        obs.open=lambda *a:None
+        members=[[2],[],[2]]
+        def query(job,kind,out,size,ret):
+            self.assertEqual(kind,3);p=ctypes.cast(out,ctypes.POINTER(Ids)).contents;row=members.pop(0);p.assigned=p.listed=len(row)
+            for i,v in enumerate(row):p.pids[i]=v
+            return True
+        obs.query=query
+        obs.sample();self.assertEqual(obs.receipt()["latestUnknownCount"],1);self.assertEqual(obs.receipt()["unavailableIdentityCount"],1)
+        obs.sample();self.assertEqual(obs.receipt()["latestUnknownCount"],0);self.assertFalse(obs.receipt()["invalidIdentity"])
+        with self.assertRaises(ValueError):obs.sample()
+        self.assertTrue(obs.receipt()["invalidIdentity"])
     def test_hardfalse_no_api_or_process(self):
         self.assertEqual(F["POLICY_SHA256"],F["sha"](F["canonical"](F["policy"]())))
         G=F["G"];env={**dict.fromkeys(F["MODES"],"false"),"RF_LINK_FORMAT_FIXTURE_0111":"true","GITHUB_ACTIONS":"true","RUNNER_ENVIRONMENT":"github-hosted","RUNNER_OS":"Windows","GITHUB_REPOSITORY":G["REPO"],"GITHUB_REF":G["REF"],"GITHUB_WORKFLOW_REF":G["WORKFLOW"],"GITHUB_EVENT_NAME":"workflow_dispatch","GITHUB_RUN_ATTEMPT":"1"}

@@ -6,10 +6,11 @@ HERE=Path(__file__).resolve().parent;ROOT=HERE.parent
 G=runpy.run_path(str(HERE/"windows-0111-standard-user-contract.py"))
 T=runpy.run_path(str(HERE/"windows-0111-toolchain-observation.py"))
 F=runpy.run_path(str(HERE/"windows-0111-final-link-proof.py"));L=runpy.run_path(str(HERE/"windows-0111-linked-material-observation.py"))
-POLICY_SHA256="6f3d331791b9da90b2550bbb6807aab58c337995f9eede1b4ae7871c00caaf2d"
+POLICY_SHA256="824159f8d32dbfa9094ef9863d9d123c70e064219e355fdebe245435299938e5"
 # No compile authority follows from coherent signing or matching a different tool.
 # A later independently reviewed exact observation digest is the only compile gate.
-REVIEWED_LIBRARY_MANAGER_PIN=None
+REVIEWED_LIBRARY_MANAGER_PIN="904af5efc998fc1d9f0bcdb028dc4c9d727c2c41df7f24d50f037c6c7dd4154f"
+REVIEWED_LIBRARY_MANAGER_RECEIPT_SHA256="19293999dc811770bd33da4a401d4f9f7cf8cd632778bac497651676769c631b"
 GUARD_SHA="80ef189f8abea60b17d2bcea028ce9a49a7e23584466f26555d89061a214c666"
 ENTRY=b'extern "C" int nsh_cxx_guard(void (*body)(void*), void* context);\nextern "C" __declspec(dllexport) int rf_fixture_entry(void (*body)(void*), void* context) { return nsh_cxx_guard(body, context); }\n'
 MAX_TEXT=256<<10;MAX_LINES=128;MAX_SHAPE=512
@@ -78,12 +79,21 @@ def observe_library_manager(meta,sig,link_signer,H):
     need(H["coherent_signature"](sig) and G["exact"](meta,"sha256 size"))
     signer=sig["signer"]["derSha256"]
     return validate_library_manager({"role":"same-toolset-lib.exe",**meta,"signatureSha256":sha(canonical(sig)),"signerDerSha256":signer,"heldLinkSignerDerSha256":link_signer,"sameExactHeldLinkSigner":signer==link_signer})
+def reviewed_library_manager_observation(raw):
+    need(type(raw) is bytes and len(raw)==3047 and sha(raw)==REVIEWED_LIBRARY_MANAGER_RECEIPT_SHA256)
+    r=json.loads(raw)
+    need(canonical(r)==raw and r["schema"]==1 and r["scope"]=="TINY_HOSTED_MSVC_LINK_FORMAT_ONLY" and r["repository"]==G["REPO"] and r["recipeRef"]==G["REF"] and r["workflowPath"]==G["WORKFLOW"].removeprefix(G["REPO"]+"/").removesuffix("@"+G["REF"]) and r["recipeHeadSha"]=="469a458262654477588c424bad967a284e232d28" and r["recipeTree"]=="90e23eec5991311aa83eff7a04d3fa14026dc8b5" and r["runId"]==52782743722 and r["runAttempt"]==1 and r["policySha256"]=="6f3d331791b9da90b2550bbb6807aab58c337995f9eede1b4ae7871c00caaf2d" and r["status"]=="NONPASS" and r["failedStage"]=="tools" and all(r[k] is False for k in ("candidateLoaded","cargoInvoked","fixtureExecuted","linkedClosureVerified","releaseAuthorized")))
+    o=r["observations"];need(G["exact"](o,"toolchain stableToolchainComparison toolFailure libraryManager") and validate_tool_failure(o["toolFailure"])=={"substage":"lib.exe-signature-pin","reason":"VALIDATION_FAILED","discovery":None})
+    need(validate_stable_comparison(o["stableToolchainComparison"])=={"observedSha256":"649d919634f193a247bd7e1653e0929f73b95b0c97d45d5f5e49fd1946e16474","expectedSha256":"649d919634f193a247bd7e1653e0929f73b95b0c97d45d5f5e49fd1946e16474","matches":True})
+    return validate_library_manager(o["libraryManager"])
 def require_library_manager_pin(row):
     validate_library_manager(row)
     G["need"](G["digest"](REVIEWED_LIBRARY_MANAGER_PIN) and sha(canonical(row))==REVIEWED_LIBRARY_MANAGER_PIN,"LINK_FORMAT_LIBRARY_MANAGER_NOT_ADMITTED")
+    expected=reviewed_library_manager_observation((HERE/"windows-0111-link-format-actual-nonpass-52782743722.json").read_bytes())
+    need(row==expected and sha(canonical(expected))==REVIEWED_LIBRARY_MANAGER_PIN)
     return row
 def policy():
-    return {"schema":1,"scope":"TINY_HOSTED_MSVC_LINK_FORMAT_ONLY","guardSha256":GUARD_SHA,"entrySha256":sha(ENTRY),"maxTextBytes":MAX_TEXT,"maxLineFormats":MAX_LINES,"compilerCommands":4,"dumpbinCommands":3,"libraryManagerPinRequired":True,"libraryManagerPin":REVIEWED_LIBRARY_MANAGER_PIN,"candidateLoaded":False,"cargoInvoked":False,"releaseAuthorized":False}
+    return {"schema":1,"scope":"TINY_HOSTED_MSVC_LINK_FORMAT_ONLY","guardSha256":GUARD_SHA,"entrySha256":sha(ENTRY),"maxTextBytes":MAX_TEXT,"maxLineFormats":MAX_LINES,"compilerCommands":4,"dumpbinCommands":3,"libraryManagerPinRequired":True,"libraryManagerPin":REVIEWED_LIBRARY_MANAGER_PIN,"libraryManagerReceiptSha256":REVIEWED_LIBRARY_MANAGER_RECEIPT_SHA256,"candidateLoaded":False,"cargoInvoked":False,"releaseAuthorized":False}
 def require_admission(env):
     G["need"](POLICY_SHA256 is not None,"LINK_FORMAT_FIXTURE_NOT_ADMITTED")
     need(sha(canonical(policy()))==POLICY_SHA256 and env.get("RF_LINK_FORMAT_FIXTURE_0111")=="true" and all(env.get(k,"false")=="false" for k in MODES))

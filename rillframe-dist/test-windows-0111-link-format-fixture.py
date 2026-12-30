@@ -73,21 +73,40 @@ class Fixture(unittest.TestCase):
         with self.assertRaises(ValueError):F["observe_library_manager"](meta,sig,None,H)
         for bad in ({**row,"sameExactHeldLinkSigner":True},{**row,"role":"link.exe"},{**row,"size":True},{**row,"signerDerSha256":[]},{**row,"heldLinkSignerDerSha256":["private"]},{**row,"path":"Secret"}):
             with self.assertRaises(ValueError):F["validate_library_manager"](bad)
-        # Test-only exact hypothetical pin. The committed actual pin remains None.
-        self.assertIsNone(F["REVIEWED_LIBRARY_MANAGER_PIN"])
+        # A self-selected digest, even for a coherent actual-shaped row, cannot replace the reviewed historical observation.
         with patch.dict(F["require_library_manager_pin"].__globals__,{"REVIEWED_LIBRARY_MANAGER_PIN":F["sha"](F["canonical"](row))}):
-            self.assertEqual(F["require_library_manager_pin"](row),row)
-            for bad in ({**row,"sha256":"5"*64},{**row,"size":101},{**row,"signatureSha256":"6"*64},{**row,"signerDerSha256":["7"*64]}):
-                with self.assertRaisesRegex(ValueError,"LIBRARY_MANAGER_NOT_ADMITTED"):F["require_library_manager_pin"](bad)
+            with self.assertRaises(ValueError):F["require_library_manager_pin"](row)
+    def test_actual_reviewed_library_manager_pin_exact_replay_and_tamper(self):
+        import json
+        raw=(HERE/"windows-0111-link-format-actual-nonpass-52782743722.json").read_bytes()
+        self.assertEqual(F["sha"](raw),F["REVIEWED_LIBRARY_MANAGER_RECEIPT_SHA256"])
+        row=F["reviewed_library_manager_observation"](raw)
+        self.assertEqual(F["sha"](F["canonical"](row)),F["REVIEWED_LIBRARY_MANAGER_PIN"]);self.assertFalse(row["sameExactHeldLinkSigner"])
+        self.assertEqual(F["require_library_manager_pin"](row),row)
+        for bad in ({**row,"sha256":"5"*64},{**row,"size":23417},{**row,"signatureSha256":"6"*64},{**row,"signerDerSha256":["7"*64,*row["signerDerSha256"][1:]]},{**row,"heldLinkSignerDerSha256":[*row["heldLinkSignerDerSha256"][:-1],"8"*64]},{**row,"sameExactHeldLinkSigner":True},{**row,"role":"link.exe"}):
+            with self.assertRaises(ValueError):F["require_library_manager_pin"](bad)
+        with patch.dict(F["require_library_manager_pin"].__globals__,{"REVIEWED_LIBRARY_MANAGER_PIN":None}):
+            with self.assertRaisesRegex(ValueError,"LIBRARY_MANAGER_NOT_ADMITTED"):F["require_library_manager_pin"](row)
+        r=json.loads(raw)
+        for key,value in (("runId",52782743723),("recipeHeadSha","9"*40),("recipeTree","9"*40),("status","ACTUAL_FORMAT_OBSERVED_REVIEW_REQUIRED"),("fixtureExecuted",True)):
+            changed=F["canonical"]({**r,key:value})
+            with self.assertRaises(ValueError):F["reviewed_library_manager_observation"](changed)
+        # Actual pin is independent of mere held-link signer equality.
+        self.assertFalse(F["policy"]()["libraryManagerPin"] is None)
     def test_library_manager_observation_stops_before_any_fixture_command(self):
         import inspect
-        source=inspect.getsource(F["main"]);self.assertIsNone(F["policy"]()["libraryManagerPin"])
+        source=inspect.getsource(F["main"]);self.assertEqual(F["policy"]()["libraryManagerPin"],F["REVIEWED_LIBRARY_MANAGER_PIN"])
         self.assertTrue(F["policy"]()["libraryManagerPinRequired"])
         self.assertLess(source.index('result["observations"]["libraryManager"]=row'),source.index('require_library_manager_pin(row)'))
         self.assertLess(source.index('require_library_manager_pin(row)'),source.index('stage="source"'))
         self.assertLess(source.index('require_library_manager_pin(row)'),source.index('for tag,argv in commands('))
         self.assertIn('if n=="link.exe":',source)
         self.assertIn('need(sha(canonical(sig))==native["tools"][n]["signatureSha256"])',source)
+        self.assertIn('with ExitStack() as stack:',source)
+        self.assertIn('stack.enter_context(api.held(p,False))',source)
+        self.assertIn('stage="post-source";finalize_success(result,O["attest_source_paths"])',source)
+        self.assertLess(source.index('result["observations"]["fh4"]'),source.index('stage="post-source"'))
+        self.assertLess(source.index('stage="post-source"'),source.index('format_evidence_ready=true'))
     def test_hardfalse_no_api_or_process(self):
         self.assertEqual(F["POLICY_SHA256"],F["sha"](F["canonical"](F["policy"]())))
         G=F["G"];env={**dict.fromkeys(F["MODES"],"false"),"RF_LINK_FORMAT_FIXTURE_0111":"true","GITHUB_ACTIONS":"true","RUNNER_ENVIRONMENT":"github-hosted","RUNNER_OS":"Windows","GITHUB_REPOSITORY":G["REPO"],"GITHUB_REF":G["REF"],"GITHUB_WORKFLOW_REF":G["WORKFLOW"],"GITHUB_EVENT_NAME":"workflow_dispatch","GITHUB_RUN_ATTEMPT":"1"}

@@ -112,7 +112,7 @@ class FixtureTests(unittest.TestCase):
     def test_workflow_only_existing_single_exclusive_diagnostic(self):
         root=Path(__file__).resolve().parents[1];s=(root/".github/workflows/rillframe-promote.yml").read_text()
         self.assertEqual(s,(root/"rillframe-dist/android-0111-material-observation.yml.in").read_text())
-        old,job=s.split("\n  android_relink_tiny_fixture:\n",1)
+        old,job=s.split("\n  android_relink_tiny_fixture:\n",1);job=job.split("\n  resolve_quickjs_path_lock:\n",1)[0]
         self.assertEqual(old.count("inputs.observe_android_relink_fixture_only == false"),7)
         self.assertIn("inputs.observe_android_relink_fixture_only == true",job);self.assertIn("timeout-minutes: 8",job)
         for forbidden in ("cargo fetch","cargo metadata","cargo build","candidate/android.py","candidate/cli.py","apt-get","sdkmanager","--licenses","setup-rust","setup-java","relink-fixture-private"):

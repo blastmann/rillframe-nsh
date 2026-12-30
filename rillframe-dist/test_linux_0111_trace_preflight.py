@@ -60,14 +60,14 @@ class TraceFixtureTests(unittest.TestCase):
         self.assertIn("build_linux_frozen_cli_only:\n        description:",wf)
         self.assertIn("type: boolean\n        default: false",wf.split("build_linux_frozen_cli_only:",1)[1].split("expected_head:",1)[0])
         guards=dict(re.findall(r"^  ([a-z_]+):\n    if: (github\.repository[^\n]+)$",wf,re.M))
-        self.assertEqual(len(guards),8)
+        self.assertEqual(len(guards),9)
         # Resolve only the exact boolean guard grammar, with every actual
         # input combination; do not flatten an OR into contradictory flags.
         suffixes={name:guard.split(" && inputs.",1)[1] for name,guard in guards.items()}
         suffixes={name:"inputs."+tail for name,tail in suffixes.items()}
         names=sorted(set().union(*(set(re.findall(r"inputs\.([a-z_]+)",s)) for s in suffixes.values())))
-        self.assertEqual(len(names),13)
-        admitted=[];android_relink=[];crt=[];fixture=[]
+        self.assertEqual(len(names),14)
+        admitted=[];android_relink=[];crt=[];fixture=[];quickjs=[]
         for combination in itertools.product(("true","false"),repeat=len(names)):
             values=dict(zip(names,combination));matched=[]
             for name,s in suffixes.items():
@@ -90,6 +90,12 @@ class TraceFixtureTests(unittest.TestCase):
                 self.assertTrue(not matched or matched==["android_relink_tiny_fixture"])
                 if matched:fixture.append(values)
             else:self.assertNotIn("android_relink_tiny_fixture",matched)
+            if values["resolve_quickjs_path_lock_only"]=="true":
+                self.assertTrue(not matched or matched==["resolve_quickjs_path_lock"])
+                if matched:quickjs.append(values)
+            else:self.assertNotIn("resolve_quickjs_path_lock",matched)
+        self.assertEqual(len(quickjs),1)
+        self.assertEqual({k for k,v in quickjs[0].items() if v=="true"},{"resolve_quickjs_path_lock_only"})
         self.assertEqual(len(fixture),1)
         self.assertEqual({k for k,v in fixture[0].items() if v=="true"},{"candidate","observe_android_relink_fixture_only"})
         self.assertEqual(len(crt),1)

@@ -13,7 +13,7 @@ class Gate(unittest.TestCase):
   with self.assertRaises(ValueError):m.discovery(b'a::x: test\na::x: test\n2 tests, 0 benchmarks\n',["a::x","a::y"])
  def test_real_ok_names(self):
   x=["a::x","a::y"];raw=b'{"reason":"compiler-artifact"}\nrunning 2 tests\ntest a::x ... ok\ntest a::y ... ok\ntest result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 10 filtered out; finished in 0.02s\n'
-  self.assertEqual(m.results(raw,x),x)
+  self.assertEqual(m.results(raw,x),(x,[]))
  def test_failed_named_case(self):
   with self.assertRaises(ValueError):m.results(b'test a::x ... FAILED\ntest result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s\n',["a::x"])
  def test_wrong_named_case(self):
@@ -70,4 +70,22 @@ class Gate(unittest.TestCase):
   mislabeled=[n.replace("::part_tests::","::tests::") for n in parts];raw=("".join(n+": test\n" for n in main)+"74 tests, 0 benchmarks\n").encode()
   with self.assertRaises(m.NamedMismatch) as cm:m.discovery(raw,main+mislabeled,main+parts)
   self.assertEqual(cm.exception.detail["actualCount"],74);self.assertEqual(cm.exception.detail["expectedCount"],77)
+ def test_complete_prior150_actual(self):
+  d=pathlib.Path(__file__).parent;groups=m.inventory(m.clean_bytes(d/"dom-parser-test-inventory.json"));old=m.complete_prior_groups(m.clean_bytes(d/"dom-parser-prior-evidence.json"),m.clean_bytes(d/"dom-parser-followup-prior-evidence.json"),groups)
+  self.assertEqual(sum(x["count"] for x in old),150);self.assertEqual(len(old),5);self.assertEqual(old[-1]["namedExpectedIgnored"],[m.TIMING_POLICY]);self.assertEqual(old[-1]["evidenceOrigin"],"prior-hosted-run52667340132-derived-exact-set-difference")
+ def test_second_receipt_digest(self):
+  d=pathlib.Path(__file__).parent;groups=m.inventory(m.clean_bytes(d/"dom-parser-test-inventory.json"))
+  with self.assertRaises(ValueError):m.complete_prior_groups(m.clean_bytes(d/"dom-parser-prior-evidence.json"),b"{}",groups)
+ def test_exact_expected_ignore_distinct(self):
+  names=["a::ok",m.TIMING];raw=("test a::ok ... ok\ntest "+m.TIMING+" ... ignored, "+m.TIMING_REASON+"\ntest result: ok. 1 passed; 0 failed; 1 ignored; 0 measured; 0 filtered out; finished in 0.02s\n").encode()
+  self.assertEqual(m.results(raw,names,names,[m.TIMING_POLICY]),(["a::ok"],[m.TIMING]))
+ def test_unexpected_ignore(self):
+  raw=b"test a::ok ... ignored\ntest result: ok. 0 passed; 0 failed; 1 ignored; 0 measured; 0 filtered out; finished in 0.01s\n"
+  with self.assertRaises(m.NamedMismatch):m.results(raw,["a::ok"])
+ def test_wrong_intentional_reason(self):
+  raw=("test "+m.TIMING+" ... ignored, incorrect reason\ntest result: ok. 0 passed; 0 failed; 1 ignored; 0 measured; 0 filtered out; finished in 0.01s\n").encode()
+  with self.assertRaises(m.NamedMismatch):m.results(raw,[m.TIMING],[m.TIMING],[m.TIMING_POLICY])
+ def test_timing_pass_not_counted(self):
+  raw=("test "+m.TIMING+" ... ok\ntest result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s\n").encode()
+  with self.assertRaises(m.NamedMismatch):m.results(raw,[m.TIMING],[m.TIMING],[m.TIMING_POLICY])
 if __name__=="__main__":unittest.main()

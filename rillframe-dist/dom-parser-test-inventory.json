@@ -48,7 +48,8 @@
         "text_view::html::tests::dom_migration_implicit_table_and_entity_links",
         "text_view::html::tests::dom_migration_custom_tag_self_close_and_entity",
         "text_view::html::tests::dom_migration_retains_body_until_owner_drops"
-      ]
+      ],
+      "expectedIgnoredTests": []
     },
     {
       "path": "crates/nsh-base/src/rich_editor/formats/html/tests.rs",
@@ -83,7 +84,8 @@
         "rich_editor::formats::html::tests::rule_context",
         "rich_editor::formats::html::tests::dom_migration_html_markdown_entity_link_roundtrip",
         "rich_editor::formats::html::tests::dom_migration_malformed_paragraph_and_table_roundtrip"
-      ]
+      ],
+      "expectedIgnoredTests": []
     },
     {
       "path": "crates/nsh-base/src/rich_editor/formats/html_out/tests.rs",
@@ -105,7 +107,8 @@
         "rich_editor::formats::html_out::tests::null_attributes_are_left_out",
         "rich_editor::formats::html_out::tests::void_elements_drop_content",
         "rich_editor::formats::html_out::tests::callbacks_returning_callbacks_stop"
-      ]
+      ],
+      "expectedIgnoredTests": []
     },
     {
       "path": "crates/nsh-base/src/rich_editor/formats/markdown.rs",
@@ -189,7 +192,8 @@
         "rich_editor::formats::markdown::tests::a_table_past_the_slot_cap_keeps_its_rows_short",
         "rich_editor::formats::markdown::tests::other_tables_are_written_as_html",
         "rich_editor::formats::markdown::tests::empty_input_is_one_paragraph"
-      ]
+      ],
+      "expectedIgnoredTests": []
     },
     {
       "path": "crates/nsh-base/src/rich_editor/formats/markdown.rs",
@@ -202,8 +206,17 @@
         "rich_editor::formats::markdown::part_tests::parts_read_as_the_whole",
         "rich_editor::formats::markdown::part_tests::definitions_read_the_whole_text",
         "rich_editor::formats::markdown::part_tests::reading_time"
+      ],
+      "expectedIgnoredTests": [
+        {
+          "name": "rich_editor::formats::markdown::part_tests::reading_time",
+          "reason": "timing: cargo test --release -- --ignored --nocapture",
+          "status": "NOT_RUN_TIMING_DIAGNOSTIC"
+        }
       ]
     }
   ],
-  "totalPerMode": 151
+  "totalPerMode": 151,
+  "totalFunctionalPerMode": 150,
+  "totalExpectedIgnoredPerMode": 1
 }

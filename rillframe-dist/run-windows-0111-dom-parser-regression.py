@@ -5,7 +5,11 @@ BASE="93a456d2eb2feb8f1ce54ea919a60d1b761c484f"
 CANDIDATE="4a4c7f56f46fe8120faf9808c3136a6256db437f"
 OLD="aeb71cf9a224e27cbeefed5c1c8782996916a4b5c858f0b925011596fcf95187"
 NEW="022d1d465766132263c6bbe54d7b9f107d2c9539109c4607e73964ac08874335"
-INVENTORY="17408f72acdab8f8bbf0cf18712d7a36d3b676aa22438b816fd9011a013227ad"
+INVENTORY="b95f58ff6a4757b17f99bfc0e4c5065d000a04ca4e15fa038352416eb49af0bd"
+FOLLOWUP_SHA="e5eeaa158b6f8d0b3d1cdc52cea698f189d19cb718be740a288bb5297d557cd1"
+TIMING="rich_editor::formats::markdown::part_tests::reading_time"
+TIMING_REASON="timing: cargo test --release -- --ignored --nocapture"
+TIMING_POLICY={"name":TIMING,"reason":TIMING_REASON,"status":"NOT_RUN_TIMING_DIAGNOSTIC"}
 PRIOR_SHA="0990d9f22ba3895463d40b48bb056e11e8c1d3163419c34667a54e50643f38eb"
 PRIOR_GROUPS={"text_view::html::tests::","rich_editor::formats::html::tests::","rich_editor::formats::html_out::tests::"}
 TARGET="x86_64-pc-windows-msvc";CAP=12*1024**3;OUT=16*1024**2;TIME=1500
@@ -17,13 +21,15 @@ def need(v,m):
 def clean_bytes(path):return path.read_bytes().replace(b"\r\n",b"\n")
 def inventory(b):
  need(sha(b)==INVENTORY,"inventory bytes differ")
- j=json.loads(b);need(j["oldBaseline"]==BASE and j["candidate"]==CANDIDATE and j["totalPerMode"]==151,"inventory identity")
+ j=json.loads(b);need(j["oldBaseline"]==BASE and j["candidate"]==CANDIDATE and j["totalPerMode"]==151 and j["totalFunctionalPerMode"]==150 and j["totalExpectedIgnoredPerMode"]==1,"inventory identity")
  seen=set();names=set()
  for group in j["groups"]:
   f=group["testFilter"];expected=group["expectedExactNamedTests"]
   need(f not in seen and f in GROUPS and len(expected)==GROUPS[f] and len(set(expected))==len(expected),"inventory group")
   need(all(x.startswith(f) and re.fullmatch(r"[\w:]+",x) for x in expected) and not names.intersection(expected),"duplicate/bad named case")
   need(group["features"]==("no-default-features" if f.startswith("text_view") else "rich-editor"),"feature group wrong")
+  ignored=group["expectedIgnoredTests"]
+  need(ignored==([TIMING_POLICY] if f=="rich_editor::formats::markdown::part_tests::" else []) and all(x["name"] in expected for x in ignored),"unexpected intentional ignore inventory")
   seen.add(f);names.update(expected)
  need(seen==set(GROUPS) and len(names)==151,"inventory incomplete")
  return j["groups"]
@@ -49,17 +55,28 @@ def discovery(raw,expected,known=None):
  if summaries!=[[len(expected),0]] or len(actual)!=len(set(actual)) or set(actual)!=set(expected):
   raise NamedMismatch("discovery",expected,actual,known or expected,summaries)
  return sorted(actual)
-def results(raw,expected,known=None):
+def results(raw,expected,known=None,ignored_policy=()):
  lines=plain_output(raw);summary_lines=[l for l in lines if l.startswith("test result:")]
  pattern=r"test result: (ok|FAILED)\. (\d+) passed; (\d+) failed; (\d+) ignored; (\d+) measured; (\d+) filtered out; finished in [0-9.]+s"
  sm=[re.fullmatch(pattern,l) for l in summary_lines]
  counts=[{"result":x.group(1),"passed":int(x.group(2)),"failed":int(x.group(3)),"ignored":int(x.group(4)),"measured":int(x.group(5)),"filtered":int(x.group(6))} for x in sm if x]
- matching=[re.fullmatch(r"test ([\w:]+) \.\.\. ok",l) for l in lines if l.startswith("test ") and not l.startswith("test result:")]
- actual=[x.group(1) for x in matching if x]
- good=len(summary_lines)==1 and len(counts)==1 and counts[0]["result"]=="ok" and counts[0]["passed"]==len(expected) and counts[0]["failed"]==counts[0]["ignored"]==counts[0]["measured"]==0
- if not good or any(x is None for x in matching) or len(actual)!=len(set(actual)) or set(actual)!=set(expected):
-  raise NamedMismatch("execution",expected,actual,known or expected,counts)
- return sorted(actual)
+ policy={x["name"]:x["reason"] for x in ignored_policy}
+ testlines=[l for l in lines if l.startswith("test ") and not l.startswith("test result:")]
+ passes=[];ignored=[];unrecognized=0
+ for line in testlines:
+  ok=re.fullmatch(r"test ([\w:]+) \.\.\. ok",line)
+  skipped=re.fullmatch(r"test ([\w:]+) \.\.\. ignored(?:, (.*))?",line)
+  if ok:passes.append(ok.group(1))
+  elif skipped:
+   name,reason=skipped.groups()
+   if name not in policy or (reason is not None and reason!=policy[name]):unrecognized+=1
+   else:ignored.append(name)
+  else:unrecognized+=1
+ required=set(expected)-set(policy)
+ good=len(summary_lines)==1 and len(counts)==1 and counts[0]["result"]=="ok" and counts[0]["passed"]==len(required) and counts[0]["failed"]==counts[0]["measured"]==0 and counts[0]["ignored"]==len(policy)
+ if not good or unrecognized or len(passes)!=len(set(passes)) or len(ignored)!=len(set(ignored)) or set(passes)!=required or set(ignored)!=set(policy):
+  raise NamedMismatch("execution",expected,passes+ignored,known or expected,counts)
+ return sorted(passes),sorted(ignored)
 def prior_groups(raw,groups):
  need(sha(raw)==PRIOR_SHA,"prior actual receipt digest")
  r=json.loads(raw)
@@ -70,6 +87,23 @@ def prior_groups(raw,groups):
   e=expected[f];need(g["features"]==e["features"] and g["sourceSha256"]==e["newSourceSha256"] and sorted(g["namedPassed"])==sorted(e["expectedExactNamedTests"]) and g["count"]==len(e["expectedExactNamedTests"]),"prior passed group names/source mismatch")
   seen.add(f);out.append({**g,"evidenceOrigin":"prior-hosted-run52666014820"})
  need(seen==PRIOR_GROUPS and sum(g["count"] for g in out)==74,"prior passed groups incomplete")
+ return out
+def complete_prior_groups(first,second,groups):
+ original=prior_groups(first,groups)
+ need(sha(second)==FOLLOWUP_SHA,"follow-up prior receipt digest")
+ r=json.loads(second)
+ need(r["runId"]=="52667340132" and r["recipe"]=="de2da9013006569c4b7febfe0435f21da13d37a7" and r["tree"]=="0e4fe8f400aec7495550398b2f6a94ca9ed05372" and r["baselineLockSha256"]==OLD and r["candidateLockSha256"]==NEW and r["inventorySha256"]=="17408f72acdab8f8bbf0cf18712d7a36d3b676aa22438b816fd9011a013227ad" and r["cargoVersion"]=="cargo 1.99.1 (5f94df478 2026-08-27)" and r["result"]=="NON_PASS" and r["failureStage"]=="old:rich_editor::formats::markdown::part_tests::execution","follow-up evidence identity")
+ need(r["priorEvidence"]["receiptSha256"]==PRIOR_SHA and r["priorEvidence"]["reusedOldCases"]==74,"follow-up prior provenance differs")
+ by={g["filter"]:g for g in r["groups"]};need(len(by)==len(r["groups"])==4,"unexpected prior groups")
+ for g in original:need(by[g["filter"]]==g,"previous old74 provenance differs")
+ expected={g["testFilter"]:g for g in groups};f="rich_editor::formats::markdown::tests::";g=by[f];e=expected[f]
+ need(g["mode"]=="old" and g["evidenceOrigin"]=="current-hosted-run" and g["features"]==e["features"] and g["sourceSha256"]==e["newSourceSha256"] and g["count"]==74 and sorted(g["namedPassed"])==sorted(e["expectedExactNamedTests"]),"old Markdown74 receipt mismatch")
+ out=[*original,{**g,"evidenceOrigin":"prior-hosted-run52667340132"}]
+ miss=r["namedMismatch"];summary=miss["summaryCounts"];need(miss["kind"]=="execution" and miss["expectedCount"]==3 and miss["actualCount"]==2 and miss["duplicateCount"]==0 and miss["missingExpectedNames"]==[TIMING] and miss["unexpectedKnownPublicNames"]==[] and miss["unknownUnexpectedCount"]==0 and len(summary)==1,"partial exact-name evidence mismatch")
+ need(summary[0]["result"]=="ok" and summary[0]["passed"]==2 and summary[0]["failed"]==summary[0]["measured"]==0 and summary[0]["ignored"]==1,"partial summary mismatch")
+ e=expected["rich_editor::formats::markdown::part_tests::"];required=sorted(set(e["expectedExactNamedTests"])-{TIMING});need(len(required)==2 and e["expectedIgnoredTests"]==[TIMING_POLICY],"partial intended policy mismatch")
+ out.append({"mode":"old","filter":e["testFilter"],"features":e["features"],"sourceSha256":e["newSourceSha256"],"namedPassed":required,"count":2,"namedExpectedIgnored":[TIMING_POLICY],"evidenceOrigin":"prior-hosted-run52667340132-derived-exact-set-difference","derivation":"exact discovered 3 from successful discovery gate; summary 2 passed/0 failed/1 ignored; missing only reading_time, zero duplicate/unexpected/unknown"})
+ need(sum(g["count"] for g in out)==150,"prior functional count")
  return out
 def size(work):
  n=0
@@ -136,8 +170,9 @@ def main():
   oldlock=git(root,"show",BASE+":Cargo.lock");newlock=clean_bytes(root/"Cargo.lock")
   need(sha(oldlock)==OLD and sha(newlock)==NEW,"lock identity")
   groups=inventory(clean_bytes(root/"rillframe-dist/dom-parser-test-inventory.json"))
+  markdown=clean_bytes(root/"crates/nsh-base/src/rich_editor/formats/markdown.rs");need(re.search(rb'\#\[test\]\s*\#\[ignore = "timing: cargo test --release -- --ignored --nocapture"\]\s*fn reading_time\(\)',markdown) is not None,"timing ignore source annotation differs")
   known={n for g in groups for n in g["expectedExactNamedTests"]}
-  report["groups"]=prior_groups(clean_bytes(root/"rillframe-dist/dom-parser-prior-evidence.json"),groups);report["priorEvidence"]={"runId":"52666014820","artifactId":"18204274781","receiptSha256":PRIOR_SHA,"reusedOldCases":74,"priorResult":"NON_PASS at Markdown discovery; no new execution"}
+  report["groups"]=complete_prior_groups(clean_bytes(root/"rillframe-dist/dom-parser-prior-evidence.json"),clean_bytes(root/"rillframe-dist/dom-parser-followup-prior-evidence.json"),groups);report["priorEvidence"]={"first":{"runId":"52666014820","artifactId":"18204274781","receiptSha256":PRIOR_SHA,"reusedOldCases":74},"second":{"runId":"52667340132","artifactId":"18206012984","receiptSha256":FOLLOWUP_SHA,"reusedOldCases":76,"twoDerivedExactSetDifference":True},"oldFunctionalCases":150,"oldTimingDiagnostic":"NOT_RUN intentionally ignored"}
   old=work/"baseline";git(root,"worktree","add","--detach",str(old),BASE)
   need(sha(clean_bytes(old/"Cargo.lock"))==OLD,"baseline checkout lock")
   for group in groups:append_verified(old,root,group)
@@ -146,21 +181,20 @@ def main():
    return {l[3:].replace("\\","/") for l in git(old,"status","--porcelain").decode().splitlines()}
   need(baseline_status()==expected_changes,"baseline fixture scope")
   version=command(root,work,env,["--version"]).decode().strip();need(version=="cargo 1.99.1 (5f94df478 2026-08-27)","wrong cargo toolchain");report["cargoVersion"]=version
-  for mode,d,want_lock in (("old",old,OLD),("new",root,NEW)):
+  for mode,d,want_lock in (("new",root,NEW),):
    for g in groups:
     filter=g["testFilter"]
-    if mode=="old" and filter in PRIOR_GROUPS:continue
     features=[] if g["features"]=="no-default-features" else ["--features","rich-editor"]
     args=["test","--locked","-p","nsh-base","--no-default-features",*features,"--lib","--target",TARGET,"--message-format=json",filter]
     stage=mode+":"+filter+"discovery";expected=g["expectedExactNamedTests"]
     actual=discovery(command(d,work,env,args+["--","--list"]),expected,known)
-    stage=mode+":"+filter+"execution";passed=results(command(d,work,env,args+["--","--test-threads=1"]),expected,known)
-    need(actual==passed and sha(clean_bytes(d/"Cargo.lock"))==want_lock,"lock/discovery changed")
-    report["groups"].append({"mode":mode,"filter":filter,"features":g["features"],"sourceSha256":g["newSourceSha256"],"namedPassed":passed,"count":len(passed),"evidenceOrigin":"current-hosted-run"})
+    stage=mode+":"+filter+"execution";passed,ignored=results(command(d,work,env,args+["--","--test-threads=1"]),expected,known,g["expectedIgnoredTests"])
+    need(actual==sorted(passed+ignored) and sha(clean_bytes(d/"Cargo.lock"))==want_lock,"lock/discovery changed")
+    report["groups"].append({"mode":mode,"filter":filter,"features":g["features"],"sourceSha256":g["newSourceSha256"],"namedPassed":passed,"count":len(passed),"namedExpectedIgnored":g["expectedIgnoredTests"],"evidenceOrigin":"current-hosted-run"})
   need(baseline_status()==expected_changes and not git(root,"status","--porcelain").strip(),"source changed")
   for g in groups:
    need(sha(clean_bytes(old/g["path"]))==g["newSourceSha256"] and sha(clean_bytes(root/g["path"]))==g["newSourceSha256"],"test fixture changed")
-  need(len(report["groups"])==10 and sum(g["count"] for g in report["groups"])==302 and sum(g["count"] for g in report["groups"] if g["evidenceOrigin"]=="current-hosted-run")==228,"groups incomplete")
+  need(len(report["groups"])==10 and sum(g["count"] for g in report["groups"])==300 and sum(g["count"] for g in report["groups"] if g["evidenceOrigin"]=="current-hosted-run")==150 and sum(len(g.get("namedExpectedIgnored",[])) for g in report["groups"])==2,"groups incomplete")
   report["result"]="PASS"
  except NamedMismatch as exc:report["failureStage"]=stage;report["namedMismatch"]=exc.detail
  except CargoFailure as exc:report["failureStage"]=stage;report["compilerErrorCodes"]=exc.codes

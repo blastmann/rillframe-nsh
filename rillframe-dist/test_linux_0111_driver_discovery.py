@@ -1,3 +1,5 @@
+import ast
+import re
 import unittest
 from unittest.mock import patch
 from pathlib import Path
@@ -70,5 +72,22 @@ class TestDiscovery(unittest.TestCase):
             with self.assertRaises(ValueError) as ctx:D.observe(env(),progress)
         self.assertEqual(D.failure_label(ctx.exception,progress["stage"]),
                          "LINUX_DRIVER_DISCOVERY_NONPASS stage=cc-identity reason=INPUT_FILE")
+
+    def test_every_static_rejection_is_diagnostic(self):
+        # Mechanical coverage of every literal static need/single rejection label.
+        tree=ast.parse(Path(D.__file__).read_bytes())
+        labels=set()
+        for node in ast.walk(tree):
+            if not isinstance(node,ast.Call) or not isinstance(node.func,ast.Name):continue
+            pos={"need":1,"single":2}.get(node.func.id)
+            if pos is None or len(node.args)<=pos:continue
+            arg=node.args[pos]
+            if isinstance(arg,ast.Constant) and isinstance(arg.value,str) and re.fullmatch(r"LINUX_DRIVER_[A-Z0-9_]+",arg.value):
+                labels.add(arg.value)
+        self.assertIn("LINUX_DRIVER_COLLECT2",labels)
+        self.assertFalse(labels-D.REASONS)
+        for label in labels:
+            self.assertEqual(D.failure_label(ValueError(label),"collect2-query"),
+                             "LINUX_DRIVER_DISCOVERY_NONPASS stage=collect2-query reason="+label)
 
 if __name__=="__main__":unittest.main()

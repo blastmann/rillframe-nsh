@@ -1,4 +1,4 @@
-"""Public neutral r4 hidden Input functional evidence, not private product or system trust proof."""
+"""Public neutral r4 visible mode1 Input lifecycle evidence, not private product or system trust proof."""
 import argparse
 import ctypes as c
 from ctypes import wintypes as w
@@ -21,6 +21,11 @@ Census,sig,require=(CENSUS[k] for k in ("Census","sig","require"))
 ARCHIVE_SHA="d3f329a1c28baa20de07249b0361a8197d1d30e8db6f438f3d57cd163b377a56"
 DLL_SHA="3b7f2b15119c31e150b0bcbd539cfbb221d8f823573b5216b7707f1c67c492dc"
 EXPORTS=tuple(sorted((*P["EXPORTS"],"nsh_desktop_embed_query_v2","nsh_desktop_embed_query_v3","nsh_windows_desktop_host_query_v1")))
+SCOPE="public-neutral-visible-input"
+BOUNDARIES=("before-map","ABI","create","mount-message-owner","mount-message-quit","mount-message-dispatch",
+            "mount-window-owner","mount-poll","mount-wake","mount-packet-size","mount-packet-read","mount-packet-decode",
+            "mount-unexpected-focus","mount-packet-unexpected","mount-deadline","mount-module-census",
+            "visible-window","visible-readback-denied","close","unload")
 CAPS={"network":{"hosts":[],"http":[]},"process":{"execute":[],"exit":False,"env":[]},"fs":{"read":[],"write":[]},
       "statusBar":False,"clipboard":False,"picker":False,"host":["ready","unexpectedFocus"],"openUrl":False}
 
@@ -78,15 +83,19 @@ def smoke(dll,bundle,data):
     free=sig(kernel,"FreeLibrary",[w.HMODULE],w.BOOL)
     thread=sig(kernel,"GetCurrentThreadId",[],U32)
     pid=sig(kernel,"GetCurrentProcessId",[],U32)
+    wait=sig(kernel,"WaitForSingleObject",[w.HANDLE,U32],U32)
     close_handle=sig(kernel,"CloseHandle",[w.HANDLE],w.BOOL)
     owner=sig(user,"GetWindowThreadProcessId",[w.HWND,c.POINTER(U32)],U32)
+    ancestor=sig(user,"GetAncestor",[w.HWND,U32],w.HWND)
     visible=sig(user,"IsWindowVisible",[w.HWND],w.BOOL)
     window=sig(user,"IsWindow",[w.HWND],w.BOOL)
     peek=sig(user,"PeekMessageW",[c.POINTER(w.MSG),w.HWND,U32,U32,U32],w.BOOL)
     dispatch=sig(user,"DispatchMessageW",[c.POINTER(w.MSG)],c.c_ssize_t)
+    client_rect=sig(user,"GetClientRect",[w.HWND,c.POINTER(w.RECT)],w.BOOL)
     post=sig(user,"PostMessageW",[w.HWND,U32,c.c_size_t,c.c_ssize_t],w.BOOL)
     census=Census(kernel,dll)
     module=0;view=0;wake=0;hwnd=0;closed=False
+    own=None
     api=None;phase="before-map"
     try:
         require(search(0x800) and not getmod(dll.name),"Unsafe prior module state")
@@ -119,61 +128,65 @@ def smoke(dll,bundle,data):
         census.snapshot()
         phase="create"
         v=U64();options=B.text(json.dumps(dict(appId="dev.nsh.desktop.input.fixture",title="Neutral input fixture",width=320,height=240,appearance="dark")))
-        result=api.create(B.text(bundle),B.text(data),B.text('["ready","unexpectedFocus"]'),2,options,c.byref(v))
-        view=v.value;require(result==0 and view,"Mode2 creation failed")
+        result=api.create(B.text(bundle),B.text(data),B.text('["ready","unexpectedFocus"]'),1,options,c.byref(v))
+        view=v.value;require(result==0 and view,"Mode1 creation failed")
         h=PTR();require(host.owner_hwnd(view,c.byref(h))==0 and h.value,"Missing owner HWND");hwnd=h.value
         def own():
-            actual=U32();return owner(hwnd,c.byref(actual))==thread() and actual.value==pid() and window(hwnd) and not visible(hwnd)
-        require(own(),"Not an owned hidden HWND")
+            actual=U32();confirmed=PTR()
+            return (host.owner_hwnd(view,c.byref(confirmed))==0 and confirmed.value==hwnd and
+                    owner(hwnd,c.byref(actual))==thread() and actual.value==pid() and window(hwnd) and
+                    ancestor(hwnd,2)==hwnd and bool(visible(hwnd)))
+        require(own(),"Not an owned visible HWND")
         e=PTR();require(host.duplicate_wake_event(view,c.byref(e))==0 and e.value,"Missing wake");wake=e.value
         census.snapshot()
-        phase="mount"
-        def pump():
+        def pump(*,mount=False):
+            nonlocal phase
             msg=w.MSG()
             for _ in range(128):
                 if not peek(c.byref(msg),None,0,0,1):break
                 actual=U32()
+                if mount:phase="mount-message-owner"
                 require(not msg.hwnd or owner(msg.hwnd,c.byref(actual))==thread() and actual.value==pid(),"Foreign message")
+                if mount:phase="mount-message-quit"
                 require(msg.message!=0x0012,"Unexpected quit")
+                if mount:phase="mount-message-dispatch"
                 dispatch(c.byref(msg))
         ready=False;since=None;deadline=time.monotonic()+15
         while time.monotonic()<deadline:
-            pump();require(own(),"Hidden HWND lost")
-            n=U32();status=api.poll(view,None,0,c.byref(n))
+            pump(mount=True);phase="mount-window-owner";require(own(),"Visible HWND lost")
+            phase="mount-poll";n=U32();status=api.poll(view,None,0,c.byref(n))
             if status==5:
-                require(0<n.value<=262144,"Host packet bound")
-                buf=(c.c_uint8*n.value)();require(api.poll(view,buf,len(buf),c.byref(n))==0,"Host packet unavailable")
-                require(unique_json(bytes(buf))=={"id":0,"name":"ready","data":{"inputMounted":True},"post":True} and not ready,"Unexpected host event")
+                phase="mount-wake";require(wait(wake,0)==0,"Queued host event did not signal wake")
+                phase="mount-packet-size";require(0<n.value<=262144,"Host packet bound")
+                phase="mount-packet-read";buf=(c.c_uint8*n.value)();require(api.poll(view,buf,len(buf),c.byref(n))==0,"Host packet unavailable")
+                phase="mount-packet-decode";packet=unique_json(bytes(buf))
+                if packet=={"id":0,"name":"unexpectedFocus","data":None,"post":True}:
+                    phase="mount-unexpected-focus";raise ValueError("Unexpected focus in unfocused fixture")
+                phase="mount-packet-unexpected"
+                require(packet=={"id":0,"name":"ready","data":{"inputMounted":True},"post":True} and not ready,"Unexpected host event")
                 ready=True;since=time.monotonic()
             else:require(status==4 and n.value==0,"Invalid empty poll")
             if ready and time.monotonic()-since>=0.75:break
             time.sleep(.02)
-        require(ready and since is not None and time.monotonic()-since>=0.75,"Fixture did not mount")
-        mounted=census.snapshot()
-        phase="frame"
-        def snapshot(buf,capacity):
-            f=[U32() for _ in range(4)]
-            status=api.snapshot_hidden_bgra(view,buf,capacity,*(c.byref(x) for x in f))
-            return status,tuple(x.value for x in f)
-        status,(size,width,height,stride)=snapshot(None,0)
-        require(status==5 and 0<width<=4096 and 0<height<=4096 and stride==width*4 and size==stride*height and size<=16<<20,"Frame bounds")
-        pixels=(c.c_uint8*size)();require(snapshot(pixels,size)==(0,(size,width,height,stride)) and own(),"Actual hidden frame failed")
-        raw=bytes(pixels);colors=set()
-        for i in range(0,size,4):
-            colors.add(raw[i:i+4])
-            if len(colors)>=8:break
-        swatch=bytes((0x58,0x4a,0x42,0xff))
-        input_pixels=sum(1 for i in range(0,size,4) if raw[i:i+4]==swatch)
-        require(len(colors)>=8 and any(raw[3::4]) and input_pixels>=64,"Degenerate frame or missing neutral Input background")
-        n=U32();require(api.poll(view,None,0,c.byref(n))==4 and n.value==0,"Unexpected post-frame host event")
-        frame={"sha256":sha(raw),"width":width,"height":height,"bytes":size,"distinctPixelsAtLeast8":True,"inputSwatchPixels":input_pixels}
+        phase="mount-deadline";require(ready and since is not None and time.monotonic()-since>=0.75,"Fixture did not mount")
+        phase="mount-module-census";mounted=census.snapshot()
+        phase="visible-window";rect=w.RECT()
+        require(own() and client_rect(hwnd,c.byref(rect)),"Own visible client unavailable")
+        width=rect.right-rect.left;height=rect.bottom-rect.top
+        require(0<width<=4096 and 0<height<=4096,"Visible client bounds")
+        phase="visible-readback-denied"
+        fields=[U32(1) for _ in range(4)]
+        status=api.snapshot_hidden_bgra(view,None,0,*(c.byref(x) for x in fields))
+        require(status==1 and all(x.value==0 for x in fields),"Normal visible view exposes hidden readback")
+        observation={"visible":True,"clientWidth":width,"clientHeight":height,"hiddenReadbackDenied":True}
         census.snapshot()
         phase="close"
         require(own() and post(hwnd,0x0010,0,0),"Own close notification failed")
         deadline=time.monotonic()+8
         while time.monotonic()<deadline:
-            pump();reason=U32();status=api.take_close_request(view,c.byref(reason))
-            if status==0:require(reason.value==1,"Wrong owner close reason");break
+            pump();reason=U32();signaled=wait(wake,0);require(signaled in (0,258),"Close wake wait failed")
+            status=api.take_close_request(view,c.byref(reason))
+            if status==0:require(reason.value==1 and signaled==0,"Wrong owner close reason or unsignaled close wake");break
             require(status==4 and reason.value==0,"Invalid close queue");time.sleep(.02)
         else:raise ValueError("Owner close deadline")
         require(own() and api.close(view)==0 and not window(hwnd),"Orderly explicit view close failed")
@@ -184,14 +197,27 @@ def smoke(dll,bundle,data):
         require(free(module),"Explicit DLL unload failed");module=0
         require(not getmod(dll.name),"DLL still mapped after owned unload")
         after=census.snapshot()
-        return {"scope":"public-neutral-hidden-input","normalFunctionalSmoke":"PASS","packageProvenance":"PINNED_OFFICIAL_BYTES",
-                "strictSystemTrust":"NOT_RUN","privateProductAcceptance":"NOT_RUN","releaseReady":False,"actualInputMounted":True,
-                "physicalTypingTested":False,"hiddenFrame":frame,"abiTables":list(EXPORTS),"orderlyClose":True,"moduleUnloaded":True,
+        return {"scope":SCOPE,"normalFunctionalSmoke":"PASS","packageProvenance":"PINNED_OFFICIAL_BYTES",
+                "strictSystemTrust":"NOT_RUN","privateProductAcceptance":"NOT_RUN","releaseReady":False,"mountSignalReceived":True,"readyWakeObserved":True,"closeWakeObserved":True,
+                "physicalTypingTested":False,"visibleWindow":observation,"visiblePixelsVerified":False,"abiTables":list(EXPORTS),"orderlyClose":True,"moduleUnloaded":True,
                 "moduleCensus":{"status":"HELD_FILE_OBSERVATION_ONLY","before":before,"mounted":mounted,"after":after,"observed":census.all()}}
     except Exception as error:
-        # The native call may already have created a view. Do not unload it
-        # blindly; report the last operation boundary, not arbitrary data.
-        raise RuntimeError("Neutral smoke failed in "+phase) from None
+        # A mount assertion is not a trust rejection: this hosted lane is
+        # observational only. If ownership is still positively verified, retire
+        # exactly our own view to avoid a secondary process-teardown panic.
+        # Never perform this after unknown identity, census or native failures.
+        boundary=phase
+        try:
+            if isinstance(error,ValueError) and phase in {"mount-packet-size","mount-packet-decode","mount-unexpected-focus","mount-packet-unexpected","mount-deadline"} and view and wake and module and own is not None and own():
+                if api.close(view)==0 and not window(hwnd):
+                    closed=True;view=0
+                    if close_handle(wake):
+                        wake=0
+                        if free(module):module=0
+        except Exception:
+            # The result stays NONPASS with its original observation boundary.
+            pass
+        raise RuntimeError("Neutral smoke failed in "+boundary) from None
     finally:
         # Only successful explicit close permits unload. Failed scope remains a
         # hosted process failure; no unconfirmed native free, OS or IME mutation.
@@ -210,11 +236,11 @@ def main():
     failed=False
     try:result=smoke(dll,args.bundle.resolve(),data)
     except RuntimeError as error:
-        result={"scope":"public-neutral-hidden-input","normalFunctionalSmoke":"NONPASS","packageProvenance":"PINNED_OFFICIAL_BYTES",
+        result={"scope":SCOPE,"normalFunctionalSmoke":"NONPASS","packageProvenance":"PINNED_OFFICIAL_BYTES",
                 "strictSystemTrust":"NOT_RUN","privateProductAcceptance":"NOT_RUN","releaseReady":False,
-                "failureBoundary":str(error) if str(error) in {"Neutral smoke failed in "+p for p in ("before-map","ABI","create","mount","frame","close","unload")} else "unknown"}
+                "failureBoundary":str(error) if str(error) in {"Neutral smoke failed in "+p for p in BOUNDARIES} else "unknown"}
         failed=True
-    result.update(schema=1,archiveSha256=ARCHIVE_SHA,dllSha256=DLL_SHA,staticPe=pe,fixture=fixture_pin)
+    result.update(schema=2,archiveSha256=ARCHIVE_SHA,dllSha256=DLL_SHA,staticPe=pe,fixture=fixture_pin)
     with args.receipt.open("x",encoding="utf-8",newline="\n") as f:json.dump(result,f,sort_keys=True,separators=(",",":"));f.write("\n")
     if failed:raise SystemExit(1)
 

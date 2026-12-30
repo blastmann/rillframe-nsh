@@ -18,7 +18,7 @@ on:
         required: true
         default: false
       run_neutral_input_evidence:
-        description: Run public neutral hidden r4 Input fixture only (no package or release)
+        description: Run public neutral visible mode1 r4 Input fixture only (no package or release)
         type: boolean
         required: false
         default: false
@@ -218,7 +218,7 @@ jobs:
           if ((Get-FileHash -LiteralPath $cli -Algorithm SHA256).Hash.ToLowerInvariant() -ne '1ff9c19b83dc765628fc8b461cede035677002d6379de7f25f6e82408e931e58') { throw 'Wrong compiler executable' }
           & $cli build rillframe-dist/fixtures/desktop-input-hidden --release
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-      - name: Actual normal hidden Input smoke and bounded held image observations
+      - name: Actual normal visible Input mode1 lifecycle and bounded held image observations
         shell: pwsh
         timeout-minutes: 3
         run: |
@@ -234,7 +234,7 @@ jobs:
       - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
         if: always()
         with:
-          name: nsh-r4-neutral-input-evidence
+          name: nsh-r4-neutral-visible-input-evidence
           path: ${{ runner.temp }}/nsh-r4-input-evidence/receipt.json
           if-no-files-found: warn
           retention-days: 7

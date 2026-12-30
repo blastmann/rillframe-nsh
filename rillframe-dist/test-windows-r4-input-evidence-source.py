@@ -66,7 +66,20 @@ class EvidenceSource(unittest.TestCase):
         self.assertIn('"strictSystemTrust":"NOT_RUN"',source)
         self.assertIn('"privateProductAcceptance":"NOT_RUN"',source)
         self.assertIn("api.create(B.text(bundle),B.text(data),",source)
-        self.assertIn(",2,options,c.byref(v)",source)
+        self.assertIn(",1,options,c.byref(v)",source)
+        self.assertIn('"visiblePixelsVerified":False',source)
+        self.assertIn('"mount-unexpected-focus"',source)
+        self.assertIn("snapshot_hidden_bgra(view,None,0",source)
+        self.assertIn("require(wait(wake,0)==0",source)
+        self.assertIn("reason.value==1 and signaled==0",source)
+        self.assertIn("ancestor(hwnd,2)==hwnd",source)
+        self.assertIn("host.owner_hwnd(view,c.byref(confirmed))==0",source)
+        self.assertNotIn("snapshot_hidden_bgra(view,buf",source)
+        self.assertEqual(SEAL["BASE"]["scope"],"public-neutral-visible-input")
+        self.assertEqual(SEAL["BASE"]["schema"],2)
+        docs=(HERE/"WINDOWS-R4-NEUTRAL-INPUT-EVIDENCE.md").read_text(encoding="utf-8")
+        for label in ("52665329330","NONPASS","public-neutral-visible-input","visiblePixelsVerified=false","physicalTypingTested=false","strictSystemTrust=NOT_RUN","privateProductAcceptance=NOT_RUN"):
+            self.assertIn(label,docs)
         self.assertNotIn("ShowWindow",source)
         for p in ("test-windows-r4-hidden-input.py","windows-r4-input-census.py"):ast.parse((HERE/p).read_bytes())
 
@@ -76,24 +89,24 @@ class EvidenceSource(unittest.TestCase):
         engine={"basename":"nsh_platform_windows.dll","role":"package","size":46072832,"sha256":M["DLL_SHA"]}
         fixture={"bundleSha256":"b"*64,"capabilitiesSha256":"c"*64}
         row={**SEAL["BASE"],"normalFunctionalSmoke":"PASS","packageProvenance":"PINNED_OFFICIAL_BYTES",
-             "actualInputMounted":True,"physicalTypingTested":False,"orderlyClose":True,"moduleUnloaded":True,
+             "mountSignalReceived":True,"readyWakeObserved":True,"closeWakeObserved":True,"visiblePixelsVerified":False,"physicalTypingTested":False,"orderlyClose":True,"moduleUnloaded":True,
              "archiveSha256":M["ARCHIVE_SHA"],"dllSha256":M["DLL_SHA"],"abiTables":list(M["EXPORTS"]),
              "staticPe":{"sha256":M["DLL_SHA"],"size":46072832,"machine":"AMD64","exports":list(M["EXPORTS"]),
                          "imports":list(M["P"]["IMPORTS"]),"delayImports":[]},"fixture":fixture,
-             "hiddenFrame":{"sha256":"d"*64,"width":320,"height":240,"bytes":307200,"distinctPixelsAtLeast8":True,"inputSwatchPixels":100},
+             "visibleWindow":{"visible":True,"clientWidth":320,"clientHeight":240,"hiddenReadbackDenied":True},
              "moduleCensus":{"status":"HELD_FILE_OBSERVATION_ONLY","before":[image],"mounted":[image,engine],"after":[image],"observed":[image,engine]}}
         self.assertEqual(SEAL["seal"](row,0)["normalFunctionalSmoke"],"PASS")
         self.assertEqual(SEAL["seal"](row,1)["normalFunctionalSmoke"],"NONPASS")
         for changed in ({"releaseReady":True},{"strictSystemTrust":"PASS"},{"privateProductAcceptance":"PASS"},{"extra":"C:/private"},
-                        {"hiddenFrame":{**row["hiddenFrame"],"inputSwatchPixels":0}},
+                        {"visibleWindow":{**row["visibleWindow"],"hiddenReadbackDenied":False}},{"visiblePixelsVerified":True},{"readyWakeObserved":False},{"closeWakeObserved":False},{"scope":"public-neutral-hidden-input"},
                         {"moduleCensus":{**row["moduleCensus"],"mounted":[{**image,"basename":"C:/private"},engine]}}):
             self.assertEqual(SEAL["seal"]({**row,**changed},0)["normalFunctionalSmoke"],"NONPASS")
         failure={**SEAL["BASE"],"packageProvenance":"PINNED_OFFICIAL_BYTES","archiveSha256":M["ARCHIVE_SHA"],
                  "dllSha256":M["DLL_SHA"],"staticPe":row["staticPe"],"fixture":fixture}
-        for boundary in ("Neutral smoke failed in frame","C:/private",{"secret":"path"},"x"*2000):
+        for boundary in ("Neutral smoke failed in mount-unexpected-focus","C:/private",{"secret":"path"},"x"*2000):
             result=SEAL["seal"]({**failure,"failureBoundary":boundary},1)
-            self.assertEqual(result["failureBoundary"],boundary if boundary=="Neutral smoke failed in frame" else "unknown")
-        self.assertEqual(SEAL["seal"]({**failure,"failureBoundary":"Neutral smoke failed in frame","extra":"private"},1)["failureBoundary"],"unknown")
+            self.assertEqual(result["failureBoundary"],boundary if boundary=="Neutral smoke failed in mount-unexpected-focus" else "unknown")
+        self.assertEqual(SEAL["seal"]({**failure,"failureBoundary":"Neutral smoke failed in mount-unexpected-focus","extra":"private"},1)["failureBoundary"],"unknown")
         with tempfile.TemporaryDirectory() as tmp:
             pending=Path(tmp)/"pending.json";pending.write_bytes(b"x"*(SEAL["LIMIT"]+1))
             self.assertIsNone(SEAL["read_pending"](pending))

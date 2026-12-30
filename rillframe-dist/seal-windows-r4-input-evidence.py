@@ -9,8 +9,8 @@ import runpy
 HERE=Path(__file__).resolve().parent
 M=runpy.run_path(str(HERE/"test-windows-r4-hidden-input.py"))
 LIMIT=1<<20
-BOUNDARIES=frozenset(("unknown",*("Neutral smoke failed in "+p for p in ("before-map","ABI","create","mount","frame","close","unload"))))
-BASE={"schema":1,"scope":"public-neutral-hidden-input","normalFunctionalSmoke":"NONPASS",
+BOUNDARIES=frozenset(("unknown",*("Neutral smoke failed in "+p for p in M["BOUNDARIES"])))
+BASE={"schema":2,"scope":M["SCOPE"],"normalFunctionalSmoke":"NONPASS",
       "strictSystemTrust":"NOT_RUN","privateProductAcceptance":"NOT_RUN","releaseReady":False}
 ROLES=frozenset(("package","system32","winsxs","runner-python"))
 
@@ -46,11 +46,11 @@ def image_rows(rows):
 
 
 def success(row):
-    fields=set(BASE)|{"packageProvenance","actualInputMounted","physicalTypingTested","hiddenFrame","abiTables",
+    fields=set(BASE)|{"packageProvenance","mountSignalReceived","readyWakeObserved","closeWakeObserved","physicalTypingTested","visibleWindow","visiblePixelsVerified","abiTables",
             "orderlyClose","moduleUnloaded","moduleCensus","archiveSha256","dllSha256","staticPe","fixture"}
     need(exact(row,fields))
-    expected={**BASE,"normalFunctionalSmoke":"PASS","packageProvenance":"PINNED_OFFICIAL_BYTES","actualInputMounted":True,
-              "physicalTypingTested":False,"orderlyClose":True,"moduleUnloaded":True,
+    expected={**BASE,"normalFunctionalSmoke":"PASS","packageProvenance":"PINNED_OFFICIAL_BYTES","mountSignalReceived":True,"readyWakeObserved":True,"closeWakeObserved":True,
+              "physicalTypingTested":False,"visiblePixelsVerified":False,"orderlyClose":True,"moduleUnloaded":True,
               "archiveSha256":M["ARCHIVE_SHA"],"dllSha256":M["DLL_SHA"],"abiTables":list(M["EXPORTS"])}
     need(all(type(row[k]) is type(v) and row[k]==v for k,v in expected.items()))
     pe=row["staticPe"];expected_pe={"sha256":M["DLL_SHA"],"size":46072832,"machine":"AMD64","exports":list(M["EXPORTS"]),
@@ -58,11 +58,10 @@ def success(row):
     need(exact(pe,expected_pe) and json.dumps(pe,sort_keys=True)==json.dumps(expected_pe,sort_keys=True))
     fixture=row["fixture"]
     need(exact(fixture,("bundleSha256","capabilitiesSha256")) and all(digest(v) for v in fixture.values()))
-    frame=row["hiddenFrame"]
-    need(exact(frame,("sha256","width","height","bytes","distinctPixelsAtLeast8","inputSwatchPixels")) and digest(frame["sha256"])
-         and all(type(frame[k]) is int for k in ("width","height","bytes","inputSwatchPixels"))
-         and 0<frame["width"]<=4096 and 0<frame["height"]<=4096 and frame["bytes"]==frame["width"]*frame["height"]*4<=16<<20
-         and frame["distinctPixelsAtLeast8"] is True and 64<=frame["inputSwatchPixels"]<=frame["width"]*frame["height"])
+    window=row["visibleWindow"]
+    need(exact(window,("visible","clientWidth","clientHeight","hiddenReadbackDenied"))
+         and window["visible"] is True and window["hiddenReadbackDenied"] is True
+         and all(type(window[k]) is int and 0<window[k]<=4096 for k in ("clientWidth","clientHeight")))
     census=row["moduleCensus"]
     need(exact(census,("status","before","mounted","after","observed")) and census["status"]=="HELD_FILE_OBSERVATION_ONLY")
     for phase in ("before","mounted","after","observed"):image_rows(census[phase])

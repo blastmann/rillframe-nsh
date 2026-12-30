@@ -19,6 +19,8 @@ CODES={
  "ADB exited":"ADB_EXITED","owner exited":"OWNER_EXITED","emulator boot process exited":"BOOT_EXITED",
  "boot deadline":"BOOT_DEADLINE","guest identity":"GUEST_IDENTITY","fixture package collision":"PACKAGE_COLLISION",
  "fixture install":"APK_INSTALL","instrumentation command failed":"NATIVE_COMMAND",
+ "fixture installed package identity":"APK_INSTALLED_UID","fixture installed path":"APK_INSTALLED_PATH",
+ "fixture installed SHA":"APK_INSTALLED_SHA","fixture host APK identity":"APK_HOST_SHA",
  "owner port drain failure":"PORT_DRAIN","owner group not drained":"GROUP_DRAIN",
  "owner forced drain":"FORCED_DRAIN",
  "owner terminated":"OWNER_TERMINATED",
@@ -27,7 +29,7 @@ CODES={
 }
 STAGES=("host_scope","adb_pin","kvm","port_preflight","process_preflight","avd_create","avd_inventory",
  "owner_preflight","adb_spawn","adb_listener","adb_probe","emulator_spawn","boot","guest_identity",
- "package_absent","apk_install","instrumentation","teardown")
+ "package_absent","apk_install","apk_installed_identity","instrumentation","teardown")
 class OwnerError(RuntimeError):
  def __init__(self,label):super().__init__(CODES.get(label,"UNCLASSIFIED_GUARD"))
 def need(ok,label):
@@ -104,15 +106,106 @@ def oracle(stdout):
  need(lines==["NestedFixture PASS ["+", ".join(EXPECTED)+"]"],"missing exact native markers")
  need(len(re.findall(r"(?m)^INSTRUMENTATION_CODE: -1$",stdout))==1,"instrumentation success absent")
  need("INSTRUMENTATION_FAILED" not in stdout and "shortMsg=" not in stdout,"instrumentation failure")
+INSTALL_FAILURE_CODES=(
+ "INSTALL_FAILED_INVALID_APK","INSTALL_FAILED_TEST_ONLY","INSTALL_FAILED_NO_MATCHING_ABIS",
+ "INSTALL_FAILED_INSUFFICIENT_STORAGE","INSTALL_FAILED_UPDATE_INCOMPATIBLE",
+ "INSTALL_FAILED_VERSION_DOWNGRADE","INSTALL_FAILED_DUPLICATE_PERMISSION","INSTALL_FAILED_OLDER_SDK",
+ "INSTALL_FAILED_DEXOPT","INSTALL_FAILED_USER_RESTRICTED","INSTALL_FAILED_INTERNAL_ERROR",
+ "INSTALL_PARSE_FAILED_NO_CERTIFICATES","INSTALL_PARSE_FAILED_MANIFEST_MALFORMED",
+ "INSTALL_PARSE_FAILED_BAD_MANIFEST","INSTALL_PARSE_FAILED_UNEXPECTED_EXCEPTION",
+ "INSTALL_PARSE_FAILED_INCONSISTENT_CERTIFICATES","INSTALL_FAILED_MISSING_SHARED_LIBRARY",
+ "INSTALL_FAILED_VERIFICATION_FAILURE","INSTALL_FAILED_ABORTED")
+def describe_output(value):
+ raw=value.encode("utf-8",errors="replace")
+ sample=raw if len(raw)<=65536 else raw[:32768]+raw[-32768:]
+ return {"bytes":len(raw),"sample_sha256":hashlib.sha256(sample).hexdigest()},sample
+def install_result(r):
+ out,rawout=describe_output(r.stdout);err,rawerr=describe_output(r.stderr)
+ combined=rawout+b"\n"+rawerr
+ labels=[code for code in INSTALL_FAILURE_CODES if re.search(rb"(?<![A-Z0-9_])"+code.encode()+rb"(?![A-Z0-9_])",combined)]
+ if re.search(rb"INSTALL_(?:FAILED|PARSE_FAILED)_[A-Z0-9_]+",combined) and not labels:labels.append("OTHER_PM_FAILURE")
+ for label,pattern in (("INCREMENTAL_OUTPUT",rb"Performing Incremental Install"),
+                       ("PUSH_OUTPUT",rb"Performing Push Install"),
+                       ("STREAM_OUTPUT",rb"Performing Streamed Install"),
+                       ("PM_FAILURE_TEXT",rb"Failure\s*\["),
+                       ("PM_WARNING",rb"Completed with warning\(s\)|Warning:"),
+                       ("HOST_COPY_ERROR",rb"failed to install: copy_to_file|connect error for write")):
+  if re.search(pattern,combined):labels.append(label)
+ ok=(r.returncode==0 and r.stdout in ("Performing Streamed Install\nSuccess","Performing Streamed Install\nSuccess\n") and r.stderr=="")
+ return ok,{"returncode":r.returncode,"stdout":out,"stderr":err,"labels":sorted(labels),"exact_stream_success":ok}
+def host_apk_sha(root):
+ apk=root/"fixture.apk";receipt_file=root/"fixture.apk.sha256"
+ need(apk.is_file() and not apk.is_symlink() and 0<apk.stat().st_size<134217728 and
+      receipt_file.is_file() and not receipt_file.is_symlink() and receipt_file.stat().st_size<4096,"fixture host APK identity")
+ # Exact sha256sum receipt identifies this current run's APK, never prior bytes.
+ expected=receipt_file.read_text().strip()
+ m=re.fullmatch(r"([0-9a-f]{64})  "+re.escape(str(apk)),expected)
+ need(m,"fixture host APK identity")
+ with apk.open("rb") as f:actual=hashlib.file_digest(f,"sha256").hexdigest()
+ need(actual==m.group(1),"fixture host APK identity")
+ return actual
+def identity_observation(check,r):
+ out,_=describe_output(r.stdout);err,_=describe_output(r.stderr)
+ receipt("apk_installed_identity","OBSERVE",check=check,returncode=r.returncode,stdout=out,stderr=err)
+def installed_uid(r):
+ m=re.fullmatch(r"package:"+re.escape(PKG)+r" uid:([0-9]{5})",r.stdout.strip())
+ need(r.returncode==0 and not r.stderr.strip() and m and 10000<=int(m.group(1))<=19999,"fixture installed package identity")
+ return int(m.group(1))
+def installed_path(r):
+ # Exactly one base APK and safe shell chars; reject splits and arbitrary path.
+ m=re.fullmatch(r"package:(/data/app/~~[A-Za-z0-9_-]{22}==/"+re.escape(PKG)+r"-[A-Za-z0-9_-]{22}==/base\.apk)",r.stdout.strip())
+ need(r.returncode==0 and not r.stderr.strip() and m,"fixture installed path")
+ return m.group(1)
+def installed_sha(r,path,expected):
+ m=re.fullmatch(r"([0-9a-f]{64}) [ *]"+re.escape(path),r.stdout.strip())
+ need(r.returncode==0 and not r.stderr.strip() and m and m.group(1)==expected,"fixture installed SHA")
+ return True
+def process_kind(pid):
+ # Only finite kinds of the observed port owners, no raw process names.
+ try:
+  with Path(f"/proc/{pid}/comm").open(encoding="utf-8",errors="replace") as f:comm=f.read(128).strip()
+  return "adb" if comm=="adb" else ("emulator" if comm.startswith("emulator") else ("qemu" if comm.startswith("qemu-system") else "other"))
+ except OSError:return "unknown"
+def process_state(pid):
+ try:
+  with Path(f"/proc/{pid}/stat").open(encoding="utf-8",errors="replace") as f:raw=f.read(1024)
+  rest=raw.rsplit(")",1)[1].strip().split()
+  state=rest[0]
+  return state if state in "RSDZTtXxIKWP" and len(state)==1 else "unknown"
+ except (OSError,IndexError):return "unknown"
+def residual_details(observed,processes):
+ summary=port_summary(observed);owned={p.pid for p in processes}
+ for port,rs in observed.items():
+  counts={"owned_group":0,"other_group":0,"unknown_group":0}
+  kinds={"adb":0,"emulator":0,"qemu":0,"other":0,"unknown":0};states={}
+  for _,ids in rs:
+   for pid in ids:
+    try:group=os.getpgid(pid)
+    except OSError:counts["unknown_group"]+=1
+    else:counts["owned_group" if group in owned else "other_group"]+=1
+    kinds[process_kind(pid)]+=1
+    state=process_state(pid);states[state]=states.get(state,0)+1
+  summary[str(port)].update(counts,kinds=kinds,states=states)
+ return summary
+def group_presence(processes):
+ groups=[]
+ for p in processes:
+  try:os.killpg(p.pid,0)
+  except ProcessLookupError:groups.append("absent")
+  except OSError:groups.append("unknown")
+  else:groups.append("present")
+ return groups
 def final_drain(result,processes,forced,probe_only=False):
  # Strict absence proof is inseparable from the final receipt.
  end=time.monotonic()+10
  while rows() and time.monotonic()<end:time.sleep(.2)
- need(not rows(),"owner port drain failure")
- for p in processes:
-  try:os.killpg(p.pid,0)
-  except ProcessLookupError:continue
-  raise OwnerError("owner group not drained")
+ observed=rows();groups=group_presence(processes)
+ # ss -ltnp lists LISTEN sockets only, not TIME_WAIT. Report independent
+ # group proof even when residual listener fails; never kill unknown owners.
+ receipt("teardown","OBSERVE",ports=residual_details(observed,processes),
+         process_groups=groups,owner_exit=[p.returncode for p in processes],forced_kill_count=forced)
+ need(not observed,"owner port drain failure")
+ need(all(g=="absent" for g in groups),"owner group not drained")
  # Forced cleanup may contain the run, but cannot satisfy natural acceptance.
  details={"groups":len(processes),"ports_empty":True,"forced_kill_count":forced,
           "owner_exit":[p.returncode for p in processes]}
@@ -237,7 +330,16 @@ def execute(root,stage,probe_only=False,legacy_bind=False):
    for prop,value in [("ro.kernel.qemu","1"),("ro.build.version.sdk","35"),("ro.product.cpu.abi","x86_64")]:
     r=command(["shell","getprop",prop]);need(r.returncode==0 and r.stdout.strip()==value,"guest identity")
    stage("package_absent");r=command(["shell","pm","list","packages","--user","0",PKG]);need(r.returncode==0 and not r.stdout.strip(),"fixture package collision")
-   stage("apk_install");r=command(["install",str(root/"fixture.apk")],timeout=45);need(r.returncode==0 and r.stdout.strip() in ("Success","Performing Streamed Install\nSuccess"),"fixture install")
+   stage("apk_install");expected=host_apk_sha(root)
+   # ADB's default may start an incremental helper without waiting for its
+   # background completion; explicitly select one synchronous stream.
+   r=command(["install","--streaming","--no-incremental","--no-fastdeploy","--user","0",str(root/"fixture.apk")],timeout=45)
+   ok,details=install_result(r);receipt("apk_install","OBSERVE",**details);need(ok,"fixture install")
+   stage("apk_installed_identity")
+   r=command(["shell","pm","list","packages","-U","--user","0",PKG]);identity_observation("package_uid",r);installed_uid(r)
+   r=command(["shell","pm","path","--user","0",PKG]);identity_observation("base_apk_path",r);path=installed_path(r)
+   r=command(["shell","sha256sum",path]);identity_observation("guest_sha256",r);installed_sha(r,path,expected)
+   receipt("apk_installed_identity","OBSERVE",package_exact=True,user0_uid=True,base_apk_only=True,sha256=expected)
    stage("instrumentation");r=command(["shell","am","instrument","-w","-r",PKG+"/org.example.nsh.nestedvideo.NestedFixture"],timeout=300)
    need(r.returncode==0 and len(r.stdout)<=65536,"instrumentation command failed");oracle(r.stdout)
    print("Native nested fixture exact markers observed (pre-drain):",", ".join(EXPECTED));result=True

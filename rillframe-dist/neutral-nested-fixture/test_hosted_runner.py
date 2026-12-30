@@ -4,7 +4,8 @@ from contextlib import redirect_stdout
 from unittest.mock import patch,Mock,MagicMock
 from run_hosted_fixture import (oracle,validate_ports,empty_ports,EXPECTED,OwnerError,
  failure_code,bounded_log,port_summary,receipt,Stage,main,final_drain,
- adb_environment,adb_server_args,probe_transport,legacy_bind_failure,ADB_SOCKET,ADB_PORT)
+ adb_environment,adb_server_args,probe_transport,legacy_bind_failure,ADB_SOCKET,ADB_PORT,PKG,
+ install_result,installed_uid,installed_path,installed_sha,host_apk_sha,residual_details)
 GOOD="INSTRUMENTATION_RESULT: stream=NestedFixture PASS ["+", ".join(EXPECTED)+"]\n\nINSTRUMENTATION_CODE: -1\n"
 class RunnerTests(unittest.TestCase):
  def test_exact_markers(self):oracle(GOOD)
@@ -76,7 +77,7 @@ class RunnerTests(unittest.TestCase):
   def fail(root,stage):
    stage("instrumentation");stage("teardown")
    return final_drain(True,[],0)
-  with patch("run_hosted_fixture.execute",fail),patch("run_hosted_fixture.rows",return_value={5037:[("127.0.0.1:5037",[99])]}),patch("run_hosted_fixture.time.monotonic",side_effect=[0,11]),redirect_stdout(b):
+  with patch("run_hosted_fixture.execute",fail),patch("run_hosted_fixture.rows",return_value={5037:[("127.0.0.1:5037",[99])]}),patch("run_hosted_fixture.time.monotonic",side_effect=[0,11]),patch("run_hosted_fixture.os.getpgid",side_effect=ProcessLookupError,create=True),redirect_stdout(b):
    self.assertFalse(main(Path(".")))
   self.assertIn('"code":"PORT_DRAIN"',b.getvalue())
   self.assertNotIn('"stage":"teardown","state":"PASS"',b.getvalue())
@@ -128,6 +129,52 @@ class RunnerTests(unittest.TestCase):
    self.assertTrue(main(Path(d),True,True))
   self.assertEqual(ex.call_count,1)
   self.assertEqual(ex.call_args.args[2:],(True,False))
+ def test_exact_stream_success_and_reject_nonzero_incremental_output(self):
+  good="Performing Streamed Install\nSuccess\n"
+  for r,ok in ((Mock(returncode=0,stdout=good,stderr=""),True),
+               (Mock(returncode=1,stdout=good,stderr=""),False),
+               (Mock(returncode=0,stdout="Success\n",stderr=""),False),
+               (Mock(returncode=0,stdout="Performing Incremental Install\nInstall command complete in 20 ms\n",stderr=""),False),
+               (Mock(returncode=0,stdout=good,stderr="unknown warning"),False),
+               (Mock(returncode=0,stdout=" "+good,stderr=""),False),
+               (Mock(returncode=1,stdout="Performing Streamed Install",stderr="Failure [INSTALL_FAILED_INVALID_APK: private/example]"),False)):
+   actual,details=install_result(r);self.assertEqual(actual,ok)
+   self.assertNotIn("private/example",json.dumps(details))
+  _,details=install_result(Mock(returncode=1,stdout="",stderr="Failure [INSTALL_FAILED_INVALID_APK: private/example]"))
+  self.assertIn("INSTALL_FAILED_INVALID_APK",details["labels"])
+ def test_exact_user0_uid_and_path(self):
+  good=Mock(returncode=0,stdout="package:"+PKG+" uid:10123\n",stderr="")
+  self.assertEqual(installed_uid(good),10123)
+  for value in ("package:"+PKG+" uid:999","package:"+PKG+" uid:101123","package:"+PKG+" uid:10123\npackage:other uid:10124","package:other uid:10123"):
+   with self.assertRaises(OwnerError):installed_uid(Mock(returncode=0,stdout=value,stderr=""))
+  with self.assertRaises(OwnerError):installed_uid(Mock(returncode=1,stdout=good.stdout,stderr=""))
+  path="/data/app/~~"+"a"*22+"==/"+PKG+"-"+"b"*22+"==/base.apk"
+  self.assertEqual(installed_path(Mock(returncode=0,stdout="package:"+path+"\n",stderr="")),path)
+  for value in (path+"\npackage:"+path.replace("base.apk","split.apk"),"/data/local/tmp/base.apk",path.replace("a"*22,"a"*18+";cmd"),path.replace(PKG,"other")):
+   with self.assertRaises(OwnerError):installed_path(Mock(returncode=0,stdout="package:"+value,stderr=""))
+ def test_exact_installed_sha_no_fallback(self):
+  path="/data/app/~~"+"a"*22+"==/"+PKG+"-"+"b"*22+"==/base.apk";h="a"*64
+  self.assertTrue(installed_sha(Mock(returncode=0,stdout=h+"  "+path+"\n",stderr=""),path,h))
+  for rc,out,err in ((0,"b"*64+"  "+path,""),(1,h+"  "+path,"Permission denied"),(0,h+"  /wrong",""),(0,h+"  "+path,"unexpected")):
+   with self.assertRaises(OwnerError):installed_sha(Mock(returncode=rc,stdout=out,stderr=err),path,h)
+ def test_host_sha_current_fixture_receipt_required(self):
+  import hashlib
+  with tempfile.TemporaryDirectory() as d:
+   root=Path(d);apk=root/"fixture.apk";apk.write_bytes(b"synthetic")
+   expected=hashlib.sha256(b"synthetic").hexdigest();rf=root/"fixture.apk.sha256"
+   rf.write_text(expected+"  "+str(apk)+"\n")
+   self.assertEqual(host_apk_sha(root),expected)
+   apk.write_bytes(b"changed")
+   with self.assertRaises(OwnerError):host_apk_sha(root)
+   rf.write_text(expected+"  other.apk\n")
+   with self.assertRaises(OwnerError):host_apk_sha(root)
+ def test_residual_owner_group_and_process_categories(self):
+  observed={5566:[("127.0.0.1:5566",[11,22,33])]}
+  with patch("run_hosted_fixture.os.getpgid",side_effect=[10,20,ProcessLookupError()],create=True),patch("run_hosted_fixture.process_kind",side_effect=["qemu","other","unknown"]),patch("run_hosted_fixture.process_state",side_effect=["S","Z","unknown"]):
+   detail=residual_details(observed,[Mock(pid=10)])["5566"]
+  self.assertEqual((detail["owned_group"],detail["other_group"],detail["unknown_group"]),(1,1,1))
+  self.assertEqual(detail["states"],{"S":1,"Z":1,"unknown":1})
+  self.assertNotIn("127.0.0.1",json.dumps(detail))
  def test_outer_failure_redacted_and_nonpass(self):
   b=io.StringIO()
   def fail(root,stage):

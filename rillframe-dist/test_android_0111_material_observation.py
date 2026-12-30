@@ -13,6 +13,50 @@ class ObserverTests(unittest.TestCase):
             self.assertIsNone(O.final_target(part,pkg,argv))
         self.assertEqual(O.final_target("linux-cli","nsh-cli",["--crate-name=nsh","--crate-type=bin"]),O.LINUX)
         self.assertIsNone(O.final_target("linux-cli","xtask",["--crate-name=nsh","--crate-type=bin"]))
+    def test_android_build_id_flag_only_exact_root(self):
+        for target in sorted(O.ANDROID):
+            args=["--crate-name","nsh","--crate-type","cdylib,rlib","--target",target]
+            after=O.observed_arguments("android","nsh-platform-android",args,Path("map"))
+            self.assertEqual(after,args+["-C","link-arg=-Wl,-Map,map","-C","link-arg=-Wl,--build-id=sha1"])
+            self.assertNotIn("--build-id", " ".join(args))
+            with self.assertRaises(RuntimeError):O.observed_arguments("android","dependency",args,Path("map"))
+            with self.assertRaises(RuntimeError):O.observed_arguments("android","nsh-platform-android",args+["-C","link-arg=-Wl,--build-id=none"],Path("map"))
+        linux=["--crate-name","nsh","--crate-type","bin"]
+        self.assertEqual(O.observed_arguments("linux-cli","nsh-cli",linux,Path("map")),linux+["-C","link-arg=-Wl,-Map,map"])
+    def test_readelf_identity_sha1_and_prior_absent_negative(self):
+        import contextlib
+        # Old exact retained three same-source DSOs independently have no
+        # GNU BUILD_ID and these six actual unique needed names (see history).
+        # Text below is a synthetic parser fixture, not raw hosted readelf output.
+        needed=["liblog.so","libjnigraphics.so","libandroid.so","libdl.so","libm.so","libc.so"]
+        rows="".join(f" 0x00000001 (NEEDED) Shared library: [{name}]\n" for name in needed)
+        marker="    Build ID: "+"a"*40+"\n"
+        output=io.StringIO()
+        with contextlib.redirect_stdout(output):
+            for target in M.TARGETS["android"]:
+                with self.assertRaisesRegex(ValueError,"build-id"):M.readelf_identity(rows.encode(),target=target,phase="raw-linked")
+                result=M.readelf_identity((marker+rows).encode(),target=target,phase="raw-linked")
+                self.assertEqual(result["buildId"],"a"*40);self.assertEqual(result["needed"],needed)
+                for text in (marker+marker+rows,"Build ID: abc\n"+rows,marker+rows+rows,marker+" 0x1 (NEEDED) Shared library: [/private/path]\n"+rows):
+                    with self.assertRaises(ValueError):M.readelf_identity(text.encode(),target=target,phase="packaged")
+        self.assertNotIn("/private/path",output.getvalue())
+        events=[json.loads(x.split(" ",1)[1]) for x in output.getvalue().splitlines()]
+        self.assertEqual(events[0]["status"],"BUILD_ID_MISSING_OR_DUPLICATE")
+        self.assertEqual(events[1]["status"],"IDENTITY_OBSERVED")
+        self.assertEqual(events[3]["status"],"ANDROID_BUILD_ID_NOT_SHA1")
+        self.assertEqual(events[4]["status"],"NEEDED_MISSING_DUPLICATE_OR_MALFORMED")
+    def test_all_abi_failures_still_observe_remaining(self):
+        import contextlib
+        with tempfile.TemporaryDirectory() as t:
+            root=Path(t);called=[]
+            for target in M.TARGETS["android"]:(root/(target+".json")).write_text("{}")
+            def bind(part,target,receipt,src,product):
+                called.append(target)
+                if target!=M.TARGETS["android"][-1]:raise ValueError("raw private path should not be emitted")
+                return {"relation":"successful fixture"}
+            with patch.object(M,"verify_map_receipt"),patch.object(M,"bind_binary",side_effect=bind),contextlib.redirect_stdout(io.StringIO()) as out:
+                with self.assertRaisesRegex(ValueError,"per-target ELF bindings"):M.bind_all_targets("android",root,root,root/"aar")
+            self.assertEqual(called,list(M.TARGETS["android"]));self.assertNotIn("private path",out.getvalue())
     def test_exact_link_output_and_escape(self):
         with tempfile.TemporaryDirectory() as d:
             src=Path(d);out=src/"target"/"release"/"deps";out.mkdir(parents=True);p=out/"nsh-0123456789abcdef";p.write_bytes(b"example")
@@ -77,6 +121,11 @@ class ObserverTests(unittest.TestCase):
             with patch.object(M,"elf_identity",return_value=obs):
                 with zipfile.ZipFile(product,"w") as z:z.writestr(name,b"linked")
                 self.assertEqual(M.bind_binary("android",target,receipt,root,product)["relation"],"AAR_MEMBER_BYTE_IDENTICAL")
+                # Failure at raw metadata must still inspect packaged metadata;
+                # an invalid identity may not be approved via byte equality.
+                with patch.object(M,"elf_identity",side_effect=[ValueError("missing ID"),obs]) as probe:
+                    with self.assertRaisesRegex(ValueError,"build-id"):M.bind_binary("android",target,receipt,root,product)
+                    self.assertEqual([x.kwargs["phase"] for x in probe.call_args_list],["raw-linked","packaged"])
                 # Same size and mocked same build-id/NEEDED are not a byte witness.
                 with zipfile.ZipFile(product,"w") as z:z.writestr(name,b"differ")
                 with self.assertRaisesRegex(ValueError,"not byte-identical"):M.bind_binary("android",target,receipt,root,product)

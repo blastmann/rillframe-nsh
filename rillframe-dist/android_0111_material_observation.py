@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Collect actual map/material observations and declared locked graph; NOT a BOM approval."""
-import argparse,hashlib,json,os,re,subprocess,sys,tomllib,tempfile,zipfile,tarfile,gzip
+import argparse,hashlib,json,os,re,subprocess,sys,tomllib,tempfile,zipfile,tarfile,gzip,selectors,time
 from pathlib import Path
 
 TARGETS={"android":("aarch64-linux-android","armv7-linux-androideabi","x86_64-linux-android"),"linux-cli":("x86_64-unknown-linux-gnu",)}
@@ -164,21 +164,92 @@ def inventory(meta,package,upstream,cargo_home,lock,notice_dir):
     return out
 
 ABI={"aarch64-linux-android":"arm64-v8a","armv7-linux-androideabi":"armeabi-v7a","x86_64-linux-android":"x86_64"}
-def elf_identity(path,cwd):
-    raw=call(["readelf","-W","-n","-d",str(path)],cwd,4<<20).decode("utf8",errors="strict")
-    ids=re.findall(r"Build ID:\s*([0-9a-f]+)",raw)
-    needed=re.findall(r"\(NEEDED\).*?\[([^\]]+)\]",raw)
-    need(len(ids)==1 and needed and len(set(needed))==len(needed),"ELF build-id/dynamic dependency proof missing")
-    return {"buildId":ids[0],"needed":needed,"readelfSha256":hashlib.sha256(raw.encode()).hexdigest()}
+def readelf_identity(raw,*,target,phase):
+    # GNU readelf -W -n -d. Keep exact actual raw bytes hash and only fixed
+    # finite diagnostic fields; never echo raw output, paths, or arbitrary names.
+    need(target in set(ABI)|{"x86_64-unknown-linux-gnu"} and phase in ("raw-linked","packaged"),"ELF diagnostic scope")
+    diag={"target":target,"phase":phase,"readelfBytes":len(raw),"readelfSha256":hashlib.sha256(raw).hexdigest(),
+          "buildIdCount":0,"buildIdLengths":[],"neededCount":0,"neededUniqueCount":0,"neededNames":[],"otherNeededNameSha256":[],"neededMalformedCount":0,"status":"REVIEW_REQUIRED"}
+    try:
+        need(type(raw) is bytes and 0<len(raw)<=4<<20,"ELF readelf size")
+        text=raw.decode("utf8",errors="strict")
+        ids=re.findall(r"^\s*Build ID:\s*([0-9a-f]+)\s*$",text,re.M)
+        markers=[line for line in text.splitlines() if "(NEEDED)" in line]
+        needed=[]
+        for line in markers:
+            match=re.fullmatch(r"\s*0x[0-9a-fA-F]+\s+\(NEEDED\)\s+Shared library:\s*\[([A-Za-z0-9_.+-]{1,128})\]\s*",line)
+            if match:needed.append(match[1])
+        if target not in ABI:
+            # Preserve the previous exact Linux root parser; it is not rebuilt
+            # or reclassified by this Android-only correction.
+            ids=re.findall(r"Build ID:\s*([0-9a-f]+)",text)
+            needed=re.findall(r"\(NEEDED\).*?\[([^\]]+)\]",text)
+        # Only known library basename grammar appears in public diagnostic
+        # names. Anything else remains hashed (or counted malformed).
+        safe=lambda x:re.fullmatch(r"(?:lib[A-Za-z0-9_.+-]{1,100}|ld-[A-Za-z0-9_.+-]{1,100})\.so(?:\.[0-9]+)*",x) is not None
+        safe_names=sorted(set(x for x in needed if safe(x)))
+        diag.update(buildIdCount=len(ids),buildIdLengths=sorted(len(x) for x in ids)[:8],neededCount=len(markers),neededUniqueCount=len(set(needed)),
+                    neededNames=safe_names[:64],otherNeededNameSha256=sorted({hashlib.sha256(x.encode()).hexdigest() for x in needed if not safe(x)})[:64],
+                    neededMalformedCount=max(0,len(markers)-len(needed)))
+        if len(ids)!=1:diag["status"]="BUILD_ID_MISSING_OR_DUPLICATE"
+        elif target in ABI and len(ids[0])!=40:diag["status"]="ANDROID_BUILD_ID_NOT_SHA1"
+        elif not needed or len(set(needed))!=len(needed) or (target in ABI and (len(needed)!=len(markers) or len(needed)>64)):diag["status"]="NEEDED_MISSING_DUPLICATE_OR_MALFORMED"
+        else:
+            need(0<len(ids[0])<=128,"ELF build-id bound")
+            diag["status"]="IDENTITY_OBSERVED"
+            return {"buildId":ids[0],"needed":needed,"readelfSha256":diag["readelfSha256"]}
+        raise ValueError("ELF build-id/dynamic dependency proof missing")
+    except UnicodeError:
+        diag["status"]="READELF_ENCODING_INVALID";raise ValueError("ELF readelf encoding") from None
+    finally:
+        print("ELF_IDENTITY_OBSERVATION "+json.dumps(diag,sort_keys=True,separators=(",",":")),flush=True)
+
+
+def bounded_readelf(path,cwd):
+    # Actual hosted Linux GNU readelf only; never execute the linked binary.
+    # Read at most 4MiB plus one byte before terminating this owned process.
+    p=subprocess.Popen(["readelf","-W","-n","-d",str(path)],cwd=cwd,stdin=subprocess.DEVNULL,
+                       stdout=subprocess.PIPE,stderr=subprocess.DEVNULL)
+    cap=4<<20;out=bytearray();deadline=time.monotonic()+60
+    try:
+        with selectors.DefaultSelector() as sel:
+            sel.register(p.stdout,selectors.EVENT_READ)
+            while True:
+                remaining=deadline-time.monotonic()
+                if remaining<=0:raise ValueError("readelf time bound")
+                if not sel.select(min(remaining,1)):continue
+                block=os.read(p.stdout.fileno(),min(65536,cap-len(out)+1))
+                if not block:break
+                need(len(out)+len(block)<=cap,"readelf evidence cap")
+                out.extend(block)
+        need(p.wait(timeout=max(.05,deadline-time.monotonic()))==0,"readelf exit status")
+        return bytes(out)
+    finally:
+        p.stdout.close()
+        if p.poll() is None:p.kill();p.wait(timeout=10)
+
+
+def elf_identity(path,cwd,*,target,phase):
+    try:raw=bounded_readelf(path,cwd)
+    except (ValueError,OSError,subprocess.SubprocessError):
+        print("ELF_IDENTITY_OBSERVATION "+json.dumps({"target":target,"phase":phase,"status":"READELF_UNAVAILABLE"},sort_keys=True,separators=(",",":")),flush=True)
+        raise ValueError("ELF readelf unavailable") from None
+    return readelf_identity(raw,target=target,phase=phase)
+
 
 def bind_binary(part,target,receipt,source,product):
     relative=Path(receipt["linkedOutput"])
     need(not relative.is_absolute() and ".." not in relative.parts,"raw linked output path")
     linked=(source/relative).resolve();need(linked.is_relative_to(source/"target") and sha(linked)==receipt["linkedSha256"] and linked.stat().st_size==receipt["linkedBytes"],"raw linked output differs")
-    raw=elf_identity(linked,source)
+    raw=None
+    try:raw=elf_identity(linked,source,target=target,phase="raw-linked")
+    except ValueError:pass
     if part=="linux-cli":
         need(sha(product)==receipt["linkedSha256"],"CLI not byte-identical to linked binary")
-        packaged=elf_identity(product,source);packaged_sha=sha(product)
+        packaged_sha=sha(product)
+        packaged=None
+        try:packaged=elf_identity(product,source,target=target,phase="packaged")
+        except ValueError:pass
     else:
         with tempfile.TemporaryDirectory(prefix="nsh-aar-elf-") as tmp:
             p=Path(tmp)/"libnsh.so"
@@ -190,15 +261,33 @@ def bind_binary(part,target,receipt,source,product):
                 with z.open(m) as stream,p.open("xb") as out:
                     while chunk:=stream.read(1<<20):out.write(chunk)
                 need(p.stat().st_size==m.file_size,"AAR member size")
-            packaged=elf_identity(p,source);packaged_sha=sha(p)
+            packaged_sha=sha(p)
+            packaged=None
+            try:packaged=elf_identity(p,source,target=target,phase="packaged")
+            except ValueError:pass
             # Upstream pack_aar copies symbols/<abi>/libnsh.so, not stripped lib/.
             need(packaged_sha==receipt["linkedSha256"],"AAR member not byte-identical to observed final link")
+    need(raw is not None and packaged is not None,"ELF build-id/dynamic dependency proof missing")
     need(packaged["buildId"]==raw["buildId"] and packaged["needed"]==raw["needed"],"packaged ELF build-id/NEEDED mismatch")
     return {"rawLinkedSha256":receipt["linkedSha256"],"packagedElfSha256":packaged_sha,"rawLinkElf":raw,"packagedElf":packaged,"relation":"CLI_BYTE_IDENTICAL" if part=="linux-cli" else "AAR_MEMBER_BYTE_IDENTICAL"}
 
 
 def verify_map_receipt(receipt,target,part,mapfile):
     need(target in TARGETS[part] and set(receipt)=={"target","package","version","mapSha256","mapBytes","rootExit","linkedOutput","linkedBytes","linkedSha256"} and receipt["target"]==target and receipt["package"]==ROOT_PACKAGES[part] and receipt["version"]=="0.11.1" and type(receipt["rootExit"]) is int and receipt["rootExit"]==0 and receipt["mapSha256"]==sha(mapfile,256<<20) and receipt["mapBytes"]==mapfile.stat().st_size,"actual map receipt mismatch")
+
+
+def bind_all_targets(part,maps,src,product):
+    binaries={};receipts={};failed=[]
+    for target in TARGETS[part]:
+        try:
+            receipt=json.loads((maps/(target+".json")).read_text(encoding="utf8"));m=maps/(target+".map")
+            verify_map_receipt(receipt,target,part,m);receipts[target]=receipt
+            binaries[target]=bind_binary(part,target,receipt,src,product)
+        except (OSError,ValueError,KeyError,TypeError,subprocess.SubprocessError):
+            failed.append(target)
+            print("ELF_BINDING_OBSERVATION "+json.dumps({"target":target,"status":"BINDING_FAILED"},sort_keys=True,separators=(",",":")),flush=True)
+    need(not failed and set(binaries)==set(TARGETS[part]),"one or more actual per-target ELF bindings failed")
+    return receipts,binaries
 
 
 def main():
@@ -212,9 +301,9 @@ def main():
     roots.append(("runner-temp",runner))
     notice_dir=args.out.parent/"notice-candidates";notice_dir.mkdir(parents=True,exist_ok=False)
     lock=tomllib.loads((src/"Cargo.lock").read_text(encoding="utf8"));result={"scope":"ACTUAL_MAP_AND_DECLARED_GRAPH_OBSERVATION_NOT_LINKED_BOM","part":args.part,"source":SOURCE,"tree":TREE,"cargoLockSha256":LOCK,"productSha256":sha(args.product),"releaseAuthorized":False,"rightsStatus":"NOT_REVIEWED","targets":{}}
+    receipts,binaries=bind_all_targets(args.part,maps,src,args.product.resolve())
     for target in TARGETS[args.part]:
-        receipt=json.loads((maps/(target+".json")).read_text(encoding="utf8"));m=maps/(target+".map")
-        verify_map_receipt(receipt,target,args.part,m)
+        receipt=receipts[target];m=maps/(target+".map")
         metadata=json.loads(call(["cargo","metadata","--locked","--offline","--format-version","1","--filter-platform",target],src))
         rows=inventory(metadata,ROOT_PACKAGES[args.part],src,cargo_home,lock,notice_dir)
         tree_bytes=call(["cargo","tree","--locked","--offline","-p",ROOT_PACKAGES[args.part],"--target",target,"-e","normal,build","--prefix","none","--format","{p}|{f}"],src,16<<20)
@@ -222,7 +311,7 @@ def main():
         linked=map_observations(m.read_text(encoding="utf8",errors="strict"),roots)
         retained=retain_public_map(m,args.out.parent/(target+".map.gz"),roots)
         need(retained["rawMapSha256"]==receipt["mapSha256"],"retained map digest mismatch")
-        binary=bind_binary(args.part,target,receipt,src,args.product.resolve())
+        binary=binaries[target]
         result["targets"][target]={"actualMap":receipt,"binaryBinding":binary,"retainedPublicMap":retained,"rootScopedCargoTreeSha256":hashlib.sha256(tree_bytes).hexdigest(),"rootScopedCargoTreeLines":len(tree_bytes.splitlines()),"declaredNormalBuildGraph":rows,"linkedMaterialObservations":linked,"bomStatus":"CANDIDATES_NOT_REVIEWED","sourceUnresolved":sum(r["sourceStatus"]=="UNRESOLVED" for r in rows)}
     args.out.parent.mkdir(parents=True,exist_ok=True)
     with args.out.open("x",encoding="utf8") as f:json.dump(result,f,sort_keys=True,separators=(",",":"));f.write("\n")

@@ -35,6 +35,18 @@ def linked_output(args, source, target):
     return path
 
 
+def observed_arguments(part,package,args,mapfile):
+    # Only the already-selected final root link receives these flags. Never
+    # modify dependency rustc invocations or global CARGO/RUSTFLAGS.
+    target=final_target(part,package,args)
+    if target is None:raise RuntimeError("not exact observed root link")
+    extra=["-C","link-arg=-Wl,-Map,"+str(mapfile)]
+    if part=="android" and target in ANDROID:
+        if any("--build-id" in a for a in args):raise RuntimeError("ambiguous explicit Android build-id flag")
+        extra+=["-C","link-arg=-Wl,--build-id=sha1"]
+    return args+extra
+
+
 def main():
     if os.environ.get("GITHUB_ACTIONS")!="true" or os.environ.get("RUNNER_ENVIRONMENT")!="github-hosted" or os.environ.get("GITHUB_REPOSITORY")!="blastmann/rillframe-nsh":raise RuntimeError("hosted public observer only")
     root=Path(os.environ["NSH_AUDIT_DIR"]).resolve();runner=Path(os.environ["RUNNER_TEMP"]).resolve()
@@ -48,7 +60,7 @@ def main():
         # is an observation side-effect, not a claim of byte equivalence.
         with (root/(target+".intent")).open("x",encoding="utf8") as f:f.write(package+"\n")
         mapfile=root/(target+".map")
-        args=args+["-C", "link-arg=-Wl,-Map,"+str(mapfile)]
+        args=observed_arguments(part,package,args,mapfile)
     code=subprocess.run([compiler,*args],check=False).returncode
     if code:return code
     if target:

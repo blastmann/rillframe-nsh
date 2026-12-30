@@ -46,6 +46,29 @@ class Tests(unittest.TestCase):
         e={"RF_STANDARD_USER_PREFLIGHT_0111":"true","RF_NATIVE_HOST_0111":"false","RF_NATIVE_0111":"false","RF_NATIVE_BASELINE_0111":"false","GITHUB_ACTIONS":"true","RUNNER_ENVIRONMENT":"github-hosted","RUNNER_OS":"Windows","GITHUB_REPOSITORY":G["REPO"],"GITHUB_EVENT_NAME":"workflow_dispatch","GITHUB_RUN_ATTEMPT":"1","GITHUB_REF":G["REF"],"GITHUB_WORKFLOW_REF":G["WORKFLOW"],"RF_EXPECTED_RECIPE_SHA":"d"*40,"GITHUB_SHA":"d"*40,"RF_EXPECTED_RECIPE_TREE":"e"*40,"GITHUB_RUN_ID":"123","GITHUB_TOKEN":"not forwarded","PATH":"not forwarded"}
         result=J["child_environment"](e,Path("C:/Windows"),Path("C:/Users/rf"),Path("D:/scope/temp"))
         self.assertNotIn("GITHUB_TOKEN",result);self.assertEqual(result["PATH"],str(Path("C:/Windows/System32")));self.assertEqual(set(result),set(J["HOST_KEYS"])|{"SystemRoot","WINDIR","PATH","USERPROFILE","TEMP","TMP","PYTHONNOUSERSITE"})
+    def test_job_diagnostic_actual_prelaunch_api_failure(self):
+        t=J["JobTrace"]();t.row.update(ledgerStarted=True,jobCreated=True)
+        def denied(*args):C.set_last_error(1314);return 0
+        self.assertFalse(t.api("process-create",denied));t.capture(J["JobError"]("create"))
+        t.row.update(cleanupDrainVerified=True,ledgerClosed=True)
+        r=t.report();self.assertEqual(r["firstFailure"],{"phase":"process-create","category":"create","win32Error":1314,"ctypesArgumentError":False})
+        self.assertFalse(r["processCreated"]);self.assertTrue(r["ledgerClosed"]);self.assertIsNone(r["rootExit"])
+        for k,v in (("assigned",True),("resumed",True),("rootExit",0),("naturalDrain",True),("cleanupDrainVerified",False)):
+            altered=dict(r);altered[k]=v
+            with self.assertRaises(J["JobError"]):J["validate_job_diagnostic"](altered)
+    def test_job_diagnostic_actual_exit_and_separate_cleanup(self):
+        t=J["JobTrace"]();t.row.update(ledgerStarted=True,jobCreated=True,processCreated=True,processHandles=True,assigned=True,resumed=True,rootSignaled=True,rootExit=0xc0000022,totalProcesses=1,activeProcesses=0,stdoutSize=0,stderrSize=0,stdoutEof=True,stderrEof=True)
+        t.begin("root-exit");t.capture(J["JobError"]("drain"))
+        def denied(*args):C.set_last_error(6);return 0
+        t.api("cleanup-handles",denied);t.capture(J["JobError"]("close"),cleanup=True)
+        r=t.report();self.assertEqual(r["rootExit"],0xc0000022);self.assertEqual(r["firstFailure"]["phase"],"root-exit");self.assertEqual(r["rollbackFailure"]["win32Error"],6);self.assertFalse(r["ledgerClosed"])
+        self.assertNotIn("private",str(r))
+    def test_stale_last_error_and_ctypes_arguments(self):
+        t=J["JobTrace"]();C.set_last_error(777)
+        t.api("process-create",lambda:0);t.capture(J["JobError"]("create"))
+        self.assertIsNone(t.report()["firstFailure"]["win32Error"])
+        t=J["JobTrace"]();t.begin("startup");t.capture(C.ArgumentError("private path"))
+        self.assertTrue(t.report()["firstFailure"]["ctypesArgumentError"]);self.assertNotIn("private",str(t.report()))
     def test_exact_stage_acl(self):
         a,b="S-1-5-21-1-2-3-4","S-1-5-21-1-2-3-5"
         self.assertEqual(O["stage_sddl"](a,b,False),f"D:P(A;OICI;FA;;;{a})(A;OICI;0x1200a9;;;{b})")

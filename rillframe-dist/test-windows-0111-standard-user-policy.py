@@ -53,7 +53,7 @@ class Policy(unittest.TestCase):
         error=a["MembershipFailure"](diag)
         expected={"recipeHead":"a"*40,"recipeTree":"b"*40,"runId":123,"nonce":"c"*32,"policySha256":"d"*64}
         row=c["failure"](expected,error)
-        self.assertEqual(row["schema"],8);self.assertEqual(row["failureBoundary"],"account-membership")
+        self.assertEqual(row["schema"],9);self.assertEqual(row["failureBoundary"],"account-membership")
         self.assertIs(row["accountCleanupVerified"],False);self.assertEqual(row["membershipDiagnostic"],diag)
         error.accountCleanupVerified=True;error.cleanupStage="EXACT_SID_DELETED_ABSENT"
         row=c["failure"](expected,error);self.assertTrue(row["accountCleanupVerified"])
@@ -76,7 +76,7 @@ class Policy(unittest.TestCase):
         trace=R["material_trace"]("module-access",4);trace["access"]={"accessCheckApiSuccess":True,"accessStatus":True,"maximumAllowedMappedAccess":0x1f01ff}
         err=a["ProvisioningFailure"](R["MaterialDiagnosticFailure"](trace),old["membershipProvisioning"])
         scope={k:old[k] for k in ("recipeHead","recipeTree","runId","nonce","policySha256")}
-        row=c["failure"](scope,err);self.assertEqual(row["schema"],8);self.assertEqual(row["materialDiagnostic"],trace);self.assertTrue(row["accountCleanupVerified"]);self.assertEqual(row["failureBoundary"],"STANDARD_USER_HOST_MATERIAL_NONPASS")
+        row=c["failure"](scope,err);self.assertEqual(row["schema"],9);self.assertEqual(row["materialDiagnostic"],trace);self.assertTrue(row["accountCleanupVerified"]);self.assertEqual(row["failureBoundary"],"STANDARD_USER_HOST_MATERIAL_NONPASS")
         for k,v in (("stage","private-path"),("rowIndex",78),("reportedError",5),("openDenied",True),("observedSha256","b"*64)):
             q=copy.deepcopy(trace);q[k]=v
             with self.assertRaises(ValueError):R["validate_material_diagnostic"](q)
@@ -390,7 +390,7 @@ class Policy(unittest.TestCase):
         trace.begin("caller-requirements");trace.capture(scope["ScopeError"]("profile-load"));trace.row["afterFailure"]={"expectedPathAbsent":True,"registryPathAbsent":True,"hiveAbsent":True}
         err=account["ProvisioningFailure"](ValueError("STANDARD_USER_PREFLIGHT_OWNER_NONPASS"),old["membershipProvisioning"]);err.profileDiagnostic=trace.report()
         observed=caller["failure"]({k:old[k] for k in ("recipeHead","recipeTree","runId","nonce","policySha256")},err)
-        self.assertEqual(observed["schema"],8);self.assertEqual(observed["profileDiagnostic"],trace.report());self.assertFalse(observed["accountCleanupVerified"]);self.assertFalse(observed["profileDiagnostic"]["loadAttempted"])
+        self.assertEqual(observed["schema"],9);self.assertEqual(observed["profileDiagnostic"],trace.report());self.assertFalse(observed["accountCleanupVerified"]);self.assertFalse(observed["profileDiagnostic"]["loadAttempted"])
     def test_ui_diagnostic_survives_outer_account_refusal(self):
         import ctypes
         scope=runpy.run_path(str(HERE/"windows-0111-standard-user-scope.py"));account=runpy.run_path(str(HERE/"windows-0111-standard-user-account.py"));caller=runpy.run_path(str(HERE/"windows-0111-standard-user-caller.py"))
@@ -398,7 +398,14 @@ class Policy(unittest.TestCase):
         trace=scope["UITrace"]();trace.begin("station-attributes");trace.capture(ctypes.ArgumentError("private"));trace.row["originalRestored"]=True
         err=account["ProvisioningFailure"](ValueError("STANDARD_USER_PREFLIGHT_OWNER_NONPASS"),old["membershipProvisioning"]);err.uiDiagnostic=trace.report()
         observed=caller["failure"]({k:old[k] for k in ("recipeHead","recipeTree","runId","nonce","policySha256")},err)
-        self.assertEqual(observed["schema"],8);self.assertEqual(observed["uiDiagnostic"],trace.report());self.assertFalse(observed["accountCleanupVerified"]);self.assertNotIn("private",str(observed))
+        self.assertEqual(observed["schema"],9);self.assertEqual(observed["uiDiagnostic"],trace.report());self.assertFalse(observed["accountCleanupVerified"]);self.assertNotIn("private",str(observed))
+    def test_job_diagnostic_survives_outer_account_refusal(self):
+        job=runpy.run_path(str(HERE/"windows-0111-standard-user-job.py"));account=runpy.run_path(str(HERE/"windows-0111-standard-user-account.py"));caller=runpy.run_path(str(HERE/"windows-0111-standard-user-caller.py"))
+        old=json.loads((HERE/"producer-evidence-history/52744251066/standard-user-preflight.json").read_bytes());self.assertFalse(old["accountCleanupVerified"]);self.assertEqual(old["ownerDiagnostic"]["firstFailure"]["phase"],"job-call")
+        trace=job["JobTrace"]();trace.begin("policy");trace.capture(job["JobError"]("inputs"))
+        err=account["ProvisioningFailure"](ValueError("STANDARD_USER_PREFLIGHT_OWNER_NONPASS"),old["membershipProvisioning"]);err.jobDiagnostic=trace.report()
+        observed=caller["failure"]({k:old[k] for k in ("recipeHead","recipeTree","runId","nonce","policySha256")},err)
+        self.assertEqual(observed["schema"],9);self.assertEqual(observed["jobDiagnostic"],trace.report());self.assertFalse(observed["accountCleanupVerified"]);self.assertFalse(observed["jobDiagnostic"]["processCreated"])
     def test_workflow_separate_no_compiler_setup(self):
         raw=(HERE.parent/".github/workflows/rillframe-windows-desktop-release-r2.yml").read_text()
         self.assertIn("observe_0111_standard_user_preflight:\n        description:",raw)

@@ -171,7 +171,7 @@ def run_preflight(policy,expected):
     G["require_preflight_admission"](os.environ)
     need(G["exact"](policy,"pythonPath pythonSha256 sourcePins privilegeNames modulePins admissionSha256") and type(policy["privilegeNames"]) is list)
     need(expected["policySha256"]==policy["admissionSha256"])
-    nonce=expected["nonce"];priv=tuple(policy["privilegeNames"]);resources=OwnerResources();trace=STAGE["LifecycleTrace"]();profile_trace=S["ProfileTrace"]();ui_trace=S["UITrace"]()
+    nonce=expected["nonce"];priv=tuple(policy["privilegeNames"]);resources=OwnerResources();trace=STAGE["LifecycleTrace"]();profile_trace=S["ProfileTrace"]();ui_trace=S["UITrace"]();job_trace=J["JobTrace"]()
     api=AccountOwner(resources);scope=ScopeOwner(api,resources)
     with api.a.current_token(query_only=True) as parent:
         parent_sid=U["token_user"](scope.ui,parent)[0]
@@ -197,7 +197,7 @@ def run_preflight(policy,expected):
                                                 with held_manifest(api.a,resources,work,manifest,trace) as manifest_sha:
                                                     claim={"runtimeManifestSha256":manifest_sha,"nonce":nonce,"token":row,"privilegeNames":list(priv),"profileIdentitySha256":hashlib.sha256(G["canonical"](list(physical))).hexdigest(),"stationIdentitySha256":ui["window-station"]["identitySha256"],"desktopIdentitySha256":ui["desktop"]["identitySha256"],"stationDescriptorSha256":ui["window-station"]["descriptorSha256"],"desktopDescriptorSha256":ui["desktop"]["descriptorSha256"]}
                                                     trace.begin("job-call");trace.jobCalled=True
-                                                    job=J["run_harmless"](resources._ledger,api,token,identity,row,priv,desktop,profile,temp,work,claim,{"pythonPath":str(stage.root/"python"/"python.exe"),"pythonSha256":policy["pythonSha256"],"sourceRoot":str(stage.root/"source"),"sourcePins":policy["sourcePins"]})
+                                                    job=J["run_harmless"](resources._ledger,api,token,identity,row,priv,desktop,profile,temp,work,claim,{"pythonPath":str(stage.root/"python"/"python.exe"),"pythonSha256":policy["pythonSha256"],"sourceRoot":str(stage.root/"source"),"sourcePins":policy["sourcePins"]},job_trace)
                                             except Exception as problem:
                                                 trace.capture(problem);raise
                                             finally:
@@ -228,6 +228,7 @@ def run_preflight(policy,expected):
                 wrapped.ownerDiagnostic=trace.report(resources)
                 if profile_trace.first is not None or profile_trace.rollback is not None:wrapped.profileDiagnostic=profile_trace.report()
                 if ui_trace.first is not None or ui_trace.rollback is not None:wrapped.uiDiagnostic=ui_trace.report()
+                if job_trace.first is not None or job_trace.rollback is not None:wrapped.jobDiagnostic=job_trace.report()
             raise wrapped from None
         raise
     # Account cleanup already completed: never emit pending receipt earlier.

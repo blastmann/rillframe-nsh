@@ -134,6 +134,28 @@ class Tests(unittest.TestCase):
             with self.assertRaises(ValueError):M["validate_job"]({**result,**alter})
         bad={**result,"members":[{**result["members"][0],"newObserved":False},result["members"][1]]}
         with self.assertRaises(ValueError):M["validate_job"](bad)
+    def test_exact_reviewed_conhost_two_roles_failure_cleanup_only(self):
+        M=runpy.run_path(str(HERE/"windows-0111-standard-user-cpwl-diagnostic.py"))
+        raw=json.loads((HERE/"producer-evidence-history/52755226390/standard-user-cpwl-preflight.json").read_bytes());old=raw["jobDiagnostic"]
+        row=old["memberDiagnostic"];self.assertEqual(M["exact_two_drained"](row,2,2),row)
+        with self.assertRaises(ValueError):M["exact_two_drained"](row,0,2)
+        t={**old,"schema":4,"entryDiagnostic":None,"cleanupDrainVerified":True}
+        self.assertEqual(P["validate_trace"](t),t)
+        with self.assertRaises(ValueError):P["validate_trace"]({**t,"schema":2})
+        for role,key,value in (("SYSTEM32_CONHOST","executableSha256",H("different")),("SYSTEM32_CONHOST","size",1015809),("SYSTEM32_CONHOST","exitCode",2),("SYSTEM32_CONHOST","ownerTokenMatched",False),("SYSTEM32_CONHOST","tokenSession",3),("SYSTEM32_CONHOST","tokenStateSha256",H("other-token")),("SYSTEM32_CONHOST","adminEnabled",True),("SYSTEM32_CONHOST","restricted",True),("SYSTEM32_CONHOST","newObserved",False),("ROOT","exitCode",0)):
+            q=copy.deepcopy(row);next(m for m in q["members"] if m["role"]==role)[key]=value
+            with self.subTest(key=key):
+                with self.assertRaises(ValueError):M["exact_two_drained"](q,2,2)
+                with self.assertRaises(ValueError):P["validate_trace"]({**t,"memberDiagnostic":q})
+        for change in ({"active":1},{"total":3},{"coverageComplete":False},{"reasons":["PORT_ERROR"]},{"members":row["members"][:1]}):
+            with self.assertRaises(ValueError):M["exact_two_drained"]({**row,**change},2,2)
+        # Prior actual remains NOT_PASS with unknown cleanup; new policy only future.
+        self.assertFalse(old["cleanupDrainVerified"]);self.assertFalse(raw["accountCleanupVerified"])
+        fake=copy.deepcopy(raw);fake["jobDiagnostic"]=t;fake["accountCleanupVerified"]=True
+        contract=runpy.run_path(str(HERE/"test-windows-0111-standard-user-contract.py"))["Contract"]();contract.setUp()
+        fake["cleanupDetail"]["membershipProvisioning"]=contract.row["membershipProvisioning"]
+        expected={k:raw[k] for k in ("recipeHead","recipeTree","runId","nonce","policySha256")}
+        with self.assertRaises(ValueError):P["validate_failure"](fake,expected)
     def test_job_unknown_member_no_coverage(self):
         M=runpy.run_path(str(HERE/"windows-0111-standard-user-cpwl-diagnostic.py"));o=object.__new__(M["Observer"])
         o.root=None;o.entries={};o.new=set();o.exits=set();o.reasons=set();o.count=0;o.port=1
@@ -215,7 +237,11 @@ class Tests(unittest.TestCase):
         lesser=[i for i in ix if mods[i]["relative"]!="userenv.dll"]
         with self.assertRaises(ValueError):rt["verify_subset"](mods,{"indexes":lesser,"count":len(lesser),"sha256":P["sha"](G["canonical"]([mods[i] for i in lesser]))})
         r["userenvObservation"]=json.loads((HERE/"producer-evidence-history/52751914911/standard-user-cpwl-preflight.json").read_bytes())["cleanupDetail"]["userenvObservation"]
-        r["schema"]=2;r["status"]="STANDARD_USER_CPWL_PENDING_EXTERNAL_CALLER";r["previousCpasNonpass"]={"runId":52746097448,"status":"NOT_PASS","win32Error":1314,"receiptSha256":"1771d3ba6592c088359985a3837c89c2e0be3230b93ced9b2877bda25d38fde6"}
+        r["schema"]=3;r["status"]="STANDARD_USER_CPWL_PENDING_EXTERNAL_CALLER"
+        actual_roles=json.loads((HERE/"producer-evidence-history/52755226390/standard-user-cpwl-preflight.json").read_bytes())["jobDiagnostic"]["memberDiagnostic"]
+        r["memberDiagnostic"]=copy.deepcopy(actual_roles);r["job"]["totalProcesses"]=2
+        for m in r["memberDiagnostic"]["members"]:
+            if m["role"]=="ROOT":m["exitCode"]=0;r["job"]["rootIdentitySha256"]=m["identitySha256"];r["job"]["executableSha256"]=m["executableSha256"];r["previousCpasNonpass"]={"runId":52746097448,"status":"NOT_PASS","win32Error":1314,"receiptSha256":"1771d3ba6592c088359985a3837c89c2e0be3230b93ced9b2877bda25d38fde6"}
         r["actualChildToken"]["logonSidSha256"]=H("new-logon");r["childProof"]["token"]=copy.deepcopy(r["actualChildToken"])
         for k in ("childStationIdentitySha256","childDesktopIdentitySha256"):del r["ownedUI"][k]
         for k in ("stdoutEof","stderrEof"):del r["job"][k]
@@ -224,7 +250,7 @@ class Tests(unittest.TestCase):
         e={"schema":1,"claim":claim,"claimIdentitySha256":H("claim"),"resultIdentitySha256":H("result")};raw,claimraw=G["canonical"](proof),G["canonical"](e)
         r["fileCapture"]={"schema":1,"mode":"OWNED_FILE_CAPTURE","claimSize":len(claimraw),"claimSha256":P["sha"](claimraw),"resultSize":len(raw),"resultSha256":P["sha"](raw),"claimIdentitySha256":e["claimIdentitySha256"],"resultIdentitySha256":e["resultIdentitySha256"],"noDeleteHold":True,"noWriteFinalHold":True,"naturalDrain":True}
         self.assertEqual(P["validate_pending"](r,expected),r)
-        for path,value in ((("schema",),1),(("userenvObservation","sha256"),H("wrong")),(("actualChildToken","logonSidSha256"),r["token"]["logonSidSha256"]),(("job","activeProcesses"),1),(("fileCapture","resultSha256"),H("wrong")),(("cleanup","credentialWiped"),False),(("cleanup","captureRemoved"),False),(("releaseAuthorized",),True),(("previousCpasNonpass","status"),"PASS"),(("job","stdoutEof"),True)):
+        for path,value in ((("schema",),2),(("job","totalProcesses"),1),(("job","rootIdentitySha256"),H("forged")),(("job","executableSha256"),H("forged")),(("memberDiagnostic","authority"),True),(("userenvObservation","sha256"),H("wrong")),(("actualChildToken","logonSidSha256"),r["token"]["logonSidSha256"]),(("job","activeProcesses"),1),(("fileCapture","resultSha256"),H("wrong")),(("cleanup","credentialWiped"),False),(("cleanup","captureRemoved"),False),(("releaseAuthorized",),True),(("previousCpasNonpass","status"),"PASS"),(("job","stdoutEof"),True)):
             q=copy.deepcopy(r);parent=q
             for k in path[:-1]:parent=parent[k]
             parent[path[-1]]=value

@@ -44,6 +44,18 @@ def validate_job(row):
     actual=(not row["reasons"] and row["active"]==0 and row["total"]==len(row["members"]) and sum(m["role"]=="ROOT" for m in row["members"])==1 and all(m["newObserved"] and m["exitCode"] is not None and m["executableSha256"] is not None and m["ownerTokenMatched"] is not None for m in row["members"]))
     need(row["coverageComplete"] is actual)
     return row
+# Exact independently reviewed hosted observation. No global image allowlist.
+CONHOST_PIN={"role":"SYSTEM32_CONHOST","executableSha256":"baba49309239d69742d8c7508d21ae2141761b4c194049e42b31c27259b5eb6b","size":1015808}
+ROOT_PIN={"role":"ROOT","executableSha256":"4d6f5f81a4bca11191c4c7c6b43632694d0a4ce74e068619d8fdc161d469859a","size":104952}
+def exact_two_drained(row,root_exit,session=None):
+    validate_job(row)
+    need(row["coverageComplete"] and row["total"]==2 and row["active"]==0 and len(row["members"])==2 and G["uint"](root_exit))
+    by={m["role"]:m for m in row["members"]};need(set(by)=={"ROOT","SYSTEM32_CONHOST"})
+    root=by["ROOT"];console=by["SYSTEM32_CONHOST"]
+    for member,pin in ((root,ROOT_PIN),(console,CONHOST_PIN)):
+        need(all(type(member[k]) is type(v) and member[k]==v for k,v in pin.items()) and member["newObserved"] is True and member["ownerTokenMatched"] is True and member["tokenType"]==1 and member["adminEnabled"] is False and member["restricted"] is False and G["digest"](member["tokenStateSha256"]))
+    need(root["exitCode"]==root_exit and console["exitCode"]==0 and root["tokenStateSha256"]==console["tokenStateSha256"] and root["tokenSession"]==console["tokenSession"] and (session is None or type(session) is int and root["tokenSession"]==session))
+    return row
 class Associate(C.Structure):
     _fields_=[("key",P),("port",H)]
 class Observer:

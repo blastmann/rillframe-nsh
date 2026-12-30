@@ -172,14 +172,18 @@ class Trace:
         if f["ctypesArgumentError"]:f["errorCode"]=None
         if cleanup:self.rollback=f
         elif self.first is None:self.first=f
-    def report(self):return validate_trace({"schema":3,**self.row,"firstFailure":self.first,"rollbackFailure":self.rollback,"childDiagnostic":self.childDiagnostic,"childCapture":self.childCapture,"memberDiagnostic":self.memberDiagnostic,"entryDiagnostic":self.entryDiagnostic})
+    def report(self):return validate_trace({"schema":4,**self.row,"firstFailure":self.first,"rollbackFailure":self.rollback,"childDiagnostic":self.childDiagnostic,"childCapture":self.childCapture,"memberDiagnostic":self.memberDiagnostic,"entryDiagnostic":self.entryDiagnostic})
 def validate_trace(row):
-    need(type(row) is dict and type(row.get("schema")) is int and row["schema"] in (1,2,3) and G["exact"](row,"schema firstFailure rollbackFailure rootExit totalProcesses activeProcesses "+" ".join(FLAGS)+(" childDiagnostic childCapture memberDiagnostic" if row["schema"]>=2 else "")+(" entryDiagnostic" if row["schema"]==3 else "")) and all(type(row[k]) is bool for k in FLAGS))
+    need(type(row) is dict and type(row.get("schema")) is int and row["schema"] in (1,2,3,4) and G["exact"](row,"schema firstFailure rollbackFailure rootExit totalProcesses activeProcesses "+" ".join(FLAGS)+(" childDiagnostic childCapture memberDiagnostic" if row["schema"]>=2 else "")+(" entryDiagnostic" if row["schema"]>=3 else "")) and all(type(row[k]) is bool for k in FLAGS))
     need(all(row[k] is None or G["uint"](row[k]) for k in ("rootExit","totalProcesses","activeProcesses")) and (row["totalProcesses"] is None)==(row["activeProcesses"] is None) and (row["totalProcesses"] is None or row["totalProcesses"]>=row["activeProcesses"]))
     for k,pre in (("jobCreated","ledgerStarted"),("processCreated","jobCreated"),("processHandlePresent","processCreated"),("threadHandlePresent","processCreated"),("assigned","processHandles"),("resumed","assigned"),("rootSignaled","processHandlePresent"),("ledgerClosed","cleanupDrainVerified"),("ledgerClosed","ledgerStarted"),("captureRemoved","ledgerClosed")):need(not row[k] or row[pre])
     need(row["processHandles"]==(row["processHandlePresent"] and row["threadHandlePresent"]) and (row["rootExit"] is None or row["rootSignaled"]))
     need(not row["cleanupDrainVerified"] or not row["processCreated"] or row["rootSignaled"] and row["processHandlePresent"])
-    need(not(row["cleanupDrainVerified"] and row["assigned"]) or type(row["totalProcesses"]) is int and row["totalProcesses"]==1 and type(row["activeProcesses"]) is int and row["activeProcesses"]==0)
+    if row["cleanupDrainVerified"] and row["assigned"]:
+        if row["schema"]==4 and row["resumed"]:
+            need(row["rootSignaled"] and row["memberDiagnostic"] is not None and type(row["totalProcesses"]) is int and row["totalProcesses"]==2 and type(row["activeProcesses"]) is int and row["activeProcesses"]==0)
+            runpy.run_path(str(HERE/"windows-0111-standard-user-cpwl-diagnostic.py"))["exact_two_drained"](row["memberDiagnostic"],row["rootExit"])
+        else:need(type(row["totalProcesses"]) is int and row["totalProcesses"]==1 and type(row["activeProcesses"]) is int and row["activeProcesses"]==0)
     for key in ("firstFailure","rollbackFailure"):
         f=row[key]
         if f is not None:need(G["exact"](f,"phase errorCode ctypesArgumentError") and f["phase"] in PHASES and (f["errorCode"] is None or type(f["errorCode"]) is int and 0<f["errorCode"]<=0xffffffff) and type(f["ctypesArgumentError"]) is bool and (not f["ctypesArgumentError"] or f["errorCode"] is None))
@@ -195,7 +199,7 @@ def validate_trace(row):
             raw=G["canonical"](d["proof"]);need(type(d["size"]) is int and d["size"]==capture["size"]==len(raw)<=CAP and d["sha256"]==sha(raw))
         if row["memberDiagnostic"] is not None:
             m=M["validate_job"](row["memberDiagnostic"]);need(row["assigned"] and row["rootSignaled"] and m["total"]==row["totalProcesses"] and m["active"]==row["activeProcesses"])
-        if row["schema"]==3:
+        if row["schema"]>=3:
             diag=row["entryDiagnostic"]
             if diag is not None:
                 need(row["rootSignaled"] and row["resumed"] and row["assigned"] and diag==M["entry_diagnostic"](row["rootExit"]) and row["memberDiagnostic"] is not None)
@@ -291,7 +295,8 @@ def _run_cpwl(ledger,api,stage,credential,name,identity,old,privileges,desktop,p
                                 diag=M["validate_child"](json.loads(first));need(first==G["canonical"](diag) and diag["nonce"]==claim["nonce"])
                                 trace.childDiagnostic={"proof":diag,"size":len(first),"sha256":sha(first)};trace.childCapture={"status":"VALID","size":size}
                         except Exception:pass
-                    need(ec.value==0 and z.total==1)
+                    M["exact_two_drained"](trace.memberDiagnostic,int(ec.value),actual["sessionId"])
+                    need(ec.value==0)
                     break
                 # Diagnostic-only bounded wait for the already-owned Job to
                 # become inactive; exact success still requires root0/total1.
@@ -303,7 +308,7 @@ def _run_cpwl(ledger,api,stage,credential,name,identity,old,privileges,desktop,p
         runtime["verify_subset"](manifest["modules"],proof["moduleSubset"]);runtime["verify_subset"](manifest["stdlib"],proof["stdlibSubset"])
         receipt={"schema":1,"mode":"OWNED_FILE_CAPTURE","claimSize":len(claim_raw),"claimSha256":sha(claim_raw),"resultSize":len(raw),"resultSha256":sha(raw),"claimIdentitySha256":physical_digest(cap.rows["claim"][1]),"resultIdentitySha256":physical_digest(cap.rows["result"][1]),"noDeleteHold":True,"noWriteFinalHold":True,"naturalDrain":True}
         validate_capture_receipt(receipt,raw,claim_raw)
-        result={"actualChildToken":actual,"childProof":proof,"fileCapture":receipt,"job":{"rootIdentitySha256":sha(G["canonical"]([int(pi.pid),str(pb),eh[1]])),"executableSha256":eh[2],"assignedBeforeResume":True,"rootExit":0,"totalProcesses":1,"activeProcesses":0,"naturalDrain":True,"timeout":False,"forcedTermination":False}}
+        result={"actualChildToken":actual,"childProof":proof,"fileCapture":receipt,"memberDiagnostic":trace.memberDiagnostic,"job":{"rootIdentitySha256":sha(G["canonical"]([int(pi.pid),str(pb)])),"executableSha256":eh[2],"assignedBeforeResume":True,"rootExit":0,"totalProcesses":2,"activeProcesses":0,"naturalDrain":True,"timeout":False,"forcedTermination":False}}
     except Exception as problem:trace.capture(problem);raise
     finally:
         try:
@@ -314,7 +319,10 @@ def _run_cpwl(ledger,api,stage,credential,name,identity,old,privileges,desktop,p
                 if assigned:
                     z=counts()
                     close_observer()
-                    need(z.total==1 and z.active==0)
+                    if trace.row["resumed"]:
+                        need(z.total==2 and z.active==0 and trace.row["rootExit"] is not None and trace.memberDiagnostic is not None)
+                        M["exact_two_drained"](trace.memberDiagnostic,trace.row["rootExit"],actual["sessionId"])
+                    else:need(z.total==1 and z.active==0)
                 drained=True
             close_observer()
             for h in (thread,proc,job):
@@ -335,7 +343,7 @@ def require_credential_completion(credential,capture_removed):
 
 def validate_pending(row,expected):
     need(G["exact"](expected,"recipeHead recipeTree runId nonce policySha256") and G["commit"](expected["recipeHead"]) and G["commit"](expected["recipeTree"]) and G["uint"](expected["runId"],10**19-1) and expected["runId"]>0 and G["nonce"](expected["nonce"]) and G["digest"](expected["policySha256"]))
-    need(G["exact"](row,"schema userenvObservation status recipeHead recipeTree runId nonce policySha256 restrictedBaseline previousCpasNonpass account token actualChildToken membershipProvisioning ownedUI profileIdentitySha256 runtimeManifest job fileCapture childProof cleanup externalCallerVerified cargoInvoked candidateLoaded nativeLoadAuthorized releaseAuthorized retentionAuthorized") and type(row["schema"]) is int and row["schema"]==2 and all(type(row[k]) is type(v) and row[k]==v for k,v in expected.items()))
+    need(G["exact"](row,"schema memberDiagnostic userenvObservation status recipeHead recipeTree runId nonce policySha256 restrictedBaseline previousCpasNonpass account token actualChildToken membershipProvisioning ownedUI profileIdentitySha256 runtimeManifest job fileCapture childProof cleanup externalCallerVerified cargoInvoked candidateLoaded nativeLoadAuthorized releaseAuthorized retentionAuthorized") and type(row["schema"]) is int and row["schema"]==3 and all(type(row[k]) is type(v) and row[k]==v for k,v in expected.items()))
     need(row["status"]=="STANDARD_USER_CPWL_PENDING_EXTERNAL_CALLER" and all(row[k] is False for k in ("externalCallerVerified","cargoInvoked","candidateLoaded","nativeLoadAuthorized","releaseAuthorized","retentionAuthorized")))
     need(row["restrictedBaseline"]=={"status":"NOT_PASS","runId":G["RESTRICTED_RUN"],"jobId":G["RESTRICTED_JOB"],"artifactId":G["RESTRICTED_ARTIFACT"],"receiptSha256":G["RESTRICTED_RECEIPT"]})
     need(row["previousCpasNonpass"]=={"runId":52746097448,"status":"NOT_PASS","win32Error":1314,"receiptSha256":"1771d3ba6592c088359985a3837c89c2e0be3230b93ced9b2877bda25d38fde6"})
@@ -343,7 +351,10 @@ def validate_pending(row,expected):
     A["validate_provisioning"](row["membershipProvisioning"],complete=True)
     old=G["validate_token"](row["token"],account["userSidSha256"]);actual=child_token(old,row["actualChildToken"])
     ui=row["ownedUI"];need(G["exact"](ui,"stationIdentitySha256 desktopIdentitySha256 stationDescriptorSha256 desktopDescriptorSha256 ownedNonceMatched noninteractive explicitDesktop originalUnchanged") and all(G["digest"](ui[k]) for k in ("stationIdentitySha256","desktopIdentitySha256","stationDescriptorSha256","desktopDescriptorSha256")) and all(ui[k] is True for k in ("ownedNonceMatched","noninteractive","explicitDesktop","originalUnchanged")))
-    job=row["job"];need(G["exact"](job,"rootIdentitySha256 executableSha256 assignedBeforeResume rootExit totalProcesses activeProcesses naturalDrain timeout forcedTermination") and all(G["digest"](job[k]) for k in ("rootIdentitySha256","executableSha256")) and all(job[k] is True for k in ("assignedBeforeResume","naturalDrain")) and all(job[k] is False for k in ("timeout","forcedTermination")) and all(type(job[k]) is int and job[k]==v for k,v in (("rootExit",0),("totalProcesses",1),("activeProcesses",0))))
+    job=row["job"];need(G["exact"](job,"rootIdentitySha256 executableSha256 assignedBeforeResume rootExit totalProcesses activeProcesses naturalDrain timeout forcedTermination") and all(G["digest"](job[k]) for k in ("rootIdentitySha256","executableSha256")) and all(job[k] is True for k in ("assignedBeforeResume","naturalDrain")) and all(job[k] is False for k in ("timeout","forcedTermination")) and all(type(job[k]) is int and job[k]==v for k,v in (("rootExit",0),("totalProcesses",2),("activeProcesses",0))))
+    runpy.run_path(str(HERE/"windows-0111-standard-user-cpwl-diagnostic.py"))["exact_two_drained"](row["memberDiagnostic"],0,actual["sessionId"])
+    root_member=next(x for x in row["memberDiagnostic"]["members"] if x["role"]=="ROOT")
+    need(job["rootIdentitySha256"]==root_member["identitySha256"] and job["executableSha256"]==root_member["executableSha256"])
     runtime=runpy.run_path(str(HERE/"windows-0111-standard-user-runtime.py"));manifest=runtime["validate_manifest"](row["runtimeManifest"],cpwl=True)
     runpy.run_path(str(HERE/"windows-0111-standard-user-cpwl-userenv.py"))["require_reviewed"](row["userenvObservation"])
     proof=row["childProof"];need(G["digest"](row["profileIdentitySha256"]))
@@ -459,7 +470,7 @@ def _run_preflight(policy,expected,cpwl_trace,details):
             if not dependent_started and not resources._complete and not work_expected.exists() and not work_expected.is_symlink():
                 scope.ui.no_thread_token();trace.begin("resources-complete");resources.complete_resources()
     require_credential_completion(credential,cpwl_trace.row["captureRemoved"])
-    result={"schema":2,"userenvObservation":details["userenv"],"status":"STANDARD_USER_CPWL_PENDING_EXTERNAL_CALLER",**expected,"restrictedBaseline":{"status":"NOT_PASS","runId":G["RESTRICTED_RUN"],"jobId":G["RESTRICTED_JOB"],"artifactId":G["RESTRICTED_ARTIFACT"],"receiptSha256":G["RESTRICTED_RECEIPT"]},"previousCpasNonpass":{"runId":52746097448,"status":"NOT_PASS","win32Error":1314,"receiptSha256":"1771d3ba6592c088359985a3837c89c2e0be3230b93ced9b2877bda25d38fde6"},"account":{"newAccount":True,"createdByOwner":True,"userSidSha256":identity[1],"localAccount":True,"nonexistingBefore":True,"builtinUsersOnly":True,"credentialRedacted":True},"token":old,"membershipProvisioning":api.provisioning_receipt(),"ownedUI":{**{k:claim[k] for k in ("stationIdentitySha256","desktopIdentitySha256","stationDescriptorSha256","desktopDescriptorSha256")},**dict.fromkeys(("ownedNonceMatched","noninteractive","explicitDesktop","originalUnchanged"),True)},"profileIdentitySha256":claim["profileIdentitySha256"],"runtimeManifest":manifest,**job,"cleanup":dict.fromkeys("accountDeletedExactSid accountAbsent profileOwned profileRemoved stageOwned stageRemoved stationClosed desktopClosed originalStationRestored originalDesktopRestored allHandlesClosed captureRemoved credentialWiped".split(),True),**dict.fromkeys("externalCallerVerified cargoInvoked candidateLoaded nativeLoadAuthorized releaseAuthorized retentionAuthorized".split(),False)}
+    result={"schema":3,"userenvObservation":details["userenv"],"status":"STANDARD_USER_CPWL_PENDING_EXTERNAL_CALLER",**expected,"restrictedBaseline":{"status":"NOT_PASS","runId":G["RESTRICTED_RUN"],"jobId":G["RESTRICTED_JOB"],"artifactId":G["RESTRICTED_ARTIFACT"],"receiptSha256":G["RESTRICTED_RECEIPT"]},"previousCpasNonpass":{"runId":52746097448,"status":"NOT_PASS","win32Error":1314,"receiptSha256":"1771d3ba6592c088359985a3837c89c2e0be3230b93ced9b2877bda25d38fde6"},"account":{"newAccount":True,"createdByOwner":True,"userSidSha256":identity[1],"localAccount":True,"nonexistingBefore":True,"builtinUsersOnly":True,"credentialRedacted":True},"token":old,"membershipProvisioning":api.provisioning_receipt(),"ownedUI":{**{k:claim[k] for k in ("stationIdentitySha256","desktopIdentitySha256","stationDescriptorSha256","desktopDescriptorSha256")},**dict.fromkeys(("ownedNonceMatched","noninteractive","explicitDesktop","originalUnchanged"),True)},"profileIdentitySha256":claim["profileIdentitySha256"],"runtimeManifest":manifest,**job,"cleanup":dict.fromkeys("accountDeletedExactSid accountAbsent profileOwned profileRemoved stageOwned stageRemoved stationClosed desktopClosed originalStationRestored originalDesktopRestored allHandlesClosed captureRemoved credentialWiped".split(),True),**dict.fromkeys("externalCallerVerified cargoInvoked candidateLoaded nativeLoadAuthorized releaseAuthorized retentionAuthorized".split(),False)}
     return validate_pending(result,expected)
 def validate_failure(row,expected):
     need(G["exact"](expected,"recipeHead recipeTree runId nonce policySha256") and G["commit"](expected["recipeHead"]) and G["commit"](expected["recipeTree"]) and G["uint"](expected["runId"],10**19-1) and expected["runId"]>0 and G["nonce"](expected["nonce"]) and G["digest"](expected["policySha256"]))
@@ -476,6 +487,11 @@ def validate_failure(row,expected):
     else:
         d=validate_detail(row["cleanupDetail"]);p=d["membershipProvisioning"]
         need(type(row["accountCleanupVerified"]) is bool and row["accountCleanupVerified"]==(p is not None and p["accountDeletedAbsent"] is True))
+        if row["accountCleanupVerified"] and row["jobDiagnostic"] is not None and row["jobDiagnostic"]["schema"]==4 and row["jobDiagnostic"]["processCreated"]:
+            job=row["jobDiagnostic"];owner=d["ownerDiagnostic"]
+            need(job["cleanupDrainVerified"] and job["ledgerClosed"] and job["captureRemoved"] and owner is not None and owner["resourcesComplete"] and owner["ledger"]=="closed" and all(owner["known"+k]==owner["removed"+k] for k in ("Files","Directories","Work")))
+            need(d["profileDiagnostic"] is None or d["profileDiagnostic"]["unloadSucceeded"] is True and d["profileDiagnostic"]["deleteSucceeded"] is True and d["profileDiagnostic"]["registryAbsent"] is True)
+            need(d["uiDiagnostic"] is None or d["uiDiagnostic"]["desktopClosed"] is True and d["uiDiagnostic"]["stationClosed"] is True and d["uiDiagnostic"]["originalRestored"] is True)
     return row
 def failure(expected,problem):
     need(G["exact"](expected,"recipeHead recipeTree runId nonce policySha256"))

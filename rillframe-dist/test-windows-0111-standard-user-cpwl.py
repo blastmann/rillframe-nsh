@@ -80,6 +80,59 @@ class Tests(unittest.TestCase):
         with self.assertRaises(ValueError):M["require_reviewed"](row)
         for k,v in (("relative","other.dll"),("signatureSha256",H("wrong")),("mappedBackingVerified",False),("authority",True),("access",None)):
             with self.assertRaises(ValueError):M["validate"]({**row,k:v})
+    def test_child_diagnostic_is_finite_and_non_authoritative(self):
+        M=runpy.run_path(str(HERE/"windows-0111-standard-user-cpwl-diagnostic.py"))
+        diag=M["child_failure"]("a"*32,"profile-api",ValueError("PRIVATE path/password"))
+        self.assertEqual(diag["phase"],"profile-api");self.assertNotIn("PRIVATE",str(diag));self.assertIsNone(diag["win32Error"])
+        for alter in ({"phase":"PRIVATE"},{"nonce":"bad"},{"win32Error":0},{"authority":True},{"ctypesArgumentError":True,"win32Error":5}):
+            with self.assertRaises(ValueError):M["validate_child"]({**diag,**alter})
+        trace=P["Trace"]();trace.row.update(ledgerStarted=True,jobCreated=True,processCreated=True,processHandlePresent=True,threadHandlePresent=True,processHandles=True,assigned=True,resumed=True,rootSignaled=True,rootExit=2,totalProcesses=2,activeProcesses=0)
+        trace.begin("capture");trace.capture(ValueError("private"));raw=G["canonical"](diag)
+        trace.childDiagnostic={"proof":diag,"size":len(raw),"sha256":P["sha"](raw)};trace.childCapture={"status":"VALID","size":len(raw)}
+        t=trace.report();self.assertEqual(t["childDiagnostic"]["proof"],diag)
+        for alter in ({"rootExit":0},{"activeProcesses":1},{"childDiagnostic":{**trace.childDiagnostic,"sha256":H("wrong")}},{"cleanupDrainVerified":True}):
+            with self.assertRaises(ValueError):P["validate_trace"]({**t,**alter})
+    def test_child_collect_bound_requires_exact_claim_before_diagnostic(self):
+        child=runpy.run_path(str(HERE/"windows-0111-standard-user-cpwl-child.py"));seen=[]
+        def failing(raw,nonce,verify_profile,diagnostic):
+            seen.append((raw,nonce,verify_profile));diagnostic("profile-api");raise ValueError("secret")
+        for q in ({**self.claim,"nonce":"b"*32},{**self.claim,"privilegeNames":[]},{**self.claim,"extra":"secret"}):
+            with self.assertRaises(ValueError):child["collect_bound"]({"claim":q},self.claim["nonce"],failing)
+        self.assertEqual(seen,[])
+        raw,failed=child["collect_bound"]({"claim":self.claim},self.claim["nonce"],failing)
+        self.assertTrue(failed);self.assertEqual(len(seen),1);self.assertEqual(json.loads(raw)["phase"],"profile-api");self.assertNotIn(b"secret",raw)
+    def test_job_observer_holds_only_notified_and_no_role_authority(self):
+        M=runpy.run_path(str(HERE/"windows-0111-standard-user-cpwl-diagnostic.py"));o=object.__new__(M["Observer"])
+        def row(role,pid):
+            return {"identitySha256":H(str(pid)),"role":role,"executableSha256":H(role),"size":100,"ownerTokenMatched":True,"tokenSession":2,"tokenType":1,"tokenStateSha256":H("token"),"adminEnabled":False,"restricted":False,"exitCode":None,"newObserved":False}
+        o.root=10;o.entries={10:(100,False,row("ROOT",10))};o.new=set();o.exits=set();o.reasons=set();o.count=0;o.port=1
+        events=iter([(6,10),(6,20),(7,10),(7,20),(4,0)]);opened=[];closed=[]
+        def pop(port,msg,key,raw,ms):
+            e=next(events,None)
+            if e is None:C.set_last_error(258);return False
+            msg._obj.value=e[0];key._obj.value=M["KEY"];raw._obj.value=e[1];return True
+        o.pop=pop
+        def op(a,b,pid):opened.append(pid);return 200
+        o.open=op;o.observe=lambda h,pid,root:row("SYSTEM32_CONHOST",pid);o.wait=lambda h,ms:0;o.exit=lambda h,ec:setattr(ec._obj,"value",2 if h==100 else 0) or True;o.close_handle=lambda h:closed.append(h) or True
+        from contextlib import ExitStack
+        o.stack=ExitStack()
+        result=o.finish(2,0);self.assertEqual(opened,[20]);self.assertTrue(result["coverageComplete"]);self.assertFalse(result["authority"]);self.assertEqual(result["members"][0]["exitCode"],2)
+        o.close();self.assertEqual(closed,[200,1])
+        for alter in ({"authority":True},{"total":1},{"active":1},{"members":result["members"][:1]},{"reasons":["PORT_ERROR"]}):
+            with self.assertRaises(ValueError):M["validate_job"]({**result,**alter})
+        bad={**result,"members":[{**result["members"][0],"newObserved":False},result["members"][1]]}
+        with self.assertRaises(ValueError):M["validate_job"](bad)
+    def test_job_unknown_member_no_coverage(self):
+        M=runpy.run_path(str(HERE/"windows-0111-standard-user-cpwl-diagnostic.py"));o=object.__new__(M["Observer"])
+        o.root=None;o.entries={};o.new=set();o.exits=set();o.reasons=set();o.count=0;o.port=1
+        events=iter([(6,42),(7,42)])
+        def pop(port,msg,key,raw,ms):
+            e=next(events,None)
+            if e is None:C.set_last_error(258);return False
+            msg._obj.value=e[0];key._obj.value=M["KEY"];raw._obj.value=e[1];return True
+        o.pop=pop;o.open=lambda a,b,pid:None
+        result=o.finish(1,0);self.assertFalse(result["coverageComplete"]);self.assertEqual(result["members"],[]);self.assertIn("UNRESOLVED_MEMBER",result["reasons"])
+        with self.assertRaises(ValueError):M["validate_job"]({**result,"coverageComplete":True})
     def test_actual_new_logon_token_exact(self):
         self.assertEqual(P["child_token"](self.token,self.actual),self.actual)
         for change in ({"logonSidSha256":self.token["logonSidSha256"]},{"userSidSha256":H("other")},{"sessionId":3},{"administratorsPresent":True},{"elevated":True},{"privilegeRowsSha256":H("other")}):

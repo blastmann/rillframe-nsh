@@ -6,13 +6,16 @@ HERE=Path(__file__).resolve().parent
 G=runpy.run_path(str(HERE/"windows-0111-standard-user-contract.py"))
 A=runpy.run_path(str(HERE/"windows-0111-standard-user-account.py"))
 RUNTIME=runpy.run_path(str(HERE/"windows-0111-standard-user-runtime.py"))
-def collect_proof(raw,nonce,verify_profile=False):
+def collect_proof(raw,nonce,verify_profile=False,diagnostic=None):
+    mark=diagnostic if diagnostic is not None else lambda phase:None
+    mark("claim")
     G["require_preflight_admission"](os.environ)
     G["need"](type(verify_profile) is bool and verify_profile==(os.environ.get("RF_STANDARD_USER_CPWL_0111")=="true") and G["nonce"](nonce),"exact harmless child invocation")
     G["need"](0<len(raw)<=4096,"bounded private child claim")
     claim=json.loads(raw)
     G["need"](raw==G["canonical"](claim) and G["exact"](claim,"nonce token privilegeNames profileIdentitySha256 stationIdentitySha256 desktopIdentitySha256 stationDescriptorSha256 desktopDescriptorSha256 runtimeManifestSha256") and claim["nonce"]==nonce and type(claim["privilegeNames"]) is list,"exact private child claim")
     expected=G["validate_token"](claim["token"],claim["token"]["userSidSha256"])
+    mark("token")
     R=runpy.run_path(str(HERE/"windows-0111-restricted-access-observation.py"))
     U=runpy.run_path(str(HERE/"windows-0111-restricted-native-candidate.py"))
     api=R["APIs"]();bind=A["bind"];adv=C.WinDLL("advapi32.dll",winmode=0x800,use_last_error=True)
@@ -37,6 +40,7 @@ def collect_proof(raw,nonce,verify_profile=False):
         if verify_profile:
             # CPWL fresh logon token must see the same independently parent-
             # loaded profile, not merely inherited USERPROFILE text.
+            mark("profile-api")
             import winreg
             module_pins=RUNTIME["cpwl_module_pins"]();pin=next(r for r in module_pins if r["base"]=="system32" and r["relative"]=="userenv.dll")
             userenv_path=U["canonical"](api.system_root()/"userenv.dll")
@@ -47,16 +51,20 @@ def collect_proof(raw,nonce,verify_profile=False):
                 text=C.create_unicode_buffer(32768);count=W.DWORD(len(text))
                 G["need"](profile_dir(tok,text,C.byref(count)) and 0<count.value<=len(text) and Path(text.value)==p,"actual child profile directory")
             with winreg.OpenKey(winreg.HKEY_USERS,own[0],0,winreg.KEY_READ):pass
+        mark("profile-hold")
         G["need"](p.is_absolute() and p.resolve(strict=True)==p and p==Path(os.environ["USERPROFILE"]),"exact child profile environment")
         with api.held(p,True) as h:
             identity=hashlib.sha256(G["canonical"](list(api.file_identity(h[0],True)[:3]))).hexdigest()
         G["need"](identity==claim["profileIdentitySha256"],"child profile physical identity")
+        mark("ui")
         probe=U["StartupAPIs"](api,R);probe.no_thread_token()
         ui=U["snapshot_binding"](probe)
+    mark("runtime-path")
     pyroot=Path(sys.executable).parent
     work=Path.cwd();G["need"](HERE==work/"runtime"/"source" and pyroot==work/"runtime"/"python" and Path(sys.executable)==pyroot/"python.exe","exact staged child source and executable")
     RUNTIME["path_scope"](pyroot,sys.path)
     runtime_path=Path.cwd()/"runtime-manifest.json"
+    mark("manifest")
     with api.held(U["canonical"](runtime_path),False) as h:
         size=api.file_identity(h[0],False)[3]
         G["need"](0<size<=128<<10 and h[2]==claim["runtimeManifestSha256"],"held runtime manifest")
@@ -64,9 +72,13 @@ def collect_proof(raw,nonce,verify_profile=False):
         G["need"](hashlib.sha256(raw).hexdigest()==h[2],"held runtime manifest bytes")
         manifest=json.loads(raw);G["need"](raw==G["canonical"](manifest),"canonical runtime manifest")
         RUNTIME["validate_manifest"](manifest,cpwl=verify_profile)
+        mark("stdlib")
         stdlib=RUNTIME["actual_child_stdlib"](pyroot,api,manifest["stdlib"],sys.modules)
+        mark("modules")
         modules=RUNTIME["module_subset"](api,pyroot,api.system_root(),manifest["modules"])
+        mark("sources")
         source_sha=RUNTIME["actual_child_sources"](api,manifest["sources"])
+    mark("proof")
     proof={"runtimeManifestSha256":claim["runtimeManifestSha256"],"sourceMaterialSha256":source_sha,"stdlibSubset":stdlib,"moduleSubset":modules,"marker":"STANDARD_USER_PREFLIGHT_CHILD","nonce":claim["nonce"],"token":actual,"stationIdentitySha256":ui["window-station"]["identitySha256"],"desktopIdentitySha256":ui["desktop"]["identitySha256"],"stationDescriptorSha256":ui["window-station"]["descriptorSha256"],"desktopDescriptorSha256":ui["desktop"]["descriptorSha256"],"profileIdentitySha256":identity,"profileEnvironmentMatched":True}
     for k in ("stationIdentitySha256","desktopIdentitySha256","stationDescriptorSha256","desktopDescriptorSha256"):
         G["need"](proof[k]==claim[k],"exact child own UI")

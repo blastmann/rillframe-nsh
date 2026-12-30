@@ -162,7 +162,7 @@ FLAGS=("ledgerStarted","jobCreated","processCreated","processHandlePresent","thr
 class Trace:
     def __init__(self):
         self.row={**dict.fromkeys(FLAGS,False),**dict.fromkeys(("rootExit","totalProcesses","activeProcesses"),None)}
-        self.phase="admission";self.errorCode=None;self.first=None;self.rollback=None
+        self.phase="admission";self.errorCode=None;self.first=None;self.rollback=None;self.childDiagnostic=None;self.childCapture=None;self.memberDiagnostic=None
     def begin(self,phase):need(phase in PHASES);self.phase=phase;self.errorCode=None
     def error(self,error):
         if type(error) is int and 0<error<=0xffffffff:self.errorCode=error
@@ -172,9 +172,9 @@ class Trace:
         if f["ctypesArgumentError"]:f["errorCode"]=None
         if cleanup:self.rollback=f
         elif self.first is None:self.first=f
-    def report(self):return validate_trace({"schema":1,**self.row,"firstFailure":self.first,"rollbackFailure":self.rollback})
+    def report(self):return validate_trace({"schema":2,**self.row,"firstFailure":self.first,"rollbackFailure":self.rollback,"childDiagnostic":self.childDiagnostic,"childCapture":self.childCapture,"memberDiagnostic":self.memberDiagnostic})
 def validate_trace(row):
-    need(G["exact"](row,"schema firstFailure rollbackFailure rootExit totalProcesses activeProcesses "+" ".join(FLAGS)) and type(row["schema"]) is int and row["schema"]==1 and all(type(row[k]) is bool for k in FLAGS))
+    need(type(row) is dict and type(row.get("schema")) is int and row["schema"] in (1,2) and G["exact"](row,"schema firstFailure rollbackFailure rootExit totalProcesses activeProcesses "+" ".join(FLAGS)+(" childDiagnostic childCapture memberDiagnostic" if row["schema"]==2 else "")) and all(type(row[k]) is bool for k in FLAGS))
     need(all(row[k] is None or G["uint"](row[k]) for k in ("rootExit","totalProcesses","activeProcesses")) and (row["totalProcesses"] is None)==(row["activeProcesses"] is None) and (row["totalProcesses"] is None or row["totalProcesses"]>=row["activeProcesses"]))
     for k,pre in (("jobCreated","ledgerStarted"),("processCreated","jobCreated"),("processHandlePresent","processCreated"),("threadHandlePresent","processCreated"),("assigned","processHandles"),("resumed","assigned"),("rootSignaled","processHandlePresent"),("ledgerClosed","cleanupDrainVerified"),("ledgerClosed","ledgerStarted"),("captureRemoved","ledgerClosed")):need(not row[k] or row[pre])
     need(row["processHandles"]==(row["processHandlePresent"] and row["threadHandlePresent"]) and (row["rootExit"] is None or row["rootSignaled"]))
@@ -183,6 +183,18 @@ def validate_trace(row):
     for key in ("firstFailure","rollbackFailure"):
         f=row[key]
         if f is not None:need(G["exact"](f,"phase errorCode ctypesArgumentError") and f["phase"] in PHASES and (f["errorCode"] is None or type(f["errorCode"]) is int and 0<f["errorCode"]<=0xffffffff) and type(f["ctypesArgumentError"]) is bool and (not f["ctypesArgumentError"] or f["errorCode"] is None))
+    if row["schema"]==2:
+        M=runpy.run_path(str(HERE/"windows-0111-standard-user-cpwl-diagnostic.py"))
+        capture=row["childCapture"]
+        if capture is not None:
+            need(G["exact"](capture,"status size") and capture["status"] in ("EMPTY","INVALID","VALID") and (capture["size"] is None or G["uint"](capture["size"],CAP)) and row["rootSignaled"] and row["rootExit"]==2 and row["activeProcesses"]==0)
+            need((capture["status"]=="EMPTY")== (capture["size"]==0) and (capture["status"]=="VALID")== (row["childDiagnostic"] is not None))
+        if row["childDiagnostic"] is not None:
+            need(capture is not None and capture["status"]=="VALID")
+            d=row["childDiagnostic"];need(row["rootSignaled"] and row["rootExit"]==2 and row["activeProcesses"]==0 and G["exact"](d,"proof size sha256"));M["validate_child"](d["proof"])
+            raw=G["canonical"](d["proof"]);need(type(d["size"]) is int and d["size"]==capture["size"]==len(raw)<=CAP and d["sha256"]==sha(raw))
+        if row["memberDiagnostic"] is not None:
+            m=M["validate_job"](row["memberDiagnostic"]);need(row["assigned"] and row["rootSignaled"] and m["total"]==row["totalProcesses"] and m["active"]==row["activeProcesses"])
     need(row["firstFailure"] is not None or row["rollbackFailure"] is not None);return row
 
 def run_cpwl(ledger,api,stage,credential,name,identity,old,privileges,desktop,profile,temp,work,claim,policy,parent,trace,userenv_observation=None):
@@ -207,7 +219,16 @@ def _run_cpwl(ledger,api,stage,credential,name,identity,old,privileges,desktop,p
     create=bind(adv,"CreateProcessWithLogonW",B,list(CPWL_ARGS));createjob=bind(k,"CreateJobObjectW",H,[P,W.LPCWSTR]);setjob=bind(k,"SetInformationJobObject",B,[H,C.c_int,P,D]);assign=bind(k,"AssignProcessToJobObject",B,[H,H]);query=bind(k,"QueryInformationJobObject",B,[H,C.c_int,P,D,C.POINTER(D)])
     member=bind(k,"IsProcessInJob",B,[H,H,C.POINTER(B)]);wait=bind(k,"WaitForSingleObject",D,[H,D]);resume=bind(k,"ResumeThread",D,[H]);getpid=bind(k,"GetProcessId",D,[H]);gettid=bind(k,"GetThreadId",D,[H]);thread_owner=bind(k,"GetProcessIdOfThread",D,[H]);birthp=bind(k,"GetProcessTimes",B,[H,*([C.POINTER(W.FILETIME)]*4)]);birtht=bind(k,"GetThreadTimes",B,[H,*([C.POINTER(W.FILETIME)]*4)]);image=bind(k,"QueryFullProcessImageNameW",B,[H,D,W.LPWSTR,C.POINTER(D)])
     exitcode=bind(k,"GetExitCodeProcess",B,[H,C.POINTER(D)]);close=bind(k,"CloseHandle",B,[H]);kill=bind(k,"TerminateJobObject",B,[H,W.UINT]);killroot=bind(k,"TerminateProcess",B,[H,W.UINT])
-    cap=OwnedCapture(stage,work,parent,identity[0]);stack=ExitStack();job=proc=thread=None;created=assigned=natural=False;ledger._start();trace.row["ledgerStarted"]=True
+    cap=OwnedCapture(stage,work,parent,identity[0]);stack=ExitStack();job=proc=thread=observer=None;created=assigned=natural=False;ledger._start();trace.row["ledgerStarted"]=True
+    def close_observer():
+        nonlocal observer
+        if observer is None:return
+        try:observer.close()
+        except Exception:
+            if trace.memberDiagnostic is not None:
+                row=trace.memberDiagnostic;row["reasons"]=sorted(set(row["reasons"])|{"CLEANUP_UNVERIFIED"});row["coverageComplete"]=False
+            raise
+        finally:observer=None
     def counts():
         z=U["JOB_ACCOUNTING"]();need(query(job,1,C.byref(z),C.sizeof(z),None));trace.row["totalProcesses"]=int(z.total);trace.row["activeProcesses"]=int(z.active);return z
     def birth(fn,h):
@@ -233,21 +254,38 @@ def _run_cpwl(ledger,api,stage,credential,name,identity,old,privileges,desktop,p
         trace.begin("capture-prepare");cap.prepare()
         trace.begin("job-create");job=createjob(None,None);need(bool(job));trace.row["jobCreated"]=True
         trace.begin("job-limits");limits=U["EXT_LIMITS"]();limits.basic.flags=0x2000|8;limits.basic.activeLimit=1;need(setjob(job,9,C.byref(limits),C.sizeof(limits)))
+        M=runpy.run_path(str(HERE/"windows-0111-standard-user-cpwl-diagnostic.py"));observer=M["Observer"](k,job,api,exe,old["userSidSha256"],birth)
         si=U["SI"]();si.cb=C.sizeof(si);si.desktop=desktop;pi=U["PI"]()
         trace.begin("process-create");ok,error=credential.invoke(create,name,exe,cmd,envbuf,work,si,pi)
         if not ok:trace.error(error)
         need(ok);created=True;trace.row["processCreated"]=True;proc,thread=pi.process,pi.thread;trace.row["processHandlePresent"]=bool(proc);trace.row["threadHandlePresent"]=bool(thread);need(bool(proc) and bool(thread));trace.row["processHandles"]=True
         trace.begin("job-assign");need(assign(job,proc));assigned=True;trace.row["assigned"]=True
         trace.begin("birth");pb,tb=birth(birthp,proc),birth(birtht,thread);actual=token();verify_identity(pi,pb,tb,actual)
+        observer.bind_root(proc,int(pi.pid),pb,eh[2],actual['sessionId']);observer.poll()
         trace.begin("claim-bind");bound={**claim,"token":actual};claim_raw=cap.bind_claim(bound)
         verify_identity(pi,pb,tb,actual)
         trace.begin("resume");need(resume(thread)==1);trace.row["resumed"]=True
         trace.begin("capture");deadline=time.monotonic()+DEADLINE
         while True:
-            need(time.monotonic()<deadline);cap.poll_size()
+            need(time.monotonic()<deadline);cap.poll_size();observer.poll()
             if wait(proc,0)==0:
-                trace.row["rootSignaled"]=True;z=counts();ec=D();need(exitcode(proc,C.byref(ec)));trace.row["rootExit"]=int(ec.value);need(ec.value==0 and z.total==1)
-                if z.active==0:break
+                trace.row["rootSignaled"]=True;z=counts();ec=D();need(exitcode(proc,C.byref(ec)));trace.row["rootExit"]=int(ec.value)
+                if z.active==0:
+                    trace.memberDiagnostic=observer.finish(int(z.total),int(z.active))
+                    if ec.value==2:
+                        # Descriptive only: exact held file after signaled root and actual active=0.
+                        trace.childCapture={"status":"INVALID","size":None}
+                        try:
+                            size=cap.poll_size();trace.childCapture={"status":"EMPTY" if size==0 else "INVALID","size":size}
+                            if size:
+                                first,again=cap.finish();need(again==claim_raw and len(first)==size)
+                                diag=M["validate_child"](json.loads(first));need(first==G["canonical"](diag) and diag["nonce"]==claim["nonce"])
+                                trace.childDiagnostic={"proof":diag,"size":len(first),"sha256":sha(first)};trace.childCapture={"status":"VALID","size":size}
+                        except Exception:pass
+                    need(ec.value==0 and z.total==1)
+                    break
+                # Diagnostic-only bounded wait for the already-owned Job to
+                # become inactive; exact success still requires root0/total1.
             time.sleep(.02)
         natural=True
         # No stdout/stderr claim. Actual owned files are the only output.
@@ -264,13 +302,21 @@ def _run_cpwl(ledger,api,stage,credential,name,identity,old,privileges,desktop,p
             if proc:
                 if not natural and wait(proc,0)!=0:need(kill(job,125) if assigned else killroot(proc,125))
                 need(wait(proc,5000)==0);trace.row["rootSignaled"]=True
-                if assigned:z=counts();need(z.total==1 and z.active==0)
+                if assigned:
+                    z=counts()
+                    close_observer()
+                    need(z.total==1 and z.active==0)
                 drained=True
+            close_observer()
             for h in (thread,proc,job):
                 if h:need(close(h))
             need(drained);trace.row["cleanupDrainVerified"]=True;stack.close();ledger._close();trace.row["ledgerClosed"]=True
             cap.cleanup(ledger);trace.row["captureRemoved"]=True
-        except Exception as problem:trace.capture(problem,cleanup=True);raise
+        except Exception as problem:
+            if observer is not None:
+                try:close_observer()
+                except Exception:pass
+            trace.capture(problem,cleanup=True);raise
     return result
 
 def require_credential_completion(credential,capture_removed):
@@ -414,7 +460,9 @@ def validate_failure(row,expected):
     need(all(row[k] is False for k in ("externalCallerVerified","cargoInvoked","candidateLoaded","nativeLoadAuthorized","releaseAuthorized","retentionAuthorized")))
     need(row["restrictedBaseline"]=={"status":"NOT_PASS","runId":G["RESTRICTED_RUN"],"jobId":G["RESTRICTED_JOB"],"artifactId":G["RESTRICTED_ARTIFACT"],"receiptSha256":G["RESTRICTED_RECEIPT"]})
     need(row["previousCpasNonpass"]=={"runId":52746097448,"status":"NOT_PASS","win32Error":1314,"receiptSha256":"1771d3ba6592c088359985a3837c89c2e0be3230b93ced9b2877bda25d38fde6"})
-    if row["jobDiagnostic"] is not None:validate_trace(row["jobDiagnostic"])
+    if row["jobDiagnostic"] is not None:
+        diag=validate_trace(row["jobDiagnostic"])
+        if diag["schema"]==2 and diag["childDiagnostic"] is not None:need(diag["childDiagnostic"]["proof"]["nonce"]==row["nonce"])
     if row["schema"]==1:need(row["accountCleanupVerified"] is False)
     else:
         d=validate_detail(row["cleanupDetail"]);p=d["membershipProvisioning"]

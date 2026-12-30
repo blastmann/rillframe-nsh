@@ -1,4 +1,4 @@
-"""Exact hosted frozen candidate assembly and separate immutable publication."""
+"""Exact hosted frozen candidate assembly and separate one-shot no-overwrite versioned publication."""
 import argparse, io, os, re, stat, subprocess, tempfile, zipfile
 from pathlib import Path
 import android_0111_frozen_promotion as FP
@@ -89,8 +89,10 @@ def verify_files(root,identity,claim_sha):
     need({x.name for x in root.iterdir()}==set(names.values()) and all(x.is_file() and not x.is_symlink() for x in root.iterdir()),"exact five candidate files")
     rows={x.name:{"bytes":x.stat().st_size,"sha256":P.sha_file(x)} for x in root.iterdir()};need(all(0<x["bytes"]<=CAP for x in rows.values()),"candidate asset bounds")
     raw=P.G.read_file(root/names["manifest"],1<<20);m=P.parse(raw)
+    P.shape(m,"schema scope tagProposal upstream producerPair pairInputSha256 pairSha256 promotionClaimSha256 nativeFixtureReceiptSha256 independentReviewSha256 assets kotlinStdlib androidMinSdk androidAbis rollback formalReleaseAuthorized publishAuthorized consumerDefaultAuthorized")
     need(P.pack(m)==raw and m["schema"]==2 and m["scope"]=="frozen-android-cli-promotion-candidate-only" and m["tagProposal"]==identity["tagProposal"] and m["promotionClaimSha256"]==claim_sha and all(m[k] is False for k in ("formalReleaseAuthorized","publishAuthorized","consumerDefaultAuthorized")) and m["assets"]=={names[k]:rows[names[k]] for k in ("androidAar","linuxCli","evidence")},"candidate manifest preserved")
     need((root/names["checksums"]).read_bytes()=="".join(v["sha256"]+"  "+n+"\n" for n,v in sorted(rows.items()) if n!=names["checksums"]).encode("ascii"),"exact candidate checksum manifest")
+    need(all(P.hex64(m[k]) for k in ("pairInputSha256","pairSha256","nativeFixtureReceiptSha256","independentReviewSha256")),"exact candidate manifest review/fixture digests")
     return rows
 
 def candidate_online(pin,api=gh):
@@ -115,16 +117,56 @@ def verify_crypto(path,pin,runner=P.bounded_output):
 def mutation(args):
     return P.bounded_output(["gh",*args],limit=2<<20,timeout=300)
 
-def publish(env,api=gh,mutate=mutation):
+def platform_immutability_observation(release,tag,recipe,assets):
+    # GitHub platform immutability is a separate observed property; neither a
+    # successful one-shot publication nor fixed consumer hashes imply it.
+    value=release.get("immutable")
+    platform="ENFORCED" if value is True else "NOT_ENFORCED" if value is False else "UNKNOWN"
+    need(release["tag_name"]==tag and release["draft"] is False and P.positive(release["id"]) and len(release["assets"])==len(assets)==5,"exact published release observation")
+    return {"scope":"ONE_SHOT_VERSIONED_PUBLICATION_OBSERVATION","releaseId":release["id"],"tag":tag,"tagCommit":recipe,"assets":{a["name"]:{**assets[a["name"]],"assetId":a["id"]} for a in release["assets"]},"platformImmutable":platform,"overwritePerformed":False,"consumerDefaultChanged":False}
+
+def publication_self(env,api):
+    run_id=env["GITHUB_RUN_ID"];need(re.fullmatch(r"[1-9][0-9]{0,19}",run_id) is not None,"exact publication run identity");run_id=int(run_id)
+    run=api(f"actions/runs/{run_id}")
+    need((run["id"],run["head_sha"],run["head_branch"],run["workflow_id"],run["path"],run["event"],run["run_attempt"],run["status"])==(run_id,env["GITHUB_SHA"],"main",P.WORKFLOW_ID,P.WORKFLOW,"workflow_dispatch",1,"in_progress"),"exact actual main publication run")
+    rows=api(f"actions/runs/{run_id}/attempts/1/jobs?per_page=100");jobs=rows["jobs"];matches=[j for j in jobs if j["name"]=="frozen-publication"]
+    need(rows["total_count"]==len(jobs) and 1<=len(jobs)<=5 and len({j["name"] for j in jobs})==len(jobs) and len(matches)==1 and P.positive(matches[0]["id"]) and matches[0]["run_id"]==run_id and matches[0]["status"]=="in_progress" and all(j["name"]=="frozen-publication" or (j["name"] in {"invalid-frozen-mode","validate","publish","frozen-candidate"} and j["status"]=="completed" and j["conclusion"]=="skipped") for j in jobs),"exact actual main publication job scope")
+    return {"recipe":env["GITHUB_SHA"],"tree":env["RELEASE_TREE"],"run":run_id,"job":matches[0]["id"],"workflowId":P.WORKFLOW_ID,"ref":"refs/heads/main","attempt":1}
+
+def official_publication_receipt(final,pin,manifest,publication):
+    verify_published_scope(final)
+    observed=platform_immutability_observation(final,pin["releaseIdentity"]["tagProposal"],pin["recipe"],pin["assets"])
+    candidate={k:pin[k] for k in ("run","job","recipe","tree","artifactId","zipBytes","zipSha256","claimSha256")}
+    candidate["candidateManifestSha256"]=pin["assets"][pin["releaseIdentity"]["assets"]["manifest"]]["sha256"]
+    for k in ("pairInputSha256","pairSha256","nativeFixtureReceiptSha256","independentReviewSha256"):
+        need(P.hex64(manifest[k]),"exact candidate manifest authority bind");candidate[k]=manifest[k]
+    need(candidate["claimSha256"]==manifest["promotionClaimSha256"] and observed["platformImmutable"]=="ENFORCED","actual publication proof scope")
+    return {"schema":2,"scope":"official-frozen-android-cli-publication-observation-v2","repository":P.REPO,"tag":observed["tag"],"releaseId":observed["releaseId"],"tagCommit":observed["tagCommit"],"immutable":True,"draft":False,"prerelease":False,"assets":observed["assets"],"candidate":candidate,"publication":publication,"consumerDefaultChanged":False}
+
+def require_platform_immutable(api):
+    # Existing formal consumer requires official immutable=true. Never enable
+    # the repository-wide setting as a side effect of a package promotion.
+    row=api("immutable-releases")
+    need(type(row) is dict and row.get("enabled") is True and type(row.get("enforced_by_owner")) is bool,"repository immutable releases not enabled or unknown")
+
+def verify_published_scope(final):
+    need(final.get("draft") is False and final.get("prerelease") is False and final.get("immutable") is True,"official release must be non-draft non-prerelease and platform immutable")
+
+def publish(env,api=gh,mutate=mutation,output=None):
     need(type(ADMITTED_PUBLICATION) is dict and type(ADMITTED_STAGING) is dict,"publication not admitted")
     scope("publication",env);pin=ADMITTED_PUBLICATION
+    need(isinstance(output,Path),"fresh publication receipt path required")
+    need(not output.exists() and not output.is_symlink() and output.parent.is_dir(),"fresh publication receipt required")
     P.shape(pin,"run job artifactId recipe tree zipBytes zipSha256 claimSha256 releaseIdentity assets")
     need(pin["claimSha256"]==FP.APPROVED_FINAL_CLAIM_SHA==ADMITTED_STAGING["claimSha256"] and P.hex64(pin["claimSha256"]) and env["RELEASE_RUN"]==str(pin["run"]) and env["RELEASE_SOURCE"]==pin["recipe"] and env["RELEASE_TAG"]==pin["releaseIdentity"]["tagProposal"] and all(P.positive(pin[k]) for k in ("run","job","artifactId")),"exact reviewed publication identity")
+    require_platform_immutable(api)
+    publication=publication_self(env,api)
     candidate_online(pin,api)
     with tempfile.TemporaryDirectory(prefix="nsh-publish-exact-") as td:
         root=Path(td);fp=FP.promotion_identity(pin["releaseIdentity"]);names=fp["assets"]
         extracted=unpack(blob(f'actions/artifacts/{pin["artifactId"]}/zip',{"bytes":pin["zipBytes"],"sha256":pin["zipSha256"]},api),root,lambda n:pin["assets"].get(n,{}).get("bytes",0) if n in names.values() else 0,count=5,total_cap=CAP)
         need(extracted==set(names.values()) and verify_files(root,fp,pin["claimSha256"])==pin["assets"],"exact reviewed five candidate files")
+        manifest=P.parse(P.G.read_file(root/names["manifest"],1<<20,pin["assets"][names["manifest"]]["sha256"]))
         for n in sorted(extracted):verify_crypto(root/n,pin)
         tag=fp["tagProposal"];need(tag!=ADMITTED_STAGING["stagingTag"],"never publish source intake")
         need(api(f"git/matching-refs/tags/{tag}")==[],"version tag already exists")
@@ -132,20 +174,25 @@ def publish(env,api=gh,mutate=mutation):
             releases=api(f"releases?per_page=100&page={page}");need(type(releases) is list and len(releases)<=100 and all(r["tag_name"]!=tag for r in releases),"version release already exists")
             if len(releases)<100:break
         else:raise ValueError("version releases not fully enumerable")
+        require_platform_immutable(api)
         mutate(["api","--method","POST",f"repos/{P.REPO}/git/refs","-f","ref=refs/tags/"+tag,"-f","sha="+pin["recipe"]])
-        mutate(["release","create",tag,"--repo",P.REPO,"--verify-tag","--draft","--title",tag,"--notes","Exact independently verified NSH Android/Linux candidate assets. Windows remains separate."])
+        mutate(["release","create",tag,"--repo",P.REPO,"--verify-tag","--draft","--prerelease=false","--title",tag,"--notes","Exact independently verified NSH Android/Linux candidate assets. Windows remains separate."])
         mutate(["release","upload",tag,*[str(root/n) for n in sorted(extracted)],"--repo",P.REPO])
         release=api("releases/tags/"+tag);ref=api("git/ref/tags/"+tag)
         need(release["draft"] is True and release["tag_name"]==tag and ref["object"]["type"]=="commit" and ref["object"]["sha"]==pin["recipe"],"exact draft release and tag")
         def assets(r):
             need(len(r["assets"])==5,"exact five release assets")
             return {a["name"]:{"bytes":a["size"],"sha256":a["digest"].removeprefix("sha256:")} for a in r["assets"] if a["state"]=="uploaded" and a["digest"].startswith("sha256:")}
-        need(assets(release)==pin["assets"],"exact immutable draft asset digests")
+        need(assets(release)==pin["assets"],"exact draft asset digests")
+        require_platform_immutable(api)
         mutate(["release","edit",tag,"--repo",P.REPO,"--draft=false","--latest=false"])
-        final=api("releases/tags/"+tag);need(final["id"]==release["id"] and final["draft"] is False and assets(final)==pin["assets"] and {a["id"] for a in final["assets"]}=={a["id"] for a in release["assets"]},"exact official release identity")
+        final=api("releases/tags/"+tag);ref=api("git/ref/tags/"+tag);verify_published_scope(final);need(final["id"]==release["id"] and assets(final)==pin["assets"] and {a["id"] for a in final["assets"]}=={a["id"] for a in release["assets"]} and ref["object"]["type"]=="commit" and ref["object"]["sha"]==pin["recipe"],"exact official release identity")
+        receipt=official_publication_receipt(final,pin,manifest,publication)
+        with output.open("xb") as f:f.write(P.pack(receipt))
+        print(P.pack(receipt).decode("ascii"),end="")
     return 0
 
 if __name__=="__main__":
     parser=argparse.ArgumentParser();parser.add_argument("mode",choices=("candidate","publication"));parser.add_argument("--output",type=Path);a=parser.parse_args()
     if a.mode=="candidate":need(a.output is not None,"candidate output required");candidate(a.output,os.environ)
-    else:need(a.output is None,"publication output forbidden");publish(os.environ)
+    else:need(a.output is not None,"publication receipt output required");publish(os.environ,output=a.output)

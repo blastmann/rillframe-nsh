@@ -73,6 +73,14 @@ class Tests(unittest.TestCase):
         r=t.report();self.assertFalse(r["cleanupDrainVerified"]);self.assertFalse(r["ledgerClosed"])
         for updates in ({"cleanupDrainVerified":True},{"cleanupDrainVerified":True,"ledgerClosed":True},{"rootSignaled":True},{"cleanupKillAttempted":True},{"processHandles":True}):
             with self.assertRaises(J["JobError"]):J["validate_job_diagnostic"]({**r,**updates})
+    def test_assigned_cleanup_requires_exact_one_zero_accounting(self):
+        t=J["JobTrace"]();t.row.update(ledgerStarted=True,jobCreated=True,processCreated=True,processHandlePresent=True,threadHandlePresent=True,processHandles=True,assigned=True,rootSignaled=True,totalProcesses=1,activeProcesses=0,cleanupDrainVerified=True,ledgerClosed=True)
+        t.begin("process-create");t.capture(J["JobError"]("create"));r=t.report()
+        for updates in ({"activeProcesses":1},{"totalProcesses":None,"activeProcesses":None},{"totalProcesses":True},{"activeProcesses":False},{"totalProcesses":2}):
+            with self.assertRaises(J["JobError"]):J["validate_job_diagnostic"]({**r,**updates})
+        # No assigned Job accounting exists on the valid unassigned owned
+        # root exit; never invent a 1/0 row just to satisfy the parser.
+        self.assertEqual(J["validate_job_diagnostic"]({**r,"assigned":False,"totalProcesses":None,"activeProcesses":None})["cleanupDrainVerified"],True)
     def test_stale_last_error_and_ctypes_arguments(self):
         t=J["JobTrace"]();C.set_last_error(777)
         t.api("process-create",lambda:0);t.capture(J["JobError"]("create"))

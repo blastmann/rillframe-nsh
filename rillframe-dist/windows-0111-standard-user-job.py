@@ -65,6 +65,7 @@ def validate_job_diagnostic(row):
     need(row["rootExit"] is None or row["rootSignaled"],"proof")
     need(not row["naturalDrain"] or row["resumed"] and row["rootSignaled"] and row["rootExit"]==0 and row["totalProcesses"]==1 and row["activeProcesses"]==0 and row["stdoutEof"] and row["stderrEof"],"proof")
     need(not row["cleanupDrainVerified"] or not row["processCreated"] or row["processHandlePresent"] and row["rootSignaled"],"proof")
+    need(not (row["cleanupDrainVerified"] and row["assigned"]) or type(row["totalProcesses"]) is int and row["totalProcesses"]==1 and type(row["activeProcesses"]) is int and row["activeProcesses"]==0,"proof")
     need(not row["ledgerClosed"] or row["cleanupDrainVerified"],"proof")
     need((row["stdoutSize"] is None)==(row["stderrSize"] is None) and (row["stdoutSize"] is None or row["resumed"]),"proof")
     need(not(row["stdoutEof"] or row["stderrEof"]) or row["stdoutSize"] is not None,"proof")

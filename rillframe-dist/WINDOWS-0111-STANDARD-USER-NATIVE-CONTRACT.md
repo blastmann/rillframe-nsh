@@ -1,0 +1,124 @@
+# Independent standard-user native lane — design and pure receipt contract
+
+Status: source-only proposal. No account, Win32 API, process, build, candidate
+mapping, workflow change, dispatch or release. Both admission constants are
+unconditionally blocked. The original restricted path remains unchanged.
+
+## Why separate
+
+GitHub-hosted Windows VMs run as administrators with UAC disabled
+([runner privileges](https://docs.github.com/en/actions/reference/runners/github-hosted-runners)).
+Plain existing CreateProcess therefore cannot be called normal non-admin
+acceptance. Restricted run 52721133852, job 163166940429, artifact 18228860828,
+receipt c1ca846f57d407190a0c025caa546e4064b6656ca15a326d5c775ba4134c6e5c
+remains NOT_PASS: all 114 file rows and owned desktop passed, all 12 station
+OpenWindowStationW masks denied 5, despite same-token full and maximum
+AccessCheck success. No cause of previous child startup failure established.
+A tiny /MT probe does not resolve this mismatch and is outside this lane.
+
+## Exact first implementation boundary
+
+A separate default-false input on current existing registered workflow,
+observe_0111_standard_user_preflight; all restricted, host-pin and full
+native options false. The new guard is evaluated before existing setup,
+Cargo, build or candidate output. A new mutually exclusive future
+observe_0111_standard_native input is not part of this proof. Current
+source contract is not wired into the workflow; wiring before the actual
+backend would be a misleading execution path.
+
+1. Exact own public repository, non-main milestone branch, hosted Windows
+   first manual attempt, exact independently reviewed recipe head/tree,
+   immutable policy, and ordinary parent process. No local machine or
+   self-hosted runner. No inherited secrets, private source, network
+   requests by fixture, new SDK or packages. GitHub workflow checkout
+   persist-credentials:false and contents:read.
+2. Generate one nonce and one name with a fixed short prefix and random
+   suffix, reject any existing user/name/SID/profile/stage. Use documented
+   NetUserAdd level1 as USER_PRIV_USER, never administrator/group addition
+   except exact local Builtin Users if required; independently enumerate
+   actual membership, require direct Users only, no reuse. Generate
+   password in parent memory, never on argv/environment/disk/log/receipt;
+   use mutable native buffer and zero after LogonUserW. Pin exact new SID
+   and account identity. No changes to existing accounts.
+3. LogonUserW interactive, local domain, default provider. Verify actual
+   normal primary token and real fresh logon SID, session, integrity
+   mandatory medium 0x2000, elevation type Default, no elevation,
+   administrators group entirely absent (including deny-only), no
+   restricting SIDs, Users enabled. Compare exact reviewed finite
+   privilege inventory. Abort on unknown service/session/profile policy.
+   Use real account token with documented user logon, not a filtered
+   administrator or custom restricted token. Verify same immutable
+   identity and effective privileges from suspended actual child handle.
+4. Dedicated hosted owner creates only newly named noninteractive station
+   and desktop with finite protected DACL for exact test account/logon
+   SID and parent owner; use documented logon SID on **new owned objects**
+   only. No default/inherited station or desktop ACL edits. The only
+   process station change is in this dedicated owner, capture original
+   handles/identity/descriptor and restore them in every branch. Explicit
+   lpDesktop names. Verify child actual station/desktop from held
+   identities or trusted child same exact source; no name-only proof.
+   If no legitimate proof, stop. Restore before close; never close
+   borrowed handles.
+5. Use exact fresh owned profile and stage, no source/private mount;
+   LoadUserProfileW only if its profile is newly created and bound to
+   exact SID and physical path. Use explicit minimal isolated environment
+   with pinned system/interpreter paths and profile/temp. Use
+   CreateProcessAsUserW with exact primary token, absolute pinned
+   harmless executable/script, STARTUPINFOEX inherited pipe list, signed
+   held image and source hashes, one suspended root. No privilege
+   escalation in child. Assign actual root to anonymous KILL_ON_JOB_CLOSE
+   Job before ResumeThread. Require actual same token/user/logon/session
+   in suspended root. Reuse existing bounded owned-capture sequencing
+   (not plain parent CreateProcess). Fixed harmless result only; no
+   candidate DLL or Cargo. Single root, actual natural exit0 + Job1/0 +
+   EOF, maximum 30s and 4KiB per stream; mismatch/overflow/timeout =
+   NONPASS and terminate only exact owned Job. Child output must contain
+   a fixed marker without paths/user names/SID/credentials. Child raw
+   identity observation privately compared and sanitized.
+6. After verified natural drain close process/pipe/job/token UI handles,
+   unload only owned profile, DeleteProfileW only exact newly created
+   SID and physical identity; no generic recursive deletion. Delete
+   only exact newly created account after immediate SID recheck, verify
+   absent. Owned stage only can be removed by exact retained generation
+   inventory; verify no unowned path/reparse, no existing resources.
+   All partial failures preserve evidence; if cleanup cannot be proven,
+   refuse subsequent stages and ephemeral VM ends. No arbitrary cleanup
+   of unrelated profiles/accounts/directories. No successful terminal
+   receipt before original restoration and cleanup. External actual
+   caller exit0 and independent verification required for completion.
+
+Microsoft primary API references:
+- https://learn.microsoft.com/en-us/windows/win32/api/lmaccess/nf-lmaccess-netuseradd
+- https://learn.microsoft.com/en-us/windows/win32/api/winbase/nf-winbase-logonuserw
+- https://learn.microsoft.com/en-us/windows/win32/secauthz/processes-in-the-client-security-context
+- https://learn.microsoft.com/en-us/windows/win32/api/processthreadsapi/nf-processthreadsapi-createprocessasuserw
+- https://learn.microsoft.com/en-us/windows/win32/api/userenv/nf-userenv-loaduserprofilew
+- https://learn.microsoft.com/en-us/windows/win32/api/userenv/nf-userenv-deleteprofilew
+
+## Later same-run standard native proof (separate admission)
+
+After independently verified actual harmless proof, review exactly one
+same-run execution with preflight repeated on its fresh VM before the long
+build. Original restricted owner and baseline admission never changed;
+standard-host receipts separately label restrictedBaseline NOT_PASS and
+standardHostedNative NOT_RUN/PENDING/NONPASS. Reuse existing exact locked
+producer inputs/graph, one same-run CLI + DLL, direct root link and PE 43,
+FH4 runtime held trust/canonical System32 path, immutable module census
+and no app-local basename override. Keep all candidate raw retention,
+rights, package, release/default/promotion false. Existing check-windows-
+0111-source.py has exact 27 named source tests and one separate WARP/D3D
+fixture. Reuse source listing, result parser, D3D capability actual
+measurement, and actual separate D3D fixture with driver kind unknown.
+Reuse three foreign fixtures using verified module injection only;
+extract their pure case/marker logic from previous restricted file without
+loosening its gate. Each case fresh owned standard token/Job/stage, exact
+held candidate DLL/CLI/same-version bundles/loader policy, no unsupported
+module or automatic fallback. No actual hardware/performance/private
+Rillframe/device/Store proof. No raw DLL/package/upload. No new public PR.
+
+The pure contract deliberately validates only a prospective pending
+sanitized shape and rejects any claimed authority, forged admin/filter
+token, incorrect child identity, old-history relabel, unsafe closure, or
+wrong scope. It does not independently attest any OS API result. Actual
+backend, exact image/privilege inventories, owner policy, workflow/DAG and
+independent external witness are still required before activation.

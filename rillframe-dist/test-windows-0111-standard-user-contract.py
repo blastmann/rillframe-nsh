@@ -1,0 +1,32 @@
+import copy,hashlib,runpy,unittest
+from pathlib import Path
+from unittest.mock import patch
+M=runpy.run_path(str(Path(__file__).with_name("windows-0111-standard-user-contract.py")))
+H=lambda x:hashlib.sha256(x.encode()).hexdigest()
+class Contract(unittest.TestCase):
+    def setUp(self):
+        self.scope={"recipeHead":"d"*40,"recipeTree":"e"*40,"runId":123,"nonce":"1"*32,"policySha256":"f"*64}
+        token={"userSidSha256":H("user"),"logonSidSha256":H("logon"),"sessionId":2,"tokenType":1,"integrityRid":0x2000,"elevationType":1,"elevated":False,"administratorsPresent":False,"administratorsEnabled":False,"administratorsDenyOnly":False,"builtinUsersEnabled":True,"restrictingSidCount":0,"privilegeRowsSha256":H("privileges"),"privilegePolicyVerified":True}
+        self.row={"schema":1,"status":"STANDARD_USER_PREFLIGHT_PENDING_EXTERNAL_CALLER",**self.scope,"restrictedBaseline":{"status":"NOT_PASS","runId":M["RESTRICTED_RUN"],"jobId":M["RESTRICTED_JOB"],"artifactId":M["RESTRICTED_ARTIFACT"],"receiptSha256":M["RESTRICTED_RECEIPT"]},"account":{"newAccount":True,"createdByOwner":True,"userSidSha256":H("user"),"localAccount":True,"nonexistingBefore":True,"builtinUsersOnly":True,"credentialRedacted":True},"token":token,"actualChildToken":copy.deepcopy(token),"ownedUI":{"stationIdentitySha256":H("st"),"desktopIdentitySha256":H("desk"),"stationDescriptorSha256":H("sdesc"),"desktopDescriptorSha256":H("ddesc"),"childStationIdentitySha256":H("st"),"childDesktopIdentitySha256":H("desk"),"ownedNonceMatched":True,"noninteractive":True,"explicitDesktop":True,"originalUnchanged":True},"job":{"rootIdentitySha256":H("root"),"executableSha256":H("exe"),"assignedBeforeResume":True,"rootExit":0,"totalProcesses":1,"activeProcesses":0,"naturalDrain":True,"timeout":False,"forcedTermination":False,"stdoutEof":True,"stderrEof":True},"outputs":{"stdoutSize":len(b"STANDARD_USER_PREFLIGHT_CHILD\n"),"stdoutSha256":H("STANDARD_USER_PREFLIGHT_CHILD\n"),"stderrSize":0,"stderrSha256":H("")},"cleanup":dict.fromkeys("accountDeletedExactSid accountAbsent profileOwned profileRemoved stageOwned stageRemoved stationClosed desktopClosed originalStationRestored originalDesktopRestored allHandlesClosed".split(),True),**dict.fromkeys("externalCallerVerified cargoInvoked candidateLoaded nativeLoadAuthorized releaseAuthorized retentionAuthorized".split(),False)}
+    def reject(self,path,value):
+        row=copy.deepcopy(self.row);ref=row
+        for k in path[:-1]:ref=ref[k]
+        ref[path[-1]]=value
+        with self.assertRaises(ValueError):M["validate_preflight"](row,self.scope)
+    def test_pending_shape_only(self):self.assertEqual(self.row,M["validate_preflight"](self.row,self.scope))
+    def test_actual_child_admin_rejected(self):
+        for name,value in (("administratorsPresent",True),("administratorsEnabled",True),("administratorsDenyOnly",True),("elevated",True),("integrityRid",0x3000),("elevationType",2),("restrictingSidCount",1),("privilegePolicyVerified",False),("sessionId",3),("logonSidSha256",H("other"))):
+            with self.subTest(name=name):self.reject(("actualChildToken",name),value)
+    def test_history_cannot_be_relabeled(self):self.reject(("restrictedBaseline","status"),"PASS")
+    def test_authority_rejected(self):
+        for k in ("externalCallerVerified","cargoInvoked","candidateLoaded","nativeLoadAuthorized","releaseAuthorized","retentionAuthorized"):self.reject((k,),True)
+    def test_identity_and_cleanup(self):
+        for p,v in [(("account","newAccount"),False),(("account","credentialRedacted"),False),(("ownedUI","childStationIdentitySha256"),H("wrong")),(("ownedUI","originalUnchanged"),False),(("cleanup","accountAbsent"),False),(("cleanup","profileRemoved"),False),(("cleanup","allHandlesClosed"),False),(("job","naturalDrain"),False),(("job","forcedTermination"),True),(("job","totalProcesses"),2),(("job","activeProcesses"),1),(("job","rootExit"),False),(("outputs","stderrSize"),1),(("outputs","stdoutSha256"),H("wrong"))]:self.reject(p,v)
+    def test_hardfalse_even_exact_hosted(self):
+        e={"RF_STANDARD_USER_PREFLIGHT_0111":"true","RF_NATIVE_HOST_0111":"false","RF_NATIVE_0111":"false","RF_NATIVE_BASELINE_0111":"false","GITHUB_ACTIONS":"true","RUNNER_ENVIRONMENT":"github-hosted","RUNNER_OS":"Windows","GITHUB_REPOSITORY":M["REPO"],"GITHUB_EVENT_NAME":"workflow_dispatch","GITHUB_RUN_ATTEMPT":"1","GITHUB_REF":M["REF"],"GITHUB_WORKFLOW_REF":M["WORKFLOW"],"RF_EXPECTED_RECIPE_SHA":self.scope["recipeHead"],"GITHUB_SHA":self.scope["recipeHead"],"RF_EXPECTED_RECIPE_TREE":self.scope["recipeTree"],"GITHUB_RUN_ID":"123"}
+        M["require_context"](e)
+        for name in ("require_preflight_admission","require_native_admission"):
+            with self.assertRaisesRegex(ValueError,"BACKEND_NOT_ADMITTED"):M[name](e)
+        for k,v in (("RF_NATIVE_BASELINE_0111","true"),("RF_NATIVE_0111","true"),("RUNNER_ENVIRONMENT","self-hosted"),("GITHUB_RUN_ATTEMPT","2")):
+            with self.assertRaises(ValueError):M["require_context"](dict(e,**{k:v}))
+if __name__=="__main__":unittest.main()

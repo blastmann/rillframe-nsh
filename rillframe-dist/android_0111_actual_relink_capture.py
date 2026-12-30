@@ -14,6 +14,15 @@ DRIVER_OUTPUT_CAP=4<<20
 MAX_OPEN_PATHS=20000
 MAX_PIDS=512
 UTILITIES={"tracer":"/usr/bin/strace","env":"/usr/bin/env","shell":"/bin/bash","dirname":"/usr/bin/dirname","readlink":"/usr/bin/readlink","realpath":"/usr/bin/realpath"}
+# Exact actual same-image wrapper interpreter/utilities from signed
+# diagnostic 52758670021 (not ambient PATH replacements).
+def wrapper_utility_pins():
+    def pin(name,size,digest,lexical,resolved):
+        return {"name":name,"bytes":size,"sha256":digest,"pathTokenSha256":sha(lexical.encode()),"resolvedPathTokenSha256":sha(resolved.encode())}
+    return {"env":pin("env",48072,"886e5fa8be716b03eeda48856e0f04493f2969fc148fb7812594ffac647fa050","/usr/bin/env","/usr/bin/env"),
+            "shell":pin("bash",1446024,"bc5945feb8bd26203ebfafea5ce1878bb2e32cb8fb50ab7ae395cfb1e1aaaef1","/bin/bash","/usr/bin/bash"),
+            "dirname":pin("dirname",35208,"0c6767fd8f78935fef72524709bf57e147498a077eaf47ad29eacf8f8e8d4413","/usr/bin/dirname","/usr/bin/dirname")}
+
 
 def gate(env):
     need(env.get("GITHUB_ACTIONS")=="true" and env.get("RUNNER_ENVIRONMENT")=="github-hosted" and env.get("GITHUB_REPOSITORY")=="blastmann/rillframe-nsh" and env.get("GITHUB_REF")=="refs/heads/dot/android-0111-release-graph" and env.get("GITHUB_EVENT_NAME")=="workflow_dispatch" and env.get("GITHUB_RUN_ATTEMPT")=="1" and env.get("NSH_AUDIT_PART")=="android" and env.get("NSH_AUDIT_ROOT_WITNESS")=="1" and env.get("NSH_AUDIT_ROOT_RELINK")=="1" and env.get("NSH_ROOT_SCOPE_PREFLIGHT") not in ("1","true") and env.get("NSH_USE_FROZEN_FOUR_PATCH_LOCK")=="true" and re.fullmatch(r"[0-9a-f]{40}",env.get("GITHUB_SHA","")) is not None and env.get("EXPECTED_HEAD")==env["GITHUB_SHA"] and re.fullmatch(r"[0-9a-f]{40}",env.get("EXPECTED_TREE","")) is not None and re.fullmatch(r"[1-9][0-9]+",env.get("GITHUB_RUN_ID","")) is not None,"RELINK_ACTUAL_GATE")
@@ -49,6 +58,7 @@ def tool_holds(stack,preflight=None):
     rows={};holds={}
     for name,alias in UTILITIES.items():
         p=Path(alias);q=Held(stack,p.resolve(strict=True),64<<20);row=actual_driver_pin(p,q)
+        if name in wrapper_utility_pins():need(row==wrapper_utility_pins()[name],"RELINK_WRAPPER_UTILITY_DRIFT")
         if preflight is not None:need(row==preflight["utilities"][name],"RELINK_PREFLIGHT_TOOL_DRIFT")
         rows[name]=row;holds[name]=(p,q)
     for label,row in zip(("clang","lld"),TOOLCHAIN):
@@ -110,6 +120,7 @@ def read_preflight(env):
     raw=p.read_bytes();row=json.loads(raw);need(type(row) is dict and set(row)=={"schema","scope","recipe","tree","run","attempt","utilities","toolchain","help","lldVersion","versionBytes","versionSha256","tracerVersionSha256","productLinkerInvoked","releaseAuthorized"} and type(row["schema"]) is int and row["schema"]==1 and row["scope"]=="ACTUAL_HELD_NDK_LLD_HELP_AND_TRACE_TOOL_PREFLIGHT_NOT_LINK" and row["recipe"]==env["GITHUB_SHA"] and row["tree"]==env["EXPECTED_TREE"] and row["run"]==env.get("GITHUB_RUN_ID") and row["attempt"]=="1" and row["toolchain"]==TOOLCHAIN and set(row["utilities"])==set(UTILITIES) and row["help"]["status"]=="HELP_FEATURE_OBSERVED_NOT_ACTUAL_LINK" and row["productLinkerInvoked"] is False and row["releaseAuthorized"] is False and pack(row)==raw,"RELINK_PREFLIGHT_BINDING")
     need(set(row["help"])=={"helpSha256","status"} and all(type(v) is str and re.fullmatch(r"[0-9a-f]{64}",v) for v in (row["help"]["helpSha256"],row["versionSha256"],row["tracerVersionSha256"])) and type(row["lldVersion"]) is str and row["lldVersion"] in lld_version_forms() and type(row["versionBytes"]) is int and len(lld_version_forms()[row["lldVersion"]])==row["versionBytes"] and sha(lld_version_forms()[row["lldVersion"]])==row["versionSha256"],"RELINK_PREFLIGHT_PINS")
     for pin in row["utilities"].values():validate_driver_pin(pin)
+    need(all(row["utilities"].get(role)==pin for role,pin in wrapper_utility_pins().items()),"RELINK_PREFLIGHT_WRAPPER_PINS")
     return row,sha(raw)
 
 OPEN=re.compile(rb"openat2?\(.*\)\s+=\s+([0-9]+)<(/[^<>\r\n]{1,4095})>")
@@ -155,13 +166,40 @@ def entropy_event(line,cwd):
     m=re.fullmatch(re.escape(prefix)+rb"([1-9][0-9]{0,9})</dev/urandom<char 1:9>>",line)
     return int(m.group(1)) if m is not None and int(m.group(1))<=2**31-1 else None
 
+def wrapper_exec_topology(root,lineage,execs,forks,driver_token):
+    """Strict witnessed publisher shell topology; never a generic shell."""
+    l={q["pid"]:q["parent"] for q in lineage}
+    need(root in l and l[root] is None and len(l)==len(lineage),"RELINK_WRAPPER_LINEAGE")
+    expected={"driver":driver_token,"shell":wrapper_utility_pins()["shell"]["resolvedPathTokenSha256"],"dirname":wrapper_utility_pins()["dirname"]["pathTokenSha256"],"clang":sha((SDK+"/"+TOOLCHAIN[0]["name"]).encode()),"lld":sha((SDK+"/"+TOOLCHAIN[1]["name"]).encode())}
+    need(type(execs) is list and len(execs)==5 and all(q.get("role") in expected and q.get("pathTokenSha256")==expected[q["role"]] and q.get("pid") in l and integer(q.get("ordinal"),0,TRACE_CAP) for q in execs),"RELINK_WRAPPER_EXEC_PINS")
+    by={q["role"]:q for q in execs};need(set(by)==set(expected),"RELINK_WRAPPER_ROLE_COUNT")
+    ranks=[(q["pid"],q["ordinal"]) for q in execs];need(ranks==sorted(set(ranks)),"RELINK_WRAPPER_EXEC_ORDINALS")
+    d,s,n,c,x=(by[k] for k in ("driver","shell","dirname","clang","lld"))
+    need(d["pid"]==s["pid"]==root and d["ordinal"]==0 and d["ordinal"]<s["ordinal"] and len({root,n["pid"],c["pid"],x["pid"]})==4 and all(q["ordinal"]==0 for q in (n,c,x)),"RELINK_WRAPPER_EXEC_ORDER")
+    need(l[n["pid"]]==l[c["pid"]]==root and l[x["pid"]]==c["pid"] and {pid for pid,parent in l.items() if parent==root}=={n["pid"],c["pid"]} and {pid for pid,parent in l.items() if parent==c["pid"]}=={x["pid"]} and not any(parent==n["pid"] for parent in l.values()),"RELINK_WRAPPER_PARENT_CHAIN")
+    # Extra no-exec rows may only be LLD descendant threads.
+    for pid in set(l)-{root,n["pid"],c["pid"],x["pid"]}:
+        active=set();p=pid
+        while p!=x["pid"]:
+            need(p in l and l[p] is not None and p not in active and p not in (root,n["pid"],c["pid"]),"RELINK_WRAPPER_FOREIGN_CHILD");active.add(p);p=l[p]
+    need(type(forks) is list and len(forks)==len(l)-1,"RELINK_WRAPPER_FORK_COUNT")
+    seen={};ordinals=set()
+    for q in forks:
+        fields(q,("parentPid","childPid","ordinal"),"RELINK_WRAPPER_FORK_SHAPE")
+        parent,child,o=q["parentPid"],q["childPid"],q["ordinal"]
+        need(integer(parent,1,2**31-1) and integer(child,1,2**31-1) and child in l and l[child]==parent and child not in seen and integer(o,0,TRACE_CAP) and (parent,o) not in ordinals,"RELINK_WRAPPER_FORK_PIN")
+        seen[child]=(parent,o);ordinals.add((parent,o))
+    need(set(seen)==set(l)-{root} and s["ordinal"]<seen[n["pid"]][1]<seen[c["pid"]][1] and c["ordinal"]<seen[x["pid"]][1] and all((q["pid"],q["ordinal"]) not in ordinals for q in execs),"RELINK_WRAPPER_FORK_ORDER")
+    need([(q["parentPid"],q["ordinal"]) for q in forks]==sorted(ordinals),"RELINK_WRAPPER_FORK_ORDINALS")
+    return {"scope":"EXACT_NDK_ENV_BASH_DIRNAME_CLANG_LLD_LINEAGE","implicitEnvPathTokenSha256":wrapper_utility_pins()["env"]["pathTokenSha256"],"implicitEnvExplicitExec":False,"allTraceFilesExitZero":True,"forkEdges":forks}
+
 def access_inventory(rows,allowed,driver,lld,entropy=None):
     """Bound actual owned exec lineage and readable FD resolved path tokens.
     Not a complete kernel access audit; unexpected successful open grammar
     blocks the second link rather than silently counting it as material proof.
     """
     need(type(rows) is dict and 0<len(rows)<=MAX_PIDS and sum(map(len,rows.values()))<=TRACE_CAP,"RELINK_TRACE_ROWS")
-    parents={};execs=[];opened=set();lineage=[];entropy_events=[]
+    parents={};execs=[];opened=set();lineage=[];entropy_events=[];forks=[]
     for pid,raw in sorted(rows.items()):
         lines=raw.splitlines();need(lines and lines[-1]==b"+++ exited with 0 +++","RELINK_TRACE_EXIT")
         for ordinal,line in enumerate(lines[:-1]):
@@ -172,10 +210,10 @@ def access_inventory(rows,allowed,driver,lld,entropy=None):
                 continue
             e=EXEC.fullmatch(line)
             if e:
-                p=e.group(1).decode("ascii");need(p in allowed,"RELINK_UNKNOWN_EXEC");execs.append((pid,p));continue
+                p=e.group(1).decode("ascii");need(p in allowed,"RELINK_UNKNOWN_EXEC");execs.append({"pid":pid,"ordinal":ordinal,"pathTokenSha256":sha(p.encode()),"role":allowed[p]});continue
             f=FORK.fullmatch(line)
             if f:
-                child=int(f.group(1));need(child!=pid and child not in parents,"RELINK_TRACE_PARENT");parents[child]=pid;continue
+                child=int(f.group(1));need(child!=pid and child not in parents,"RELINK_TRACE_PARENT");parents[child]=pid;forks.append({"parentPid":pid,"childPid":child,"ordinal":ordinal});continue
             m=OPEN.fullmatch(line)
             if m:
                 p=m.group(2).decode("ascii",errors="strict");need(str(PurePosixPath(p))==p and ".." not in PurePosixPath(p).parts and not any(ord(c)<32 or ord(c)==127 for c in p),"RELINK_TRACE_OPEN_PATH")
@@ -195,13 +233,11 @@ def access_inventory(rows,allowed,driver,lld,entropy=None):
     for p in parents:
         active=set()
         while p!=r:need(p in parents and p not in active,"RELINK_TRACE_CYCLE");active.add(p);p=parents[p]
-    ds=[p for pid,p in execs if p==str(driver)];ls=[p for pid,p in execs if p in lld]
-    need(len(ds)==len(ls)==1 and any(pid==r and p==str(driver) for pid,p in execs),"RELINK_TRACE_DRIVER_CHAIN")
-    clang={SDK+"/"+TOOLCHAIN[0]["name"],SDK+"/"+TOOLCHAIN[0]["resolved"]};root_exec=[p for pid,p in execs if pid==r];lld_pids=[pid for pid,p in execs if p in lld]
-    need(len(root_exec)==2 and root_exec[0]==str(driver) and root_exec[1] in clang and len(lld_pids)==1 and lld_pids[0]!=r,"RELINK_TRACE_CLANG_CHAIN")
     for q in lineage:q["parent"]=parents.get(q["pid"])
+    need(SDK+"/"+TOOLCHAIN[1]["name"] in lld,"RELINK_WRAPPER_LLD_PIN")
+    wrapper=wrapper_exec_topology(r,lineage,execs,forks,sha(str(driver).encode()))
     tokens=sorted(sha(p.encode()) for p in opened)
-    observation={"rootPid":r,"lineage":lineage,"successfulExecs":[{"pid":pid,"pathTokenSha256":sha(p.encode()),"role":allowed[p]} for pid,p in execs],"openedPathCount":len(opened),"openedPathTokens":tokens,"openedPathInventorySha256":sha(pack(tokens)),"scope":"OWNED_ACTUAL_EXEC_AND_OPEN_PATH_OBSERVATION_NOT_LINKED_CLOSURE"}
+    observation={"rootPid":r,"lineage":lineage,"successfulExecs":execs,"wrapperLineage":wrapper,"openedPathCount":len(opened),"openedPathTokens":tokens,"openedPathInventorySha256":sha(pack(tokens)),"scope":"OWNED_ACTUAL_EXEC_AND_OPEN_PATH_OBSERVATION_NOT_LINKED_CLOSURE"}
     if entropy is not None:observation["entropyDeviceObservation"]=entropy.observation(entropy_events)
     return opened,observation
 
@@ -495,7 +531,7 @@ def verified_trace(row,target,preflight,driver_pin,expected_exit=None):
     if row["status"]=="NONPASS":need(reason(row["reason"]),"RELINK_READER_TRACE_REASON");return None
     need(row["tracerExit"]==row["returnedExit"]==0 and capture["status"]=="BOUNDED_HASH_ONLY","RELINK_READER_TRACE_SUCCESS")
     t=row["trace"];trace_fields=set("rootPid lineage successfulExecs openedPathCount openedPathTokens openedPathInventorySha256 scope".split())
-    fields(t,trace_fields|({"entropyDeviceObservation"} if "entropyDeviceObservation" in t else set()),"RELINK_READER_TRACE_CONTENT")
+    fields(t,trace_fields|({"entropyDeviceObservation"} if "entropyDeviceObservation" in t else set())|({"wrapperLineage"} if "wrapperLineage" in t else set()),"RELINK_READER_TRACE_CONTENT")
     need(t["scope"]=="OWNED_ACTUAL_EXEC_AND_OPEN_PATH_OBSERVATION_NOT_LINKED_CLOSURE" and integer(t["rootPid"],1,2**31-1) and type(t["lineage"]) is list and 0<len(t["lineage"])<=MAX_PIDS and hash_list(t["openedPathTokens"],MAX_OPEN_PATHS) and t["openedPathCount"]==len(t["openedPathTokens"]) and type(t["openedPathCount"]) is int and t["openedPathInventorySha256"]==sha(pack(t["openedPathTokens"])),"RELINK_READER_TRACE_INVENTORY")
     l={};total=0
     for q in t["lineage"]:
@@ -512,8 +548,18 @@ def verified_trace(row,target,preflight,driver_pin,expected_exit=None):
     for label,q in preflight["utilities"].items():
         if label not in ("tracer","env"):pin(label,[q["pathTokenSha256"],q["resolvedPathTokenSha256"]])
     ex=t["successfulExecs"];need(type(ex) is list and 3<=len(ex)<=MAX_PIDS*3,"RELINK_READER_EXEC_COUNT")
-    for q in ex:fields(q,"pid pathTokenSha256 role".split(),"RELINK_READER_EXEC_ROW");need(integer(q["pid"],1,2**31-1) and q["pid"] in l and h64(q["pathTokenSha256"]) and q["pathTokenSha256"] in allowed and allowed[q["pathTokenSha256"]]==q["role"],"RELINK_READER_EXEC_BINDING")
-    need([q["role"] for q in ex if q["pid"]==root]==["driver","clang"] and sum(q["role"]=="driver" for q in ex)==sum(q["role"]=="clang" for q in ex)==sum(q["role"]=="lld" for q in ex)==1 and next(q["pid"] for q in ex if q["role"]=="lld")!=root,"RELINK_READER_EXEC_CHAIN")
+    for q in ex:
+        fields(q,set("pid pathTokenSha256 role".split())|({"ordinal"} if "wrapperLineage" in t else set()),"RELINK_READER_EXEC_ROW")
+        need(integer(q["pid"],1,2**31-1) and q["pid"] in l and h64(q["pathTokenSha256"]) and q["pathTokenSha256"] in allowed and allowed[q["pathTokenSha256"]]==q["role"],"RELINK_READER_EXEC_BINDING")
+    if "wrapperLineage" in t:
+        w=t["wrapperLineage"];fields(w,"scope implicitEnvPathTokenSha256 implicitEnvExplicitExec allTraceFilesExitZero forkEdges".split(),"RELINK_READER_WRAPPER_SHAPE")
+        need(all(preflight["utilities"].get(role)==pin for role,pin in wrapper_utility_pins().items()),"RELINK_READER_WRAPPER_UTILITIES")
+        need(w["allTraceFilesExitZero"] is True and w["implicitEnvExplicitExec"] is False and wrapper_exec_topology(root,t["lineage"],ex,w["forkEdges"],driver_pin["pathTokenSha256"])==w,"RELINK_READER_WRAPPER_TOPOLOGY")
+    else:
+        # Historical writer shape only; removing the new marker cannot admit
+        # the observed publisher shell topology.
+        need(not all(preflight["utilities"].get(role)==pin for role,pin in wrapper_utility_pins().items()),"RELINK_READER_WRAPPER_MARKER_REQUIRED")
+        need([q["role"] for q in ex if q["pid"]==root]==["driver","clang"] and sum(q["role"]=="driver" for q in ex)==sum(q["role"]=="clang" for q in ex)==sum(q["role"]=="lld" for q in ex)==1 and next(q["pid"] for q in ex if q["role"]=="lld")!=root,"RELINK_READER_EXEC_CHAIN")
     if "entropyDeviceObservation" in t:
         e=t["entropyDeviceObservation"];fields(e,"device deviceIdentitySha256 cwdTokenSha256 count events linkedMaterial determinismProven".split(),"RELINK_READER_ENTROPY_SHAPE")
         need(e["device"]=="URANDOM_CHAR_1_9" and h64(e["deviceIdentitySha256"]) and h64(e["cwdTokenSha256"]) and e["linkedMaterial"] is False and e["determinismProven"] is False and integer(e["count"],0,32) and type(e["events"]) is list and len(e["events"])==e["count"] and sha(ENTROPY_DEVICE.encode()) not in t["openedPathTokens"],"RELINK_READER_ENTROPY_SCOPE")
@@ -523,6 +569,7 @@ def verified_trace(row,target,preflight,driver_pin,expected_exit=None):
             need(integer(q["pid"],1,2**31-1) and q["pid"] in l and integer(q["ordinal"],0,TRACE_CAP) and integer(q["fd"],1,2**31-1) and h64(q["rowSha256"]) and integer(q["rowBytes"],1,8192),"RELINK_READER_ENTROPY_EVENT_PIN")
             ranks.append((q["pid"],q["ordinal"]))
         need(ranks==sorted(set(ranks)),"RELINK_READER_ENTROPY_EVENT_ORDER")
+        if "wrapperLineage" in t:need(not set(ranks)&({(q["pid"],q["ordinal"]) for q in ex}|{(q["parentPid"],q["ordinal"]) for q in t["wrapperLineage"]["forkEdges"]}),"RELINK_READER_ENTROPY_ORDINAL_COLLISION")
     return set(t["openedPathTokens"])
 
 def verified_inventory(inv,count):

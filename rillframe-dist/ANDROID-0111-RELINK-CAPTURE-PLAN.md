@@ -491,3 +491,38 @@ PID/parent/ordinal, trace file hashes and terminal status,
 without raw lines or process args. The diagnostic has no
 admission authority. It identifies actual topology for review;
 another full product build is not authorized by this observation.
+
+### Actual witnessed wrapper topology and narrow candidate gate
+
+Run 52758670021/job 163293531036 on 8d45620, artifact 18242684598
+(6,178-byte ZIP SHA-256
+`54f172de49d700c885d633673f349981c537d5b3a0228e0d5ef31b9aa4834e9c`),
+three verified signed subjects. Actual prehold 14 and five alias
+bindings, exact entropy event count 1, zero unknown trace rows.
+The eight owned successful trace exits were one root, dirname
+and clang direct children of root, lld direct child of clang,
+and the remaining four no-exec rows in the lld subtree.
+The root successful execs were the exact driver at ordinal 0
+and its resolved bash at ordinal 3; dirname, clang, and ld.lld
+each executed at ordinal 0 in their own children. The held
+already installed env interpreter SHA-256
+`886e5fa8be716b03eeda48856e0f04493f2969fc148fb7812594ffac647fa050`
+(48,072 bytes) is the pinned wrapper shebang interpreter;
+it is not an explicit exec event. The historical firstTrace
+still failed the previous root/clang same-PID assumption.
+
+The candidate source now checks exactly five successful exec
+roles and exact witnessed path tokens, a single root with only
+dirname/clang children, lld as sole clang child, no dirname
+children and no-exec descendants only under lld. It requires
+all trace file exits zero and verifies each fork parent and
+ordinal: shell exec before dirname fork, dirname fork before
+clang fork, and clang exec before lld fork. The signed trace
+receipt carries explicit ordinal/fork topology, which the
+reader recomputes, and exact same-image env/bash/dirname
+preflight pins are checked independently. No generic shell
+or unknown exec role is admitted. The old historical reader
+shape remains separate and cannot accept the new actual pin
+set without the new topology marker. The next tiny fixture
+must prove these additional constraints before any product
+run; no actual second link or formal package is implied.

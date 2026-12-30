@@ -49,7 +49,7 @@ class Tests(unittest.TestCase):
             return {"name":Path(p).name,"bytes":1,"sha256":"a"*64,"pathTokenSha256":"b"*64,"resolvedPathTokenSha256":"c"*64}
         env={"GITHUB_SHA":"a"*40,"EXPECTED_TREE":"b"*40,"GITHUB_RUN_ID":"123"}
         name="LLD 21.0.0 (NDK_R30_PUBLISHER_BUILD)"
-        row={"schema":1,"scope":"ACTUAL_HELD_NDK_LLD_HELP_AND_TRACE_TOOL_PREFLIGHT_NOT_LINK","recipe":env["GITHUB_SHA"],"tree":env["EXPECTED_TREE"],"run":"123","attempt":"1","utilities":{role:pin(role,p) for role,p in C.UTILITIES.items()},"toolchain":TOOLCHAIN,"help":{"helpSha256":"a"*64,"status":"HELP_FEATURE_OBSERVED_NOT_ACTUAL_LINK"},"lldVersion":name,"versionBytes":len(C.lld_version_forms()[name]),"versionSha256":sha(C.lld_version_forms()[name]),"tracerVersionSha256":"b"*64,"productLinkerInvoked":False,"releaseAuthorized":False}
+        row={"schema":1,"scope":"ACTUAL_HELD_NDK_LLD_HELP_AND_TRACE_TOOL_PREFLIGHT_NOT_LINK","recipe":env["GITHUB_SHA"],"tree":env["EXPECTED_TREE"],"run":"123","attempt":"1","utilities":dict({role:pin(role,p) for role,p in C.UTILITIES.items()},**C.wrapper_utility_pins()),"toolchain":TOOLCHAIN,"help":{"helpSha256":"a"*64,"status":"HELP_FEATURE_OBSERVED_NOT_ACTUAL_LINK"},"lldVersion":name,"versionBytes":len(C.lld_version_forms()[name]),"versionSha256":sha(C.lld_version_forms()[name]),"tracerVersionSha256":"b"*64,"productLinkerInvoked":False,"releaseAuthorized":False}
         with tempfile.TemporaryDirectory() as td:
             runner=Path(td).resolve();p=runner/"nsh-0111-android-relink-preflight.json";p.write_bytes(pack(row))
             with patch.object(C,"gate",return_value=runner),patch.object(C,"validate_driver_pin"):
@@ -82,12 +82,19 @@ class Tests(unittest.TestCase):
         s[-1]="-lm"
         with self.assertRaisesRegex(ValueError,"DRIFT"):C.effective_dep_pair(fmt(f),fmt(s),LLD,OUT,MAP,A,T)
     def test_owned_exec_access_synthetic(self):
-        lib="/sdk/libc.so";r={11:(f'execve("{DRIVER}", [], 0x0) = 0\nexecve("{CLANG}", [], 0x0) = 0\nclone(0) = 12\n+++ exited with 0 +++\n').encode(),12:(f'execve("{LLD}", [], 0x0) = 0\nopenat(AT_FDCWD, "{lib}", O_RDONLY) = 3<{lib}>\n+++ exited with 0 +++\n').encode()}
-        allowed={DRIVER:"driver",CLANG:"clang",LLD:"lld"};opened,rec=C.access_inventory(r,allowed,DRIVER,{LLD});self.assertEqual(opened,{lib});self.assertEqual(rec["openedPathCount"],1)
-        for mutation in (r[12].replace(b"3</sdk/libc.so>",b"3"),r[12].replace(LLD.encode(),b"/foreign/ld"),r[12].replace(b"+++ exited with 0",b"+++ exited with 1")):
-            with self.subTest(mutation=mutation[:40]),self.assertRaises(ValueError):C.access_inventory({11:r[11],12:mutation},allowed,DRIVER,{LLD})
+        lib="/sdk/libc.so";r={11:(f'execve("{DRIVER}", [], 0x0) = 0\nexecve("/usr/bin/bash", [], 0x0) = 0\nclone(0) = 12\nclone(0) = 13\n+++ exited with 0 +++\n').encode(),12:b'execve("/usr/bin/dirname", [], 0x0) = 0\n+++ exited with 0 +++\n',13:(f'execve("{CLANG}", [], 0x0) = 0\nclone(0) = 14\n+++ exited with 0 +++\n').encode(),14:(f'execve("{LLD}", [], 0x0) = 0\nopenat(AT_FDCWD, "{lib}", O_RDONLY) = 3<{lib}>\nclone(0) = 15\n+++ exited with 0 +++\n').encode(),15:b"+++ exited with 0 +++\n"}
+        allowed={DRIVER:"driver",CLANG:"clang",LLD:"lld","/usr/bin/bash":"shell","/usr/bin/dirname":"dirname"};opened,rec=C.access_inventory(r,allowed,DRIVER,{LLD});self.assertEqual(opened,{lib});self.assertEqual(rec["openedPathCount"],1);self.assertTrue(rec["wrapperLineage"]["allTraceFilesExitZero"])
+        for mutation in (r[14].replace(b"3</sdk/libc.so>",b"3"),r[14].replace(LLD.encode(),b"/foreign/ld"),r[14].replace(b"+++ exited with 0",b"+++ exited with 1")):
+            with self.subTest(mutation=mutation[:40]),self.assertRaises(ValueError):C.access_inventory(r|{14:mutation},allowed,DRIVER,{LLD})
         with self.assertRaises(ValueError):C.access_inventory({11:r[11]},allowed,DRIVER,{LLD})
-        writeonly=r[12].replace(b"O_RDONLY",b"O_WRONLY");opened,_=C.access_inventory({11:r[11],12:writeonly},allowed,DRIVER,{LLD});self.assertEqual(opened,set())
+        writeonly=r[14].replace(b"O_RDONLY",b"O_WRONLY");opened,_=C.access_inventory(r|{14:writeonly},allowed,DRIVER,{LLD});self.assertEqual(opened,set())
+        # Exact actual wrapper chain only: swapped fork order, extra shell,
+        # no-exec sibling outside LLD, or wrong parent all fail closed.
+        for bad in (r|{11:r[11].replace(b"clone(0) = 12\nclone(0) = 13",b"clone(0) = 13\nclone(0) = 12")},
+                    r|{15:b'execve("/usr/bin/bash", [], 0x0) = 0\n+++ exited with 0 +++\n'},
+                    r|{11:r[11].replace(b"+++ exited",b"clone(0) = 16\n+++ exited"),16:b"+++ exited with 0 +++\n"},
+                    r|{12:r[12].replace(b"+++ exited",b"clone(0) = 16\n+++ exited"),16:b"+++ exited with 0 +++\n"}):
+            with self.assertRaises(ValueError):C.access_inventory(bad,allowed,DRIVER,{LLD})
     def test_witness_callback_inside_same_stack(self):
         with tempfile.TemporaryDirectory() as td:
             root=Path(td);driver=root/"clang";driver.write_bytes(b"x");source=root/"source";source.mkdir();audit=root/"audit";audit.mkdir();out=source/"out";out.mkdir();m=audit/"map";product=out/"libnsh.so"
@@ -145,6 +152,19 @@ class Tests(unittest.TestCase):
                          lambda r:r["firstTrace"]["trace"]["entropyDeviceObservation"]["events"][0].update(fd=0)):
             bad=copy.deepcopy(row);mutation(bad)
             with self.assertRaises(ValueError):C.validate_relink_observation(pack(bad),receipt,direct,pf,pfsha,T)
+    def test_reader_exact_wrapper_roles_and_forks_reseal_negatives(self):
+        row,receipt,direct,pf,pfsha=complete_receipt_fixture()
+        actual_pf=copy.deepcopy(pf);actual_pf["utilities"].update(C.wrapper_utility_pins());apsha=sha(pack(actual_pf));row["preflightSha256"]=apsha
+        root=11;tokens={"driver":PINS[T]["pathTokenSha256"],"shell":C.wrapper_utility_pins()["shell"]["resolvedPathTokenSha256"],"dirname":C.wrapper_utility_pins()["dirname"]["pathTokenSha256"],"clang":sha(CLANG.encode()),"lld":sha(LLD.encode())}
+        lineage=[{"pid":p,"parent":parent,"bytes":22,"sha256":"f"*64} for p,parent in ((11,None),(12,11),(13,11),(14,13),(15,14))]
+        execs=[{"pid":p,"ordinal":o,"role":role,"pathTokenSha256":tokens[role]} for p,o,role in ((11,0,"driver"),(11,3,"shell"),(12,0,"dirname"),(13,0,"clang"),(14,0,"lld"))]
+        forks=[{"parentPid":p,"childPid":q,"ordinal":o} for p,q,o in ((11,12,5),(11,13,8),(13,14,6),(14,15,9))]
+        marker=C.wrapper_exec_topology(root,lineage,execs,forks,tokens["driver"])
+        for key in ("firstTrace","secondTrace"):row[key]["trace"].update(lineage=lineage,successfulExecs=execs,wrapperLineage=marker)
+        self.assertEqual(C.validate_relink_observation(pack(row),receipt,direct,actual_pf,apsha,T)["actualRelink"],"BYTE_MATCH_CANDIDATE")
+        for mutation in (lambda x:x.pop("wrapperLineage"),lambda x:x["wrapperLineage"].update(allTraceFilesExitZero=False),lambda x:x["wrapperLineage"].update(allTraceFilesExitZero=1),lambda x:x["wrapperLineage"].update(implicitEnvExplicitExec=0),lambda x:x["wrapperLineage"]["forkEdges"][0].update(ordinal=9),lambda x:x["successfulExecs"][1].update(role="env"),lambda x:x["lineage"][4].update(parent=11),lambda x:x["successfulExecs"][2].update(pathTokenSha256="0"*64)):
+            bad=copy.deepcopy(row);mutation(bad["firstTrace"]["trace"])
+            with self.assertRaises(ValueError):C.validate_relink_observation(pack(bad),receipt,direct,actual_pf,apsha,T)
     def test_complete_candidate_and_tamper(self):
         row,receipt,direct,pf,pfsha=complete_receipt_fixture();self.assertEqual(C.validate_relink_observation(pack(row),receipt,direct,pf,pfsha,T)["actualRelink"],"BYTE_MATCH_CANDIDATE")
         for f in ("preflightSha256","plan","firstTrace","secondTrace","secondExit","heldDependencyInventory","dependencyComparison","mapComparison","firstDepfileObservedOpenPathTokens","secondDepfileObservedOpenPathTokens"):

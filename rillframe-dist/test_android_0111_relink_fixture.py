@@ -60,12 +60,13 @@ class FixtureTests(unittest.TestCase):
         for bad in (line.replace(b"1:9",b"1:8"),line.replace(b"urandom",b"random"),line.replace(b"O_RDONLY",b"O_RDWR"),line.replace(b"/dev/urandom",b"/dev/./urandom"),line.replace(cwd.encode(),b"/foreign"),line+b" junk",line.replace(b"O_RDONLY",b"O_RDONLY|O_CLOEXEC")):
             self.assertIsNone(C.entropy_event(bad,cwd))
         driver=F.SDK+"/"+F.DRIVERS[F.TARGET]["name"];clang=F.SDK+"/"+F.TOOLCHAIN[0]["name"];lld=F.SDK+"/"+F.TOOLCHAIN[1]["name"]
-        rows={11:(f'execve("{driver}", [], 0x0) = 0\nexecve("{clang}", [], 0x0) = 0\nclone(0) = 12\n').encode()+line+b"\n+++ exited with 0 +++\n",12:(f'execve("{lld}", [], 0x0) = 0\nopenat(AT_FDCWD, "/sdk/libc.so", O_RDONLY) = 3</sdk/libc.so>\n+++ exited with 0 +++\n').encode()}
+        roles={driver:"driver","/usr/bin/bash":"shell","/usr/bin/dirname":"dirname",clang:"clang",lld:"lld"}
+        rows={11:(f'execve("{driver}", [], 0x0) = 0\nexecve("/usr/bin/bash", [], 0x0) = 0\nclone(0) = 12\nclone(0) = 13\n').encode()+line+b"\n+++ exited with 0 +++\n",12:b'execve("/usr/bin/dirname", [], 0x0) = 0\n+++ exited with 0 +++\n',13:(f'execve("{clang}", [], 0x0) = 0\nclone(0) = 14\n+++ exited with 0 +++\n').encode(),14:(f'execve("{lld}", [], 0x0) = 0\nopenat(AT_FDCWD, "/sdk/libc.so", O_RDONLY) = 3</sdk/libc.so>\n+++ exited with 0 +++\n').encode()}
         entropy=Mock();entropy.event.side_effect=lambda x:C.entropy_event(x,cwd);entropy.observation.side_effect=lambda rows:{"events":rows}
-        opened,obs=C.access_inventory(rows,{driver:"driver",clang:"clang",lld:"lld"},driver,{lld},entropy)
+        opened,obs=C.access_inventory(rows,roles,driver,{lld},entropy)
         self.assertEqual(opened,{"/sdk/libc.so"});self.assertEqual(obs["entropyDeviceObservation"]["events"][0]["rowSha256"],F.sha(line));self.assertEqual(obs["entropyDeviceObservation"]["events"][0]["fd"],3)
-        with self.assertRaisesRegex(ValueError,"RELINK_UNKNOWN_ACCESS_OR_EXEC"):C.access_inventory(rows,{driver:"driver",clang:"clang",lld:"lld"},driver,{lld})
-        q=F.trace_diagnostic(rows,{driver:"driver",clang:"clang",lld:"lld"},cwd);self.assertEqual(q["unknownRowCount"],0);self.assertEqual(q["knownEntropyEventCount"],1)
+        with self.assertRaisesRegex(ValueError,"RELINK_UNKNOWN_ACCESS_OR_EXEC"):C.access_inventory(rows,roles,driver,{lld})
+        q=F.trace_diagnostic(rows,roles,cwd);self.assertEqual(q["unknownRowCount"],0);self.assertEqual(q["knownEntropyEventCount"],1)
     def test_trace_unknown_shapes_no_raw_or_new_grammar(self):
         rows={11:b'execve("/driver", [], 0x0) = 0\nopenat(AT_FDCWD, "/SECRET", O_RDONLY) = 3<pipe:[42]>\nopenat(AT_FDCWD, "/SECRET2", O_RDONLY <unfinished ...>\n<... openat resumed>) = 3</SECRET3>\n+++ exited with 0 +++\n'}
         q=F.trace_diagnostic(rows,{"/driver":"driver"});self.assertEqual(q["unknownRowCount"],3);self.assertEqual(q["unknownShapeCount"],3);self.assertEqual({x["syscall"] for x in q["examples"]},{"openat","OTHER"});self.assertNotIn("SECRET",json.dumps(q))
@@ -74,13 +75,13 @@ class FixtureTests(unittest.TestCase):
     def test_finite_exec_lineage_diagnostic_does_not_admit_unproven_chain(self):
         driver=F.SDK+"/"+F.DRIVERS[F.TARGET]["name"];clang=F.SDK+"/"+F.TOOLCHAIN[0]["name"];lld=F.SDK+"/"+F.TOOLCHAIN[1]["name"]
         roles={driver:"driver","/usr/bin/bash":"shell","/usr/bin/dirname":"dirname",clang:"clang",lld:"lld","/usr/bin/env":"env"}
-        # Plausible publisher-wrapper topology only; actual fixture must prove it.
+        # Source replay of the topology actually witnessed in the signed tiny fixture (synthetic trace bytes).
         rows={1:(f'execve("{driver}", [], 0x0) = 0\nexecve("/usr/bin/bash", [], 0x0) = 0\nclone(0) = 2\nclone(0) = 3\n+++ exited with 0 +++\n').encode(),
               2:b'execve("/usr/bin/dirname", [], 0x0) = 0\n+++ exited with 0 +++\n',
               3:(f'execve("{clang}", [], 0x0) = 0\nclone(0) = 4\n+++ exited with 0 +++\n').encode(),
               4:(f'execve("{lld}", [], 0x0) = 0\n+++ exited with 0 +++\n').encode()}
         diag=F.trace_diagnostic(rows,roles)["execLineageDiagnostic"];self.assertTrue(diag["structuralLineageComplete"]);self.assertFalse(diag["admitted"]);self.assertEqual(diag["rootPids"],[1]);self.assertEqual([q["role"] for q in diag["successfulExecs"]],["driver","shell","dirname","clang","lld"]);self.assertEqual([q["parent"] for q in diag["lineage"]],[None,1,1,3]);self.assertNotIn("/usr/bin/bash",json.dumps(diag));self.assertNotIn("/usr/bin/dirname",json.dumps(diag))
-        with self.assertRaisesRegex(ValueError,"RELINK_TRACE_CLANG_CHAIN"):C.access_inventory(rows,roles,driver,{lld})
+        self.assertEqual(C.access_inventory(rows,roles,driver,{lld})[1]["wrapperLineage"]["scope"],"EXACT_NDK_ENV_BASH_DIRNAME_CLANG_LLD_LINEAGE")
         mutated=dict(rows);mutated[2]=b'execve("/SECRET/foreign", [], 0x0) = 0\n+++ exited with 0 +++\n'
         bad=F.trace_diagnostic(mutated,roles);self.assertEqual(bad["unknownRowCount"],1);self.assertEqual(bad["execLineageDiagnostic"]["successfulExecs"][2]["role"],"UNKNOWN");self.assertNotIn("SECRET",json.dumps(bad))
         missing=dict(rows);missing.pop(4);self.assertFalse(F.trace_diagnostic(missing,roles)["execLineageDiagnostic"]["structuralLineageComplete"])

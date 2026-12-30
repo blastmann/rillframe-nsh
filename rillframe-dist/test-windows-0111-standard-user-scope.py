@@ -7,7 +7,9 @@ N="a"*32;PS="S-1-5-21-1-2-3-4";LS="S-1-5-5-1-2";I=(PS,"a"*64)
 class Profile:
     def __init__(self,root):self.root=root;self.path=root/"rfstd";self.events=[];self.drained=True;self.reg=(None,False)
     def profile_reg(self,i):return self.reg
-    def profile_root(self):return self.root
+    def profile_root(self):
+        if getattr(self,"_profile_trace",None) is not None:self._profile_trace.row["rootFacts"]={"absolute":True,"canonical":True,"directory":True,"nonreparse":True}
+        return self.root
     def load(self,t,n):self.events.append("load");self.reg=(self.path,True);return 1
     def profile_path(self,t):return self.path
     def profile_identity(self,p):self.events.append("identity");return (1,2,3)
@@ -71,6 +73,66 @@ class Tests(unittest.TestCase):
             with self.assertRaises(E):
                 with M["isolated_profile"](api,"rfstd2",I,1):pass
             self.assertEqual(api.events,["load","unload"])
+    def test_profile_caller_readonly_exact_privileges(self):
+        from types import SimpleNamespace
+        ns=runpy.run_path(str(Path(__file__).with_name("windows-0111-restricted-access-observation.py")))
+        for restore in (2,None,4):
+            missing=restore is None;denied=missing or bool(restore&4)
+            events=[]
+            class Api:
+                @contextmanager
+                def current_token(self,query_only=False):self_test.assertTrue(query_only);events.append("query");yield 1
+                @contextmanager
+                def known_sid(self,s):yield s
+                def sid_hash(self,s):return s
+                def group_rows(self,t,cls):return [("S-1-5-32-544",4)]
+                def token_info(self,t,cls):
+                    b=C.create_string_buffer(C.sizeof(ns["SID_ATTR"]));ns["SID_ATTR"].from_buffer(b).sid=55;return b
+                def privilege_rows(self,t):return [((0,100),0)]+([] if missing else [((0,101),restore)])
+                def lookup(self,sys,name,p):
+                    self_test.assertIn(name,M["PROFILE_PRIVILEGES"]);events.append(name)
+                    val=C.cast(p,C.POINTER(ns["LUID"])).contents;val.low=100+M["PROFILE_PRIVILEGES"].index(name);val.high=0;return True
+            self_test=self;api=object.__new__(M["ScopeAPIs"]);api.a=Api();api.account=SimpleNamespace(A=ns)
+            trace=M["ProfileTrace"]()
+            if denied:
+                with self.assertRaises(E) as e:api.require_profile_caller(trace)
+                trace.capture(e.exception);self.assertEqual(trace.report()["firstFailure"]["phase"],"caller-requirements")
+            else:api.require_profile_caller(trace)
+            self.assertEqual(trace.row["caller"],{"adminEnabled":True,"localSystem":False,"privileges":[{"name":"SeBackupPrivilege","attributes":0},{"name":"SeRestorePrivilege","attributes":restore}]})
+            self.assertEqual(events,["query","SeBackupPrivilege","SeRestorePrivilege"])
+    def test_profile_load_actual_api_error_and_rollback_shape(self):
+        trace=M["ProfileTrace"]();trace.row.update(rootObserved=True,rootFacts={"absolute":True,"canonical":True,"directory":True,"nonreparse":True},initialAbsent=True,initialFacts={"pathAbsent":True,"registryPathAbsent":True,"hiveAbsent":True},loadAttempted=True,caller={"adminEnabled":True,"localSystem":False,"privileges":[{"name":"SeBackupPrivilege","attributes":0},{"name":"SeRestorePrivilege","attributes":0}]})
+        trace.begin("load-api");api=object.__new__(M["ScopeAPIs"]);api._profile_trace=trace
+        def load(token,ptr):
+            self.assertEqual(token,1);C.set_last_error(1314);return False
+        api.load_profile=load
+        with self.assertRaises(E) as e:api.load(1,"synthetic")
+        trace.capture(e.exception);report=trace.report()
+        self.assertEqual(report["firstFailure"],{"phase":"load-api","win32Error":1314,"holdStage":None,"registry":None});self.assertFalse(report["loadSucceeded"]);self.assertIsNone(report["loadHandlePresent"])
+        for k,v in (("initialAbsent",False),("physicalVerified",True),("registryAbsent",True),("loadHandlePresent",True)):
+            q=dict(report);q[k]=v
+            with self.assertRaises(E):M["validate_profile_diagnostic"](q)
+    def test_profile_primary_preserved_and_after_failure_never_deletes(self):
+        caller={"adminEnabled":True,"localSystem":False,"privileges":[{"name":"SeBackupPrivilege","attributes":0},{"name":"SeRestorePrivilege","attributes":0}]}
+        with tempfile.TemporaryDirectory() as t:
+            api=Profile(Path(t));api.path=Path(t)/"different";trace=M["ProfileTrace"]();trace.row["caller"]=caller
+            with self.assertRaises(E):
+                with M["isolated_profile"](api,"rfstd",I,1,trace):self.fail()
+            report=trace.report();self.assertEqual(report["firstFailure"]["phase"],"mapping");self.assertEqual(report["rollbackFailure"]["phase"],"unrecorded-profile")
+            self.assertTrue(report["unloadSucceeded"]);self.assertFalse(report["deleteAttempted"]);self.assertFalse(report["registryAbsent"])
+            self.assertEqual(report["afterFailure"],{"expectedPathAbsent":True,"registryPathAbsent":False,"hiveAbsent":True});self.assertEqual(api.events,["load","unload"])
+    def test_profile_registry_shape_failure_is_redacted(self):
+        import sys
+        from types import SimpleNamespace
+        api=object.__new__(M["ScopeAPIs"]);trace=M["ProfileTrace"]();trace.begin("mapping");api._profile_trace=trace
+        @contextmanager
+        def key(*args):yield object()
+        fake=SimpleNamespace(HKEY_LOCAL_MACHINE=1,HKEY_USERS=2,KEY_READ=1,KEY_WOW64_64KEY=0x100,REG_SZ=1,REG_EXPAND_SZ=2,OpenKey=key,QueryValueEx=lambda *_:("%OTHER%\\private",2))
+        with patch.dict(sys.modules,{"winreg":fake}):
+            with self.assertRaises(E) as e:api.profile_reg(I)
+        trace.capture(e.exception);r=trace.report()["firstFailure"]
+        self.assertEqual(r["registry"],{"part":"expansion","keyPresent":True,"valueKind":2,"valueString":True,"exactExpansion":False,"hivePresent":None})
+        self.assertNotIn("private",str(r));self.assertNotIn(PS,str(r))
     def ui(self,api):
         with patch.dict(M["isolated_ui"].__wrapped__.__globals__,{"ui_security":security,"dacl_bytes":lambda *_:b"dacl"}):
             with M["isolated_ui"](api,PS,LS,N) as (_,s):self.assertEqual(s,{"st":3,"de":4})

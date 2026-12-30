@@ -53,7 +53,7 @@ class Policy(unittest.TestCase):
         error=a["MembershipFailure"](diag)
         expected={"recipeHead":"a"*40,"recipeTree":"b"*40,"runId":123,"nonce":"c"*32,"policySha256":"d"*64}
         row=c["failure"](expected,error)
-        self.assertEqual(row["schema"],6);self.assertEqual(row["failureBoundary"],"account-membership")
+        self.assertEqual(row["schema"],7);self.assertEqual(row["failureBoundary"],"account-membership")
         self.assertIs(row["accountCleanupVerified"],False);self.assertEqual(row["membershipDiagnostic"],diag)
         error.accountCleanupVerified=True;error.cleanupStage="EXACT_SID_DELETED_ABSENT"
         row=c["failure"](expected,error);self.assertTrue(row["accountCleanupVerified"])
@@ -76,7 +76,7 @@ class Policy(unittest.TestCase):
         trace=R["material_trace"]("module-access",4);trace["access"]={"accessCheckApiSuccess":True,"accessStatus":True,"maximumAllowedMappedAccess":0x1f01ff}
         err=a["ProvisioningFailure"](R["MaterialDiagnosticFailure"](trace),old["membershipProvisioning"])
         scope={k:old[k] for k in ("recipeHead","recipeTree","runId","nonce","policySha256")}
-        row=c["failure"](scope,err);self.assertEqual(row["schema"],6);self.assertEqual(row["materialDiagnostic"],trace);self.assertTrue(row["accountCleanupVerified"]);self.assertEqual(row["failureBoundary"],"STANDARD_USER_HOST_MATERIAL_NONPASS")
+        row=c["failure"](scope,err);self.assertEqual(row["schema"],7);self.assertEqual(row["materialDiagnostic"],trace);self.assertTrue(row["accountCleanupVerified"]);self.assertEqual(row["failureBoundary"],"STANDARD_USER_HOST_MATERIAL_NONPASS")
         for k,v in (("stage","private-path"),("rowIndex",78),("reportedError",5),("openDenied",True),("observedSha256","b"*64)):
             q=copy.deepcopy(trace);q[k]=v
             with self.assertRaises(ValueError):R["validate_material_diagnostic"](q)
@@ -378,6 +378,15 @@ class Policy(unittest.TestCase):
             proof=R["actual_child_stdlib"](HERE,Api(),rows,{})
         self.assertEqual(seen,list(by));self.assertEqual(proof["count"],len(rows));self.assertEqual(R["verify_subset"](rows,proof),proof)
         self.assertIn(marker,seen)
+    def test_profile_diagnostic_survives_outer_account_refusal(self):
+        scope=runpy.run_path(str(HERE/"windows-0111-standard-user-scope.py"));account=runpy.run_path(str(HERE/"windows-0111-standard-user-account.py"));caller=runpy.run_path(str(HERE/"windows-0111-standard-user-caller.py"))
+        old=json.loads((HERE/"producer-evidence-history/52740095977/standard-user-preflight.json").read_bytes());self.assertFalse(old["accountCleanupVerified"])
+        self.assertEqual(P["project"]()["profileCallerRequirements"],{"requiredPrivileges":["SeBackupPrivilege","SeRestorePrivilege"],"administratorOrLocalSystem":True,"readOnlyObservation":True,"enablePrivileges":False})
+        trace=scope["ProfileTrace"]();trace.row.update(rootObserved=True,rootFacts={"absolute":True,"canonical":True,"directory":True,"nonreparse":True},initialAbsent=True,initialFacts={"pathAbsent":True,"registryPathAbsent":True,"hiveAbsent":True},caller={"adminEnabled":True,"localSystem":False,"privileges":[{"name":"SeBackupPrivilege","attributes":0},{"name":"SeRestorePrivilege","attributes":None}]})
+        trace.begin("caller-requirements");trace.capture(scope["ScopeError"]("profile-load"));trace.row["afterFailure"]={"expectedPathAbsent":True,"registryPathAbsent":True,"hiveAbsent":True}
+        err=account["ProvisioningFailure"](ValueError("STANDARD_USER_PREFLIGHT_OWNER_NONPASS"),old["membershipProvisioning"]);err.profileDiagnostic=trace.report()
+        observed=caller["failure"]({k:old[k] for k in ("recipeHead","recipeTree","runId","nonce","policySha256")},err)
+        self.assertEqual(observed["schema"],7);self.assertEqual(observed["profileDiagnostic"],trace.report());self.assertFalse(observed["accountCleanupVerified"]);self.assertFalse(observed["profileDiagnostic"]["loadAttempted"])
     def test_workflow_separate_no_compiler_setup(self):
         raw=(HERE.parent/".github/workflows/rillframe-windows-desktop-release-r2.yml").read_text()
         self.assertIn("observe_0111_standard_user_preflight:\n        description:",raw)

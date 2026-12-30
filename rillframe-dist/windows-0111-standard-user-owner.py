@@ -171,7 +171,7 @@ def run_preflight(policy,expected):
     G["require_preflight_admission"](os.environ)
     need(G["exact"](policy,"pythonPath pythonSha256 sourcePins privilegeNames modulePins admissionSha256") and type(policy["privilegeNames"]) is list)
     need(expected["policySha256"]==policy["admissionSha256"])
-    nonce=expected["nonce"];priv=tuple(policy["privilegeNames"]);resources=OwnerResources();trace=STAGE["LifecycleTrace"]()
+    nonce=expected["nonce"];priv=tuple(policy["privilegeNames"]);resources=OwnerResources();trace=STAGE["LifecycleTrace"]();profile_trace=S["ProfileTrace"]()
     api=AccountOwner(resources);scope=ScopeOwner(api,resources)
     with api.a.current_token(query_only=True) as parent:
         parent_sid=U["token_user"](scope.ui,parent)[0]
@@ -186,7 +186,7 @@ def run_preflight(policy,expected):
                         with RUNTIME["held_runtime"](api.a,token,policy,Path(policy["pythonPath"]).parent,api.a.system_root(),stage) as (stdlib,source_rows):
                             manifest={"schema":2,"stdlib":stdlib,"modules":policy["modulePins"],"sources":source_rows,"provenance":"CURRENT_HOST_OWNED_READONLY_COPY_ONLY"}
                             dependent_started=True;trace.begin("profile")
-                            with S["isolated_profile"](scope,name,identity,token) as (profile,physical):
+                            with S["isolated_profile"](scope,name,identity,token,profile_trace) as (profile,physical):
                                 try:
                                     trace.begin("profile-hold")
                                     with hold_dir(api.a,profile) as actual:
@@ -226,6 +226,7 @@ def run_preflight(policy,expected):
                 elif not wrapped.accountCleanupVerified:
                     trace.begin("account-cleanup");trace.capture(problem,cleanup=True)
                 wrapped.ownerDiagnostic=trace.report(resources)
+                if profile_trace.first is not None or profile_trace.rollback is not None:wrapped.profileDiagnostic=profile_trace.report()
             raise wrapped from None
         raise
     # Account cleanup already completed: never emit pending receipt earlier.

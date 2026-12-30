@@ -65,7 +65,7 @@ class TestHosted(unittest.TestCase):
         with tempfile.TemporaryDirectory() as td,self.assertRaises(ValueError):
             H.unpack(b.getvalue(),Path(td),H.member_cap,count=1)
     def test_scope_exact_roles(self):
-        e={"GITHUB_REPOSITORY":P.REPO,"GITHUB_EVENT_NAME":"workflow_dispatch","GITHUB_RUN_ATTEMPT":"1","GITHUB_REF":H.REF,"GITHUB_WORKFLOW_REF":P.REPO+"/"+P.WORKFLOW+"@"+H.REF,"RUNNER_ENVIRONMENT":"github-hosted","GITHUB_SHA":"1"*40,"RELEASE_RECIPE":"1"*40,"RELEASE_TREE":"2"*40,"RELEASE_ATTEMPT":"1","FROZEN_CANDIDATE":"true","FROZEN_PUBLISH":"false","LEGACY_PUBLISH":"false","RELEASE_ANDROID_EMBED":"false"}
+        e={"GITHUB_REPOSITORY":P.REPO,"GITHUB_EVENT_NAME":"workflow_dispatch","GITHUB_RUN_ATTEMPT":"1","GITHUB_REF":H.REF,"GITHUB_WORKFLOW_REF":P.REPO+"/"+P.WORKFLOW+"@"+H.REF,"RUNNER_ENVIRONMENT":"github-hosted","GITHUB_JOB":"frozen-candidate","GITHUB_SHA":"1"*40,"RELEASE_RECIPE":"1"*40,"RELEASE_TREE":"2"*40,"RELEASE_ATTEMPT":"1","FROZEN_CANDIDATE":"true","FROZEN_PUBLISH":"false","LEGACY_PUBLISH":"false","RELEASE_ANDROID_EMBED":"false"}
         with patch.object(H.subprocess,"check_output",side_effect=["1"*40,"2"*40]):H.scope("candidate",e)
         for k,v in (("GITHUB_REF","refs/heads/main"),("GITHUB_RUN_ATTEMPT","2"),("RUNNER_ENVIRONMENT","self-hosted"),("GITHUB_REPOSITORY","elsewhere"),("GITHUB_EVENT_NAME","push"),("FROZEN_PUBLISH","true"),("LEGACY_PUBLISH","true")):
             with self.assertRaises(ValueError):H.scope("candidate",{**e,k:v})
@@ -92,8 +92,9 @@ class TestHosted(unittest.TestCase):
             with self.assertRaises(ValueError):H.verify_crypto(Path("f0"),pin,lambda *a,**k:P.pack(rows))
     def test_candidate_online_exact_deleted_and_role(self):
         pin={"run":1,"job":2,"artifactId":3,"recipe":"a"*40,"tree":"b"*40,"zipBytes":99,"zipSha256":"c"*64}
+        bridge={"id":4,"run_id":1,"name":"frozen-source-intake","status":"completed","conclusion":"success","steps":[{"name":n,"status":"completed","conclusion":"success"} for n in H.BRIDGE_STEPS]}
         job={"id":2,"run_id":1,"name":"frozen-candidate","status":"completed","conclusion":"success","steps":[{"name":n,"status":"completed","conclusion":"success"} for n in ("Assemble exact reviewed frozen candidate","Attest five candidate assets","Retain exact five candidate assets")]}
-        values={"actions/runs/1":{"id":1,"head_sha":pin["recipe"],"head_branch":H.REF.removeprefix("refs/heads/"),"workflow_id":P.WORKFLOW_ID,"path":P.WORKFLOW,"event":"workflow_dispatch","run_attempt":1,"status":"completed","conclusion":"success"},"actions/jobs/2":job,"actions/artifacts/3":{"id":3,"name":H.ARTIFACT,"size_in_bytes":99,"digest":"sha256:"+pin["zipSha256"],"expired":False,"workflow_run":{"id":1,"head_sha":pin["recipe"]}},"commits/"+pin["recipe"]:{"sha":pin["recipe"],"commit":{"tree":{"sha":pin["tree"]}}},"actions/runs/1/attempts/1/jobs?per_page=100":{"total_count":1,"jobs":[job]}}
+        values={"actions/runs/1":{"id":1,"head_sha":pin["recipe"],"head_branch":H.REF.removeprefix("refs/heads/"),"workflow_id":P.WORKFLOW_ID,"path":P.WORKFLOW,"event":"workflow_dispatch","run_attempt":1,"status":"completed","conclusion":"success"},"actions/jobs/2":job,"actions/artifacts/3":{"id":3,"name":H.ARTIFACT,"size_in_bytes":99,"digest":"sha256:"+pin["zipSha256"],"expired":False,"workflow_run":{"id":1,"head_sha":pin["recipe"]}},"commits/"+pin["recipe"]:{"sha":pin["recipe"],"commit":{"tree":{"sha":pin["tree"]}}},"actions/runs/1/attempts/1/jobs?per_page=100":{"total_count":2,"jobs":[job,bridge]}}
         H.candidate_online(pin,values.__getitem__)
         mutations=(("actions/artifacts/3","expired",True),("actions/runs/1","run_attempt",2),("actions/jobs/2","name","frozen-publication"),("actions/runs/1/attempts/1/jobs?per_page=100","jobs",[{"id":2,"name":"frozen-candidate"},{"id":4,"name":"publish","status":"completed","conclusion":"success"}]))
         for route,key,value in mutations:
@@ -151,6 +152,7 @@ class TestHosted(unittest.TestCase):
         self.assertIn("contents: read",a);self.assertNotIn("contents: write",a)
         self.assertIn("contents: write",b)
         self.assertIn("!inputs.frozen_publish && !inputs.publish && !inputs.android_embed",a)
+        self.assertIn("needs: frozen-source-intake",a)
         self.assertIn("!inputs.frozen_candidate && !inputs.publish && !inputs.android_embed",b)
         self.assertIn("invalid-frozen-mode",raw)
 

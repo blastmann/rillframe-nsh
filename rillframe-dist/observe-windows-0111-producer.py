@@ -21,11 +21,13 @@ COMBINED_TREE = "0ac582c5ae91db5cd29ac6fc92043eeb9ca89f7c"
 COMBINED_RESOLVER = "607078cd8b5ba2cbedfe30d7175ca630d510e0185664f36d47055a4ccd42fb31"
 COMBINED_REF = "refs/heads/dot/windows-0111-notice-candidate-intake"
 COMBINED_SCHEMA = "nsh-windows-0111-producer-observation-v4"
-PREVIOUS_RECIPE = "10a3c8518c06941464098bf2a3e75c780dad21cb"
-PREVIOUS_RECIPE_TREE = "c337d39c4be46bce58bbffed428f214068c82b76"
+FIRST_V4_RECIPE = "10a3c8518c06941464098bf2a3e75c780dad21cb"
+FIRST_V4_TREE = "c337d39c4be46bce58bbffed428f214068c82b76"
+PREVIOUS_RECIPE = "cd460f3c7c8a1dbd3b5e4c5cc5323cd35a042462"
+PREVIOUS_RECIPE_TREE = "dfd96d20f2c1b05634822cfbf5711029a9bccb5e"
 SELECTED_DOCUMENT = "ad1825dbcd50138767881cdd79dbec63706ee8e2e14b4f7f40c9b0fae76ba84d"
 SELECTED_ROWS = "2134899a5a050deffa328404b0880d3ce9fc92e43b2d6147616ba164ce026aca"
-COMBINED_PATHS = {".github/workflows/rillframe-windows-desktop-release-r2.yml", "rillframe-dist/observe-windows-0111-producer.py", "rillframe-dist/test-windows-0111-producer-observation.py", "rillframe-dist/check-windows-0111-source.py", "rillframe-dist/windows-0111-toolchain-observation.py", "rillframe-dist/test-windows-0111-toolchain-observation.py", "rillframe-dist/WINDOWS-0111-PRODUCER-OBSERVATION.md", "rillframe-dist/test-windows-0111-dom038.py", "rillframe-dist/combined-selected-graph.json", "rillframe-dist/producer-evidence-history/52674306841/cargo-review.json", "rillframe-dist/producer-evidence-history/52674306841/producer-evidence.json", "rillframe-dist/producer-evidence-history/52674306841/workspace-asset-candidates.json", "rillframe-dist/producer-evidence-history/52674306841/SHA256SUMS"}
+COMBINED_PATHS = {".github/workflows/rillframe-windows-desktop-release-r2.yml", "rillframe-dist/observe-windows-0111-producer.py", "rillframe-dist/test-windows-0111-producer-observation.py", "rillframe-dist/check-windows-0111-source.py", "rillframe-dist/windows-0111-toolchain-observation.py", "rillframe-dist/test-windows-0111-toolchain-observation.py", "rillframe-dist/WINDOWS-0111-PRODUCER-OBSERVATION.md", "rillframe-dist/test-windows-0111-dom038.py", "rillframe-dist/combined-selected-graph.json", "rillframe-dist/producer-evidence-history/52674306841/cargo-review.json", "rillframe-dist/producer-evidence-history/52674306841/producer-evidence.json", "rillframe-dist/producer-evidence-history/52674306841/workspace-asset-candidates.json", "rillframe-dist/producer-evidence-history/52674306841/SHA256SUMS", "rillframe-dist/producer-evidence-history/52675322830/cargo-review.json", "rillframe-dist/producer-evidence-history/52675322830/producer-evidence.json", "rillframe-dist/producer-evidence-history/52675322830/workspace-asset-candidates.json", "rillframe-dist/producer-evidence-history/52675322830/SHA256SUMS"}
 COMBINED_SOURCE_FILES = {'Cargo.toml': '4b16d2259faf371bc93c13b2312d7be85efc8d8e812ae0bb03282a66f88beed6', 'Cargo.lock': '4417a2b850fec4fea659715cbe6a492040fde86a2d882fb7d459cb4b383f9a9f', 'crates/nsh-base/src/rich_editor/formats/html/tests.rs': '58da067b1bd6e0ba51b6e316216e88b3f88053a04138b9579afc3ff2787510eb', 'crates/nsh-base/src/text_view/html/tests.rs': '5b0afb98c67d77c5e2772c49df88e496323b68eceb873ff9f66c983c366bfb5e', 'crates/nsh-platform-windows/src/window.rs': '9ec9c397fb44acb7becae8455a160ef86b6bde8a8847cfa85a2b652762d4bba0', 'crates/nsh-platform-windows/src/keyboard.rs': 'bb2a4f3003d84b15ffa453fc14ade4bd2a38e2164231acddd6aa0f0c75e8404f', 'crates/nsh-platform-windows/build.rs': '32d44c5a0cb50f68951beefdc98130e73297dc83f02787ff3b405b161e5b6858', 'crates/nsh-platform-windows/src/cxx_guard.cpp': '80ef189f8abea60b17d2bcea028ce9a49a7e23584466f26555d89061a214c666', 'crates/nsh-platform-windows/src/cxx_guard.rs': '19fda5a1eacae7d5fc470ff4154be0647e86cf0fd5c0fa611c6e3020c745859f', 'rillframe-dist/unified-windows-0111-resolver-actual-receipt.json': '607078cd8b5ba2cbedfe30d7175ca630d510e0185664f36d47055a4ccd42fb31'}
 WINDOWS_MANIFEST = "75b743d503f4785cdeceea85daf82242b6f2f957abc4881f4c42f38e44e21ac5"
 CLI_MANIFEST = "3c04abd85e34bb7a546896879922016e4dca0a151e039d91001b93b08326f85d"
@@ -151,7 +153,7 @@ def validate_fixture_compiler_version(version, head):
 def attest_source_paths():
     need(run(["git", "rev-parse", SOURCE + "^{tree}"]) == SOURCE_TREE, "Previously validated source tree differs")
     subprocess.run(["git", "merge-base", "--is-ancestor", SOURCE, "HEAD"], cwd=ROOT, check=True, timeout=30)
-    need(run(["git", "rev-parse", "HEAD^"]) == PREVIOUS_RECIPE and run(["git", "rev-parse", PREVIOUS_RECIPE+"^{tree}"]) == PREVIOUS_RECIPE_TREE and run(["git", "rev-parse", PREVIOUS_RECIPE+"^"]) == COMBINED and run(["git", "rev-parse", COMBINED+"^{tree}"]) == COMBINED_TREE,
+    need(run(["git", "rev-parse", "HEAD^"]) == PREVIOUS_RECIPE and run(["git", "rev-parse", PREVIOUS_RECIPE+"^{tree}"]) == PREVIOUS_RECIPE_TREE and run(["git", "rev-parse", PREVIOUS_RECIPE+"^"]) == FIRST_V4_RECIPE and run(["git", "rev-parse", FIRST_V4_RECIPE+"^{tree}"]) == FIRST_V4_TREE and run(["git", "rev-parse", FIRST_V4_RECIPE+"^"]) == COMBINED and run(["git", "rev-parse", COMBINED+"^{tree}"]) == COMBINED_TREE,
          "Exact combined source parent/tree differs")
     need(set(run(["git", "diff", "--name-only", COMBINED, "HEAD"]).splitlines()) == COMBINED_PATHS,
          "Combined recipe candidate changes are not exact evidence-only allowlist")
@@ -307,13 +309,20 @@ def verify_evidence(directory, paths):
         need(receipt["combinedGraphCandidates"]==combined_graph(graph,exact_json(resolver_raw)), "Combined current graph candidate receipt differs")
         toolchain=runpy.run_path(str(HERE/"windows-0111-toolchain-observation.py"))
         toolchain["validate"](receipt["toolchainPreflight"], receipt["toolchainObservation"])
-        if receipt["recipeHeadSha"]!=PREVIOUS_RECIPE:
+        if receipt["recipeHeadSha"]!=FIRST_V4_RECIPE:
             diagnostic=receipt["toolchainPreflightFailure"]
             if receipt["failedStage"]=="toolchain-preflight":
                 need(diagnostic is not None and receipt["toolchainPreflight"] is None,"Missing finite preflight failure diagnostic")
                 toolchain["validate_failure"](diagnostic)
             else:need(diagnostic is None,"Unexpected preflight failure diagnostic")
         else:need("toolchainPreflightFailure" not in receipt,"Historical v4 receipt shape differs")
+        if receipt["recipeHeadSha"] not in (FIRST_V4_RECIPE,PREVIOUS_RECIPE):
+            capture_failure=receipt["toolchainLinkFailure"]
+            if receipt["failedStage"]=="toolchain-link-observation":
+                need(capture_failure is not None and receipt["toolchainObservation"] is None,"Missing finite link capture failure diagnostic")
+                toolchain["validate_capture_failure"](capture_failure)
+            else:need(capture_failure is None,"Unexpected link capture failure diagnostic")
+        else:need("toolchainLinkFailure" not in receipt,"Historical v4 link receipt shape differs")
     need(graph["sourceRevision"] == receipt["recipeHeadSha"] and graph["sourceTree"] == receipt["recipeTree"]
          and graph["cargoLockSha256"] == receipt["cargoLockSha256"] == expected_lock
          and graph["normalAndBuildCount"] == receipt["normalAndBuildCount"] == len(graph["packages"])
@@ -441,7 +450,7 @@ def main():
     need(rust.startswith(f"rustc {RUST} "), "Wrong producer Rust version")
     profile = tomllib.loads((ROOT / "Cargo.toml").read_text(encoding="utf-8"))["profile"]["release"]
     need(profile["lto"] == "fat" and profile["codegen-units"] == 1, "Producer release profile differs")
-    receipt = {"schema": COMBINED_SCHEMA, "runtimeObservation": None, "toolchainPreflight": None, "toolchainObservation": None, "toolchainPreflightFailure": None,
+    receipt = {"schema": COMBINED_SCHEMA, "runtimeObservation": None, "toolchainPreflight": None, "toolchainObservation": None, "toolchainPreflightFailure": None, "toolchainLinkFailure": None,
                "runtimePowerShellPreflight": None, "runtimeObservationPartial": None, **identity, **dict.fromkeys(NEGATIVE, False),
                "r4RecipeReference": R4_RECIPE, "target": TARGET, "features": FEATURES.split(","), "rustc": rust,
                "expectedExports": list(EXPORTS), "headerSha256": HEADERS, "fixtureSourceSha256": FIXTURES,
@@ -523,7 +532,11 @@ def main():
             receipt["runtimeObservationPartial"] = runtime["partial_observation"](dll, detailed, symbols, link_map, target / TARGET, ROOT)
             receipt["runtimeObservation"] = runtime["complete_observation"](receipt["runtimeObservationPartial"], detailed)
         stage = "toolchain-link-observation"
-        receipt["toolchainObservation"] = toolchain["capture"](tool_paths, receipt["toolchainPreflight"], target/TARGET, work, env, dll, link_log, symbols)
+        try:
+            receipt["toolchainObservation"] = toolchain["capture"](tool_paths, receipt["toolchainPreflight"], target/TARGET, work, env, dll, link_log, symbols)
+        except toolchain["CaptureFailure"] as problem:
+            receipt["toolchainLinkFailure"]=problem.observation
+            raise
         stage = "c-header-layouts"
         clang = Path(os.environ["LIBCLANG_PATH"]) / "clang.exe"
         need(clang.is_file(), "Hosted Clang unavailable")

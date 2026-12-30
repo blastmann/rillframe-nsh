@@ -1,0 +1,797 @@
+{
+  "cHeaderChecks": "NOT_RUN",
+  "cargoLockSha256": "4417a2b850fec4fea659715cbe6a492040fde86a2d882fb7d459cb4b383f9a9f",
+  "cargoReviewSha256": "0fcc6f8e62fab6cc5bcc122d24f32b547696f3cec30c261ef85619a386e701e4",
+  "cli": {
+    "sha256": "1020205f6f972cbb8c6022f0166d4c6c3551741416ead2c7bb24a14a7e8139ea",
+    "size": 95918080,
+    "version": "nsh 0.11.1 (cd460f3)"
+  },
+  "combinedGraphCandidates": {
+    "approval": false,
+    "archiveCandidates": 15,
+    "rootNoticeCandidates": 28,
+    "selectedRowsSha256": "2134899a5a050deffa328404b0880d3ce9fc92e43b2d6147616ba164ce026aca"
+  },
+  "combinedResolverReceiptSha256": "607078cd8b5ba2cbedfe30d7175ca630d510e0185664f36d47055a4ccd42fb31",
+  "combinedSourceRevision": "fdb1e991146ce5cd8cdb0c43b82997183abb104a",
+  "combinedSourceTree": "0ac582c5ae91db5cd29ac6fc92043eeb9ca89f7c",
+  "completeToolchainIdentityVerified": false,
+  "dll": {
+    "delayImports": [],
+    "exports": [
+      "nsh_desktop_embed_query_v1",
+      "nsh_desktop_embed_query_v2",
+      "nsh_desktop_embed_query_v3",
+      "nsh_windows_d3d11_target_query_v1",
+      "nsh_windows_d3d11_target_query_v2",
+      "nsh_windows_desktop_host_query_v1"
+    ],
+    "importObservation": {
+      "delayed": [],
+      "extraR4": [
+        "vcruntime140_1.dll"
+      ],
+      "missingR4": [],
+      "required": true
+    },
+    "imports": [
+      "advapi32.dll",
+      "api-ms-win-core-synch-l1-2-0.dll",
+      "api-ms-win-core-winrt-error-l1-1-0.dll",
+      "api-ms-win-core-winrt-l1-1-0.dll",
+      "api-ms-win-crt-convert-l1-1-0.dll",
+      "api-ms-win-crt-heap-l1-1-0.dll",
+      "api-ms-win-crt-math-l1-1-0.dll",
+      "api-ms-win-crt-runtime-l1-1-0.dll",
+      "api-ms-win-crt-stdio-l1-1-0.dll",
+      "api-ms-win-crt-string-l1-1-0.dll",
+      "api-ms-win-shcore-scaling-l1-1-1.dll",
+      "bcrypt.dll",
+      "bcryptprimitives.dll",
+      "combase.dll",
+      "comctl32.dll",
+      "coremessaging.dll",
+      "crypt32.dll",
+      "d2d1.dll",
+      "d3d11.dll",
+      "dcomp.dll",
+      "dwmapi.dll",
+      "dwrite.dll",
+      "dxgi.dll",
+      "gdi32.dll",
+      "imm32.dll",
+      "kernel32.dll",
+      "mfplat.dll",
+      "mfreadwrite.dll",
+      "ntdll.dll",
+      "ole32.dll",
+      "oleaut32.dll",
+      "opengl32.dll",
+      "setupapi.dll",
+      "shell32.dll",
+      "shlwapi.dll",
+      "uiautomationcore.dll",
+      "user32.dll",
+      "vcruntime140.dll",
+      "vcruntime140_1.dll",
+      "windowscodecs.dll",
+      "ws2_32.dll",
+      "wtsapi32.dll",
+      "xaudio2_8.dll"
+    ],
+    "machine": "AMD64",
+    "sha256": "213b2b6166e2a176c9a84766992f92b0c7de4f89f9b5ac6755e73bd6d1f56e1b",
+    "size": 49129472
+  },
+  "dllSha256": "213b2b6166e2a176c9a84766992f92b0c7de4f89f9b5ac6755e73bd6d1f56e1b",
+  "expectedExports": [
+    "nsh_desktop_embed_query_v1",
+    "nsh_desktop_embed_query_v2",
+    "nsh_desktop_embed_query_v3",
+    "nsh_windows_d3d11_target_query_v1",
+    "nsh_windows_d3d11_target_query_v2",
+    "nsh_windows_desktop_host_query_v1"
+  ],
+  "failedStage": "toolchain-link-observation",
+  "features": [
+    "desktop-d3d11",
+    "net",
+    "websocket",
+    "media",
+    "webp",
+    "svg",
+    "shader",
+    "crypto",
+    "zlib"
+  ],
+  "fixtureBundles": {
+    "d3d11": {
+      "sha256": "d4a7b76c204b27f1e633442f64461325305db8a3481c3e8884fb4fdb4fa1c717",
+      "size": 481
+    },
+    "generic": {
+      "sha256": "6061e4b2ab958b08f6bc4519c4b0dfcf780d009918ed04bd7b62bed46b78cb4c",
+      "size": 680
+    }
+  },
+  "fixtureSourceSha256": {
+    "desktop-embed/App.tsx": "0a0574ba4d9bb3126a7e74b329b507c7cd027d7f0d7c38b39a55c4ae24b95959",
+    "desktop-embed/nsh.json": "a78fb8cfec9a06d3e6cb0e06cf3bbcf199ea5ecd0598bc166396270ee091b17b",
+    "windows-d3d11/App.tsx": "f64918f0f981da23062cdd5c165a97104b59180ba808d6c72f8ca94f0e45f007",
+    "windows-d3d11/nsh.json": "0bdb7ae92eaf377cac95cd0fda4457fc40e80dafba296f6bb3fa404a715cae93"
+  },
+  "foreignAbi": {
+    "test-desktop-embed.py": "NOT_RUN",
+    "test-desktop-host-r2.py": "NOT_RUN",
+    "test-desktop-host-r3.py": "NOT_RUN"
+  },
+  "headerSha256": {
+    "nsh_desktop_embed_v1.h": "2aa2496c586b965a6777c9bb9bba8ffad4e58778b55e005dffe3d380747d60bd",
+    "nsh_desktop_embed_v2.h": "5767af116cc44489cde46ff000271e4cd90205a35faa11121abd295b8f333dd8",
+    "nsh_desktop_embed_v3.h": "108d9a460466fd6ddc8ab3ed3963de7bf895de0d21f7596f01ee2eb48508cce9",
+    "nsh_windows_d3d11_target_v1.h": "3fa57449a1174215bcdde3e885de950dc661c4225fcd25ac043023754dde94e0",
+    "nsh_windows_d3d11_target_v2.h": "57781b9130e290d4279b95042dd494c6580419d55db6e44ac35bc046fa132687",
+    "nsh_windows_desktop_host_v1.h": "3d8d16076e2561732a467a87c24526ed4fb78fd4fb935e51c2e38765d5dbf732"
+  },
+  "linkedBomVerified": false,
+  "nativeRust": {
+    "access::uia::tests::get_focus_and_has_keyboard_focus_are_scoped_per_window": "NOT_RUN",
+    "access::uia::tests::is_keyboard_focusable_respects_disabled_and_focusable_prop": "NOT_RUN",
+    "cxx_guard::tests::a_call_that_returns_gives_its_value": "NOT_RUN",
+    "cxx_guard::tests::a_cxx_exception_fails_the_call_instead_of_the_process": "NOT_RUN",
+    "desktop_embed::d3d11::tests::d3d_owner_lease": "NOT_RUN",
+    "desktop_embed::host::tests::evaluation_snapshot_refuses_any_ordinary_shared_draw": "NOT_RUN",
+    "desktop_embed::host::tests::live_host_window_and_view_scoped_wake": "NOT_RUN",
+    "desktop_embed::host::tests::native_v3_close_is_owner_control_not_window_destruction": "NOT_RUN",
+    "desktop_embed::host::tests::query_layout_and_closed_lookup": "NOT_RUN",
+    "desktop_embed::options_tests::invalid_options_rejected_without_creation": "NOT_RUN",
+    "desktop_embed::options_tests::options_apply_only_initial_public_configuration": "NOT_RUN",
+    "desktop_embed::options_tests::v2_invalid_option_buffers_rejected_before_read_or_create": "NOT_RUN",
+    "desktop_embed::options_tests::v2_invalid_options_leave_no_retired_handle": "NOT_RUN",
+    "desktop_embed::options_tests::version_queries_keep_v1_and_v2_separate": "NOT_RUN",
+    "desktop_embed::v3_tests::close_control_coalesces_independent_of_full_queue": "NOT_RUN",
+    "desktop_embed::v3_tests::snapshot_guard_is_owner_thread_wide_and_resets": "NOT_RUN",
+    "desktop_embed::v3_tests::v3_separate_query_and_snapshot_bounds": "NOT_RUN",
+    "image::tests::image_callback_cancellation_during_own_tls_destruction_does_not_panic": "NOT_RUN",
+    "image::tests::image_callback_cancellation_handles_reentrancy_and_releases_borrow_before_drop": "NOT_RUN",
+    "keyboard::tests::explicit_focus_waits_for_stable_window_scope": "NOT_RUN",
+    "keyboard::tests::focus_and_tab_walk_the_focus_stops": "NOT_RUN",
+    "keyboard::tests::key_release_after_window_focus_loss_never_activates": "NOT_RUN",
+    "keyboard::tests::modal_or_alert_cancels_the_held_key_even_when_focus_returns": "NOT_RUN",
+    "keyboard::tests::pointerless_input_remains_a_tab_stop_unless_explicitly_excluded": "NOT_RUN",
+    "keyboard::tests::return_and_space_press_the_focused_control": "NOT_RUN",
+    "keyboard::tests::tab_passes_a_stop_at_no_size_and_a_hidden_focus_is_given_up": "NOT_RUN",
+    "window::tests::a_later_creation_message_keeps_the_windows_data": "NOT_RUN",
+    "window::tests::data_of_a_window_that_was_not_made_is_released": "NOT_RUN"
+  },
+  "normalAndBuildCount": 441,
+  "normalCount": 418,
+  "noticePolicyApproved": false,
+  "promotionAuthorized": false,
+  "publishEligible": false,
+  "r4RecipeReference": "490c58c3fc9d7147eb9223cd81ac7964358b586c",
+  "recipeHeadSha": "cd460f3c7c8a1dbd3b5e4c5cc5323cd35a042462",
+  "recipeRef": "refs/heads/dot/windows-0111-notice-candidate-intake",
+  "recipeTree": "dfd96d20f2c1b05634822cfbf5711029a9bccb5e",
+  "releaseAuthorized": false,
+  "relinkVerified": false,
+  "repository": "blastmann/rillframe-nsh",
+  "runAttempt": 1,
+  "runId": 52675322830,
+  "runtimeObservation": {
+    "dllSha256": "213b2b6166e2a176c9a84766992f92b0c7de4f89f9b5ac6755e73bd6d1f56e1b",
+    "linkProvenance": {
+      "buildOutput": [
+        {
+          "mentionsCompiler": true,
+          "mentionsGuard": true,
+          "observedGuardArchives": [
+            {
+              "name": "nsh_platform_windows_cxx_guard.lib",
+              "sha256": "50d90e9a8bc81fbd2848f13f349b47ef27d40caf0b4bec381ca8fbc775d34740",
+              "size": 4122
+            }
+          ],
+          "observedGuardCompilerCommands": [
+            {
+              "commandSha256": "3e8e336f8f8cd3979850b6ba9104f286dcdc3d3d27dd32dcc3777d30cf3427f8",
+              "guardExceptionFlagsObserved": true,
+              "sha256": "d8c46a127d398eba987caecda686ec54f8563774535d364a784aaffac7daadee",
+              "size": 784232
+            }
+          ],
+          "sha256": "600e6112bba96e35423052d6b6be475e895ae2710bc550676ea0f393f332772d",
+          "size": 18058
+        }
+      ],
+      "exactCompilerAndLinkerProvenanceVerified": false,
+      "mapSha256": "dded9807e10205961c71da7ab4232f5d0f22f5cede053372d534306ab571a103",
+      "mapSize": 61134627,
+      "observationOnly": true,
+      "publicSourceSha256": {
+        "crates/nsh-platform-windows/build.rs": "32d44c5a0cb50f68951beefdc98130e73297dc83f02787ff3b405b161e5b6858",
+        "crates/nsh-platform-windows/src/cxx_guard.cpp": "80ef189f8abea60b17d2bcea028ce9a49a7e23584466f26555d89061a214c666",
+        "crates/nsh-platform-windows/src/cxx_guard.rs": "19fda5a1eacae7d5fc470ff4154be0647e86cf0fd5c0fa611c6e3020c745859f"
+      },
+      "symbols": {
+        "__CxxFrameHandler4": {
+          "matchingRows": 2,
+          "objectTokens": [
+            "VCRUNTIME140_1.dll"
+          ]
+        }
+      }
+    },
+    "module": "vcruntime140_1.dll",
+    "nativeLoadAuthorized": false,
+    "processSearch": {
+      "candidateDirCollision": false,
+      "futureChildLoaderSearchVerified": false,
+      "observationOnly": true,
+      "producerPythonAlreadyLoaded": "not-observed"
+    },
+    "symbols": [
+      "__CxxFrameHandler4"
+    ],
+    "systemRuntime": {
+      "acl": [
+        {
+          "areAccessRulesCanonical": true,
+          "owner": "S-1-5-18",
+          "rules": [
+            {
+              "inherited": true,
+              "rights": 2032127,
+              "sid": "S-1-5-18",
+              "type": "Allow"
+            },
+            {
+              "inherited": true,
+              "rights": 2032127,
+              "sid": "S-1-5-32-544",
+              "type": "Allow"
+            },
+            {
+              "inherited": true,
+              "rights": 1179817,
+              "sid": "S-1-5-32-545",
+              "type": "Allow"
+            },
+            {
+              "inherited": true,
+              "rights": 1179817,
+              "sid": "S-1-15-2-1",
+              "type": "Allow"
+            },
+            {
+              "inherited": true,
+              "rights": 1179817,
+              "sid": "S-1-15-2-2",
+              "type": "Allow"
+            }
+          ]
+        },
+        {
+          "areAccessRulesCanonical": true,
+          "owner": "S-1-5-80-956008885-3418522649-1831038044-1853292631-2271478464",
+          "rules": [
+            {
+              "inherited": false,
+              "rights": 268435456,
+              "sid": "S-1-3-0",
+              "type": "Allow"
+            },
+            {
+              "inherited": false,
+              "rights": 268435456,
+              "sid": "S-1-5-18",
+              "type": "Allow"
+            },
+            {
+              "inherited": false,
+              "rights": 1245631,
+              "sid": "S-1-5-18",
+              "type": "Allow"
+            },
+            {
+              "inherited": false,
+              "rights": 268435456,
+              "sid": "S-1-5-32-544",
+              "type": "Allow"
+            },
+            {
+              "inherited": false,
+              "rights": 1245631,
+              "sid": "S-1-5-32-544",
+              "type": "Allow"
+            },
+            {
+              "inherited": false,
+              "rights": -1610612736,
+              "sid": "S-1-5-32-545",
+              "type": "Allow"
+            },
+            {
+              "inherited": false,
+              "rights": 1179817,
+              "sid": "S-1-5-32-545",
+              "type": "Allow"
+            },
+            {
+              "inherited": false,
+              "rights": 268435456,
+              "sid": "S-1-5-80-956008885-3418522649-1831038044-1853292631-2271478464",
+              "type": "Allow"
+            },
+            {
+              "inherited": false,
+              "rights": 2032127,
+              "sid": "S-1-5-80-956008885-3418522649-1831038044-1853292631-2271478464",
+              "type": "Allow"
+            },
+            {
+              "inherited": false,
+              "rights": 1179817,
+              "sid": "S-1-15-2-1",
+              "type": "Allow"
+            },
+            {
+              "inherited": false,
+              "rights": -1610612736,
+              "sid": "S-1-15-2-1",
+              "type": "Allow"
+            },
+            {
+              "inherited": false,
+              "rights": 1179817,
+              "sid": "S-1-15-2-2",
+              "type": "Allow"
+            },
+            {
+              "inherited": false,
+              "rights": -1610612736,
+              "sid": "S-1-15-2-2",
+              "type": "Allow"
+            }
+          ]
+        },
+        {
+          "areAccessRulesCanonical": true,
+          "owner": "S-1-5-80-956008885-3418522649-1831038044-1853292631-2271478464",
+          "rules": [
+            {
+              "inherited": false,
+              "rights": 268435456,
+              "sid": "S-1-3-0",
+              "type": "Allow"
+            },
+            {
+              "inherited": false,
+              "rights": 268435456,
+              "sid": "S-1-5-18",
+              "type": "Allow"
+            },
+            {
+              "inherited": false,
+              "rights": 1245631,
+              "sid": "S-1-5-18",
+              "type": "Allow"
+            },
+            {
+              "inherited": false,
+              "rights": 268435456,
+              "sid": "S-1-5-32-544",
+              "type": "Allow"
+            },
+            {
+              "inherited": false,
+              "rights": 1245631,
+              "sid": "S-1-5-32-544",
+              "type": "Allow"
+            },
+            {
+              "inherited": false,
+              "rights": -1610612736,
+              "sid": "S-1-5-32-545",
+              "type": "Allow"
+            },
+            {
+              "inherited": false,
+              "rights": 1179817,
+              "sid": "S-1-5-32-545",
+              "type": "Allow"
+            },
+            {
+              "inherited": false,
+              "rights": 268435456,
+              "sid": "S-1-5-80-956008885-3418522649-1831038044-1853292631-2271478464",
+              "type": "Allow"
+            },
+            {
+              "inherited": false,
+              "rights": 2032127,
+              "sid": "S-1-5-80-956008885-3418522649-1831038044-1853292631-2271478464",
+              "type": "Allow"
+            },
+            {
+              "inherited": false,
+              "rights": 1179817,
+              "sid": "S-1-15-2-1",
+              "type": "Allow"
+            },
+            {
+              "inherited": false,
+              "rights": -1610612736,
+              "sid": "S-1-15-2-1",
+              "type": "Allow"
+            },
+            {
+              "inherited": false,
+              "rights": 1179817,
+              "sid": "S-1-15-2-2",
+              "type": "Allow"
+            },
+            {
+              "inherited": false,
+              "rights": -1610612736,
+              "sid": "S-1-15-2-2",
+              "type": "Allow"
+            }
+          ]
+        }
+      ],
+      "canonicalSystem32Handle": true,
+      "effectiveAccessVerified": false,
+      "fileVersion": "14.52.37029.0",
+      "machine": "AMD64",
+      "microsoftSignerObservation": false,
+      "nonTrustedDangerousAllow": [
+        false,
+        false,
+        false
+      ],
+      "observationOnly": true,
+      "observedMatchingExports": [
+        "__CxxFrameHandler4"
+      ],
+      "productName": "Microsoft\u00ae Visual Studio\u00ae",
+      "sha256": "a14b4a42a2c6df04d6d53a8340816023d953406f7f3d94996c7cab30c414ff63",
+      "signature": {
+        "issuer": "CN=Microsoft Windows Third Party Component CA 2013, O=Microsoft Corporation, L=Redmond, S=Washington, C=US",
+        "signatureType": "Authenticode",
+        "status": "Valid",
+        "subject": "CN=Microsoft Windows Software Compatibility Publisher, O=Microsoft Corporation, L=Redmond, S=Washington, C=US",
+        "thumbprint": "FD696F80D310D74E24DCE1F5120B8C00C67DE42A"
+      },
+      "size": 50544
+    }
+  },
+  "runtimeObservationPartial": {
+    "dllSha256": "213b2b6166e2a176c9a84766992f92b0c7de4f89f9b5ac6755e73bd6d1f56e1b",
+    "linkProvenance": {
+      "buildOutput": [
+        {
+          "mentionsCompiler": true,
+          "mentionsGuard": true,
+          "observedGuardArchives": [
+            {
+              "name": "nsh_platform_windows_cxx_guard.lib",
+              "sha256": "50d90e9a8bc81fbd2848f13f349b47ef27d40caf0b4bec381ca8fbc775d34740",
+              "size": 4122
+            }
+          ],
+          "observedGuardCompilerCommands": [
+            {
+              "commandSha256": "3e8e336f8f8cd3979850b6ba9104f286dcdc3d3d27dd32dcc3777d30cf3427f8",
+              "guardExceptionFlagsObserved": true,
+              "sha256": "d8c46a127d398eba987caecda686ec54f8563774535d364a784aaffac7daadee",
+              "size": 784232
+            }
+          ],
+          "sha256": "600e6112bba96e35423052d6b6be475e895ae2710bc550676ea0f393f332772d",
+          "size": 18058
+        }
+      ],
+      "exactCompilerAndLinkerProvenanceVerified": false,
+      "mapSha256": "dded9807e10205961c71da7ab4232f5d0f22f5cede053372d534306ab571a103",
+      "mapSize": 61134627,
+      "observationOnly": true,
+      "publicSourceSha256": {
+        "crates/nsh-platform-windows/build.rs": "32d44c5a0cb50f68951beefdc98130e73297dc83f02787ff3b405b161e5b6858",
+        "crates/nsh-platform-windows/src/cxx_guard.cpp": "80ef189f8abea60b17d2bcea028ce9a49a7e23584466f26555d89061a214c666",
+        "crates/nsh-platform-windows/src/cxx_guard.rs": "19fda5a1eacae7d5fc470ff4154be0647e86cf0fd5c0fa611c6e3020c745859f"
+      },
+      "symbols": {
+        "__CxxFrameHandler4": {
+          "matchingRows": 2,
+          "objectTokens": [
+            "VCRUNTIME140_1.dll"
+          ]
+        }
+      }
+    },
+    "module": "vcruntime140_1.dll",
+    "nativeLoadAuthorized": false,
+    "processSearch": {
+      "candidateDirCollision": false,
+      "futureChildLoaderSearchVerified": false,
+      "observationOnly": true,
+      "producerPythonAlreadyLoaded": "not-observed"
+    },
+    "symbols": [
+      "__CxxFrameHandler4"
+    ],
+    "systemRuntime": null
+  },
+  "runtimePowerShellPreflight": {
+    "acl": [
+      {
+        "areAccessRulesCanonical": true,
+        "owner": "S-1-5-18",
+        "rules": [
+          {
+            "inherited": true,
+            "rights": 2032127,
+            "sid": "S-1-5-18",
+            "type": "Allow"
+          },
+          {
+            "inherited": true,
+            "rights": 2032127,
+            "sid": "S-1-5-32-544",
+            "type": "Allow"
+          },
+          {
+            "inherited": true,
+            "rights": 1179817,
+            "sid": "S-1-5-32-545",
+            "type": "Allow"
+          },
+          {
+            "inherited": true,
+            "rights": 1179817,
+            "sid": "S-1-15-2-1",
+            "type": "Allow"
+          },
+          {
+            "inherited": true,
+            "rights": 1179817,
+            "sid": "S-1-15-2-2",
+            "type": "Allow"
+          }
+        ]
+      },
+      {
+        "areAccessRulesCanonical": true,
+        "owner": "S-1-5-80-956008885-3418522649-1831038044-1853292631-2271478464",
+        "rules": [
+          {
+            "inherited": false,
+            "rights": 268435456,
+            "sid": "S-1-3-0",
+            "type": "Allow"
+          },
+          {
+            "inherited": false,
+            "rights": 268435456,
+            "sid": "S-1-5-18",
+            "type": "Allow"
+          },
+          {
+            "inherited": false,
+            "rights": 1245631,
+            "sid": "S-1-5-18",
+            "type": "Allow"
+          },
+          {
+            "inherited": false,
+            "rights": 268435456,
+            "sid": "S-1-5-32-544",
+            "type": "Allow"
+          },
+          {
+            "inherited": false,
+            "rights": 1245631,
+            "sid": "S-1-5-32-544",
+            "type": "Allow"
+          },
+          {
+            "inherited": false,
+            "rights": -1610612736,
+            "sid": "S-1-5-32-545",
+            "type": "Allow"
+          },
+          {
+            "inherited": false,
+            "rights": 1179817,
+            "sid": "S-1-5-32-545",
+            "type": "Allow"
+          },
+          {
+            "inherited": false,
+            "rights": 268435456,
+            "sid": "S-1-5-80-956008885-3418522649-1831038044-1853292631-2271478464",
+            "type": "Allow"
+          },
+          {
+            "inherited": false,
+            "rights": 2032127,
+            "sid": "S-1-5-80-956008885-3418522649-1831038044-1853292631-2271478464",
+            "type": "Allow"
+          },
+          {
+            "inherited": false,
+            "rights": 1179817,
+            "sid": "S-1-15-2-1",
+            "type": "Allow"
+          },
+          {
+            "inherited": false,
+            "rights": -1610612736,
+            "sid": "S-1-15-2-1",
+            "type": "Allow"
+          },
+          {
+            "inherited": false,
+            "rights": 1179817,
+            "sid": "S-1-15-2-2",
+            "type": "Allow"
+          },
+          {
+            "inherited": false,
+            "rights": -1610612736,
+            "sid": "S-1-15-2-2",
+            "type": "Allow"
+          }
+        ]
+      },
+      {
+        "areAccessRulesCanonical": true,
+        "owner": "S-1-5-80-956008885-3418522649-1831038044-1853292631-2271478464",
+        "rules": [
+          {
+            "inherited": false,
+            "rights": 268435456,
+            "sid": "S-1-3-0",
+            "type": "Allow"
+          },
+          {
+            "inherited": false,
+            "rights": 268435456,
+            "sid": "S-1-5-18",
+            "type": "Allow"
+          },
+          {
+            "inherited": false,
+            "rights": 1245631,
+            "sid": "S-1-5-18",
+            "type": "Allow"
+          },
+          {
+            "inherited": false,
+            "rights": 268435456,
+            "sid": "S-1-5-32-544",
+            "type": "Allow"
+          },
+          {
+            "inherited": false,
+            "rights": 1245631,
+            "sid": "S-1-5-32-544",
+            "type": "Allow"
+          },
+          {
+            "inherited": false,
+            "rights": -1610612736,
+            "sid": "S-1-5-32-545",
+            "type": "Allow"
+          },
+          {
+            "inherited": false,
+            "rights": 1179817,
+            "sid": "S-1-5-32-545",
+            "type": "Allow"
+          },
+          {
+            "inherited": false,
+            "rights": 268435456,
+            "sid": "S-1-5-80-956008885-3418522649-1831038044-1853292631-2271478464",
+            "type": "Allow"
+          },
+          {
+            "inherited": false,
+            "rights": 2032127,
+            "sid": "S-1-5-80-956008885-3418522649-1831038044-1853292631-2271478464",
+            "type": "Allow"
+          },
+          {
+            "inherited": false,
+            "rights": 1179817,
+            "sid": "S-1-15-2-1",
+            "type": "Allow"
+          },
+          {
+            "inherited": false,
+            "rights": -1610612736,
+            "sid": "S-1-15-2-1",
+            "type": "Allow"
+          },
+          {
+            "inherited": false,
+            "rights": 1179817,
+            "sid": "S-1-15-2-2",
+            "type": "Allow"
+          },
+          {
+            "inherited": false,
+            "rights": -1610612736,
+            "sid": "S-1-15-2-2",
+            "type": "Allow"
+          }
+        ]
+      }
+    ],
+    "canonicalSystem32Handle": true,
+    "effectiveAccessVerified": false,
+    "fileVersion": "14.52.37029.0",
+    "machine": "AMD64",
+    "microsoftSignerObservation": false,
+    "nonTrustedDangerousAllow": [
+      false,
+      false,
+      false
+    ],
+    "observationOnly": true,
+    "observedMatchingExports": [],
+    "productName": "Microsoft\u00ae Visual Studio\u00ae",
+    "sha256": "a14b4a42a2c6df04d6d53a8340816023d953406f7f3d94996c7cab30c414ff63",
+    "signature": {
+      "issuer": "CN=Microsoft Windows Third Party Component CA 2013, O=Microsoft Corporation, L=Redmond, S=Washington, C=US",
+      "signatureType": "Authenticode",
+      "status": "Valid",
+      "subject": "CN=Microsoft Windows Software Compatibility Publisher, O=Microsoft Corporation, L=Redmond, S=Washington, C=US",
+      "thumbprint": "FD696F80D310D74E24DCE1F5120B8C00C67DE42A"
+    },
+    "size": 50544
+  },
+  "rustc": "rustc 1.99.1 (58cf8f9c3 2026-10-13)",
+  "schema": "nsh-windows-0111-producer-observation-v4",
+  "sourceCompletenessVerified": false,
+  "sourceCorrespondenceVerified": false,
+  "sourceRunAttempt": 1,
+  "sourceRunId": 52571014046,
+  "status": "PRODUCER_OBSERVATION_FAILED",
+  "target": "x86_64-pc-windows-msvc",
+  "toolchainObservation": null,
+  "toolchainPreflight": {
+    "locatorSha256": "c54f3b7c9164ea9a0db8641e81ecdda80c2664ef5a47c4191406f848cc07c662",
+    "observationOnly": true,
+    "tools": {
+      "cl.exe": {
+        "bannerSha256": "ca01b898fe1f22a5ddcae74b97796987cc86129f9bea3a01723e35a68f78b577",
+        "sha256": "d8c46a127d398eba987caecda686ec54f8563774535d364a784aaffac7daadee",
+        "size": 784232,
+        "version": "19.52.37032"
+      },
+      "dumpbin.exe": {
+        "bannerSha256": "8b1ca43fc1095b8bddfcbf9e623e6605885995da4705e284560aa2b9674d0ad4",
+        "sha256": "91fb8a48a31959b2e27a605615fe20a1fac1293a43d2aa5385a190e02363b4da",
+        "size": 23376,
+        "version": "14.52.37032.0"
+      },
+      "link.exe": {
+        "bannerSha256": "4cb8027159b0054ccf691b14a012428975578ee6567ec2aff35bf2682de70081",
+        "sha256": "5aaf9365fabd86eb2a7f3fccd85c835e1453c462a93d44270058ba583414c276",
+        "size": 3592544,
+        "version": "14.52.37032.0"
+      }
+    },
+    "toolsetConfigSha256": "ffd7b8b8e9100069d8c64df4984d8c6fef2087958dd4b91b7cc71d8468e46e8f",
+    "toolsetVersion": "14.52.37025"
+  },
+  "toolchainPreflightFailure": null,
+  "validatedSourceRevision": "2216608bb9ffe4df3b27f1dce71cb1196ec05aab",
+  "validatedSourceTree": "a8134a857dc4188b8406cdd9de3ff29a8748ede1",
+  "workflowPath": ".github/workflows/rillframe-windows-desktop-release-r2.yml",
+  "workspaceAssetsSha256": "4172b2c8e3738e1472fa2cfec3dac729e3bf3187d0736d423598ed26cf9c0c2c"
+}

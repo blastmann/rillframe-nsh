@@ -1,5 +1,5 @@
 """Bounded, observation-only MSVC/FH4 evidence. No native candidate load or release authority."""
-import hashlib,json,os,re,stat,subprocess,time
+import hashlib,json,os,re,stat,struct,subprocess,time,uuid
 from pathlib import Path
 HEX=re.compile(r"[0-9a-f]{64}\Z")
 TOOLS=("cl.exe","link.exe","dumpbin.exe")
@@ -114,6 +114,50 @@ def validate_failure(value):
     for row in p["tools"].values():
         need(type(row) is dict and set(row)=={"sha256","size","version","bannerSha256"} and all(type(row[k]) is str and HEX.fullmatch(row[k]) for k in ("sha256","bannerSha256")) and type(row["size"]) is int and 0<row["size"]<=MAX_TOOL and type(row["version"]) is str and re.fullmatch(r"[0-9]+(?:\.[0-9]+){2,3}",row["version"]),"Invalid completed tool probe")
 
+def guard_object_from_args(args,outdir):
+    # Exact pinned cc 1.8.0 command_helpers.rs uses hashed .o even for MSVC,
+    # and passes concatenated -Fo<dst>. Bind the actual compiler output, not a filename glob.
+    outputs=[arg[3:] for arg in args if arg.startswith("-Fo")]
+    need(len(outputs)==1 and outputs[0],"Exact single cc guard output argument absent")
+    obj=Path(outputs[0]);outdir=Path(outdir)
+    need(obj.is_absolute() and obj.parent==outdir and re.fullmatch(r"[0-9a-f]{16}-cxx_guard\.o",obj.name),"Exact cc guard output path differs")
+    return obj
+
+def verify_coff_archive_member(obj, archive, expected_name):
+    # Recognize ordinary AMD64 COFF and the documented Microsoft BigObj variant.
+    need(re.fullmatch(r"[0-9a-f]{16}-cxx_guard\.o",expected_name) and 20<=len(obj)<=64<<20 and len(archive)<=64<<20, "Invalid guard COFF material bounds")
+    machine,sections=struct.unpack_from("<HH",obj);header=20
+    if machine==0 and sections==0xffff:
+        need(len(obj)>=56,"Truncated BigObj header")
+        ver,machine=struct.unpack_from("<HH",obj,4);sections=struct.unpack_from("<I",obj,44)[0];header=56
+        need(ver>=2 and obj[12:28]==uuid.UUID("d1baa1c7-baee-4ba9-af20-faf66aa4dcb8").bytes_le,"Not Microsoft BigObj")
+    else:need(struct.unpack_from("<H",obj,16)[0]==0,"COFF object has optional image header")
+    need(machine==0x8664 and 0<sections and header+40*sections<=len(obj),"Guard object is not bounded AMD64 COFF")
+    need(archive.startswith(b"!<arch>\n"),"Invalid COFF archive signature")
+    at=8;members=[];longnames=None
+    while at<len(archive):
+        need(at+60<=len(archive) and archive[at+58:at+60]==b"`\n","Malformed COFF archive header")
+        name=archive[at:at+16].decode("ascii").rstrip();size_text=archive[at+48:at+58].decode("ascii").strip()
+        need(size_text.isdecimal(),"Malformed COFF archive member size");size=int(size_text);start=at+60;end=start+size
+        need(end<=len(archive),"Truncated COFF archive member");body=archive[start:end]
+        if name=="//":need(longnames is None,"Duplicate COFF archive longname table");longnames=body
+        elif name not in ("/","/SYM64/"):members.append((name,body))
+        at=end+(size&1)
+        need(at<=len(archive) and ((size&1)==0 or archive[end:at]==b"\n"),"Invalid COFF archive alignment")
+    need(0<len(members)<=10000 and at==len(archive),"Malformed COFF archive inventory")
+    hits=[]
+    for token,body in members:
+        if token.startswith("/"):
+            need(token[1:].isdecimal() and longnames is not None,"Unknown COFF archive member token")
+            offset=int(token[1:]);need(0<=offset<len(longnames) and (offset==0 or longnames[offset-1] in (0,10)),"Invalid COFF archive name offset")
+            tail=longnames[offset:];ends=[i for i in (tail.find(b"\0"),tail.find(b"/\n")) if i>=0];need(bool(ends),"Unterminated COFF archive longname")
+            name=tail[:min(ends)].decode("ascii")
+        else:name=token.rstrip("/")
+        leaf=name.replace("\\","/").rsplit("/",1)[-1]
+        if leaf.casefold()==expected_name.casefold():hits.append(body)
+    need(len(hits)==1 and hits[0]==obj,"Exact guard object bytes absent or duplicate in COFF archive")
+    return {"objectMachine":"AMD64","archiveMemberName":expected_name,"archiveMemberSha256":sha(obj)}
+
 def guard_trace(target,cl,cl_id):
     candidates=[]
     for out in sorted((target/"release/build").glob("nsh-platform-windows-*/output")):
@@ -128,10 +172,13 @@ def guard_trace(target,cl,cl_id):
             argv=re.findall(r'"(?:[^"\\]|\\.)*"',line[match.end():]);args=[json.loads(x) for x in argv]
             eh=[x for x in args if re.fullmatch(r"(?i)[/-]EH[^ ]*",x)]
             need(eh in (["/EHs","/EHc-"],["/EHsc","/EHs","/EHc-"]) and "/Gy" in args and not any(re.fullmatch(r"(?i)[/-]d2FH4[^ ]*",x) for x in args),"Guard effective exception flags differ")
-            objects=[x for x in (out.parent/"out").glob("*.obj") if "cxx_guard" in x.name.lower()]
-            libs=[x for x in (out.parent/"out").glob("*.lib") if x.stem.lower() in (GUARD,"lib"+GUARD)]
-            need(len(objects)==len(libs)==1,"Exact guard object/archive absent")
-            candidates.append((objects[0],libs[0],{"commandSha256":sha(line.encode("utf-8")),"buildOutputSha256":meta["sha256"],"effectiveExceptionFlags":["/EHs","/EHc-","/Gy"],"explicitFh4OverrideObserved":False,"object":public_file(objects[0],64<<20),"archive":public_file(libs[0],64<<20)}))
+            outdir=out.parent/"out"
+            obj=guard_object_from_args(args,outdir)
+            archive=outdir/(GUARD+".lib")
+            oi=public_file(obj,64<<20);ai=public_file(archive,64<<20);ob=obj.read_bytes();ab=archive.read_bytes()
+            need(sha(ob)==oi["sha256"] and sha(ab)==ai["sha256"],"Guard COFF material bytes changed")
+            membership=verify_coff_archive_member(ob,ab,obj.name)
+            candidates.append((obj,archive,{"commandSha256":sha(line.encode("utf-8")),"buildOutputSha256":meta["sha256"],"effectiveExceptionFlags":["/EHs","/EHc-","/Gy"],"explicitFh4OverrideObserved":False,"object":oi,"archive":ai,**membership}))
     need(len(candidates)==1,"Exact single actual guard compiler invocation absent")
     return candidates[0]
 
@@ -146,18 +193,56 @@ def parse_outputs(object_symbols,archive_symbols,imports,link_log,link_path):
         if "referenced in" in neighborhood and "loaded" in neighborhood and "cxx_guard" in neighborhood and "vcruntime" in neighborhood:causal+=1
     return {"objectUndefinedFh4":undef(object_symbols),"archiveUndefinedFh4":undef(archive_symbols),"archiveMemberObserved":"cxx_guard" in text(archive_symbols).lower(),"finalDumpbinFh4":SYMBOL in text(imports) and "vcruntime140_1.dll" in text(imports).lower(),"actualLinkerInvocationObserved":actual_link,"verboseCausalRows":causal}
 
+class CaptureFailure(ValueError):
+    def __init__(self,stage,reason,completed):
+        super().__init__("MSVC FH4 capture failed")
+        self.observation={"stage":stage,"reason":reason,"completed":completed,"nativeLoadAuthorized":False}
+
+CAPTURE_STAGES=("tool-identity-before","guard-compiler-object-archive","dumpbin-object-symbols","dumpbin-archive-symbols","dumpbin-final-imports","link-log","parse-observed-indicators","tool-identity-after","guard-material-recheck")
+CAPTURE_PROGRESS=("guard","dumpbinObjectSymbolsSha256","dumpbinArchiveSymbolsSha256","dumpbinImportsSha256","linkLogSha256","linkLogSize","peIntFh4","objectUndefinedFh4","archiveUndefinedFh4","archiveMemberObserved","finalDumpbinFh4","actualLinkerInvocationObserved","verboseCausalRows")
+
 def capture(paths,preflight,target,work,env,dll,link_log,pe_symbols):
-    cl,link,dumpbin=(paths[n] for n in TOOLS)
-    for n,path in paths.items():need(public_file(path,MAX_TOOL)=={k:preflight["tools"][n][k] for k in ("sha256","size")},"Tool changed before final observation")
-    obj,archive,guard=guard_trace(target,cl,{k:preflight["tools"]["cl.exe"][k] for k in ("sha256","size")})
-    obj_raw=bounded_command([dumpbin,"/symbols",obj],work,env,work/"guard-object-symbols.txt",MAX_DUMP,60)
-    lib_raw=bounded_command([dumpbin,"/symbols",archive],work,env,work/"guard-archive-symbols.txt",MAX_DUMP,60)
-    dll_raw=bounded_command([dumpbin,"/imports",dll],work,env,work/"final-dll-imports.txt",MAX_DUMP,60)
-    log=link_log.read_bytes();need(0<len(log)<=MAX_LOG,"Bounded linker log unavailable")
-    indicators=parse_outputs(obj_raw,lib_raw,dll_raw,log,link)
-    for n,path in paths.items():need(public_file(path,MAX_TOOL)=={k:preflight["tools"][n][k] for k in ("sha256","size")},"Tool changed after final observation")
-    need(public_file(obj,64<<20)==guard["object"] and public_file(archive,64<<20)==guard["archive"],"Guard object/archive changed")
-    return {"observationOnly":True,"nativeLoadAuthorized":False,"guard":guard,"dumpbinObjectSymbolsSha256":sha(obj_raw),"dumpbinArchiveSymbolsSha256":sha(lib_raw),"dumpbinImportsSha256":sha(dll_raw),"linkLogSha256":sha(log),"linkLogSize":len(log),"peIntFh4":SYMBOL in pe_symbols,**indicators,"completeProvenanceVerified":False}
+    progress={};stage="tool-identity-before"
+    try:
+        cl,link,dumpbin=(paths[n] for n in TOOLS)
+        for n,path in paths.items():need(public_file(path,MAX_TOOL)=={k:preflight["tools"][n][k] for k in ("sha256","size")},"Tool changed before final observation")
+        stage="guard-compiler-object-archive"
+        obj,archive,guard=guard_trace(target,cl,{k:preflight["tools"]["cl.exe"][k] for k in ("sha256","size")});progress["guard"]=guard
+        stage="dumpbin-object-symbols"
+        obj_raw=bounded_command([dumpbin,"/symbols",obj],work,env,work/"guard-object-symbols.txt",MAX_DUMP,60);progress["dumpbinObjectSymbolsSha256"]=sha(obj_raw)
+        stage="dumpbin-archive-symbols"
+        lib_raw=bounded_command([dumpbin,"/symbols",archive],work,env,work/"guard-archive-symbols.txt",MAX_DUMP,60);progress["dumpbinArchiveSymbolsSha256"]=sha(lib_raw)
+        stage="dumpbin-final-imports"
+        dll_raw=bounded_command([dumpbin,"/imports",dll],work,env,work/"final-dll-imports.txt",MAX_DUMP,60);progress["dumpbinImportsSha256"]=sha(dll_raw)
+        stage="link-log"
+        log=link_log.read_bytes();need(0<len(log)<=MAX_LOG,"Bounded linker log unavailable");progress.update(linkLogSha256=sha(log),linkLogSize=len(log))
+        stage="parse-observed-indicators"
+        indicators=parse_outputs(obj_raw,lib_raw,dll_raw,log,link);progress.update(peIntFh4=SYMBOL in pe_symbols,**indicators)
+        stage="tool-identity-after"
+        for n,path in paths.items():need(public_file(path,MAX_TOOL)=={k:preflight["tools"][n][k] for k in ("sha256","size")},"Tool changed after final observation")
+        stage="guard-material-recheck"
+        need(public_file(obj,64<<20)==guard["object"] and public_file(archive,64<<20)==guard["archive"],"Guard object/archive changed")
+        return {"observationOnly":True,"nativeLoadAuthorized":False,**progress,"completeProvenanceVerified":False}
+    except (OSError,ValueError,KeyError,subprocess.SubprocessError) as problem:
+        reason=("KEY_MISSING" if isinstance(problem,KeyError) else "PATH_NOT_FOUND" if isinstance(problem,FileNotFoundError) else "OS_ERROR" if isinstance(problem,OSError) else "COMMAND_FAILED" if isinstance(problem,subprocess.SubprocessError) else "VALIDATION_FAILED")
+        raise CaptureFailure(stage,reason,progress) from None
+
+def validate_capture_failure(value):
+    need(type(value) is dict and set(value)=={"stage","reason","completed","nativeLoadAuthorized"} and value["stage"] in CAPTURE_STAGES and value["reason"] in PREFLIGHT_REASONS and value["nativeLoadAuthorized"] is False,"Invalid finite FH4 capture failure")
+    n=CAPTURE_STAGES.index(value["stage"]);p=value["completed"]
+    lengths=(0,0,1,2,3,4,6,13,13)
+    need(type(p) is dict and set(p)==set(CAPTURE_PROGRESS[:lengths[n]]),"FH4 completed capture stage differs")
+    digest=lambda v:type(v) is str and HEX.fullmatch(v) is not None
+    if "guard" in p:
+        guard=p["guard"];need(type(guard) is dict and set(guard)=={"commandSha256","buildOutputSha256","effectiveExceptionFlags","explicitFh4OverrideObserved","object","archive","objectMachine","archiveMemberName","archiveMemberSha256"} and guard["effectiveExceptionFlags"]==["/EHs","/EHc-","/Gy"] and guard["explicitFh4OverrideObserved"] is False and digest(guard["commandSha256"]) and digest(guard["buildOutputSha256"]),"Malformed completed guard identity")
+        need(guard["objectMachine"]=="AMD64" and re.fullmatch(r"[0-9a-f]{16}-cxx_guard\.o",guard["archiveMemberName"]) and guard["archiveMemberSha256"]==guard["object"]["sha256"],"Malformed exact completed guard archive membership")
+        for k in ("object","archive"):
+            row=guard[k];need(type(row) is dict and set(row)=={"sha256","size"} and digest(row["sha256"]) and type(row["size"]) is int and 0<row["size"]<=64<<20,"Malformed completed guard material")
+    for key,val in p.items():
+        if key.endswith("Sha256"):need(digest(val),"Malformed completed capture digest")
+        elif key=="linkLogSize":need(type(val) is int and 0<val<=MAX_LOG,"Malformed completed capture size")
+        elif key=="verboseCausalRows":need(type(val) is int and 0<=val<=1000000,"Malformed completed causal row count")
+        elif key not in ("guard",):need(type(val) is bool,"Malformed completed indicator")
 
 def validate(preflight,final):
     def digest(x):return type(x) is str and HEX.fullmatch(x) is not None
@@ -168,6 +253,7 @@ def validate(preflight,final):
     need(set(final)=={"observationOnly","nativeLoadAuthorized","guard","dumpbinObjectSymbolsSha256","dumpbinArchiveSymbolsSha256","dumpbinImportsSha256","linkLogSha256","linkLogSize","peIntFh4","objectUndefinedFh4","archiveUndefinedFh4","archiveMemberObserved","finalDumpbinFh4","actualLinkerInvocationObserved","verboseCausalRows","completeProvenanceVerified"} and final["observationOnly"] is True and final["nativeLoadAuthorized"] is False and final["completeProvenanceVerified"] is False,"Malformed FH4 observation authority")
     need(all(digest(final[x]) for x in ("dumpbinObjectSymbolsSha256","dumpbinArchiveSymbolsSha256","dumpbinImportsSha256","linkLogSha256")) and type(final["linkLogSize"]) is int and 0<final["linkLogSize"]<=MAX_LOG and type(final["verboseCausalRows"]) is int and 0<=final["verboseCausalRows"]<=1000000,"Malformed bounded provenance metadata")
     need(all(type(final[k]) is bool for k in ("peIntFh4","objectUndefinedFh4","archiveUndefinedFh4","archiveMemberObserved","finalDumpbinFh4","actualLinkerInvocationObserved")),"Malformed observed FH4 flags")
-    guard=final["guard"];need(set(guard)=={"commandSha256","buildOutputSha256","effectiveExceptionFlags","explicitFh4OverrideObserved","object","archive"} and guard["effectiveExceptionFlags"]==["/EHs","/EHc-","/Gy"] and guard["explicitFh4OverrideObserved"] is False and digest(guard["commandSha256"]) and digest(guard["buildOutputSha256"]),"Malformed guard identity")
+    guard=final["guard"];need(set(guard)=={"commandSha256","buildOutputSha256","effectiveExceptionFlags","explicitFh4OverrideObserved","object","archive","objectMachine","archiveMemberName","archiveMemberSha256"} and guard["effectiveExceptionFlags"]==["/EHs","/EHc-","/Gy"] and guard["explicitFh4OverrideObserved"] is False and digest(guard["commandSha256"]) and digest(guard["buildOutputSha256"]),"Malformed guard identity")
+    need(guard["objectMachine"]=="AMD64" and re.fullmatch(r"[0-9a-f]{16}-cxx_guard\.o",guard["archiveMemberName"]) and guard["archiveMemberSha256"]==guard["object"]["sha256"],"Malformed exact guard archive membership")
     for k in ("object","archive"):
         x=guard[k];need(set(x)=={"sha256","size"} and digest(x["sha256"]) and type(x["size"]) is int and 0<x["size"]<=64<<20,"Malformed guard material")

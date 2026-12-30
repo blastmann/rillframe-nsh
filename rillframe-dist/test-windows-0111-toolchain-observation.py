@@ -32,6 +32,26 @@ class Observation(unittest.TestCase):
         with TemporaryDirectory() as tmp:
             with self.assertRaises(M["PreflightFailure"]) as ctx:M["discover"](pathlib.Path(tmp),{})
             self.assertEqual(ctx.exception.observation,good)
+    def test_exact_cc_1_8_output_and_coff_archive_membership(self):
+        import struct
+        from tempfile import TemporaryDirectory
+        with TemporaryDirectory() as tmp:
+            out=pathlib.Path(tmp).resolve();name="0123456789abcdef-cxx_guard.o";obj=out/name
+            self.assertEqual(M["guard_object_from_args"](["/EHs","/EHc-","/Gy","-Fo"+str(obj)],out),obj)
+            for args in (["-Fo"+str(obj.with_suffix(".obj"))],["-Fo"+str(obj),"-Fo"+str(obj)],["-Fo"+str(out.parent/name)],["-Fo"+str(out/"arbitrary-cxx_guard.o")],[]):
+                with self.assertRaises(ValueError):M["guard_object_from_args"](args,out)
+            raw=struct.pack("<HHIIIHH",0x8664,1,0,0,0,0,0)+b"\0"*40
+            def member(n,body):
+                header=n.encode().ljust(16)+b"0".ljust(12)+b"0".ljust(6)+b"0".ljust(6)+b"0".ljust(8)+str(len(body)).encode().ljust(10)+b"`\n"
+                return header+body+(b"\n" if len(body)&1 else b"")
+            ar=b"!<arch>\n"+member("//",name.encode()+b"\0")+member("/0",raw)
+            row=M["verify_coff_archive_member"](raw,ar,name);self.assertEqual(row["objectMachine"],"AMD64");self.assertEqual(row["archiveMemberSha256"],M["sha"](raw))
+            for objbytes,archive in ((b"\x4c\x01"+raw[2:],ar),(raw,ar[:-1]+b"x"),(raw,ar+member("/0",raw)),(raw,b"!<arch>\n"+member("//",b"0123456789abcdef-other.o\0")+member("/0",raw))):
+                with self.assertRaises(ValueError):M["verify_coff_archive_member"](objbytes,archive,name)
+    def test_finite_capture_failure_diagnostic(self):
+        good={"stage":"guard-compiler-object-archive","reason":"VALIDATION_FAILED","completed":{},"nativeLoadAuthorized":False};M["validate_capture_failure"](good)
+        for bad in ({**good,"stage":"private-path"},{**good,"nativeLoadAuthorized":True},{**good,"completed":{"dumpbinObjectSymbolsSha256":"a"*64}},{**good,"stage":"dumpbin-object-symbols"}):
+            with self.assertRaises(ValueError):M["validate_capture_failure"](bad)
     def test_preflight_never_implies_authority(self):
         x={"observationOnly":True,"toolsetVersion":"14.52.37029","locatorSha256":"a"*64,"toolsetConfigSha256":"b"*64,"tools":{n:{"sha256":"c"*64,"size":100,"version":"14.52.37029","bannerSha256":"d"*64} for n in M["TOOLS"]}}
         M["validate"](x,None)

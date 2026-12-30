@@ -14,7 +14,7 @@ U=runpy.run_path(str(HERE/"windows-0111-restricted-native-candidate.py"))
 H=W.HANDLE;D=W.DWORD;P=C.c_void_p;B=W.BOOL
 CAP=4096;DEADLINE=30
 SOURCES=("windows-0111-standard-user-child.py","windows-0111-standard-user-contract.py","windows-0111-standard-user-account.py","windows-0111-restricted-access-observation.py","windows-0111-restricted-native-candidate.py","windows-0111-standard-user-runtime.py","windows-0111-native-owner-policy-proposal.json","windows-0111-standard-user-admission.py","windows-0111-standard-user-policy-proposal.json")
-HOST_KEYS=(*U["HOSTED_KEYS"],"RF_STANDARD_USER_PREFLIGHT_0111")
+HOST_KEYS=(*U["HOSTED_KEYS"],"RF_STANDARD_USER_PREFLIGHT_0111","RF_STANDARD_USER_CPWL_0111")
 class JobError(Exception):
     def __init__(self,stage):super().__init__(stage if stage in STAGES else "unverified")
 STAGES=frozenset(("unverified","owner","inputs","pipe","attributes","create","job","token","identity","resume","capture","drain","close","proof"))
@@ -107,7 +107,7 @@ def no_process_drain(process_created,proc):
     # cannot establish absence of a child or allow ledger/account cleanup.
     return process_created is False and proc is None
 def _run_harmless(ledger,account_api,primary,account,expected_token,privileges,desktop_name,profile,temp,work,claim,policy,trace):
-    G["require_preflight_admission"](os.environ) # hardfalse before all APIs
+    G["require_cpas_admission"](os.environ) # retired; CPWL never enables this backend
     trace.begin("owner")
     need(os.name=="nt" and type(ledger) is JobLedger and threading.current_thread() is threading.main_thread() and threading.active_count()==1,"owner")
     trace.begin("claim");G["validate_token"](expected_token,account[1])

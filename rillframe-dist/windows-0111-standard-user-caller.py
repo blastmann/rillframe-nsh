@@ -54,7 +54,7 @@ def failure(expected,problem):
     return {"schema":9,"status":"STANDARD_USER_PREFLIGHT_NONPASS","failureBoundary":failure_code(problem),"membershipDiagnostic":diagnostic,"tokenDiagnostic":token_diagnostic,"materialDiagnostic":material_diagnostic,"ownerDiagnostic":owner_diagnostic,"profileDiagnostic":profile_diagnostic,"uiDiagnostic":ui_diagnostic,"jobDiagnostic":job_diagnostic,"membershipProvisioning":provisioning,"accountCleanupStage":cleanup_stage,**expected,"restrictedBaseline":{"status":"NOT_PASS","runId":G["RESTRICTED_RUN"],"jobId":G["RESTRICTED_JOB"],"artifactId":G["RESTRICTED_ARTIFACT"],"receiptSha256":G["RESTRICTED_RECEIPT"]},"accountCleanupVerified":cleanup,"externalCallerVerified":False,"cargoInvoked":False,"candidateLoaded":False,"nativeLoadAuthorized":False,"releaseAuthorized":False,"retentionAuthorized":False}
 def main():
     # No output/scratch/account/API before exact immutable source admission.
-    policy=G["require_preflight_admission"](os.environ)
+    policy=G["require_cpas_admission"](os.environ)
     need(os.name=="nt")
     obs=runpy.run_path(str(HERE/"observe-windows-0111-producer.py"))
     head=obs["run"](["git","rev-parse","HEAD"]);tree=obs["run"](["git","rev-parse","HEAD^{tree}"])

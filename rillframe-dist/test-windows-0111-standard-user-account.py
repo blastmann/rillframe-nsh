@@ -31,7 +31,7 @@ class AccountTest(unittest.TestCase):
         for n in ("","../","a"*31,"A"*32):
             with self.assertRaises(E):M["account_name"](n)
     def test_no_actual_api_before_gate(self):
-        with patch.dict(os.environ,{"RF_STANDARD_USER_PREFLIGHT_0111":"false"}),patch.object(C,"WinDLL",side_effect=AssertionError("unexpected Win32"),create=True) as win:
+        with patch.dict(os.environ,{"RF_STANDARD_USER_PREFLIGHT_0111":"false","RF_STANDARD_USER_CPWL_0111":"false"}),patch.object(C,"WinDLL",side_effect=AssertionError("unexpected Win32"),create=True) as win:
             with self.assertRaises(ValueError):M["AccountAPIs"]()
             win.assert_not_called()
     def test_zero_mutable_secret_even_exception(self):

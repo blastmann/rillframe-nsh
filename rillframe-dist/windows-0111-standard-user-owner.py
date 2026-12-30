@@ -168,7 +168,7 @@ def run_preflight(policy,expected):
     # Actual immutable activation is absent. Future reviewed successor must
     # bind canonical policy bytes, source pins, exact privilege list, hosted
     # runner temp and interpreter; no caller supplied dict can grant authority.
-    G["require_preflight_admission"](os.environ)
+    G["require_cpas_admission"](os.environ)
     need(G["exact"](policy,"pythonPath pythonSha256 sourcePins privilegeNames modulePins admissionSha256") and type(policy["privilegeNames"]) is list)
     need(expected["policySha256"]==policy["admissionSha256"])
     nonce=expected["nonce"];priv=tuple(policy["privilegeNames"]);resources=OwnerResources();trace=STAGE["LifecycleTrace"]();profile_trace=S["ProfileTrace"]();ui_trace=S["UITrace"]();job_trace=J["JobTrace"]()

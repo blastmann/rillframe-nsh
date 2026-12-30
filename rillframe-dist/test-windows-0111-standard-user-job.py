@@ -20,7 +20,7 @@ class Tests(unittest.TestCase):
         with self.assertRaises(J["JobError"]):J["validate_proof"](G["canonical"](q),self.claim)
         with self.assertRaises(J["JobError"]):J["validate_proof"](G["canonical"](self.proof)+b"\n",self.claim)
     def test_actual_apis_hardfalse(self):
-        with patch.dict(os.environ,{"RF_STANDARD_USER_PREFLIGHT_0111":"false"}),patch.object(C,"WinDLL",side_effect=AssertionError("no actual APIs"),create=True) as w:
+        with patch.dict(os.environ,{"RF_STANDARD_USER_PREFLIGHT_0111":"false","RF_STANDARD_USER_CPWL_0111":"false"}),patch.object(C,"WinDLL",side_effect=AssertionError("no actual APIs"),create=True) as w:
             for f,args in [(J["run_harmless"],(None,)*12),(O["run_preflight"],(None,None))]:
                 with self.assertRaises(ValueError):f(*args)
             child=runpy.run_path(str(HERE/"windows-0111-standard-user-child.py"))
@@ -43,7 +43,7 @@ class Tests(unittest.TestCase):
         x.complete_resources();x.account_closed_ready()
         with self.assertRaises(ValueError):x.complete_resources()
     def test_minimal_env(self):
-        e={"RF_STANDARD_USER_PREFLIGHT_0111":"true","RF_NATIVE_HOST_0111":"false","RF_NATIVE_0111":"false","RF_NATIVE_BASELINE_0111":"false","GITHUB_ACTIONS":"true","RUNNER_ENVIRONMENT":"github-hosted","RUNNER_OS":"Windows","GITHUB_REPOSITORY":G["REPO"],"GITHUB_EVENT_NAME":"workflow_dispatch","GITHUB_RUN_ATTEMPT":"1","GITHUB_REF":G["REF"],"GITHUB_WORKFLOW_REF":G["WORKFLOW"],"RF_EXPECTED_RECIPE_SHA":"d"*40,"GITHUB_SHA":"d"*40,"RF_EXPECTED_RECIPE_TREE":"e"*40,"GITHUB_RUN_ID":"123","GITHUB_TOKEN":"not forwarded","PATH":"not forwarded"}
+        e={"RF_STANDARD_USER_PREFLIGHT_0111":"true","RF_STANDARD_USER_CPWL_0111":"false","RF_NATIVE_HOST_0111":"false","RF_NATIVE_0111":"false","RF_NATIVE_BASELINE_0111":"false","GITHUB_ACTIONS":"true","RUNNER_ENVIRONMENT":"github-hosted","RUNNER_OS":"Windows","GITHUB_REPOSITORY":G["REPO"],"GITHUB_EVENT_NAME":"workflow_dispatch","GITHUB_RUN_ATTEMPT":"1","GITHUB_REF":G["REF"],"GITHUB_WORKFLOW_REF":G["WORKFLOW"],"RF_EXPECTED_RECIPE_SHA":"d"*40,"GITHUB_SHA":"d"*40,"RF_EXPECTED_RECIPE_TREE":"e"*40,"GITHUB_RUN_ID":"123","GITHUB_TOKEN":"not forwarded","PATH":"not forwarded"}
         result=J["child_environment"](e,Path("C:/Windows"),Path("C:/Users/rf"),Path("D:/scope/temp"))
         self.assertNotIn("GITHUB_TOKEN",result);self.assertEqual(result["PATH"],str(Path("C:/Windows/System32")));self.assertEqual(set(result),set(J["HOST_KEYS"])|{"SystemRoot","WINDIR","PATH","USERPROFILE","TEMP","TMP","PYTHONNOUSERSITE"})
     def test_job_diagnostic_actual_prelaunch_api_failure(self):

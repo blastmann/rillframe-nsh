@@ -445,6 +445,7 @@ def owned_account(api,nonce,privilege_names):
     If creation occurred yet identity cannot be observed, do not guess or
     delete by name. The disposable VM is the safety boundary.
     """
+    if isinstance(api,AccountAPIs):G["require_cpas_admission"](os.environ)
     name=account_name(nonce);need(api.get(name) is None,"account-existing")
     identity=None;token=None;created=False;yielded=False;membership_failure=None
     try:

@@ -37,6 +37,10 @@ HOST_FIX_BASE="ffed655bf51f0c4187d3727678b1e552485bb5b6"
 HOST_FIX_BASE_TREE="7b690458c1fb0b26ec20173600e85b992bcb0ede"
 HOST_FIX_MATERIAL_FILES={'rillframe-dist/windows-0111-native-host-preflight.py': '0f80a65686acb9928d3ed255f490db98fc22827e6ddc9ab2b925fc2d21fc659b', 'rillframe-dist/test-windows-0111-native-host-preflight.py': '7f645f27af4eb7d16d4de333f00bb16596b7663da265e6d526578e32dadf9745', 'rillframe-dist/windows-0111-native-host-preflight.md': 'cbe597144418a19c9746c8bbc7e46f55d5be83e24ffdf3d20e53b5f41bc2cf95'}
 HOST_FIX_PATHS=set(HOST_FIX_MATERIAL_FILES)|{"rillframe-dist/observe-windows-0111-producer.py"}
+STANDARD_CPWL_ACTIVATION_BASE="05202a915ed62b4ddd6fbf57da4ed1b62a1f8fa8"
+STANDARD_CPWL_ACTIVATION_TREE="cf8042b66944d00b8927f2abf1014375d4fd776e"
+STANDARD_CPWL_ACTIVATION_MATERIAL_FILES={'.github/workflows/rillframe-windows-desktop-release-r2.yml': 'bd236adda8576c9134e331cf3d0405e82f62ed0f78483ecf74f460a03ac5182a', 'rillframe-dist/WINDOWS-0111-STANDARD-USER-NATIVE-CONTRACT.md': 'e60b79d89c954b0c72e7f33b17c6f3fd73149e36e48afb4850fc67e032971832', 'rillframe-dist/test-windows-0111-standard-user-account.py': '83bcff24ddedd5ab3bad57ba4503d627f22090ce01f96d878066121e54684a58', 'rillframe-dist/test-windows-0111-standard-user-contract.py': '7233882b8a429db0d325b89df41847c6ec8981c324cecb680da5a7e195299a7e', 'rillframe-dist/test-windows-0111-standard-user-cpwl.py': '1d0779d05be5052c79ad840899f121fa85ba400079b9d19ca5ea72c0eec1ce99', 'rillframe-dist/test-windows-0111-standard-user-job.py': 'd2e625f8b5c84b1b3ba7ca18bd1839d89885adc0300ab5372cd031692a6d3f1b', 'rillframe-dist/test-windows-0111-standard-user-policy.py': '7082bd2ec80eb9130eda9ad7615f64eea3d10492e87600680a3efd21a41d3b5d', 'rillframe-dist/test-windows-0111-standard-user-scope.py': 'b5cd3e3a47f5c6cab05bffa324a56e4118cbd36eedcd771b1da7aa8c2df62e39', 'rillframe-dist/windows-0111-standard-user-account.py': '03b4860f244c5a1058a4155978a2931d2566fdb8be3274b2311adb33fb7ffd1a', 'rillframe-dist/windows-0111-standard-user-admission.py': '2c44865b4eb601eb60da8f2fba30be36b34c858599c75f37af49d3db8fab5d54', 'rillframe-dist/windows-0111-standard-user-caller.py': '00358d3e00da3c3df9b341a5b46c78f76ca483d8a906df32bc2925e35c83bcca', 'rillframe-dist/windows-0111-standard-user-child.py': '764a244eb5b618a27d4b04ec63b0abad17899d712b0f9e04846b36015ffc2074', 'rillframe-dist/windows-0111-standard-user-contract.py': '816f1479df121c70cd7504692d1016cff2adbb7de02d916769a5d6f017d1bc6d', 'rillframe-dist/windows-0111-standard-user-cpwl-caller.py': '9aa126b318f98891b5cf4753e89e31fe109e0dac141b1b03ad3ee66b0b9a5203', 'rillframe-dist/windows-0111-standard-user-cpwl.py': '4c739abf6a66e7df5583d9661d7bb811b32f5a7631133d4c282f561d6dfd98e1', 'rillframe-dist/windows-0111-standard-user-job.py': 'fe62fa2868f69dc34f0f2a580ca1d6d0614e7975f76606f23d71dc386742f66a', 'rillframe-dist/windows-0111-standard-user-owner.py': '304cc4aa01485b11fbb8de733c94c0a6295850ec845e611c1e7b2011ef56ec43', 'rillframe-dist/windows-0111-standard-user-policy-proposal.json': 'edb3747f275096b0263c704d2f316d0ec5884f4e7fe9981fd179b8fe8b270e8c'}
+STANDARD_CPWL_ACTIVATION_PATHS=set(STANDARD_CPWL_ACTIVATION_MATERIAL_FILES)|{"rillframe-dist/observe-windows-0111-producer.py"}
 STANDARD_CPWL_WIPE_BASE="18b7b09d73676bbaeef71ce188eb849516000271"
 STANDARD_CPWL_WIPE_TREE="88c7cb1a0b785994231b8b089cce35581b849d4d"
 STANDARD_CPWL_WIPE_MATERIAL_FILES={'rillframe-dist/WINDOWS-0111-STANDARD-USER-NATIVE-CONTRACT.md': '18252d56920a7db44a088dda574137b0f93c6ed90fe16d3c002e548ad52d9079', 'rillframe-dist/test-windows-0111-standard-user-cpwl.py': 'dc880953e67a9d055df24f5ce20ee1a3fd2160904640c291890e182e402935e1', 'rillframe-dist/windows-0111-standard-user-admission.py': 'ed2fba691dc0650b3077223aae904394b8c4ca2646dfcaaa3d9aaee7316a3c9a', 'rillframe-dist/windows-0111-standard-user-cpwl.py': '9f7796f671e89462cffa8e4d7342d3ad95023bba98c5533a00bd042bcef436f2', 'rillframe-dist/windows-0111-standard-user-policy-proposal.json': 'fb7099d8e8b99b6b209490ebf70ac8ee59c7ac819bc98af648929b52cdcb19d9'}
@@ -314,6 +318,13 @@ def validate_fixture_compiler_version(version, head):
 
 def attest_commit_paths(head):
     need(type(head) is str and COMMIT.fullmatch(head),"Invalid receipt commit identity")
+    if run(["git","rev-parse",head+"^"])==STANDARD_CPWL_ACTIVATION_BASE:
+        attest_commit_paths(STANDARD_CPWL_ACTIVATION_BASE)
+        need(run(["git","rev-parse",STANDARD_CPWL_ACTIVATION_BASE+"^{tree}"])==STANDARD_CPWL_ACTIVATION_TREE,"Exact previous CPWL backend predecessor")
+        need(set(run(["git","diff","--name-only",STANDARD_CPWL_ACTIVATION_BASE,head]).splitlines())==STANDARD_CPWL_ACTIVATION_PATHS,"Exact CPWL hosted activation paths")
+        for path,expected in STANDARD_CPWL_ACTIVATION_MATERIAL_FILES.items():
+            need(digest(subprocess.check_output(["git","show",head+":"+path],cwd=ROOT,timeout=30))==expected,"Exact CPWL hosted activation material")
+        return
     if run(["git","rev-parse",head+"^"])==STANDARD_CPWL_WIPE_BASE:
         attest_commit_paths(STANDARD_CPWL_WIPE_BASE)
         need(run(["git","rev-parse",STANDARD_CPWL_WIPE_BASE+"^{tree}"])==STANDARD_CPWL_WIPE_TREE,"Exact previous CPWL source predecessor")
@@ -579,7 +590,8 @@ def attest_commit_paths(head):
 def attest_source_paths():
     head=run(["git","rev-parse","HEAD"])
     attest_commit_paths(head)
-    standard_cpwl_wipe=(run(["git","rev-parse",head+"^"])==STANDARD_CPWL_WIPE_BASE)
+    standard_cpwl_activation=(run(["git","rev-parse",head+"^"])==STANDARD_CPWL_ACTIVATION_BASE)
+    standard_cpwl_wipe=standard_cpwl_activation or (run(["git","rev-parse",head+"^"])==STANDARD_CPWL_WIPE_BASE)
     standard_cpwl=standard_cpwl_wipe or (run(["git","rev-parse",head+"^"])==STANDARD_CPWL_BASE)
     standard_job_counts=standard_cpwl or (run(["git","rev-parse",head+"^"])==STANDARD_JOB_COUNTS_BASE)
     standard_job_drain=standard_job_counts or (run(["git","rev-parse",head+"^"])==STANDARD_JOB_DRAIN_BASE)
@@ -614,7 +626,7 @@ def attest_source_paths():
     host=host_fix or (run(["git","rev-parse",head+"^"])==HOST_BASE)
     native=host or (run(["git","rev-parse",head+"^"])==NATIVE_BASE)
     v6=native or (head!=V6_PARENT and run(["git","rev-parse",head+"^"])==V6_RECIPE_PARENT)
-    for path in set(COMBINED_SOURCE_FILES)|set(WIRE_MATERIAL_FILES)|({*V6_PATHS} if v6 else set())|({*NATIVE_PATHS} if native else set())|({*HOST_PATHS} if host else set())|({*HOST_FIX_PATHS} if host_fix else set())|({*HOST_STABLE_PATHS} if host_stable else set())|({*NATIVE_POLICY_PREP_PATHS} if native_policy_prep else set())|({*BASELINE_ONLY_PATHS} if baseline_only_recipe else set())|({*BASELINE_ACTIVATION_PATHS} if baseline_activation else set())|({*BASELINE_ENV_TEST_FIX_PATHS} if baseline_env_test_fix else set())|({*BASELINE_CANONICAL_TEST_FIX_PATHS} if baseline_canonical_test_fix else set())|({*BASELINE_LAUNCH_DIAGNOSTIC_PATHS} if baseline_launch_diagnostic else set())|({*BASELINE_CAPTURE_DIAGNOSTIC_PATHS} if baseline_capture_diagnostic else set())|({*BASELINE_PREREQ_PATHS} if baseline_prereq else set())|({*BASELINE_OWNED_UI_PATHS} if baseline_owned_ui else set())|({*BASELINE_STATION_MASK_PATHS} if baseline_station_mask else set())|({*BASELINE_STATION_MATRIX_PATHS} if baseline_station_matrix else set())|({*STANDARD_USER_PATHS} if standard_user else set())|({*STANDARD_ACTIVATION_PATHS} if standard_activation else set())|({*STANDARD_MEMBERSHIP_PATHS} if standard_membership else set())|({*STANDARD_PROVISION_PATHS} if standard_provision else set())|({*STANDARD_TOKEN_PATHS} if standard_token else set())|({*STANDARD_PRIVILEGE_PATHS} if standard_privilege else set())|({*STANDARD_MATERIAL_PATHS} if standard_material else set())|({*STANDARD_STAGE_PATHS} if standard_stage else set())|({*STANDARD_LIFECYCLE_PATHS} if standard_lifecycle else set())|({*STANDARD_HOLD_PATHS} if standard_hold else set())|({*STANDARD_STDLIB_PATHS} if standard_stdlib else set())|({*STANDARD_PROFILE_PATHS} if standard_profile else set())|({*STANDARD_MAPPING_PATHS} if standard_mapping else set())|({*STANDARD_UI_PATHS} if standard_ui else set())|({*STANDARD_JOB_PATHS} if standard_job else set())|({*STANDARD_JOB_DRAIN_PATHS} if standard_job_drain else set())|({*STANDARD_JOB_COUNTS_PATHS} if standard_job_counts else set())|({*STANDARD_CPWL_PATHS} if standard_cpwl else set())|({*STANDARD_CPWL_WIPE_PATHS} if standard_cpwl_wipe else set())|{"rillframe-dist/observe-windows-0111-producer.py","rillframe-dist/test-windows-0111-producer-observation.py"}:
+    for path in set(COMBINED_SOURCE_FILES)|set(WIRE_MATERIAL_FILES)|({*V6_PATHS} if v6 else set())|({*NATIVE_PATHS} if native else set())|({*HOST_PATHS} if host else set())|({*HOST_FIX_PATHS} if host_fix else set())|({*HOST_STABLE_PATHS} if host_stable else set())|({*NATIVE_POLICY_PREP_PATHS} if native_policy_prep else set())|({*BASELINE_ONLY_PATHS} if baseline_only_recipe else set())|({*BASELINE_ACTIVATION_PATHS} if baseline_activation else set())|({*BASELINE_ENV_TEST_FIX_PATHS} if baseline_env_test_fix else set())|({*BASELINE_CANONICAL_TEST_FIX_PATHS} if baseline_canonical_test_fix else set())|({*BASELINE_LAUNCH_DIAGNOSTIC_PATHS} if baseline_launch_diagnostic else set())|({*BASELINE_CAPTURE_DIAGNOSTIC_PATHS} if baseline_capture_diagnostic else set())|({*BASELINE_PREREQ_PATHS} if baseline_prereq else set())|({*BASELINE_OWNED_UI_PATHS} if baseline_owned_ui else set())|({*BASELINE_STATION_MASK_PATHS} if baseline_station_mask else set())|({*BASELINE_STATION_MATRIX_PATHS} if baseline_station_matrix else set())|({*STANDARD_USER_PATHS} if standard_user else set())|({*STANDARD_ACTIVATION_PATHS} if standard_activation else set())|({*STANDARD_MEMBERSHIP_PATHS} if standard_membership else set())|({*STANDARD_PROVISION_PATHS} if standard_provision else set())|({*STANDARD_TOKEN_PATHS} if standard_token else set())|({*STANDARD_PRIVILEGE_PATHS} if standard_privilege else set())|({*STANDARD_MATERIAL_PATHS} if standard_material else set())|({*STANDARD_STAGE_PATHS} if standard_stage else set())|({*STANDARD_LIFECYCLE_PATHS} if standard_lifecycle else set())|({*STANDARD_HOLD_PATHS} if standard_hold else set())|({*STANDARD_STDLIB_PATHS} if standard_stdlib else set())|({*STANDARD_PROFILE_PATHS} if standard_profile else set())|({*STANDARD_MAPPING_PATHS} if standard_mapping else set())|({*STANDARD_UI_PATHS} if standard_ui else set())|({*STANDARD_JOB_PATHS} if standard_job else set())|({*STANDARD_JOB_DRAIN_PATHS} if standard_job_drain else set())|({*STANDARD_JOB_COUNTS_PATHS} if standard_job_counts else set())|({*STANDARD_CPWL_PATHS} if standard_cpwl else set())|({*STANDARD_CPWL_WIPE_PATHS} if standard_cpwl_wipe else set())|({*STANDARD_CPWL_ACTIVATION_PATHS} if standard_cpwl_activation else set())|{"rillframe-dist/observe-windows-0111-producer.py","rillframe-dist/test-windows-0111-producer-observation.py"}:
         raw=subprocess.check_output(["git","show",head+":"+path],cwd=ROOT,timeout=30)
         need(digest((ROOT/path).read_bytes().replace(b"\r\n",b"\n"))==digest(raw.replace(b"\r\n",b"\n")),"Combined tracked working source differs")
     need(not run(["git", "status", "--porcelain", "--untracked-files=all"]), "Candidate checkout not clean")
@@ -904,14 +916,15 @@ def verify_evidence(directory, paths, *, expected_recipe=None):
 
 
 def standard_preflight():
-    # Separate default-false lane, no legacy restricted or native fallback.
-    flag=os.environ.get("RF_STANDARD_USER_PREFLIGHT_0111","false")
-    need(flag in ("true","false"),"Invalid standard-user preflight option")
+    # Only explicit CPWL; prior CPAS retired, never fallback.
+    old=os.environ.get("RF_STANDARD_USER_PREFLIGHT_0111","false")
+    flag=os.environ.get("RF_STANDARD_USER_CPWL_0111","false")
+    need(old=="false" and flag in ("true","false"),"Retired CPAS or invalid CPWL option")
     if flag=="false":return None
     owner=runpy.run_path(str(HERE/"windows-0111-standard-user-admission.py"))
-    return owner["require_hosted"](os.environ)
+    return owner["require_cpwl_hosted"](os.environ)
 def dispatch_options(env):
-    need(env.get("RF_STANDARD_USER_PREFLIGHT_0111","false")=="false","Separate standard-user mode cannot run producer")
+    need(env.get("RF_STANDARD_USER_PREFLIGHT_0111","false")=="false" and env.get("RF_STANDARD_USER_CPWL_0111","false")=="false","Separate standard-user mode cannot run producer")
     flags=[env.get(k,"false") for k in ("RF_NATIVE_HOST_0111","RF_NATIVE_0111","RF_NATIVE_BASELINE_0111")]
     need(all(v in ("true","false") for v in flags) and flags.count("true")<=1,"Invalid mutually exclusive host/native/baseline option")
     return tuple(v=="true" for v in flags)

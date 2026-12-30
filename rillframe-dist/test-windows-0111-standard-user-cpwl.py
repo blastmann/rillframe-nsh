@@ -13,7 +13,7 @@ class Tests(unittest.TestCase):
         self.claim={"nonce":"a"*32,"token":self.actual,"privilegeNames":list(P["A"]["PRIVILEGE_NAMES"]),"profileIdentitySha256":H("profile"),"stationIdentitySha256":H("st"),"desktopIdentitySha256":H("de"),"stationDescriptorSha256":H("std"),"desktopDescriptorSha256":H("ded"),"runtimeManifestSha256":H("manifest")}
         self.proof={k:v for k,v in self.claim.items() if k!="privilegeNames"};self.proof.update(marker="STANDARD_USER_PREFLIGHT_CHILD",sourceMaterialSha256=H("sources"),profileEnvironmentMatched=True,stdlibSubset={"indexes":[0],"count":1,"sha256":H("stdlib")},moduleSubset={"indexes":[0],"count":1,"sha256":H("module")})
     def test_hardfalse_before_any_api_or_account(self):
-        with patch.object(C,"WinDLL",side_effect=AssertionError("no actual APIs"),create=True) as w:
+        with patch.dict(os.environ,{"RF_STANDARD_USER_CPWL_0111":"false","RF_STANDARD_USER_PREFLIGHT_0111":"false"}),patch.object(C,"WinDLL",side_effect=AssertionError("no actual APIs"),create=True) as w:
             for f,args in ((P["run_preflight"],(None,None)),(P["run_cpwl"],(None,)*16)):
                 with self.assertRaisesRegex(ValueError,"NOT_ADMITTED"):f(*args)
             with self.assertRaisesRegex(ValueError,"NOT_ADMITTED"):
@@ -21,6 +21,27 @@ class Tests(unittest.TestCase):
             child=runpy.run_path(str(HERE/"windows-0111-standard-user-cpwl-child.py"))
             with self.assertRaisesRegex(ValueError,"NOT_ADMITTED"):child["main"]()
             w.assert_not_called()
+    def test_explicit_cpwl_shared_gate_no_retired_route(self):
+        e={"RF_STANDARD_USER_PREFLIGHT_0111":"false","RF_STANDARD_USER_CPWL_0111":"true","RF_NATIVE_HOST_0111":"false","RF_NATIVE_0111":"false","RF_NATIVE_BASELINE_0111":"false","GITHUB_ACTIONS":"true","RUNNER_ENVIRONMENT":"github-hosted","RUNNER_OS":"Windows","GITHUB_REPOSITORY":G["REPO"],"GITHUB_EVENT_NAME":"workflow_dispatch","GITHUB_RUN_ATTEMPT":"1","GITHUB_REF":G["REF"],"GITHUB_WORKFLOW_REF":G["WORKFLOW"],"RF_EXPECTED_RECIPE_SHA":"d"*40,"GITHUB_SHA":"d"*40,"RF_EXPECTED_RECIPE_TREE":"e"*40,"GITHUB_RUN_ID":"123"}
+        with patch.dict(os.environ,e,clear=True),patch.object(C,"WinDLL",side_effect=AssertionError("no actual APIs"),create=True) as w:
+            policy=G["require_preflight_admission"](e);self.assertEqual(policy,P["require_admission"]());self.assertEqual(policy["scope"],"windows-0111-hosted-standard-user-cpwl-harmless-preflight-only")
+            for key,val in (("RF_STANDARD_USER_PREFLIGHT_0111","true"),("RF_STANDARD_USER_CPWL_0111","false"),("RF_NATIVE_HOST_0111","true"),("RF_NATIVE_0111","true"),("RF_NATIVE_BASELINE_0111","true"),("GITHUB_RUN_ATTEMPT","2"),("RUNNER_ENVIRONMENT","self-hosted"),("GITHUB_REF","refs/heads/main"),("GITHUB_SHA","a"*40)):
+                with self.assertRaises(ValueError):G["require_cpwl_admission"]({**e,key:val})
+            for helper in ("windows-0111-standard-user-caller.py","windows-0111-standard-user-owner.py","windows-0111-standard-user-child.py"):
+                mod=runpy.run_path(str(HERE/helper));f=mod.get("main") or mod["run_preflight"];args=(None,None) if "owner.py" in helper else ()
+                with self.assertRaisesRegex(ValueError,"CPAS_RETIRED_NOT_ADMITTED"):f(*args)
+            with self.assertRaisesRegex(ValueError,"CPAS_RETIRED_NOT_ADMITTED"):P["J"]["run_harmless"](*((None,)*12))
+            obs=runpy.run_path(str(HERE/"observe-windows-0111-producer.py"))
+            self.assertEqual(obs["standard_preflight"](),policy)
+            with self.assertRaises(ValueError):obs["dispatch_options"](e)
+            w.assert_not_called()
+    def test_failure_receipt_closed_authority_privacy(self):
+        expected={"recipeHead":"a"*40,"recipeTree":"b"*40,"runId":52746097448,"nonce":"c"*32,"policySha256":"d"*64}
+        t=P["Trace"]();t.begin("process-create");t.error(1314);t.capture(ValueError("private logon password"))
+        row=P["failure"](expected,P["PreflightFailure"](t.report()))
+        self.assertEqual(P["validate_failure"](row,expected),row);self.assertNotIn("private",str(row));self.assertFalse(row["accountCleanupVerified"])
+        for k,v in (("accountCleanupVerified",True),("releaseAuthorized",True),("previousCpasNonpass",{}),("nonce","e"*32)):
+            with self.assertRaises(ValueError):P["validate_failure"]({**row,k:v},expected)
     def test_actual_new_logon_token_exact(self):
         self.assertEqual(P["child_token"](self.token,self.actual),self.actual)
         for change in ({"logonSidSha256":self.token["logonSidSha256"]},{"userSidSha256":H("other")},{"sessionId":3},{"administratorsPresent":True},{"elevated":True},{"privilegeRowsSha256":H("other")}):

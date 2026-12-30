@@ -8,7 +8,7 @@ A=runpy.run_path(str(HERE/"windows-0111-standard-user-account.py"))
 RUNTIME=runpy.run_path(str(HERE/"windows-0111-standard-user-runtime.py"))
 def collect_proof(raw,nonce,verify_profile=False):
     G["require_preflight_admission"](os.environ)
-    G["need"](G["nonce"](nonce),"exact harmless child invocation")
+    G["need"](type(verify_profile) is bool and verify_profile==(os.environ.get("RF_STANDARD_USER_CPWL_0111")=="true") and G["nonce"](nonce),"exact harmless child invocation")
     G["need"](0<len(raw)<=4096,"bounded private child claim")
     claim=json.loads(raw)
     G["need"](raw==G["canonical"](claim) and G["exact"](claim,"nonce token privilegeNames profileIdentitySha256 stationIdentitySha256 desktopIdentitySha256 stationDescriptorSha256 desktopDescriptorSha256 runtimeManifestSha256") and claim["nonce"]==nonce and type(claim["privilegeNames"]) is list,"exact private child claim")
@@ -69,7 +69,7 @@ def collect_proof(raw,nonce,verify_profile=False):
     result=G["canonical"](proof);G["need"](len(result)<=4096,"bounded child proof")
     return result
 def main():
-    G["require_preflight_admission"](os.environ)
+    G["require_cpas_admission"](os.environ)
     G["need"](len(sys.argv)==2 and G["nonce"](sys.argv[1]),"exact harmless child invocation")
     result=collect_proof(sys.stdin.buffer.read(4097),sys.argv[1])
     sys.stdout.buffer.write(result);sys.stdout.buffer.flush()

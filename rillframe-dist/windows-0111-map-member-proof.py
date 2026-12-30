@@ -1,5 +1,6 @@
 """Current direct root MAP member evidence only; no Loaded/rights claim."""
-import hashlib,re,struct,json
+import hashlib,re,struct,json,runpy
+from contextlib import ExitStack
 from pathlib import Path
 MAX_MAP=64<<20
 MAX_ARCHIVE=16<<20
@@ -173,20 +174,25 @@ def observe(raw,guard,vc,dll_raw,log,expanded_sha):
     # output is a separate, exact held origin/member proof limited to two
     # archives. All other origins remain unresolved in this lane.
     return {"schema":"windows-0111-current-map-member-v1","scope":"EXACT_HELD_GUARD_AND_FH4_MAP_MEMBERS","historicalFixtureSha256":TINY_SHA,**p,"guardArchive":meta(guard),"guardMember":g,"vcArchive":meta(vc),"fh4Member":fh,"rootDll":meta(dll_raw),"peInt":pe,"linkerDiagnostic":log,"expandedArgumentSha256":expanded_sha,"otherArchiveMemberOriginsUnresolved":p["uniqueArchiveMemberOrigins"]-2,"completeLinkedClosureVerified":False,"nativeLoadAuthorized":False,"rightsApproved":False}
-def bind(row,receipt,dump_raw,map_raw,dll_raw,vc_raw):
-    # Current raw MAP/held inputs must bind to the exact direct proxy,
-    # same guard compiler object and actual PE INT+dumpbin module section.
-    direct=receipt["directRootLink"];tool=receipt["toolchainObservation"];guard=tool["guard"]
+def validate_projection(row):
     need(type(row) is dict and set(row)==set("schema scope historicalFixtureSha256 map addressRows unparsedRows archiveOriginRows otherRows uniqueArchiveMemberOrigins critical guardArchive guardMember vcArchive fh4Member rootDll peInt linkerDiagnostic expandedArgumentSha256 otherArchiveMemberOriginsUnresolved completeLinkedClosureVerified nativeLoadAuthorized rightsApproved".split()) and row["schema"]=="windows-0111-current-map-member-v1" and row["scope"]=="EXACT_HELD_GUARD_AND_FH4_MAP_MEMBERS" and row["historicalFixtureSha256"]==TINY_SHA and all(row[k] is False for k in ("completeLinkedClosureVerified","nativeLoadAuthorized","rightsApproved")))
     need(type(row["addressRows"]) is int and 0<row["addressRows"]<=1_000_000 and all(type(row[k]) is int and 0<=row[k]<=row["addressRows"] for k in ("unparsedRows","archiveOriginRows","otherRows","uniqueArchiveMemberOrigins","otherArchiveMemberOriginsUnresolved")) and row["unparsedRows"]+row["archiveOriginRows"]+row["otherRows"]==row["addressRows"] and row["otherArchiveMemberOriginsUnresolved"]==row["uniqueArchiveMemberOrigins"]-2 and row["uniqueArchiveMemberOrigins"]<=row["archiveOriginRows"])
-    replay=parse_map(map_raw);need(all(row[k]==v for k,v in replay.items()) and row["rootDll"]==meta(dll_raw) and row["peInt"]==pe_fh4(dll_raw),"actual raw MAP and PE replay differs")
     critical=row["critical"];need(set(critical)=={"nsh_cxx_guard",SYMBOL,IMPORT})
     for key,r in critical.items():
         need(type(r) is dict and set(r)=={"stem","member","rowSha256","rvaPlusBase"} and type(r["rowSha256"]) is str and HEX.fullmatch(r["rowSha256"]) and type(r["rvaPlusBase"]) is int and 0<r["rvaPlusBase"]<1<<64)
         need((r["stem"]==GUARD and re.fullmatch(r"[0-9a-f]{16}-cxx_guard\.o",r["member"])) if key=="nsh_cxx_guard" else (r["stem"]=="vcruntime" and r["member"].casefold()==DLL))
     need(len({v["rowSha256"] for v in critical.values()})==3)
     pe=row["peInt"];need(type(pe) is dict and set(pe)=={"preferredBase","iatRva","module","symbol"} and pe["module"]==DLL and pe["symbol"]==SYMBOL and type(pe["preferredBase"]) is int and 0<pe["preferredBase"]<1<<64 and type(pe["iatRva"]) is int and 0<pe["iatRva"]<1<<32 and critical[IMPORT]["rvaPlusBase"]==pe["preferredBase"]+pe["iatRva"])
-    fh=row["fh4Member"];need(meta(vc_raw)=={"sha256":VC_SHA,"bytes":VC_SIZE} and fh==fh4_member(vc_raw),"exact held VC member replay differs");need(type(fh) is dict and set(fh)=={"sha256","bytes","memberOffset"} and type(fh["sha256"]) is str and HEX.fullmatch(fh["sha256"]) and type(fh["bytes"]) is int and 20<fh["bytes"]<=VC_SIZE and type(fh["memberOffset"]) is int and 8<=fh["memberOffset"]<=VC_SIZE-fh["bytes"]-60)
+    fh=row["fh4Member"];need(type(fh) is dict and set(fh)=={"sha256","bytes","memberOffset"} and type(fh["sha256"]) is str and HEX.fullmatch(fh["sha256"]) and type(fh["bytes"]) is int and 20<fh["bytes"]<=VC_SIZE and type(fh["memberOffset"]) is int and 8<=fh["memberOffset"]<=VC_SIZE-fh["bytes"]-60)
+    for key,cap in (("map",MAX_MAP),("rootDll",128<<20),("linkerDiagnostic",MAX_MAP),("guardArchive",MAX_ARCHIVE),("guardMember",MAX_ARCHIVE),("vcArchive",MAX_ARCHIVE)):
+        x=row[key];need(type(x) is dict and set(x)=={"sha256","bytes"} and type(x["sha256"]) is str and HEX.fullmatch(x["sha256"]) and type(x["bytes"]) is int and 0<x["bytes"]<=cap)
+    need(row["vcArchive"]=={"sha256":VC_SHA,"bytes":VC_SIZE} and type(row["expandedArgumentSha256"]) is str and HEX.fullmatch(row["expandedArgumentSha256"]))
+    return row
+def bind(row,receipt,dump_raw,map_raw,dll_raw,vc_raw):
+    validate_projection(row)
+    direct=receipt["directRootLink"];tool=receipt["toolchainObservation"];guard=tool["guard"]
+    replay=parse_map(map_raw);need(all(row[k]==v for k,v in replay.items()) and row["rootDll"]==meta(dll_raw) and row["peInt"]==pe_fh4(dll_raw),"actual raw MAP and PE replay differs")
+    need(meta(vc_raw)=={"sha256":VC_SHA,"bytes":VC_SIZE} and row["fh4Member"]==fh4_member(vc_raw),"exact held VC member replay differs")
     need(row["map"]==direct["map"] and row["rootDll"]==direct["rootDll"] and row["linkerDiagnostic"]==direct["linkerDiagnostic"] and row["expandedArgumentSha256"]==direct["expandedArgumentSha256"])
     need(row["critical"]["nsh_cxx_guard"]["member"]==guard["archiveMemberName"] and row["guardArchive"]=={"sha256":guard["archive"]["sha256"],"bytes":guard["archive"]["size"]} and row["guardMember"]=={"sha256":guard["object"]["sha256"],"bytes":guard["object"]["size"]} and row["vcArchive"]=={"sha256":VC_SHA,"bytes":VC_SIZE})
     need(all(tool[k] is True for k in ("actualLinkerInvocationObserved","archiveMemberObserved","objectUndefinedFh4","archiveUndefinedFh4","finalDumpbinFh4","peIntFh4")))
@@ -198,4 +204,45 @@ def bind(row,receipt,dump_raw,map_raw,dll_raw,vc_raw):
         if re.fullmatch(rb"[A-Za-z0-9_.-]+\.dll",s,re.I):module=s.decode("ascii").casefold()
         if re.fullmatch(rb"[0-9A-Fa-f]+[ \t]+__CxxFrameHandler4",s):need(module==DLL);found+=1
     need(found==1,"FH4 exact dumpbin module/symbol absent")
-    return {"schema":1,"status":"CURRENT_HELD_MAP_MEMBERS_AND_PE_INT_DUMPBIN","mapMemberProof":row,"dumpbinImportsSha256":sha(dump_raw),"peIntModule":DLL,"peIntSymbol":SYMBOL,"completeLinkedClosureVerified":False,"nativeLoadAuthorized":False,"rightsApproved":False}
+    linked=receipt.get("linkedMaterialObservation",{}).get("receipt")
+    need(type(linked) is dict and all(type(linked[k]) is int and linked[k]>=0 for k in ("loadedRows","unparsedLoadedRows")) and type(linked["truncated"]) is bool and type(tool["verboseCausalRows"]) is int and tool["verboseCausalRows"]>=0)
+    return {"schema":1,"status":"CURRENT_HELD_MAP_MEMBERS_AND_PE_INT_DUMPBIN","recipeHead":receipt["recipeHeadSha"],"recipeTree":receipt["recipeTree"],"runId":receipt["runId"],"producerReceiptSha256":sha(canonical(receipt)),"directLinkSha256":sha(canonical(direct)),"linkedObservationSha256":sha(canonical(linked)),"legacyLoadedRows":linked["loadedRows"],"legacyUnparsedLoadedRows":linked["unparsedLoadedRows"],"legacyTruncated":linked["truncated"],"legacyVerboseCausalRows":tool["verboseCausalRows"],"mapMemberProof":row,"dumpbinImportsSha256":sha(dump_raw),"peIntModule":DLL,"peIntSymbol":SYMBOL,"completeLinkedClosureVerified":False,"nativeLoadAuthorized":False,"rightsApproved":False}
+
+def resolved_blockers(common,evidence):
+    # The actual parent raw validator above is the only producer of this
+    # current proof. The child uses its held exact plan and exact same-run
+    # canonical receipt/graph/direct-link identity. No product/rights claim.
+    need(type(evidence) is dict and set(evidence)==set("schema status recipeHead recipeTree runId producerReceiptSha256 directLinkSha256 linkedObservationSha256 legacyLoadedRows legacyUnparsedLoadedRows legacyTruncated legacyVerboseCausalRows mapMemberProof dumpbinImportsSha256 peIntModule peIntSymbol completeLinkedClosureVerified nativeLoadAuthorized rightsApproved".split()) and type(evidence["schema"]) is int and evidence["schema"]==1 and evidence["status"]=="CURRENT_HELD_MAP_MEMBERS_AND_PE_INT_DUMPBIN")
+    need(all(evidence[k]==common[k] for k in ("recipeHead","recipeTree","runId","producerReceiptSha256")) and evidence["directLinkSha256"]==common["proofDigests"]["directLink"] and evidence["linkedObservationSha256"]==common["proofDigests"]["linkedObservation"] and evidence["peIntModule"]==DLL and evidence["peIntSymbol"]==SYMBOL and all(evidence[k] is False for k in ("completeLinkedClosureVerified","nativeLoadAuthorized","rightsApproved")))
+    need(all(type(evidence[k]) is str and HEX.fullmatch(evidence[k]) for k in ("producerReceiptSha256","directLinkSha256","linkedObservationSha256","dumpbinImportsSha256")))
+    need(all(type(evidence[k]) is int and 0<=evidence[k]<=1_000_000 for k in ("legacyLoadedRows","legacyUnparsedLoadedRows","legacyVerboseCausalRows")) and evidence["legacyUnparsedLoadedRows"]<=evidence["legacyLoadedRows"] and type(evidence["legacyTruncated"]) is bool)
+    row=validate_projection(evidence["mapMemberProof"]);need(row["rootDll"]==common["dll"])
+    old=common["nativeAdmissionBlockers"];resolved=[]
+    if "DIRECT_FH4_CAUSAL_PROOF" in old and evidence["legacyVerboseCausalRows"]==0:resolved.append("DIRECT_FH4_CAUSAL_PROOF")
+    if "LINKED_MATERIAL_OBSERVATION" in old and evidence["legacyLoadedRows"]==evidence["legacyUnparsedLoadedRows"]==0 and evidence["legacyTruncated"] is False:resolved.append("LINKED_MATERIAL_OBSERVATION")
+    return resolved
+
+def bind_current_work(work,receipt,expected_link=None):
+    # Same owned hosted run, used both before source-only fixtures and by
+    # the subsequent foreign step. The original exact locator stdout is
+    # retained locally; rederive the canonical toolset path and re-hold its
+    # exact observed link executable without another tool invocation.
+    here=Path(__file__).resolve().parent;F=runpy.run_path(str(here/"windows-0111-final-link-proof.py"));work=F["canonical"](work)
+    api=F["api_scope"]();pre=receipt["toolchainPreflight"];version=pre["toolsetVersion"];need(re.fullmatch(r"[0-9]+(?:\.[0-9]+){2,3}",version))
+    where=F["canonical"](work/"vswhere.txt")
+    with ExitStack() as held:
+        held.enter_context(F["held_parents"](api,[where]));w=held.enter_context(F["held_identity"](api,where,limit=1<<20))
+        lines=b"".join(w["chunks"]()).decode("utf-8-sig").strip().splitlines();need(len(lines)==1)
+        vs=F["canonical"](Path(lines[0]));link=F["canonical"](vs/"VC/Tools/MSVC"/version/"bin/Hostx64/x64/link.exe")
+        need(expected_link is None or link==expected_link,"current linker locator replay differs")
+        vc=F["canonical"](link.parents[3]/"lib/x64/vcruntime.lib")
+        paths=(work/"final-link-proxy/map-member-proof.json",work/"final-dll-imports.txt",work/"desktop-link.map",work/"cargo"/"x86_64-pc-windows-msvc"/"release/nsh_platform_windows.dll",vc,link)
+        held.enter_context(F["held_parents"](api,paths))
+        data=[]
+        for path,cap in zip(paths,(64<<10,8<<20,MAX_MAP,128<<20,MAX_ARCHIVE,64<<20)):
+            h=held.enter_context(F["held_identity"](api,path,limit=cap))
+            if path==link:
+                need(h["meta"]=={"sha256":pre["tools"]["link.exe"]["sha256"],"bytes":pre["tools"]["link.exe"]["size"]},"exact current linker rehold differs")
+            else:data.append(b"".join(h["chunks"]()))
+        raw,dump,mapped,dll,vc_raw=data;doc=json.loads(raw);need(raw==canonical(doc),"current MAP proof canonical sidecar")
+        return bind(doc,receipt,dump,mapped,dll,vc_raw)

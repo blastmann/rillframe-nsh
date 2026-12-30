@@ -171,8 +171,8 @@ def exclusive_json(path,value):
 def require_standard_source_policy(policy,plan):
     # Distinct dormant standard-user owner admission; never reactivate the
     # historical restricted owner pin or treat old restricted baseline as pass.
-    N=runpy.run_path(str(HERE/"windows-0111-standard-user-native-runtime.py"));approved=N["require_admission"]()
-    need(plan["status"]=="PLAN_ONLY_NOT_ADMITTED" and plan["nativeAdmissionBlockers"]==[] and all(plan[k]==approved[k] for k in ("source","tree","lockSha256")),"exact same-source standard native plan")
+    N=runpy.run_path(str(HERE/"windows-0111-standard-user-native-runtime.py"));approved=N["require_admission"]();N["require_current_map"](plan)
+    need(plan["status"]=="PLAN_ONLY_NOT_ADMITTED" and N["standard_nonstage_blockers"](plan)==[] and all(plan[k]==approved[k] for k in ("source","tree","lockSha256")),"exact same-source standard native plan")
     tools=approved["tools"];d3d=next(r for r in N["layout_pins"]() if r["base"]=="system32" and r["relative"]=="d3d11.dll")
     expected={"scope":"STANDARD_USER_NATIVE_SOURCE_FIXTURE_ONLY","cargoSha256":tools["cargoProxy"]["sha256"],"pythonSha256":tools["python"]["sha256"],"linkerSha256":tools["link.exe"]["sha256"],"d3d11Sha256":d3d["sha256"],"sourceExeAllowedImports":approved["sourceExeAllowedImports"],"allowHostedD3dFixture":approved["sourceFixtureRequired"],"releaseAuthorized":False,"retentionAuthorized":False}
     need(policy==expected and plan["recipeHead"]==os.environ["GITHUB_SHA"]==os.environ["RF_EXPECTED_RECIPE_SHA"] and plan["recipeTree"]==os.environ["RF_EXPECTED_RECIPE_TREE"] and plan["runId"]==int(os.environ["GITHUB_RUN_ID"]),"exact current standard source policy")

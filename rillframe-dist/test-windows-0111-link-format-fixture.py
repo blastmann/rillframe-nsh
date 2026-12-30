@@ -470,8 +470,32 @@ class Fixture(unittest.TestCase):
             proof=M["observe"](mapped,g,vc,bytes(pe),M["meta"](b"log"),"a"*64)
             with self.assertRaises(ValueError):M["observe"](mapped.replace(b"180001080",b"180001081"),g,vc,bytes(pe),M["meta"](b"log"),"a"*64)
             dump=b"    VCRUNTIME140_1.dll\r\n      12 __CxxFrameHandler4\r\n"
-            receipt={"directRootLink":{"map":M["meta"](mapped),"rootDll":M["meta"](bytes(pe)),"linkerDiagnostic":M["meta"](b"log"),"expandedArgumentSha256":"a"*64},"dllSha256":M["sha"](bytes(pe)),"runtimeObservation":{"module":M["DLL"],"symbols":[M["SYMBOL"]]},"toolchainObservation":{"guard":{"archiveMemberName":n.decode(),"archive":{"sha256":M["sha"](g),"size":len(g)},"object":{"sha256":M["sha"](bytes(obj)),"size":len(obj)}},"dumpbinImportsSha256":M["sha"](dump),**dict.fromkeys(("actualLinkerInvocationObserved","archiveMemberObserved","objectUndefinedFh4","archiveUndefinedFh4","finalDumpbinFh4","peIntFh4"),True)}}
-            self.assertEqual(M["bind"](proof,receipt,dump,mapped,bytes(pe),vc)["peIntSymbol"],M["SYMBOL"])
+            receipt={"recipeHeadSha":"a"*40,"recipeTree":"b"*40,"runId":1,"linkedMaterialObservation":{"receipt":{"loadedRows":0,"unparsedLoadedRows":0,"truncated":False}},"directRootLink":{"map":M["meta"](mapped),"rootDll":M["meta"](bytes(pe)),"linkerDiagnostic":M["meta"](b"log"),"expandedArgumentSha256":"a"*64},"dllSha256":M["sha"](bytes(pe)),"runtimeObservation":{"module":M["DLL"],"symbols":[M["SYMBOL"]]},"toolchainObservation":{"guard":{"archiveMemberName":n.decode(),"archive":{"sha256":M["sha"](g),"size":len(g)},"object":{"sha256":M["sha"](bytes(obj)),"size":len(obj)}},"dumpbinImportsSha256":M["sha"](dump),"verboseCausalRows":0,**dict.fromkeys(("actualLinkerInvocationObserved","archiveMemberObserved","objectUndefinedFh4","archiveUndefinedFh4","finalDumpbinFh4","peIntFh4"),True)}}
+            bound=M["bind"](proof,receipt,dump,mapped,bytes(pe),vc);self.assertEqual(bound["peIntSymbol"],M["SYMBOL"])
+            old=["DIRECT_FH4_CAUSAL_PROOF","LINKED_MATERIAL_OBSERVATION","SAME_RUN_READONLY_STAGE","HELD_RUNTIME_SIGNATURE"]
+            common={"recipeHead":bound["recipeHead"],"recipeTree":bound["recipeTree"],"runId":bound["runId"],"producerReceiptSha256":bound["producerReceiptSha256"],"proofDigests":{"directLink":bound["directLinkSha256"],"linkedObservation":bound["linkedObservationSha256"]},"dll":proof["rootDll"],"nativeAdmissionBlockers":old}
+            self.assertEqual(M["resolved_blockers"](common,bound),old[:2]);self.assertEqual(common["nativeAdmissionBlockers"],old)
+            from contextlib import contextmanager
+            work=HERE/"synthetic-work";vs=HERE/"synthetic-vs";version="14.52.37025";link=vs/"VC/Tools/MSVC"/version/"bin/Hostx64/x64/link.exe";vcpath=link.parents[3]/"lib/x64/vcruntime.lib"
+            files={work/"vswhere.txt":str(vs).encode()+b"\n",work/"final-link-proxy/map-member-proof.json":M["canonical"](proof),work/"final-dll-imports.txt":dump,work/"desktop-link.map":mapped,work/"cargo/x86_64-pc-windows-msvc/release/nsh_platform_windows.dll":bytes(pe),vcpath:vc,link:b"exact link"}
+            receipt["toolchainPreflight"]={"toolsetVersion":version,"tools":{"link.exe":{"sha256":M["sha"](files[link]),"size":len(files[link])}}}
+            @contextmanager
+            def hold(api,path,limit):
+                data=files[path];self.assertLessEqual(len(data),limit);yield {"meta":M["meta"](data),"chunks":lambda:iter((data,))}
+            @contextmanager
+            def parents(api,paths):yield
+            fake={"canonical":lambda p:p,"api_scope":lambda:None,"held_parents":parents,"held_identity":hold}
+            with patch.object(runpy,"run_path",return_value=fake):
+                self.assertEqual(M["bind_current_work"](work,receipt,expected_link=link),M["bind_current_work"](work,receipt))
+                with self.assertRaises(ValueError):M["bind_current_work"](work,receipt,expected_link=link.parent/"foreign.exe")
+                files[vcpath]=vc[:-1]
+                with self.assertRaises(ValueError):M["bind_current_work"](work,receipt)
+                files[vcpath]=vc
+            receipt.pop("toolchainPreflight")
+            self.assertEqual(M["resolved_blockers"](common,{**bound,"legacyTruncated":True}),old[:1])
+            self.assertEqual(M["resolved_blockers"](common,{**bound,"legacyLoadedRows":1,"legacyUnparsedLoadedRows":1}),old[:1])
+            for key,v in (("runId",2),("directLinkSha256","f"*64),("producerReceiptSha256","f"*64),("nativeLoadAuthorized",True),("mapMemberProof",{**proof,"rootDll":{"sha256":"f"*64,"bytes":len(pe)}})):
+                with self.assertRaises(ValueError):M["resolved_blockers"](common,{**bound,key:v})
             for field in ("map","rootDll","guardMember","peInt"):
                 bad=copy.deepcopy(proof);bad[field]={}
                 with self.assertRaises(ValueError):M["bind"](bad,receipt,dump,mapped,bytes(pe),vc)

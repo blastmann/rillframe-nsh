@@ -57,7 +57,10 @@ def foreign_series():
     need(plan["currentSameRun"]["currentLayoutReceiptSha256"]==sha(raw) and plan["currentSameRun"]["currentLayoutExternalStepSha256"]==sha(G["canonical"](step)))
     receipt=read_raw(work/"evidence/producer-evidence.json",4<<20);graph=read_raw(work/"evidence/cargo-review.json",4<<20)
     Q=runpy.run_path(str(HERE/"windows-0111-standard-user-native-plan.py"));prior=Q["HISTORY"]
-    recomputed=Q["bind_current_layout"](Q["build_plan"](receipt,graph,(prior/"standard-user-cpwl-preflight.json").read_bytes(),(prior/"external-caller-observation.json").read_bytes()),raw,step);need(recomputed==plan)
+    recomputed=Q["bind_current_layout"](Q["build_plan"](receipt,graph,(prior/"standard-user-cpwl-preflight.json").read_bytes(),(prior/"external-caller-observation.json").read_bytes()),raw,step)
+    # Recompute the exact same held direct MAP+PE+VC evidence instead of
+    # trusting the serialized plan or dropping the original blocker list.
+    MP=runpy.run_path(str(HERE/"windows-0111-map-member-proof.py"));bound=MP["bind_current_work"](work,Q["M"]["strict_json"](receipt));recomputed=N["bind_current_map"](recomputed,bound);need(recomputed==plan)
     # Producer must have completed exact independent source27 and WARP
     # evidence; never continue to a candidate mapping after source nonpass.
     source_raw=read_raw(work/"standard-user-source-evidence.json",128<<10);source=json.loads(source_raw);need(source_raw==G["canonical"](source));Q["validate_source_observation"](source,plan)

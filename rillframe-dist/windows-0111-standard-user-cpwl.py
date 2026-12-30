@@ -285,7 +285,13 @@ def _run_cpwl(ledger,api,stage,credential,name,identity,old,privileges,desktop,p
         trace.begin("claim-bind");bound={**claim,"token":actual}
         if native_intent is not None:
             N=runpy.run_path(str(HERE/"windows-0111-standard-user-native-runtime.py"));intent,expected,module_sha=native_intent
-            bound=N["bind_foreign_claim"](intent,expected,bound,manifest,sha(G["canonical"]([int(pi.pid),str(pb)])),module_sha)
+            # Only the actual still-suspended CPWL process token, never the
+            # initial LogonUser token with a different authentication SID.
+            primary=H();need(api.open_token(proc,0x8|0x2,C.byref(primary)) and primary.value);stack.callback(lambda:need(close(primary)))
+            need(api.token_row(primary,identity,privileges,old["sessionId"])==actual)
+            cp=intent["plan"]["currentSameRun"]["candidatePlan"];files={"candidate-file":cp["dll"]["sha256"],"bundle-file":cp["fixtures"]["generic"]["sha256"],"plan-file":sha(G["canonical"](intent["plan"])),"source-observation-file":intent["sourceObservationSha256"]}
+            access_proof,access_recheck=N["actual_ordinary_stage_access"](a,primary,work,files,stack)
+            bound=N["bind_foreign_claim"](intent,expected,bound,manifest,sha(G["canonical"]([int(pi.pid),str(pb)])),module_sha,sha(G["canonical"](access_proof)))
         claim_raw=cap.bind_claim(bound)
         verify_identity(pi,pb,tb,actual)
         trace.begin("resume");need(resume(thread)==1);trace.row["resumed"]=True
@@ -320,12 +326,12 @@ def _run_cpwl(ledger,api,stage,credential,name,identity,old,privileges,desktop,p
         foreign=None
         if native_intent is None:proof=validate_file_proof(raw,bound)
         else:
-            foreign=N["foreign_result"](raw,bound["nativeClaim"]);proof=validate_file_proof(G["canonical"](foreign["baselineProof"]),bound["harmlessClaim"])
+            foreign=N["foreign_result"](raw,bound["nativeClaim"]);proof=validate_file_proof(G["canonical"](foreign["baselineProof"]),bound["harmlessClaim"]);need(api.token_row(primary,identity,privileges,old["sessionId"])==actual and access_recheck()==access_proof)
         runtime["verify_subset"](manifest["modules"],proof["moduleSubset"],native_layout=native_layout);runtime["verify_subset"](manifest["stdlib"],proof["stdlibSubset"])
         receipt={"schema":1,"mode":"OWNED_FILE_CAPTURE","claimSize":len(claim_raw),"claimSha256":sha(claim_raw),"resultSize":len(raw),"resultSha256":sha(raw),"claimIdentitySha256":physical_digest(cap.rows["claim"][1]),"resultIdentitySha256":physical_digest(cap.rows["result"][1]),"noDeleteHold":True,"noWriteFinalHold":True,"naturalDrain":True}
         validate_capture_receipt(receipt,raw,claim_raw,**({"native_plan":intent["plan"]} if native_intent is not None else {}))
         result={"actualChildToken":actual,"childProof":proof,"fileCapture":receipt,"memberDiagnostic":trace.memberDiagnostic,"job":{"rootIdentitySha256":sha(G["canonical"]([int(pi.pid),str(pb)])),"executableSha256":eh[2],"assignedBeforeResume":True,"rootExit":0,"totalProcesses":2,"activeProcesses":0,"naturalDrain":True,"timeout":False,"forcedTermination":False}}
-        if foreign is not None:result["typedForeign"]={"claim":bound["nativeClaim"],"result":foreign}
+        if foreign is not None:result["typedForeign"]={"claim":bound["nativeClaim"],"result":foreign,"ordinaryStageAccess":access_proof,"ordinaryStagePostDrainVerified":True}
     except Exception as problem:trace.capture(problem);raise
     finally:
         try:
@@ -363,7 +369,7 @@ def validate_pending(row,expected,*,native_layout=False):
 def _validate_pending_common(row,expected,*,native_layout=False,foreign=False):
     need(type(native_layout) is bool and type(foreign) is bool and (not foreign or native_layout))
     need(G["exact"](expected,"recipeHead recipeTree runId nonce policySha256") and G["commit"](expected["recipeHead"]) and G["commit"](expected["recipeTree"]) and G["uint"](expected["runId"],10**19-1) and expected["runId"]>0 and G["nonce"](expected["nonce"]) and G["digest"](expected["policySha256"]))
-    need(G["exact"](row,"schema memberDiagnostic userenvObservation status recipeHead recipeTree runId nonce policySha256 restrictedBaseline previousCpasNonpass account token actualChildToken membershipProvisioning ownedUI profileIdentitySha256 runtimeManifest job fileCapture childProof cleanup externalCallerVerified cargoInvoked candidateLoaded nativeLoadAuthorized releaseAuthorized retentionAuthorized"+(" typedForeign" if foreign else "")) and type(row["schema"]) is int and row["schema"]==(5 if foreign else 4 if native_layout else 3) and all(type(row[k]) is type(v) and row[k]==v for k,v in expected.items()))
+    need(G["exact"](row,"schema memberDiagnostic userenvObservation status recipeHead recipeTree runId nonce policySha256 restrictedBaseline previousCpasNonpass account token actualChildToken membershipProvisioning ownedUI profileIdentitySha256 runtimeManifest job fileCapture childProof cleanup externalCallerVerified cargoInvoked candidateLoaded nativeLoadAuthorized releaseAuthorized retentionAuthorized"+(" typedForeign" if foreign else "")) and type(row["schema"]) is int and row["schema"]==(6 if foreign else 4 if native_layout else 3) and all(type(row[k]) is type(v) and row[k]==v for k,v in expected.items()))
     need(row["status"]==("STANDARD_USER_NATIVE_FOREIGN_PENDING_EXTERNAL_CALLER" if foreign else "STANDARD_USER_NATIVE_LAYOUT_PENDING_EXTERNAL_CALLER" if native_layout else "STANDARD_USER_CPWL_PENDING_EXTERNAL_CALLER") and row["candidateLoaded"] is foreign and all(row[k] is False for k in ("externalCallerVerified","cargoInvoked","nativeLoadAuthorized","releaseAuthorized","retentionAuthorized")))
     need(row["restrictedBaseline"]=={"status":"NOT_PASS","runId":G["RESTRICTED_RUN"],"jobId":G["RESTRICTED_JOB"],"artifactId":G["RESTRICTED_ARTIFACT"],"receiptSha256":G["RESTRICTED_RECEIPT"]})
     need(row["previousCpasNonpass"]=={"runId":52746097448,"status":"NOT_PASS","win32Error":1314,"receiptSha256":"1771d3ba6592c088359985a3837c89c2e0be3230b93ced9b2877bda25d38fde6"})
@@ -526,12 +532,16 @@ def _run_preflight(policy,expected,cpwl_trace,details,*,native_layout=False,nati
     require_credential_completion(credential,cpwl_trace.row["captureRemoved"])
     result={"schema":4 if native_layout else 3,"userenvObservation":details["userenv"],"status":"STANDARD_USER_NATIVE_LAYOUT_PENDING_EXTERNAL_CALLER" if native_layout else "STANDARD_USER_CPWL_PENDING_EXTERNAL_CALLER",**expected,"restrictedBaseline":{"status":"NOT_PASS","runId":G["RESTRICTED_RUN"],"jobId":G["RESTRICTED_JOB"],"artifactId":G["RESTRICTED_ARTIFACT"],"receiptSha256":G["RESTRICTED_RECEIPT"]},"previousCpasNonpass":{"runId":52746097448,"status":"NOT_PASS","win32Error":1314,"receiptSha256":"1771d3ba6592c088359985a3837c89c2e0be3230b93ced9b2877bda25d38fde6"},"account":{"newAccount":True,"createdByOwner":True,"userSidSha256":identity[1],"localAccount":True,"nonexistingBefore":True,"builtinUsersOnly":True,"credentialRedacted":True},"token":old,"membershipProvisioning":api.provisioning_receipt(),"ownedUI":{**{k:claim[k] for k in ("stationIdentitySha256","desktopIdentitySha256","stationDescriptorSha256","desktopDescriptorSha256")},**dict.fromkeys(("ownedNonceMatched","noninteractive","explicitDesktop","originalUnchanged"),True)},"profileIdentitySha256":claim["profileIdentitySha256"],"runtimeManifest":manifest,**job,"cleanup":dict.fromkeys("accountDeletedExactSid accountAbsent profileOwned profileRemoved stageOwned stageRemoved stationClosed desktopClosed originalStationRestored originalDesktopRestored allHandlesClosed captureRemoved credentialWiped".split(),True),**dict.fromkeys("externalCallerVerified cargoInvoked candidateLoaded nativeLoadAuthorized releaseAuthorized retentionAuthorized".split(),False)}
     if native_intent is not None:
-        result.update(schema=5,status="STANDARD_USER_NATIVE_FOREIGN_PENDING_EXTERNAL_CALLER",candidateLoaded=True)
+        result.update(schema=6,status="STANDARD_USER_NATIVE_FOREIGN_PENDING_EXTERNAL_CALLER",candidateLoaded=True)
         return validate_typed_foreign_pending(result,expected,native_intent)
     return validate_pending(result,expected,native_layout=native_layout)
 def validate_typed_foreign_pending(row,expected,intent):
     N=runpy.run_path(str(HERE/"windows-0111-standard-user-native-runtime.py"));need("typedForeign" in row)
-    typed=row["typedForeign"];need(G["exact"](typed,"claim result"));claim=typed["claim"];need(claim["sourceObservationSha256"]==intent["sourceObservationSha256"])
+    typed=row["typedForeign"];need(G["exact"](typed,"claim result ordinaryStageAccess ordinaryStagePostDrainVerified") and typed["ordinaryStagePostDrainVerified"] is True);claim=typed["claim"];need(claim["sourceObservationSha256"]==intent["sourceObservationSha256"])
+    access=N["validate_ordinary_stage_proof"](typed["ordinaryStageAccess"]);need(sha(G["canonical"](access))==claim["ordinaryStageAccessSha256"])
+    files={r["role"]:r for r in access["rows"] if r["role"] in N["OWNED_FILES"]};need({k:v["sha256"] for k,v in files.items()}=={"candidate-file":claim["candidateSha256"],"bundle-file":claim["bundleSha256"],"plan-file":claim["nativePlanSha256"],"source-observation-file":claim["sourceObservationSha256"]})
+    need(files["candidate-file"]["size"]==claim["candidateSize"] and files["bundle-file"]["size"]==claim["bundleSize"] and files["plan-file"]["size"]==len(G["canonical"](intent["plan"])) and 0<files["source-observation-file"]["size"]<=128<<10)
+    roots=[r for r in row["memberDiagnostic"]["members"] if r["role"]=="ROOT"];need(len(roots)==1 and access["tokenEffectiveStateSha256"]==roots[0]["tokenStateSha256"])
     N["validate_foreign_claim"](claim,{k:expected[k] for k in ("recipeHead","recipeTree","runId","nonce")},intent["plan"])
     actual=N["foreign_result"](G["canonical"](typed["result"]),claim);need(actual["baselineProof"]==row["childProof"] and row["job"]["rootIdentitySha256"]==claim["childRootIdentitySha256"])
     harmless={"nonce":row["nonce"],"token":row["actualChildToken"],"privilegeNames":list(A["PRIVILEGE_NAMES"]),"runtimeManifestSha256":sha(G["canonical"](row["runtimeManifest"])),"profileIdentitySha256":row["profileIdentitySha256"],**{k:row["ownedUI"][k] for k in ("stationIdentitySha256","desktopIdentitySha256","stationDescriptorSha256","desktopDescriptorSha256")}}

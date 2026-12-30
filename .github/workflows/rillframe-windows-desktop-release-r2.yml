@@ -171,8 +171,21 @@ jobs:
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'
-          $git = Join-Path $env:ProgramFiles 'Git/mingw64/bin/git.exe'
-          if (-not (Test-Path -LiteralPath $git -PathType Leaf)) { throw 'Hosted Git executable unavailable' }
+          # Exact absolute Git route observed in the hosted checkout for run 52664429344.
+          # No PATH or cwd search; this is a hosted-tool identity check, not a private trust proof.
+          $git = Join-Path $env:ProgramFiles 'Git/bin/git.exe'
+          $image = Get-Item -LiteralPath $git -ErrorAction Stop
+          if (-not [IO.Path]::IsPathFullyQualified($git) -or $image.PSIsContainer -or $image.Length -le 0 -or $image.Length -gt 96MB -or $image.FullName -ine $git -or ($image.Attributes -band [IO.FileAttributes]::ReparsePoint)) { throw 'Hosted Git image is not ordinary' }
+          for ($parent = $image.Directory; $null -ne $parent; $parent = $parent.Parent) {
+            if ($parent.Attributes -band [IO.FileAttributes]::ReparsePoint) { throw 'Hosted Git ancestor is linked' }
+          }
+          $version = & $git --version
+          if ($LASTEXITCODE -ne 0 -or $version -cne 'git version 2.56.1.windows.2') { throw 'Hosted checkout Git version differs' }
+          $workspace = (Get-Item -LiteralPath $env:GITHUB_WORKSPACE -ErrorAction Stop).FullName
+          $top = & $git rev-parse --show-toplevel
+          if ($LASTEXITCODE -ne 0 -or -not $top -or [IO.Path]::GetFullPath($top) -ine $workspace) { throw 'Hosted Git checkout path differs' }
+          $origin = & $git remote get-url origin
+          if ($LASTEXITCODE -ne 0 -or $origin -cne 'https://github.com/blastmann/rillframe-nsh') { throw 'Hosted Git checkout origin differs' }
           $head = & $git rev-parse HEAD
           if ($LASTEXITCODE -ne 0 -or $head -cne $env:REVIEWED_SOURCE_REVISION) { throw 'Reviewed evidence revision differs' }
           $tree = & $git rev-parse 'HEAD^{tree}'

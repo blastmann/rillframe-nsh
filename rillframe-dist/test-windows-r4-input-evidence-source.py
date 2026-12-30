@@ -45,12 +45,15 @@ class EvidenceSource(unittest.TestCase):
                          "contents: read","persist-credentials: false","$actualExit = $LASTEXITCODE",
                          "seal-windows-r4-input-evidence.py","receipt.json","github.run_attempt == 1",
                          "github.repository == 'blastmann/rillframe-nsh'","GITHUB_REPOSITORY_ID","GITHUB_EVENT_PATH",
-                         "GITHUB_WORKFLOW_SHA","REVIEWED_SOURCE_TREE","hash-object --no-filters"):
+                         "GITHUB_WORKFLOW_SHA","REVIEWED_SOURCE_TREE","hash-object --no-filters","Git/bin/git.exe",
+                         "git version 2.56.1.windows.2","IsPathFullyQualified","ReparsePoint","rev-parse --show-toplevel","remote get-url origin"):
             self.assertIn(required,job)
         for forbidden in ("contents: write","release create","upload_candidate","self-hosted","id-token: write","pull_request:","push:"):
             self.assertNotIn(forbidden,job)
         self.assertLess(job.index("Refuse unreviewed event"),job.index("actions/checkout"))
         self.assertLess(job.index("Verify exact reviewed clean checkout"),job.index("Invoke-WebRequest"))
+        self.assertNotIn("Git/mingw64/bin/git.exe",job)
+        self.assertNotIn("Get-Command git",job)
         self.assertEqual(workflow.count("github.ref == 'refs/heads/main' && !inputs.run_neutral_input_evidence"),2)
         self.assertIn("run_neutral_input_evidence:\n        description:",workflow)
         self.assertNotIn("engine.zip\n",job.split("uses: actions/upload-artifact")[-1])

@@ -15,7 +15,8 @@ class OracleTests(unittest.TestCase):
         event=J[J.index("child.handle(CHANNEL"):J.index("void control")]
         for predicate in ('!current||owner.lease!=this','!reply.isPost()', '"event".equals(m.get("kind"))','longValue()!=generation','"source-unavailable".equals'):
             self.assertIn(predicate,event)
-        self.assertIn('onError={()=>event("error",{kind:"source-unavailable"})}',C)
+        self.assertIn('onError={e=>event("error",{kind:"source-unavailable",',C)
+        self.assertIn('test(e.message)?"media-player":"other"',C)
     def test_every_negative_checks_explicit_video_error(self):
         for label in ("wrong declaration denied","wrong grant denied","empty grant denied","old path denied","content denial "):
             self.assertIn('expectVideoDenial("'+label+'"',J)
@@ -42,4 +43,18 @@ class OracleTests(unittest.TestCase):
     def test_retired_a_split_preserves_all_strict_terms(self):
         for t in ("first.progress.get()!=oldProgress","first.loads.get()!=oldLoads","first.videoErrors.get()!=oldErrors","first.late.get()!=0","a.hits.get()!=oldHits","!staleProgress&&!staleLoads&&!staleErrors&&!staleLate&&!staleHits"):
             self.assertIn(t,J)
+    def test_content_denial_preserves_error_and_proves_415_no_body(self):
+        body=J[J.index("void expectContentDenial"):J.index("Lease install(")]
+        for token in ('expectVideoDenial("content denial "+mode,lease)',"denied.hits.get()>0","denied.deniedResponses.get()>0","denied.delivered.get()==0","denied.headersSent.get()==0","lease.loads.get()==0","lease.progress.get()==0"):
+            self.assertIn(token,body)
+        self.assertIn('write(out,"415 Unsupported Media Type",0,"",false);deniedResponses.incrementAndGet();return;',J)
+        self.assertIn('catch(AssertionError e)',body)
+        self.assertIn('throw new AssertionError("content denial terms:',body)
+        self.assertNotIn("e.getMessage()",body)
+    def test_diagnostic_callback_category_does_not_replace_authentication(self):
+        event=J[J.index("child.handle(CHANNEL"):J.index("void control")]
+        self.assertLess(event.index("longValue()!=generation"),event.index("videoErrors.incrementAndGet()"))
+        self.assertLess(event.index("videoErrors.incrementAndGet()"),event.index("mediaErrors.incrementAndGet()"))
+        self.assertIn("else invalidErrors.incrementAndGet()",event)
+        self.assertNotIn("message:e.message",C)
 if __name__=="__main__":unittest.main(verbosity=2)

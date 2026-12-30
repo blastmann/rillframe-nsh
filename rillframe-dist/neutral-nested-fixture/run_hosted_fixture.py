@@ -144,7 +144,7 @@ def instrumentation_observation(r):
  if any("INSTRUMENTATION_FAILED" in l for l in lines):labels.append("INSTRUMENTATION_FAILED")
  if any(l.startswith("INSTRUMENTATION_RESULT: shortMsg=") for l in lines):labels.append("SHORT_MSG")
  if any(l=="INSTRUMENTATION_RESULT: shortMsg=Process crashed." or l=="INSTRUMENTATION_RESULT: shortMsg=Process crashed" for l in lines):labels.append("PROCESS_CRASHED")
- observed=[];prefix_ok=False;kind="missing_or_duplicate";failure="UNKNOWN_OR_ABSENT";unknown_cases=0;retired_terms=[]
+ observed=[];prefix_ok=False;kind="missing_or_duplicate";failure="UNKNOWN_OR_ABSENT";unknown_cases=0;retired_terms=[];content_terms={}
  if len(stream)==1:
   m=re.fullmatch(re.escape(INSTRUMENT_PREFIX)+r"(PASS|FAIL) \[([^\]]*)\](?: reason=(.*))?",stream[0])
   if m:
@@ -157,11 +157,16 @@ def instrumentation_observation(r):
     if retired:
      retired_terms=[k for k,v in zip(("progress","loads","errors","late","hits"),retired.groups()) if v=="true"]
      if retired_terms:failure="RETIRED_A"
+    keys=("hit","sent415","body","mediaHeaders","wrong","io","boot","start","load","progress","error","mediaError","otherError","invalidError","fatal","late","current","problem")
+    content=re.fullmatch(r"content denial terms: (hls|unknown|redirect|spoof)"+''.join(","+k+"=(true|false)" for k in keys),msg) if t=="AssertionError" else None
+    if content:
+     failure="CONTENT_DENIAL_"+content.group(1).upper()
+     content_terms=dict(zip(keys,(v=="true" for v in content.groups()[1:])))
  return {"returncode":r.returncode,"stdout":out,"stderr":err,"raw_result_stream_count":len(stream),
          "instrumentation_code_count":len(codes),"instrumentation_codes":codes[:8],
          "status_line_count":statuses,"known_labels":labels,"fixture_kind":kind,
          "ordered_prefix":prefix_ok,"known_observed_cases":observed[:len(EXPECTED)],"unknown_case_count":unknown_cases,
-         "failure_code":failure,"retired_a_stale_terms":retired_terms}
+         "failure_code":failure,"retired_a_stale_terms":retired_terms,"content_denial_terms":content_terms}
 def oracle(stdout):
  # Android15 raw reporter emits one bundle line followed by one code line.
  # The fixture emits no status updates, only this final public marker.

@@ -44,7 +44,8 @@ function IsolatedVideo() {
         audioFocusPaused:"audioFocusPaused" in e && e.audioFocusPaused===true,
         audioFocusInterrupted:"audioFocusInterrupted" in e && e.audioFocusInterrupted===true})}
       onBuffer={e=>event("buffer",{isBuffering:e.isBuffering})} onEnd={()=>event("end")}
-      onError={()=>event("error",{kind:"source-unavailable"})}/> : null;}}
+      onError={e=>event("error",{kind:"source-unavailable",
+        category:/^media error -?[0-9]{1,10} \(-?[0-9]{1,10}\)$/.test(e.message)?"media-player":"other"})}/> : null;}}
   </View>;
 }
 mount(IsolatedVideo);

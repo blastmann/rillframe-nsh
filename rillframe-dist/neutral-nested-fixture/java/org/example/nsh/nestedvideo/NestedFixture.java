@@ -77,6 +77,7 @@ public final class NestedFixture extends Instrumentation {
   final class Lease {
     final File bundle; final String ceiling,source; final long generation;
     final AtomicInteger loads=new AtomicInteger(),videoErrors=new AtomicInteger(),fatalErrors=new AtomicInteger(),boot=new AtomicInteger(),progress=new AtomicInteger(),late=new AtomicInteger();
+    final AtomicInteger starts=new AtomicInteger(),mediaErrors=new AtomicInteger(),otherErrors=new AtomicInteger(),invalidErrors=new AtomicInteger();
     final AtomicReference<Double> seconds=new AtomicReference<>(0d);
     volatile boolean current=true;
     NshView child;
@@ -98,7 +99,14 @@ public final class NestedFixture extends Instrumentation {
         if(!"event".equals(m.get("kind"))||!(m.get("sourceGeneration") instanceof Number)||((Number)m.get("sourceGeneration")).longValue()!=generation)return;
         String name=String.valueOf(m.get("name"));
         if("load".equals(name))loads.incrementAndGet();
-        if("error".equals(name)&&m.get("data") instanceof Map&&"source-unavailable".equals(((Map<?,?>)m.get("data")).get("kind")))videoErrors.incrementAndGet();
+        if("loadStart".equals(name))starts.incrementAndGet();
+        if("error".equals(name)){
+          if(m.get("data") instanceof Map&&"source-unavailable".equals(((Map<?,?>)m.get("data")).get("kind"))){
+            videoErrors.incrementAndGet();
+            if("media-player".equals(((Map<?,?>)m.get("data")).get("category")))mediaErrors.incrementAndGet();
+            else otherErrors.incrementAndGet();
+          }else invalidErrors.incrementAndGet();
+        }
         if("progress".equals(name)){
           progress.incrementAndGet();
           if(m.get("data") instanceof Map){
@@ -113,6 +121,21 @@ public final class NestedFixture extends Instrumentation {
   void expectVideoDenial(String label,Lease lease)throws Exception{
     until(label,()->lease.videoErrors.get()>0,8000);
     check(lease.videoErrors.get()>0&&lease.fatalErrors.get()==0&&lease.loads.get()==0&&lease.late.get()==0&&problem.get()==null,"not authenticated video denial: "+label);
+  }
+  // All diagnostic fields are finite booleans; never include the URL, native message or token.
+  void expectContentDenial(String mode,Origin denied,Lease lease)throws Exception{
+    try{
+      expectVideoDenial("content denial "+mode,lease);
+      check(denied.hits.get()>0&&denied.deniedResponses.get()>0&&denied.delivered.get()==0&&denied.headersSent.get()==0&&lease.loads.get()==0&&lease.progress.get()==0,"non-progressive leaked");
+    }catch(AssertionError e){
+      Surface owner=surface.get();
+      throw new AssertionError("content denial terms: "+mode+",hit="+(denied.hits.get()>0)+",sent415="+(denied.deniedResponses.get()>0)
+          +",body="+(denied.delivered.get()>0)+",mediaHeaders="+(denied.headersSent.get()>0)+",wrong="+(denied.wrong.get()>0)
+          +",io="+(denied.ioFailures.get()>0)+",boot="+(lease.boot.get()==1)+",start="+(lease.starts.get()>0)+",load="+(lease.loads.get()>0)
+          +",progress="+(lease.progress.get()>0)+",error="+(lease.videoErrors.get()>0)+",mediaError="+(lease.mediaErrors.get()>0)
+          +",otherError="+(lease.otherErrors.get()>0)+",invalidError="+(lease.invalidErrors.get()>0)+",fatal="+(lease.fatalErrors.get()>0)
+          +",late="+(lease.late.get()>0)+",current="+(lease.current&&owner!=null&&owner.lease==lease)+",problem="+(problem.get()!=null),e);
+    }
   }
   Lease install(Origin declared,Origin granted,Origin requested,long generation)throws Exception{
     return installSource(declared,granted,requested.url(),generation);
@@ -216,8 +239,7 @@ public final class NestedFixture extends Instrumentation {
       // bytes/redirect; does not establish general MediaPlayer egress confinement.
       for(String mode:List.of("hls","unknown","redirect","spoof")){
         Origin denied=origin(mode,mp4); Lease lease=install(denied,denied,denied,6+passes.size());
-        expectVideoDenial("content denial "+mode,lease);
-        check(denied.hits.get()>0&&denied.delivered.get()==0&&lease.loads.get()==0,"non-progressive leaked");
+        expectContentDenial(mode,denied,lease);
       }
       passes.add("progressive_gate_refuses_4_modes");
       onUi(()->activity.parent.send("fixture.visibility",false));
@@ -242,6 +264,7 @@ public final class NestedFixture extends Instrumentation {
   static final class Origin implements AutoCloseable {
     final ServerSocket server;final Thread worker;final String path,mode;final byte[] mp4;
     final AtomicInteger hits=new AtomicInteger(),wrong=new AtomicInteger(),delivered=new AtomicInteger(),headersSent=new AtomicInteger();
+    final AtomicInteger deniedResponses=new AtomicInteger(),ioFailures=new AtomicInteger();
     final CountDownLatch started=new CountDownLatch(1),release=new CountDownLatch(1),completed=new CountDownLatch(1);
     final AtomicBoolean waiting=new AtomicBoolean();
     volatile boolean closing=false;
@@ -254,7 +277,7 @@ public final class NestedFixture extends Instrumentation {
     int port(){return server.getLocalPort();}
     String url(){return "http://127.0.0.1:"+port()+path;}
     void loop(){
-      while(!closing)try(Socket s=server.accept()){s.setSoTimeout(1500);try{serve(s);}finally{if("stall".equals(mode)&&started.getCount()==0)completed.countDown();}}catch(IOException e){if(closing)return;}
+      while(!closing)try(Socket s=server.accept()){s.setSoTimeout(1500);try{serve(s);}finally{if("stall".equals(mode)&&started.getCount()==0)completed.countDown();}}catch(IOException e){if(closing)return;ioFailures.incrementAndGet();}
     }
     void serve(Socket s)throws IOException{
       BufferedReader in=new BufferedReader(new InputStreamReader(s.getInputStream(),StandardCharsets.US_ASCII));
@@ -267,7 +290,7 @@ public final class NestedFixture extends Instrumentation {
         waiting.set(true);started.countDown();
         try{if(!release.await(25,TimeUnit.SECONDS))return;}catch(InterruptedException e){Thread.currentThread().interrupt();return;}finally{waiting.set(false);}
       }
-      if(!progressive(mode,mp4)){write(out,"415 Unsupported Media Type",0,"",false);return;}
+      if(!progressive(mode,mp4)){write(out,"415 Unsupported Media Type",0,"",false);deniedResponses.incrementAndGet();return;}
       int offset=0,end=mp4.length-1;
       if(range!=null){
         try{String[] pair=range.substring(6).split("-",-1);if(!range.startsWith("bytes=")||pair.length!=2)throw new NumberFormatException();offset=Integer.parseInt(pair[0]);if(!pair[1].isEmpty())end=Math.min(end,Integer.parseInt(pair[1]));if(offset<0||end<offset||offset>=mp4.length)throw new NumberFormatException();}

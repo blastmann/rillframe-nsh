@@ -223,6 +223,18 @@ class RunnerTests(unittest.TestCase):
   self.assertEqual(d["failure_code"],"RETIRED_A");self.assertEqual(d["retired_a_stale_terms"],["errors","late"])
   d=instrumentation_observation(Mock(stdout=prefix+"retired A stale terms: progress=false,loads=false,errors=private,late=true,hits=false\nINSTRUMENTATION_CODE: 0\n",stderr="",returncode=0))
   self.assertEqual(d["retired_a_stale_terms"],[]);self.assertNotIn("private",json.dumps(d))
+ def test_content_denial_terms_are_fixed_and_redacted(self):
+  keys=("hit","sent415","body","mediaHeaders","wrong","io","boot","start","load","progress","error","mediaError","otherError","invalidError","fatal","late","current","problem")
+  vals={k:k in ("hit","sent415","boot","start","current") for k in keys}
+  prefix="INSTRUMENTATION_RESULT: stream=NestedFixture FAIL ["+", ".join(EXPECTED[:5])+"] reason=AssertionError:"
+  terms="content denial terms: hls"+''.join(","+k+"="+str(v).lower() for k,v in vals.items())
+  out=prefix+terms+"\nINSTRUMENTATION_CODE: 0\n"
+  d=instrumentation_observation(Mock(stdout=out,stderr="",returncode=0))
+  self.assertEqual(d["failure_code"],"CONTENT_DENIAL_HLS");self.assertEqual(d["content_denial_terms"],vals)
+  with self.assertRaises(OwnerError):oracle(out)
+  for bad in (terms.replace("hit=true","hit=private"),terms+",private=true",terms.replace("hls","private")):
+   d=instrumentation_observation(Mock(stdout=prefix+bad+"\nINSTRUMENTATION_CODE: 0\n",stderr="",returncode=0))
+   self.assertEqual(d["content_denial_terms"],{});self.assertNotIn("private",json.dumps(d))
  def test_adopted_zombie_requires_stable_direct_identity(self):
   owner=Mock(pid=42);snap={90:(7,80,"Z",100),91:(7,81,"S",101),92:(9,82,"Z",102),93:(7,42,"Z",103)}
   wait=Mock(return_value=(90,0))

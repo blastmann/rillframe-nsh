@@ -26,6 +26,8 @@ CAP=16<<20
 MIN_FREE=8<<30
 HISTORY="rillframe-dist/neutral-ios-probe-history/52762612152/neutral-ios-probe.json"
 HISTORY_SHA="ef5096bc52225221eb38ca03eb57957012bfd9c2eadfb85f2e35302001309920"
+DIAGNOSTIC_HISTORY="rillframe-dist/neutral-ios-probe-history/52767083093/neutral-ios-probe.json"
+DIAGNOSTIC_HISTORY_SHA="0114ad50c35a0c16874c732ecdfbc2601f0eaa1e498ad94fea52d1bd0312a271"
 def need(value):
     if not value:raise ValueError("neutral iOS probe contract")
 def sha(raw):return hashlib.sha256(raw).hexdigest()
@@ -69,7 +71,13 @@ def historical_compile(work):
     old=parse(raw);need(raw==canonical(old) and old["recipe"]=={"attempt":1,"head":"039575c9b293c1077632dbe842fbf17a476a8762","runId":52762612152,"simulatorTestRequested":True,"tree":"9fb9ced162b356c7acf380c0442155e8974f0c60"})
     need(old["status"]=="NONPASS" and old["phase"]=="simulator-test" and old["build"]["exitCode"]==0 and old["build"]["guard"] is None and old["test"]["exitCode"]==65 and old["testCases"] is None)
     return {"runId":52762612152,"jobId":163306945352,"artifactId":18246935748,"receiptSha256":HISTORY_SHA,"compileExit":0,"simulatorTestExit":65,"overall":"NONPASS"}
-def selected_simulator(runtime_raw,device_raw):
+def historical_diagnostic(work):
+    raw=ordinary(work/DIAGNOSTIC_HISTORY).read_bytes();need(len(raw)==3380 and sha(raw)==DIAGNOSTIC_HISTORY_SHA)
+    old=parse(raw);need(raw==canonical(old) and old["recipe"]=={"attempt":1,"head":"6082356324f66dfaab443dc53cefba8e7a1efbb9","runId":52767083093,"simulatorTestRequested":True,"tree":"a427090d5471b897248f96dd307a79fd43353826"})
+    need(old["status"]=="NONPASS" and old["phase"]=="destination-check" and old["build"]["exitCode"]==0 and old["build"]["guard"] is None and old["destinations"]["command"]["exitCode"]==0 and old["destinations"]["exactSelectedAdvertised"] is False and old["destinations"]["exactSelectedIneligible"] is False and old["test"] is None and old["testCases"] is None)
+    return {"runId":52767083093,"jobId":163322107983,"artifactId":18248515126,"receiptSha256":DIAGNOSTIC_HISTORY_SHA,"compileExit":0,"simulatorTest":"NOT_RUN","overall":"NONPASS"}
+def eligible_simulators(runtime_raw,device_raw):
+
     runtimes=parse(runtime_raw)["runtimes"];devices=parse(device_raw)["devices"]
     need(type(runtimes) is list and len(runtimes)<=100 and type(devices) is dict and len(devices)<=100)
     versions={}
@@ -86,9 +94,12 @@ def selected_simulator(runtime_raw,device_raw):
             if row.get("isAvailable") is True and row.get("state")=="Shutdown" and re.fullmatch(r"com\.apple\.CoreSimulator\.SimDeviceType\.iPhone-[A-Za-z0-9-]+",row.get("deviceTypeIdentifier","")):
                 udid=row["udid"];need(re.fullmatch(r"[A-Fa-f0-9]{8}(?:-[A-Fa-f0-9]{4}){3}-[A-Fa-f0-9]{12}",udid))
                 candidates.append((tuple(map(int,versions[key].split("."))),row["deviceTypeIdentifier"],udid,versions[key]))
-    need(len({r[2] for r in candidates})==len(candidates))
+    need(len(candidates)<=150 and len({r[2].casefold() for r in candidates})==len(candidates))
+    return {r[2].casefold():r for r in candidates}
+def selected_simulator(runtime_raw,device_raw):
+    candidates=eligible_simulators(runtime_raw,device_raw)
     if not candidates:return None,{"availableShutdownIPhones":0,"runtimeVersion":None}
-    pick=sorted(candidates,reverse=True)[0]
+    pick=sorted(candidates.values(),reverse=True)[0]
     return pick[2],{"availableShutdownIPhones":len(candidates),"runtimeVersion":pick[3]}
 def host(work,base_env):
     def read(args,env=base_env):return query(args,work,env).decode("utf8").strip()
@@ -195,18 +206,52 @@ def command_diagnostic(dest,name,receipt):
         raw=ordinary(dest/(name+"."+stream)).read_bytes();need(len(raw)==pin["bytes"] and sha(raw)==pin["sha256"] and len(raw)<=CAP)
         rows[stream]={"status":"OBSERVED",**diagnostic_bytes(raw)}
     return rows
-def destination_observation(raw,device):
-    need(type(raw) is bytes and len(raw)<=CAP and re.fullmatch(r"[A-Fa-f0-9]{8}(?:-[A-Fa-f0-9]{4}){3}-[A-Fa-f0-9]{12}",device))
+UUID_PATTERN=r"[A-Fa-f0-9]{8}(?:-[A-Fa-f0-9]{4}){3}-[A-Fa-f0-9]{12}"
+def destination_rows(raw):
+    need(type(raw) is bytes and len(raw)<=CAP)
     lines=raw.decode("utf8",errors="replace").splitlines()
-    mode=None;available=0;unavailable=0;saw_available=False
+    need(len(lines)<=10000 and all(len(x)<=16384 for x in lines))
+    mode=None;rows=[];saw_available=False
     for line in lines:
-        if re.search(r"^\s*Available destinations for ",line):mode="available";saw_available=True
-        elif re.search(r"^\s*Ineligible destinations for ",line):mode="ineligible"
-        if mode and re.search(r"\bid\s*:\s*"+re.escape(device)+r"(?![A-Fa-f0-9-])",line,re.I):
-            arch=re.search(r"\barch\s*:\s*([A-Za-z0-9_]+)",line)
-            if mode=="ineligible":unavailable+=1
-            elif mode=="available" and arch and arch[1]=="arm64" and re.search(r"platform\s*:\s*iOS Simulator(?:,|\s|})",line):available+=1
-    return {"status":"OBSERVED" if saw_available else "NOT_PROVEN","exactSelectedAdvertised":available==1 and unavailable==0 if saw_available else None,"exactSelectedIneligible":unavailable>0 if saw_available else None}
+        if re.search(r"^\s*Available destinations for ",line):mode="available";saw_available=True;continue
+        if re.search(r"^\s*Ineligible destinations for ",line):mode="ineligible";continue
+        if mode is None:continue
+        # Exact destination row; placeholders are counted but can never be selected.
+        if not re.match(r"^\s*\{.*\}\s*$",line):continue
+        platforms=re.findall(r"(?:^|[{,])\s*platform\s*:\s*([^,}]+)",line)
+        arches=re.findall(r"(?:^|[{,])\s*arch\s*:\s*([A-Za-z0-9_]+)\s*(?=,|})",line)
+        ids=re.findall(r"(?:^|[{,])\s*id\s*:\s*("+UUID_PATTERN+r")\s*(?=,|})",line,re.I)
+        need(len(platforms)<=1 and len(arches)<=1 and len(ids)<=1)
+        rows.append((mode,platforms[0].strip() if platforms else None,arches[0] if arches else None,ids[0].casefold() if ids else None))
+        need(len(rows)<=300)
+    return saw_available,rows
+def destination_observation(raw,device):
+    need(re.fullmatch(UUID_PATTERN,device))
+    saw,rows=destination_rows(raw);key=device.casefold()
+    available=sum(m=="available" and p=="iOS Simulator" and a=="arm64" and i==key for m,p,a,i in rows)
+    ineligible=sum(m=="ineligible" and i==key for m,p,a,i in rows)
+    return {"status":"OBSERVED" if saw else "NOT_PROVEN","exactSelectedAdvertised":available==1 and ineligible==0 if saw else None,"exactSelectedIneligible":ineligible>0 if saw else None}
+def destination_intersection(raw,candidates):
+    need(type(candidates) is dict and 0<len(candidates)<=150 and all(re.fullmatch(UUID_PATTERN,k) and k==k.casefold() and r[2].casefold()==k for k,r in candidates.items()))
+    saw,rows=destination_rows(raw);counts={"eligibleShutdownIPhones":len(candidates),"availableSimulatorRows":0,"availableExplicitArm64Rows":0,"availableMissingArchRows":0,"availableOtherArchRows":0,"matchingAvailableUUIDs":0,"matchingIneligibleUUIDs":0,"ambiguousArm64UUIDs":0,"intersectionUUIDs":0}
+    overlap=set();ineligible=set();arm={}
+    for mode,platform,arch,key in rows:
+        if mode=="ineligible" and key in candidates:ineligible.add(key)
+        if mode!="available" or platform!="iOS Simulator":continue
+        counts["availableSimulatorRows"]+=1
+        if key in candidates:overlap.add(key)
+        if arch is None:counts["availableMissingArchRows"]+=1
+        elif arch=="arm64":
+            counts["availableExplicitArm64Rows"]+=1
+            if key in candidates:arm[key]=arm.get(key,0)+1
+        else:counts["availableOtherArchRows"]+=1
+    ambiguous={k for k,n in arm.items() if n!=1}
+    intersection=set(arm)-ineligible-ambiguous if saw else set()
+    counts.update(matchingAvailableUUIDs=len(overlap),matchingIneligibleUUIDs=len(ineligible),ambiguousArm64UUIDs=len(ambiguous),intersectionUUIDs=len(intersection))
+    if not intersection:return None,{"status":"OBSERVED" if saw else "NOT_PROVEN","counts":counts,"selectedRuntimeVersion":None,"selectionReason":"NO_EXACT_INTERSECTION"}
+    selected=sorted((candidates[k] for k in intersection),reverse=True)[0]
+    need(destination_observation(raw,selected[2])["exactSelectedAdvertised"] is True)
+    return selected[2],{"status":"OBSERVED","counts":counts,"selectedRuntimeVersion":selected[3],"selectionReason":"EXACT_ARM64_AVAILABLE_SHUTDOWN_INTERSECTION"}
 def test_products(dest):
     products=dest/"DerivedData"/"Build"/"Products"
     if not products.exists():return {"status":"NOT_PRESENT","xctestrun":[]}
@@ -279,38 +324,44 @@ def collect(work,runner,env):
     e=identity(env);need(platform.system()=="Darwin" and platform.machine()=="arm64")
     base={k:v for k,v in env.items() if k in ("HOME","USER","LOGNAME","LANG","LC_ALL","PATH","TMPDIR")}
     # No retained credentials, package access, developer account or keychain.
-    sources=git_source(work,e,base);prior=historical_compile(work)
+    sources=git_source(work,e,base);prior=historical_compile(work);prior_diag=historical_diagnostic(work)
     dest=runner/("neutral-ios-probe-"+str(e["runId"]));dest.mkdir(exist_ok=False);ordinary(dest,True)
-    obs={"schema":2,"scope":"public-neutral-ios-swiftui-avkit-only","recipe":e,"priorCompileNonpass":prior,"sourceInventory":sources,"runner":{"label":"macos-26","arch":"ARM64"},"status":"NONPASS","phase":"toolchain","toolchain":None,"simulator":None,"build":None,"testProducts":None,"destinations":None,"test":None,"testDiagnostic":None,"testResultObservation":None,"testPostflightVerified":False,"testCases":None,"actualPhysicalDevice":False,"actualProduct":False,"nshDependency":False,"developerSigningAuthorized":False,"releaseAuthorized":False}
+    obs={"schema":3,"scope":"public-neutral-ios-swiftui-avkit-only","recipe":e,"priorCompileNonpass":prior,"priorDiagnosticNonpass":prior_diag,"sourceInventory":sources,"runner":{"label":"macos-26","arch":"ARM64"},"status":"NONPASS","phase":"toolchain","toolchain":None,"simulator":None,"build":None,"testProducts":None,"destinations":None,"test":None,"testDiagnostic":None,"testResultObservation":None,"testPostflightVerified":False,"testCases":None,"actualPhysicalDevice":False,"actualProduct":False,"nshDependency":False,"developerSigningAuthorized":False,"releaseAuthorized":False}
     try:
         toolenv,tools=host(work,base);obs["toolchain"]=tools
         try:
             raw_r=query(["/usr/bin/xcrun","simctl","list","runtimes","-j"],work,toolenv)
             raw_d=query(["/usr/bin/xcrun","simctl","list","devices","available","-j"],work,toolenv)
-            device,sim=selected_simulator(raw_r,raw_d);obs["simulator"]={"status":"OBSERVED",**sim}
+            candidates=eligible_simulators(raw_r,raw_d);obs["simulator"]={"status":"OBSERVED","availableShutdownIPhones":len(candidates),"runtimeVersion":None}
         except (ValueError,OSError,KeyError,TypeError,subprocess.SubprocessError):
-            device=None;obs["simulator"]={"status":"NOT_PROVEN","availableShutdownIPhones":None,"runtimeVersion":None}
+            candidates={};obs["simulator"]={"status":"NOT_PROVEN","availableShutdownIPhones":None,"runtimeVersion":None}
         need(shutil.disk_usage(dest).free>=MIN_FREE)
         obs["phase"]="build"
         project=work/ROOT/"NeutralProbe.xcodeproj"
-        plan=command_plan(project,dest,e["simulatorTestRequested"],device)
+        plan=command_plan(project,dest,False,None)
         build=owned_command(plan["build"],work,toolenv,dest,"build",540)
         obs["build"]=build;need(build["exitCode"]==0 and build["guard"] is None)
         need(host(work,base)[1]==tools and git_source(work,e,base)==sources)
         try:obs["testProducts"]=test_products(dest)
         except (ValueError,OSError,TypeError,plistlib.InvalidFileException):obs["testProducts"]={"status":"NOT_PROVEN","xctestrun":[]}
-        if plan["test"] is None:
+        if not e["simulatorTestRequested"] or not candidates:
             obs["phase"]="complete";obs["status"]="COMPILE_ONLY_SIMULATOR_NOT_RUN";return obs
         # Read-only destination query in the same Xcode context before the
         # unchanged simulator test invocation. No new boot or install here.
         obs["phase"]="destination-check"
         dc=owned_command(plan["build"][:-3]+["-showdestinations"],work,toolenv,dest,"destinations",45)
-        dd=command_diagnostic(dest,"destinations",dc);ob={"status":"NOT_PROVEN","exactSelectedAdvertised":None,"exactSelectedIneligible":None}
+        dd=command_diagnostic(dest,"destinations",dc);device=None;ob={"status":"NOT_PROVEN","counts":None,"selectedRuntimeVersion":None,"selectionReason":"DESTINATION_QUERY_NOT_PROVEN"}
         if dc["exitCode"]==0 and dc["guard"] is None:
             raw=ordinary(dest/"destinations.stdout").read_bytes();need(len(raw)==dc["stdout"]["bytes"] and sha(raw)==dc["stdout"]["sha256"])
-            ob=destination_observation(raw,device)
+            device,ob=destination_intersection(raw,candidates)
         obs["destinations"]={"command":dc,"diagnostic":dd,**ob}
-        need(dc["guard"] is None and ob["exactSelectedAdvertised"] is True)
+        need(dc["guard"] is None and device is not None and ob["selectionReason"]=="EXACT_ARM64_AVAILABLE_SHUTDOWN_INTERSECTION")
+        obs["simulator"]["runtimeVersion"]=ob["selectedRuntimeVersion"]
+        # Re-observe the selected preinstalled device as shutdown immediately
+        # before the only actual test. No boot/install by this helper.
+        again=eligible_simulators(query(["/usr/bin/xcrun","simctl","list","runtimes","-j"],work,toolenv),query(["/usr/bin/xcrun","simctl","list","devices","available","-j"],work,toolenv))
+        need(device.casefold() in again and again[device.casefold()]==candidates[device.casefold()])
+        plan=command_plan(project,dest,True,device);need(plan["test"] is not None)
         obs["phase"]="simulator-test"
         result_raw=execute_test(plan,work,toolenv,dest,obs,lambda:postflight_checks(work,base,tools,e,sources))
         test=obs["test"];need(test["exitCode"]==0 and test["guard"] is None and obs["testPostflightVerified"] is True)

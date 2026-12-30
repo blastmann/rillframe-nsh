@@ -98,6 +98,30 @@ class Test(unittest.TestCase):
         with patch.dict(glob,{"host":host,"git_source":source}):
             self.assertFalse(M["postflight_checks"](Path.cwd(),{},None,{}, {"exact":True}))
         self.assertEqual(calls,["host","source"])
+    def test_intersection_selects_only_explicit_eligible_and_hides_uuids(self):
+        a="11111111-2222-3333-4444-555555555555";b="22222222-2222-3333-4444-555555555555";c="33333333-2222-3333-4444-555555555555";d="44444444-2222-3333-4444-555555555555"
+        candidates={a:((26,5),"iPhone-17",a,"26.5"),b:((26,4),"iPhone-16",b,"26.4"),c:((26,5),"iPhone-17",c,"26.5"),d:((26,5),"iPhone-17",d,"26.5")}
+        rows=(f'Available destinations for the scheme:\n {{ platform:iOS Simulator, id:{a}, name:iPhone }}\n'
+              f' {{ platform:iOS Simulator, arch:arm64, id:{b}, name:iPhone }}\n'
+              f' {{ platform:iOS Simulator, arch:x86_64, id:{b}, name:iPhone }}\n'
+              f' {{ platform:iOS Simulator, arch:arm64, id:{c}, name:iPhone }}\n'
+              f' {{ platform:iOS Simulator, arch:arm64, id:{d}, name:iPhone }}\n'
+              f' {{ platform:iOS Simulator, arch:arm64, id:{d}, name:iPhone }}\n'
+              f'Ineligible destinations for the scheme:\n {{ platform:iOS Simulator, id:{c}, error:Unavailable }}\n').encode()
+        chosen,obs=M["destination_intersection"](rows,candidates)
+        self.assertEqual(chosen,b);self.assertEqual(obs['selectedRuntimeVersion'],'26.4');self.assertEqual(obs['counts'],{'eligibleShutdownIPhones':4,'availableSimulatorRows':6,'availableExplicitArm64Rows':4,'availableMissingArchRows':1,'availableOtherArchRows':1,'matchingAvailableUUIDs':4,'matchingIneligibleUUIDs':1,'ambiguousArm64UUIDs':1,'intersectionUUIDs':1})
+        for uid in candidates:self.assertNotIn(uid,str(obs))
+        for unexpected in (a+'Z',b+'Z'):
+            text=(f'Available destinations for the scheme:\n {{ platform:iOS Simulator, arch:arm64, id:{unexpected}, name:iPhone }}\n').encode()
+            selected,row=M["destination_intersection"](text,candidates);self.assertIsNone(selected);self.assertEqual(row['counts']['intersectionUUIDs'],0)
+    def test_intersection_no_arch_or_ineligible_never_selects(self):
+        a="11111111-2222-3333-4444-555555555555";c={a:((26,5),"iPhone-17",a,"26.5")}
+        rows=(f'Available destinations for the scheme:\n {{ platform:iOS Simulator, id:{a}, name:iPhone }}\n').encode()
+        selected,obs=M["destination_intersection"](rows,c);self.assertIsNone(selected);self.assertEqual(obs['counts']['availableMissingArchRows'],1)
+        rows=(f'Available destinations for the scheme:\n {{ platform:iOS Simulator, arch:arm64, id:{a}, name:iPhone }}\nIneligible destinations for the scheme:\n {{ platform:iOS Simulator, arch:x86_64, id:{a}, name:iPhone }}\n').encode()
+        selected,obs=M["destination_intersection"](rows,c);self.assertIsNone(selected);self.assertEqual(obs['counts']['matchingIneligibleUUIDs'],1)
+    def test_exact_prior_destination_block(self):
+        row=M["historical_diagnostic"](Path(__file__).resolve().parents[1]);self.assertEqual(row['compileExit'],0);self.assertEqual(row['simulatorTest'],'NOT_RUN');self.assertEqual(row['overall'],'NONPASS')
     def test_exact_prior_compile_nonpass(self):
         row=M["historical_compile"](Path(__file__).resolve().parents[1]);self.assertEqual(row['compileExit'],0);self.assertEqual(row['simulatorTestExit'],65);self.assertEqual(row['overall'],'NONPASS')
     def test_project_inventory_exact(self):

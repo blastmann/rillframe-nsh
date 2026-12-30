@@ -6,7 +6,7 @@ the owned child Job or dependent-account drain ledger.
 import ctypes as C,os,re,runpy,threading
 from ctypes import wintypes as W
 from contextlib import contextmanager
-from pathlib import Path
+from pathlib import Path,PureWindowsPath
 HERE=Path(__file__).resolve().parent
 G=runpy.run_path(str(HERE/"windows-0111-standard-user-contract.py"))
 M=runpy.run_path(str(HERE/"windows-0111-standard-user-account.py"))
@@ -35,6 +35,29 @@ def ui_sddl(parent_sid,logon_sid,role):
 PROFILE_PHASES=frozenset(("root-api","root-path","initial-absence","caller-privileges","caller-requirements","load-api","profile-path-api","mapping","physical-identity","profile-body","dependent-drain","unload-identity","unload-api","unloaded-registry","delete-identity","delete-api","delete-absence","registry-absence","unrecorded-profile"))
 PROFILE_HOLD_STAGES=frozenset(("held-path","held-open","held-canonical","file-identity","held-changed","handle-close"))
 PROFILE_PRIVILEGES=("SeBackupPrivilege","SeRestorePrivilege")
+PROFILE_REGISTRY_FORMS=("ABSOLUTE_LITERAL","SYSTEM_DRIVE","SYSTEM_ROOT","OTHER")
+def profile_registry_match(value,kind,expected,system_root):
+    # Never expand ambient variables. Construct only the permitted exact
+    # spellings from the independently obtained fresh profile and system root.
+    # Compare raw text (no path normalization, aliases, traversal or separators).
+    if type(value) is not str or kind not in (1,2) or len(value)>32767:return "OTHER",False
+    expected=PureWindowsPath(expected);system=PureWindowsPath(system_root)
+    if not expected.is_absolute() or not system.is_absolute() or "%" in str(expected) or "%" in str(system):return "OTHER",False
+    def equal(a,b):return a==b or a.isascii() and b.isascii() and a.lower()==b.lower()
+    if "%" not in value:
+        return "ABSOLUTE_LITERAL",equal(value,str(expected))
+    if kind!=2:return "OTHER",False
+    if value.lower().startswith("%systemdrive%\\"):
+        valid=equal(expected.drive,system.drive) and equal(value,"%SystemDrive%"+str(expected)[len(expected.drive):])
+        return "SYSTEM_DRIVE",valid
+    if value.lower().startswith("%systemroot%\\"):
+        # The root must actually contain the exact expected profile. No
+        # arbitrary expansion, even when the variable name is familiar.
+        try:relative=expected.relative_to(system)
+        except ValueError:return "SYSTEM_ROOT",False
+        return "SYSTEM_ROOT",equal(value,"%SystemRoot%\\"+str(relative))
+    return "OTHER",False
+
 def validate_profile_diagnostic(row):
     check(G["exact"](row,"schema firstFailure rollbackFailure caller rootFacts initialFacts mappingFacts rootObserved initialAbsent loadAttempted loadSucceeded loadHandlePresent mappingVerified physicalVerified unloadAttempted unloadSucceeded deleteAttempted deleteSucceeded registryAbsent afterFailure") and type(row["schema"]) is int and row["schema"]==1,"profile-identity")
     for k in ("rootObserved","initialAbsent","loadAttempted","mappingVerified","physicalVerified","unloadAttempted","deleteAttempted","registryAbsent"):
@@ -69,7 +92,7 @@ def validate_profile_diagnostic(row):
             check(G["exact"](item,"phase win32Error holdStage registry") and item["phase"] in PROFILE_PHASES and (item["win32Error"] is None or G["uint"](item["win32Error"]) and item["win32Error"]>0) and (item["holdStage"] is None or item["holdStage"] in PROFILE_HOLD_STAGES),"profile-identity")
             reg=item["registry"]
             if reg is not None:
-                check(G["exact"](reg,"part keyPresent valueKind valueString exactExpansion hivePresent") and reg["part"] in ("key","value","expansion","hive") and (reg["valueKind"] is None or G["uint"](reg["valueKind"])) and all(reg[k] is None or type(reg[k]) is bool for k in ("keyPresent","valueString","exactExpansion","hivePresent")),"profile-identity")
+                check((G["exact"](reg,"part keyPresent valueKind valueString exactExpansion hivePresent") or G["exact"](reg,"part keyPresent valueKind valueString exactExpansion hivePresent form") and (reg["form"] is None or reg["form"] in PROFILE_REGISTRY_FORMS)) and reg["part"] in ("key","value","expansion","hive") and (reg["valueKind"] is None or G["uint"](reg["valueKind"])) and all(reg[k] is None or type(reg[k]) is bool for k in ("keyPresent","valueString","exactExpansion","hivePresent")),"profile-identity")
     check(row["firstFailure"] is not None or row["rollbackFailure"] is not None,"profile-identity")
     after=row["afterFailure"]
     if after is not None:
@@ -131,12 +154,12 @@ class ScopeAPIs:
             trace.row["caller"]={"adminEnabled":admin_enabled,"localSystem":local_system,"privileges":rows}
         trace.begin("caller-requirements")
         check((admin_enabled or local_system) and all(r["attributes"] is not None and not r["attributes"]&4 for r in rows),"profile-load")
-    def profile_reg(self,identity):
+    def profile_reg(self,identity,expected):
         import winreg
         sid=identity[0]
         check(re.fullmatch(r"S-1-5-21-(?:[0-9]+-){3}[0-9]+",sid) is not None,"profile-identity")
         key="SOFTWARE\\Microsoft\\Windows NT\\CurrentVersion\\ProfileList\\"+sid
-        path=None;trace=self._profile_trace;facts={"part":"key","keyPresent":None,"valueKind":None,"valueString":None,"exactExpansion":None,"hivePresent":None}
+        path=None;trace=self._profile_trace;facts={"part":"key","keyPresent":None,"valueKind":None,"valueString":None,"exactExpansion":None,"hivePresent":None,"form":None}
         if trace is not None:trace.current["registry"]=facts
         try:handle=winreg.OpenKey(winreg.HKEY_LOCAL_MACHINE,key,0,winreg.KEY_READ|winreg.KEY_WOW64_64KEY)
         except FileNotFoundError:handle=None
@@ -146,10 +169,13 @@ class ScopeAPIs:
                 # A present key with missing/malformed value is not absence.
                 facts["part"]="value";value,kind=winreg.QueryValueEx(handle,"ProfileImagePath");facts["valueKind"]=kind;facts["valueString"]=type(value) is str
                 check(type(value) is str and kind in (winreg.REG_SZ,winreg.REG_EXPAND_SZ),"profile-identity")
-                if kind==winreg.REG_EXPAND_SZ:
-                    facts["part"]="expansion";facts["exactExpansion"]=value.startswith("%SystemDrive%\\") and "%" not in value[len("%SystemDrive%"):];check(facts["exactExpansion"],"profile-identity")
-                    value=self.a.system_root().drive+value[len("%SystemDrive%"):]
-                path=Path(value)
+                facts["part"]="expansion"
+                # Exact current path from the fresh ProfileDirectory API and
+                # independently canonical profiles root; only registry SID key
+                # and expected path may be admitted, then physical identity.
+                facts["form"],facts["exactExpansion"]=profile_registry_match(value,kind,expected,self.a.system_root())
+                check(facts["exactExpansion"],"profile-identity")
+                path=expected
         loaded=False;facts["part"]="hive"
         try:
             with winreg.OpenKey(winreg.HKEY_USERS,sid,0,winreg.KEY_READ):loaded=True
@@ -213,7 +239,7 @@ def isolated_profile(api,name,identity,token,trace=None):
     try:
         trace.begin("root-api");root=api.profile_root();trace.row["rootObserved"]=True;expected=root/name
         trace.begin("initial-absence");facts={"pathAbsent":not expected.exists() and not expected.is_symlink(),"registryPathAbsent":None,"hiveAbsent":None};trace.row["initialFacts"]=facts
-        check(facts["pathAbsent"],"profile-existing");reg_path,loaded=api.profile_reg(identity);facts.update(registryPathAbsent=reg_path is None,hiveAbsent=loaded is False)
+        check(facts["pathAbsent"],"profile-existing");reg_path,loaded=api.profile_reg(identity,expected);facts.update(registryPathAbsent=reg_path is None,hiveAbsent=loaded is False)
         check(facts["registryPathAbsent"] and facts["hiveAbsent"],"profile-existing");trace.row["initialAbsent"]=True
         # Only real ScopeAPIs may reach the actual caller privilege query.
         # The dependency-injected source mock is never a hosted authority.
@@ -223,7 +249,7 @@ def isolated_profile(api,name,identity,token,trace=None):
             profile=api.load(token,name);trace.row["loadSucceeded"]=True;trace.row["loadHandlePresent"]=True
             trace.begin("profile-path-api");fresh_path=api.profile_path(token)
             trace.begin("mapping");facts={"pathMatched":fresh_path==expected,"parentMatched":fresh_path.parent==root,"registryMatched":None,"hiveLoaded":None};trace.row["mappingFacts"]=facts
-            check(facts["pathMatched"] and facts["parentMatched"],"profile-identity");reg_path,loaded=api.profile_reg(identity);facts.update(registryMatched=reg_path==expected,hiveLoaded=loaded is True)
+            check(facts["pathMatched"] and facts["parentMatched"],"profile-identity");reg_path,loaded=api.profile_reg(identity,expected);facts.update(registryMatched=reg_path==expected,hiveLoaded=loaded is True)
             check(facts["registryMatched"] and facts["hiveLoaded"],"profile-identity");trace.row["mappingVerified"]=True
             trace.begin("physical-identity");physical=api.profile_identity(fresh_path);trace.row["physicalVerified"]=True
             yielded=True;trace.begin("profile-body")
@@ -236,14 +262,14 @@ def isolated_profile(api,name,identity,token,trace=None):
                 try:
                     if yielded:
                         trace.begin("dependent-drain");api.require_dependents_closed()
-                        trace.begin("unload-identity");check(api.profile_identity(fresh_path)==physical and api.profile_reg(identity)==(fresh_path,True),"profile-unload")
+                        trace.begin("unload-identity");check(api.profile_identity(fresh_path)==physical and api.profile_reg(identity,expected)==(fresh_path,True),"profile-unload")
                     trace.begin("unload-api");trace.row["unloadAttempted"]=True
                     api.unload(token,profile);trace.row["unloadSucceeded"]=True
                     if physical is not None:
-                        trace.begin("unloaded-registry");check(api.profile_reg(identity)==(fresh_path,False),"profile-unload")
+                        trace.begin("unloaded-registry");check(api.profile_reg(identity,expected)==(fresh_path,False),"profile-unload")
                         trace.begin("delete-identity")
                         api.delete_exact(identity,fresh_path,physical);trace.row["deleteAttempted"]=True;trace.row["deleteSucceeded"]=True
-                        trace.begin("registry-absence");check(api.profile_reg(identity)==(None,False),"profile-absent");trace.row["registryAbsent"]=True
+                        trace.begin("registry-absence");check(api.profile_reg(identity,expected)==(None,False),"profile-absent");trace.row["registryAbsent"]=True
                     else:
                         trace.begin("unrecorded-profile");raise ScopeError("profile-identity")
                 except Exception as problem:
@@ -254,7 +280,7 @@ def isolated_profile(api,name,identity,token,trace=None):
             # Read-only after-failure observation. Never authorize cleanup
             # merely from this marker or remove an unrecorded profile.
             try:
-                path,loaded=api.profile_reg(identity)
+                path,loaded=api.profile_reg(identity,expected)
                 trace.row["afterFailure"]={"expectedPathAbsent":not expected.exists() and not expected.is_symlink(),"registryPathAbsent":path is None,"hiveAbsent":not loaded}
             except Exception:pass
         raise

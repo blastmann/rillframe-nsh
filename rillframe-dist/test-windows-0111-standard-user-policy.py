@@ -381,6 +381,10 @@ class Policy(unittest.TestCase):
     def test_profile_diagnostic_survives_outer_account_refusal(self):
         scope=runpy.run_path(str(HERE/"windows-0111-standard-user-scope.py"));account=runpy.run_path(str(HERE/"windows-0111-standard-user-account.py"));caller=runpy.run_path(str(HERE/"windows-0111-standard-user-caller.py"))
         old=json.loads((HERE/"producer-evidence-history/52740095977/standard-user-preflight.json").read_bytes());self.assertFalse(old["accountCleanupVerified"])
+        actual=json.loads((HERE/"producer-evidence-history/52742091125/standard-user-preflight.json").read_bytes())
+        self.assertEqual(scope["validate_profile_diagnostic"](actual["profileDiagnostic"]),actual["profileDiagnostic"])
+        self.assertTrue(actual["profileDiagnostic"]["loadSucceeded"]);self.assertTrue(actual["profileDiagnostic"]["unloadSucceeded"]);self.assertFalse(actual["accountCleanupVerified"])
+        self.assertEqual(P["project"]()["profileRegistryMapping"],{"allowedForms":["ABSOLUTE_LITERAL","SYSTEM_DRIVE","SYSTEM_ROOT"],"ambientExpansion":False,"requireExactExpectedPath":True,"requireFreshSidRegistry":True,"requirePhysicalIdentity":True})
         self.assertEqual(P["project"]()["profileCallerRequirements"],{"requiredPrivileges":["SeBackupPrivilege","SeRestorePrivilege"],"administratorOrLocalSystem":True,"readOnlyObservation":True,"enablePrivileges":False})
         trace=scope["ProfileTrace"]();trace.row.update(rootObserved=True,rootFacts={"absolute":True,"canonical":True,"directory":True,"nonreparse":True},initialAbsent=True,initialFacts={"pathAbsent":True,"registryPathAbsent":True,"hiveAbsent":True},caller={"adminEnabled":True,"localSystem":False,"privileges":[{"name":"SeBackupPrivilege","attributes":0},{"name":"SeRestorePrivilege","attributes":None}]})
         trace.begin("caller-requirements");trace.capture(scope["ScopeError"]("profile-load"));trace.row["afterFailure"]={"expectedPathAbsent":True,"registryPathAbsent":True,"hiveAbsent":True}

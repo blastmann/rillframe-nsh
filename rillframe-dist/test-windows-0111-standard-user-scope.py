@@ -6,7 +6,7 @@ M=runpy.run_path(str(Path(__file__).with_name("windows-0111-standard-user-scope.
 N="a"*32;PS="S-1-5-21-1-2-3-4";LS="S-1-5-5-1-2";I=(PS,"a"*64)
 class Profile:
     def __init__(self,root):self.root=root;self.path=root/"rfstd";self.events=[];self.drained=True;self.reg=(None,False)
-    def profile_reg(self,i):return self.reg
+    def profile_reg(self,i,expected):return self.reg
     def profile_root(self):
         if getattr(self,"_profile_trace",None) is not None:self._profile_trace.row["rootFacts"]={"absolute":True,"canonical":True,"directory":True,"nonreparse":True}
         return self.root
@@ -124,15 +124,23 @@ class Tests(unittest.TestCase):
     def test_profile_registry_shape_failure_is_redacted(self):
         import sys
         from types import SimpleNamespace
-        api=object.__new__(M["ScopeAPIs"]);trace=M["ProfileTrace"]();trace.begin("mapping");api._profile_trace=trace
+        api=object.__new__(M["ScopeAPIs"]);trace=M["ProfileTrace"]();trace.begin("mapping");api._profile_trace=trace;api.a=SimpleNamespace(system_root=lambda:Path("C:/Windows"))
         @contextmanager
         def key(*args):yield object()
         fake=SimpleNamespace(HKEY_LOCAL_MACHINE=1,HKEY_USERS=2,KEY_READ=1,KEY_WOW64_64KEY=0x100,REG_SZ=1,REG_EXPAND_SZ=2,OpenKey=key,QueryValueEx=lambda *_:("%OTHER%\\private",2))
         with patch.dict(sys.modules,{"winreg":fake}):
-            with self.assertRaises(E) as e:api.profile_reg(I)
+            with self.assertRaises(E) as e:api.profile_reg(I,Path('C:/Users/rfstd'))
         trace.capture(e.exception);r=trace.report()["firstFailure"]
-        self.assertEqual(r["registry"],{"part":"expansion","keyPresent":True,"valueKind":2,"valueString":True,"exactExpansion":False,"hivePresent":None})
+        self.assertEqual(r["registry"],{"part":"expansion","keyPresent":True,"valueKind":2,"valueString":True,"exactExpansion":False,"hivePresent":None,"form":"OTHER"})
         self.assertNotIn("private",str(r));self.assertNotIn(PS,str(r))
+    def test_exact_registry_profile_forms(self):
+        f=M["profile_registry_match"];expected=r"C:\Users\rfstd";root=r"C:\Windows"
+        for value,kind,form in ((expected,1,"ABSOLUTE_LITERAL"),(expected,2,"ABSOLUTE_LITERAL"),(r"%SystemDrive%\Users\rfstd",2,"SYSTEM_DRIVE"),(r"%systemdrive%\users\rfstd",2,"SYSTEM_DRIVE")):
+            self.assertEqual(f(value,kind,expected,root),(form,True))
+        self.assertEqual(f(r"%SystemRoot%\Profiles\rfstd",2,r"C:\Windows\Profiles\rfstd",root),("SYSTEM_ROOT",True))
+        for value,kind in ((r"%OTHER%\Users\rfstd",2),(r"%SystemDrive%\Users\other",2),(r"%SystemDrive%\Users\.\rfstd",2),(r"%SystemDrive%\Users\rfstd",1),(r"C:\Users\rfstd"+chr(92),2),(r"C:/Users/rfstd",2),(r"%SystemRoot%\..\Users\rfstd",2),(r"C:\Users\rfstd"+chr(0),2),(r"C:\Users\rfstd",0)):
+            self.assertFalse(f(value,kind,expected,root)[1])
+        self.assertFalse(f(r"%SystemDrive%\Users\rfstd",2,expected,r"D:\Windows")[1])
     def ui(self,api):
         with patch.dict(M["isolated_ui"].__wrapped__.__globals__,{"ui_security":security,"dacl_bytes":lambda *_:b"dacl"}):
             with M["isolated_ui"](api,PS,LS,N) as (_,s):self.assertEqual(s,{"st":3,"de":4})

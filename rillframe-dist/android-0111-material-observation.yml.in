@@ -1,11 +1,15 @@
 # Review template only. Materialize on an isolated ref using the existing
 # registered rillframe-promote.yml; never replace main legacy promotion.
-name: NSH Android and Linux CLI source material observation
+name: NSH Android-only source material observation
 on:
   workflow_dispatch:
     inputs:
       candidate:
         description: Actual candidate-only linked/source observation (no publish)
+        type: boolean
+        default: false
+      android_only:
+        description: Android-only continuation; preserve completed Linux evidence
         type: boolean
         default: false
       expected_head:
@@ -19,11 +23,11 @@ permissions:
   actions: read
 jobs:
   observe:
-    if: github.repository == 'blastmann/rillframe-nsh' && github.ref == 'refs/heads/dot/android-0111-release-graph' && github.run_attempt == 1 && inputs.candidate == true
+    if: github.repository == 'blastmann/rillframe-nsh' && github.ref == 'refs/heads/dot/android-0111-release-graph' && github.run_attempt == 1 && inputs.candidate == true && inputs.android_only == true
     strategy:
       fail-fast: false
       matrix:
-        part: [android, linux-cli]
+        part: [android]
     runs-on: ubuntu-24.04
     timeout-minutes: 150
     permissions:
@@ -51,6 +55,8 @@ jobs:
             rillframe-dist/test_android_0111_material_observation.py
             rillframe-dist/android_0111_preinstalled_sdk.py
             rillframe-dist/test_android_0111_preinstalled_sdk.py
+            rillframe-dist/android-0111-material-observation.yml.in
+            .github/workflows/rillframe-promote.yml
       - name: Gate exact reviewed identity and observer tests
         env:
           EXPECTED_HEAD: ${{ inputs.expected_head }}
@@ -58,6 +64,7 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
+          [[ "$RUNNER_ENVIRONMENT" = github-hosted && "$GITHUB_REPOSITORY" = blastmann/rillframe-nsh && "$GITHUB_EVENT_NAME" = workflow_dispatch && "$GITHUB_REF" = refs/heads/dot/android-0111-release-graph && "$GITHUB_RUN_ATTEMPT" = 1 && "$NSH_AUDIT_PART" = android ]]
           [[ "$EXPECTED_HEAD" =~ ^[0-9a-f]{40}$ && "$EXPECTED_TREE" =~ ^[0-9a-f]{40}$ ]]
           [[ "$GITHUB_SHA" = "$EXPECTED_HEAD" && "$(git rev-parse HEAD)" = "$EXPECTED_HEAD" && "$(git rev-parse HEAD^{tree})" = "$EXPECTED_TREE" ]]
           [[ -z "$(git status --porcelain --untracked-files=no)" ]]
@@ -90,13 +97,6 @@ jobs:
           target: aarch64-linux-android,armv7-linux-androideabi,x86_64-linux-android
           cache: false
           build-warnings: ''
-      - if: matrix.part == 'linux-cli'
-        uses: actions-rust-lang/setup-rust-toolchain@a188e68d0fd2bd36ad51dccb2b07ba6e75105f30
-        with:
-          toolchain: 1.99.1
-          cache: false
-          override: false
-          build-warnings: ''
       - name: Install exact existing producer Linux dependencies
         run: sudo apt-get update && sudo apt-get install -y libgtk-4-dev libasound2-dev libwayland-dev pkg-config clang libclang-dev
       - if: matrix.part == 'android'
@@ -122,20 +122,24 @@ jobs:
           unzip -q "$RUNNER_TEMP/kotlin.zip" -d "$RUNNER_TEMP/kotlin"
           [[ -x "$RUNNER_TEMP/kotlin/kotlinc/bin/kotlinc" ]] || { echo 'PINNED_KOTLIN_EXECUTABLE_ABSENT'; exit 1; }
           echo "KOTLIN_HOME=$RUNNER_TEMP/kotlin/kotlinc" >> "$GITHUB_ENV"
-      - name: Fetch only locked target graph inputs before observed build
+      - name: Fetch immutable public workspace lock then prove three target graphs offline
         shell: bash
         run: |
           set -euo pipefail
           cd upstream
           echo 'b1654ecddebcfddec14f23cce0442e708479602df4f28f6cbdbdf417a68e9cb0  Cargo.lock' | sha256sum -c -
-          if [[ "$NSH_AUDIT_PART" == android ]]; then
-            targets=(aarch64-linux-android armv7-linux-androideabi x86_64-linux-android)
-          else
-            targets=(x86_64-unknown-linux-gnu)
-          fi
+          [[ "$NSH_AUDIT_PART" == android ]]
+          # Cargo metadata filters resolve, not all package declarations.
+          # Fetch only the immutable upstream Cargo.lock (all 809 registry
+          # archives as needed, 43 workspace packages, no alternate sources).
+          python3 -B -c 'import tomllib; p=tomllib.load(open("Cargo.lock","rb"))["package"]; a=[x for x in p if "source" in x]; assert len(p)==852 and len(a)==809 and all(x["source"]=="registry+https://github.com/rust-lang/crates.io-index" and len(x["checksum"])==64 for x in a)'
+          timeout 600s cargo fetch --locked
+          echo 'b1654ecddebcfddec14f23cce0442e708479602df4f28f6cbdbdf417a68e9cb0  Cargo.lock' | sha256sum -c -
+          git diff --exit-code --quiet HEAD
+          targets=(aarch64-linux-android armv7-linux-androideabi x86_64-linux-android)
           for target in "${targets[@]}"; do
-            cargo fetch --locked --target "$target"
-            cargo metadata --locked --offline --format-version 1 --filter-platform "$target" >/dev/null
+            timeout 120s cargo metadata --locked --offline --format-version 1 --filter-platform "$target" >/dev/null
+            echo "LOCKED_METADATA_OFFLINE_OK $target"
           done
           echo 'b1654ecddebcfddec14f23cce0442e708479602df4f28f6cbdbdf417a68e9cb0  Cargo.lock' | sha256sum -c -
           git diff --exit-code --quiet HEAD
@@ -150,23 +154,17 @@ jobs:
           export NSH_AUDIT_SOURCE="$GITHUB_WORKSPACE/upstream"
           [[ -x rillframe-dist/android_0111_link_observer.py ]]
           export RUSTC_WRAPPER="$GITHUB_WORKSPACE/rillframe-dist/android_0111_link_observer.py"
-          if [[ "$NSH_AUDIT_PART" == android ]]; then
-            python3 -B candidate/android.py upstream out/android
-            python3 -B rillframe-dist/android_0111_preinstalled_sdk.py --view "$ANDROID_HOME" --receipt evidence/preinstalled-sdk.json --recheck
-            product=out/android/nsh.aar
-          else
-            python3 -B candidate/cli.py upstream out/cli
-            product=out/cli/nsh
-          fi
+          [[ "$NSH_AUDIT_PART" == android ]]
+          python3 -B candidate/android.py upstream out/android
+          python3 -B rillframe-dist/android_0111_preinstalled_sdk.py --view "$ANDROID_HOME" --receipt evidence/preinstalled-sdk.json --recheck
+          product=out/android/nsh.aar
           unset RUSTC_WRAPPER
           python3 -B rillframe-dist/android_0111_material_observation.py --part "$NSH_AUDIT_PART" --source upstream --map-dir "$NSH_AUDIT_DIR" --product "$product" --out evidence/material-observation.json
           # The exact candidate bytes may differ from historical validated AAR/CLI.
           # Never claim a previously tested binary covers these new outputs.
           printf '%s\n' "$product" > evidence/product-name.txt
           sha256sum "$product" evidence/material-observation.json > evidence/subject-checksums.txt
-          if [[ "$NSH_AUDIT_PART" == android ]]; then
-            sha256sum evidence/preinstalled-sdk.json >> evidence/subject-checksums.txt
-          fi
+          sha256sum evidence/preinstalled-sdk.json >> evidence/subject-checksums.txt
       - name: Attest actual candidate products and material report (not release)
         uses: actions/attest-build-provenance@977bb373ede98d70efdf65b84cb5f73e068dcc2a
         with:

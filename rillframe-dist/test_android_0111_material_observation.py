@@ -82,6 +82,22 @@ class ObserverTests(unittest.TestCase):
                 with self.assertRaisesRegex(ValueError,"not byte-identical"):M.bind_binary("android",target,receipt,root,product)
                 with zipfile.ZipFile(product,"w") as z:z.writestr(name,b"linked");z.writestr(name.upper(),b"linked")
                 with self.assertRaisesRegex(ValueError,"duplicate"):M.bind_binary("android",target,receipt,root,product)
+    def test_android_only_locked_fetch_workflow(self):
+        root=Path(__file__).resolve().parents[1]
+        recipe=root/"rillframe-dist/android-0111-material-observation.yml.in"
+        actual=root/".github/workflows/rillframe-promote.yml"
+        self.assertEqual(recipe.read_bytes(),actual.read_bytes())
+        text=recipe.read_text(encoding="utf8")
+        self.assertIn("inputs.candidate == true && inputs.android_only == true",text)
+        self.assertIn("part: [android]",text);self.assertNotIn("part: [android, linux-cli]",text)
+        self.assertIn("android_only:\n        description: Android-only continuation; preserve completed Linux evidence\n        type: boolean\n        default: false",text)
+        self.assertIn("timeout 600s cargo fetch --locked\n",text);self.assertNotIn("cargo fetch --locked --target",text)
+        self.assertLess(text.index("timeout 600s cargo fetch --locked"),text.index("timeout 120s cargo metadata --locked --offline"))
+        self.assertIn("targets=(aarch64-linux-android armv7-linux-androideabi x86_64-linux-android)",text)
+        self.assertIn("len(p)==852 and len(a)==809",text)
+        self.assertNotIn("sdkmanager",text);self.assertNotIn("--licenses",text);self.assertNotIn("candidate/cli.py",text)
+        self.assertIn('"$RUNNER_ENVIRONMENT" = github-hosted',text);self.assertIn('"$GITHUB_RUN_ATTEMPT" = 1',text)
+
     def test_exact_map_receipt_root_package_version_target(self):
         with tempfile.TemporaryDirectory() as d:
             m=Path(d)/"actual.map";m.write_bytes(b"map");t="aarch64-linux-android";r=dict(target=t,package="nsh-platform-android",version="0.11.1",mapSha256=M.sha(m),mapBytes=3,rootExit=0,linkedOutput="target/libnsh.so",linkedBytes=6,linkedSha256="a"*64)

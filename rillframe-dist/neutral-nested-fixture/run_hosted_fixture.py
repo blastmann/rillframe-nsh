@@ -1,5 +1,5 @@
 """One ephemeral hosted emulator owner; no Windows/user device path."""
-import hashlib,json,os,re,signal,subprocess,sys,time,shutil,stat,socket
+import hashlib,json,os,re,signal,subprocess,sys,time,shutil,stat,socket,ctypes
 from pathlib import Path
 ADB_PORT=15066; CONSOLE=5566; SERIAL="emulator-5566"; PKG="org.example.nsh.nestedvideo.fixture"
 ADB_SHA256="7c8042370cb04ad0f6ead179174d8cc52f119ffbcafdefe6db9a4db49b731f95"
@@ -23,7 +23,9 @@ CODES={
  "fixture installed SHA":"APK_INSTALLED_SHA","fixture host APK identity":"APK_HOST_SHA",
  "owner port drain failure":"PORT_DRAIN","owner group not drained":"GROUP_DRAIN",
  "owner forced drain":"FORCED_DRAIN",
- "owner terminated":"OWNER_TERMINATED",
+ "owner terminated":"OWNER_TERMINATED","owner subreaper setup":"SUBREAPER_SETUP",
+ "owner descendant reap bound":"DESCENDANT_REAP_BOUND","owner unscoped adopted descendant":"ADOPTED_DESCENDANT",
+ "owner descendant abnormal exit":"DESCENDANT_ABNORMAL_EXIT",
  "ADB version or binary mismatch":"ADB_PIN","ADB probe empty transport required":"ADB_PROBE_TRANSPORT",
  "ADB probe protocol":"ADB_PROBE_PROTOCOL","unexpected scan-range listener":"SCAN_PORT_COLLISION",
 }
@@ -101,11 +103,69 @@ def validate_ports(observed,adb_pid,emulator_pgid=None,require_console=False):
   if require_console:need(vals,"owned emulator console absent")
   for address,pids in vals:
    need(emulator_pgid is not None and address in (f"127.0.0.1:{port}",f"[::1]:{port}") and pids and all(os.getpgid(p)==emulator_pgid for p in pids),"console owner mismatch")
+# Only fixture-owned literal assertions may be exported. Never echo Throwable
+# messages, paths, tokens or unknown result lines from am instrument.
+FIXTURE_MESSAGES={
+ "grant rejected":"GRANT_REJECTED","bundle load failed":"BUNDLE_LOAD",
+ "surface missing":"SURFACE_MISSING","child bootstrap":"CHILD_BOOTSTRAP",
+ "child fatal after bootstrap":"CHILD_FATAL","invalid synthetic asset":"SYNTHETIC_ASSET",
+ "parent load":"PARENT_LOAD","parent ready":"PARENT_READY","native component mounted":"COMPONENT_MOUNT",
+ "real progressive load":"PROGRESSIVE_LOAD","progress advancing":"PROGRESS_ADVANCE",
+ "progressive origin counters":"PROGRESSIVE_ORIGIN","child resize":"CHILD_RESIZE",
+ "resize re-created surface":"RESIZE_RECREATED","child stole parent focus":"PARENT_FOCUS",
+ "parent session inactive":"PARENT_MEDIA_SESSION","child changed window chrome":"WINDOW_CHROME",
+ "parent back":"PARENT_BACK","double/unowned back":"BACK_OWNERSHIP",
+ "fresh B progressive load":"FRESH_B_LOAD","retired A emitted or fetched again":"RETIRED_A",
+ "B did not fetch":"B_NO_FETCH","wrong declaration denied":"DECLARATION_DENIAL",
+ "declaration did not deny":"DECLARATION_LEAK","wrong grant denied":"GRANT_DENIAL",
+ "host ceiling did not deny":"GRANT_LEAK","empty grant denied":"EMPTY_GRANT_DENIAL",
+ "empty host ceiling did not deny":"EMPTY_GRANT_LEAK","old path denied":"OLD_PATH_DENIAL",
+ "old A path reached B":"OLD_PATH_LEAK","pending request not admitted":"PENDING_ADMISSION",
+ "not a pending prepare":"PENDING_WITNESS","pending retired before reply":"PENDING_RETIRE",
+ "replacement after pending prepare":"REPLACEMENT_LOAD","stalled worker did not complete":"PENDING_WORKER",
+ "retired prepare callback":"RETIRED_PREPARE_CALLBACK","non-progressive leaked":"NON_PROGRESSIVE_LEAK",
+ "component destroyed":"COMPONENT_DESTROY","parent survives child":"PARENT_SURVIVAL",
+ "fatal runtime callback during fixture":"FATAL_RUNTIME","fixture parent":"PARENT_FATAL",
+}
+DENIAL_LABELS=("wrong declaration denied","wrong grant denied","empty grant denied","old path denied",
+               "content denial hls","content denial unknown","content denial redirect","content denial spoof")
+for label in DENIAL_LABELS:
+ FIXTURE_MESSAGES["not authenticated video denial: "+label]="UNAUTHENTICATED_DENIAL"
+for mode in ("hls","unknown","redirect","spoof"):
+ FIXTURE_MESSAGES["content denial "+mode]="CONTENT_DENIAL_"+mode.upper()
+INSTRUMENT_PREFIX="INSTRUMENTATION_RESULT: stream=NestedFixture "
+def instrumentation_observation(r):
+ out,rawout=describe_output(r.stdout);err,rawerr=describe_output(r.stderr)
+ lines=r.stdout.splitlines() if out["bytes"]<=65536 else []
+ stream=[l for l in lines if l.startswith(INSTRUMENT_PREFIX)]
+ codes=[int(m.group(1)) for l in lines if (m:=re.fullmatch(r"INSTRUMENTATION_CODE: (-?[0-9]{1,9})",l))]
+ statuses=sum(l.startswith("INSTRUMENTATION_STATUS:") or l.startswith("INSTRUMENTATION_STATUS_CODE:") for l in lines)
+ labels=[]
+ if any("INSTRUMENTATION_FAILED" in l for l in lines):labels.append("INSTRUMENTATION_FAILED")
+ if any(l.startswith("INSTRUMENTATION_RESULT: shortMsg=") for l in lines):labels.append("SHORT_MSG")
+ if any(l=="INSTRUMENTATION_RESULT: shortMsg=Process crashed." or l=="INSTRUMENTATION_RESULT: shortMsg=Process crashed" for l in lines):labels.append("PROCESS_CRASHED")
+ observed=[];prefix_ok=False;kind="missing_or_duplicate";failure="UNKNOWN_OR_ABSENT";unknown_cases=0
+ if len(stream)==1:
+  m=re.fullmatch(re.escape(INSTRUMENT_PREFIX)+r"(PASS|FAIL) \[([^\]]*)\](?: reason=(.*))?",stream[0])
+  if m:
+   kind=m.group(1);parts=m.group(2).split(", ") if m.group(2) else []
+   observed=[n for n in parts if n in EXPECTED];unknown_cases=len(parts)-len(observed);prefix_ok=parts==list(EXPECTED[:len(parts)])
+   if kind=="FAIL" and m.group(3):
+    t,sep,msg=m.group(3).partition(":")
+    failure=FIXTURE_MESSAGES.get(msg,"OTHER_FIXTURE_FAILURE") if sep and t in ("AssertionError","IllegalStateException","RuntimeException") else "OTHER_FIXTURE_FAILURE"
+ return {"returncode":r.returncode,"stdout":out,"stderr":err,"raw_result_stream_count":len(stream),
+         "instrumentation_code_count":len(codes),"instrumentation_codes":codes[:8],
+         "status_line_count":statuses,"known_labels":labels,"fixture_kind":kind,
+         "ordered_prefix":prefix_ok,"known_observed_cases":observed[:len(EXPECTED)],"unknown_case_count":unknown_cases,
+         "failure_code":failure}
 def oracle(stdout):
- lines=[i.strip().removeprefix("INSTRUMENTATION_RESULT: stream=").strip() for i in stdout.splitlines() if "NestedFixture" in i and ("NestedFixture PASS" in i or "NestedFixture FAIL" in i)]
- need(lines==["NestedFixture PASS ["+", ".join(EXPECTED)+"]"],"missing exact native markers")
- need(len(re.findall(r"(?m)^INSTRUMENTATION_CODE: -1$",stdout))==1,"instrumentation success absent")
- need("INSTRUMENTATION_FAILED" not in stdout and "shortMsg=" not in stdout,"instrumentation failure")
+ # Android15 raw reporter emits one bundle line followed by one code line.
+ # The fixture emits no status updates, only this final public marker.
+ lines=[l for l in stdout.splitlines() if l]
+ expected=INSTRUMENT_PREFIX+"PASS ["+", ".join(EXPECTED)+"]"
+ need(lines.count(expected)==1,"missing exact native markers")
+ need(lines.count("INSTRUMENTATION_CODE: -1")==1,"instrumentation success absent")
+ need(lines==[expected,"INSTRUMENTATION_CODE: -1"],"instrumentation failure")
 INSTALL_FAILURE_CODES=(
  "INSTALL_FAILED_INVALID_APK","INSTALL_FAILED_TEST_ONLY","INSTALL_FAILED_NO_MATCHING_ABIS",
  "INSTALL_FAILED_INSUFFICIENT_STORAGE","INSTALL_FAILED_UPDATE_INCOMPATIBLE",
@@ -187,6 +247,44 @@ def residual_details(observed,processes):
     state=process_state(pid);states[state]=states.get(state,0)+1
   summary[str(port)].update(counts,kinds=kinds,states=states)
  return summary
+def enable_subreaper():
+ # Linux PR_SET_CHILD_SUBREAPER only changes this dedicated owner process.
+ # Verify via PR_GET_CHILD_SUBREAPER before spawning any child session.
+ libc=ctypes.CDLL(None,use_errno=True);flag=ctypes.c_int()
+ need(libc.prctl(36,ctypes.c_ulong(1),ctypes.c_ulong(0),ctypes.c_ulong(0),ctypes.c_ulong(0))==0 and libc.prctl(37,ctypes.byref(flag),ctypes.c_ulong(0),ctypes.c_ulong(0),ctypes.c_ulong(0))==0 and flag.value==1,"owner subreaper setup")
+def reap_owned_groups(processes,limit=64):
+ # Only after all Popen leader waits. Negative PID restricts waitpid to
+ # adopted children of this owner in the exact same known process group.
+ exits=[]
+ for p in processes:
+  while True:
+   need(len(exits)<limit,"owner descendant reap bound")
+   try:pid,status=os.waitpid(-p.pid,os.WNOHANG)
+   except ChildProcessError:break
+   if not pid:break
+   exits.append(os.waitstatus_to_exitcode(status))
+ return exits
+def own_children_absent():
+ # Read-only WNOWAIT existence check, no unscoped wait/reaping.
+ try:os.waitid(os.P_ALL,0,os.WEXITED|os.WNOHANG|os.WNOWAIT)
+ except ChildProcessError:return True
+ return False
+def group_members(processes):
+ owned={p.pid:i for i,p in enumerate(processes)}
+ counts=[{} for _ in processes];unscoped={}
+ for entry in Path("/proc").iterdir():
+  if not entry.name.isdecimal():continue
+  try:
+   with (entry/"stat").open(encoding="utf8",errors="replace") as f:raw=f.read(1024)
+   fields=raw.rsplit(")",1)[1].strip().split()
+   state=fields[0] if len(fields[0])==1 and fields[0] in "RSDZTtXxIKWP" else "unknown"
+   parent,group=int(fields[1]),int(fields[2])
+  except (OSError,IndexError,ValueError):continue
+  if group in owned:
+   d=counts[owned[group]];d[state]=d.get(state,0)+1
+  elif parent==os.getpid():
+   unscoped[state]=unscoped.get(state,0)+1
+ return counts,unscoped
 def group_presence(processes):
  groups=[]
  for p in processes:
@@ -197,15 +295,21 @@ def group_presence(processes):
  return groups
 def final_drain(result,processes,forced,probe_only=False):
  # Strict absence proof is inseparable from the final receipt.
- end=time.monotonic()+10
- while rows() and time.monotonic()<end:time.sleep(.2)
- observed=rows();groups=group_presence(processes)
+ end=time.monotonic()+10;reaped=[]
+ while True:
+  reaped.extend(reap_owned_groups(processes,64-len(reaped)))
+  observed=rows();groups=group_presence(processes);members,unscoped=group_members(processes);children_absent=own_children_absent()
+  if (not observed and all(g=="absent" for g in groups) and not any(members) and not unscoped and children_absent) or time.monotonic()>=end:break
+  time.sleep(.2)
  # ss -ltnp lists LISTEN sockets only, not TIME_WAIT. Report independent
  # group proof even when residual listener fails; never kill unknown owners.
  receipt("teardown","OBSERVE",ports=residual_details(observed,processes),
-         process_groups=groups,owner_exit=[p.returncode for p in processes],forced_kill_count=forced)
+         process_groups=groups,group_members=members,unscoped_adopted=unscoped,
+         reaped_owned_descendants=len(reaped),reaped_exit_codes=reaped,own_children_absent=children_absent,owner_exit=[p.returncode for p in processes],forced_kill_count=forced)
  need(not observed,"owner port drain failure")
- need(all(g=="absent" for g in groups),"owner group not drained")
+ need(all(g=="absent" for g in groups) and not any(members),"owner group not drained")
+ need(not unscoped and children_absent,"owner unscoped adopted descendant")
+ need(all(x in (0,-15) for x in reaped),"owner descendant abnormal exit")
  # Forced cleanup may contain the run, but cannot satisfy natural acceptance.
  details={"groups":len(processes),"ports_empty":True,"forced_kill_count":forced,
           "owner_exit":[p.returncode for p in processes]}
@@ -285,7 +389,7 @@ def execute(root,stage,probe_only=False,legacy_bind=False):
   # Diagnostic evidence only: don't infer validity from filenames or rewrite config.
   receipt("avd_inventory","OBSERVE",ini=(avd/(name+".ini")).is_file(),
           config=(avd/(name+".avd")/"config.ini").is_file())
- stage("owner_preflight");empty_ports(rows()); processes=[]; logs=[]; result=False; failure=None; deadline=time.monotonic()+(30 if probe_only else 600)
+ stage("owner_preflight");empty_ports(rows());enable_subreaper(); processes=[]; logs=[]; result=False; failure=None; deadline=time.monotonic()+(30 if probe_only else 600)
  def budget():
   remain=deadline-time.monotonic();need(remain>0,"owner deadline")
   available=shutil.disk_usage(root).free;need(available>=2*1024**3 and initial-free_now()<=10*1024**3,"disk guard")
@@ -341,7 +445,8 @@ def execute(root,stage,probe_only=False,legacy_bind=False):
    r=command(["shell","sha256sum",path]);identity_observation("guest_sha256",r);installed_sha(r,path,expected)
    receipt("apk_installed_identity","OBSERVE",package_exact=True,user0_uid=True,base_apk_only=True,sha256=expected)
    stage("instrumentation");r=command(["shell","am","instrument","-w","-r",PKG+"/org.example.nsh.nestedvideo.NestedFixture"],timeout=300)
-   need(r.returncode==0 and len(r.stdout)<=65536,"instrumentation command failed");oracle(r.stdout)
+   details=instrumentation_observation(r);receipt("instrumentation","OBSERVE",**details)
+   need(r.returncode==0 and details["stdout"]["bytes"]<=65536 and r.stderr=="","instrumentation command failed");oracle(r.stdout)
    print("Native nested fixture exact markers observed (pre-drain):",", ".join(EXPECTED));result=True
  except BaseException as exc:
   failure=failure_code(exc)

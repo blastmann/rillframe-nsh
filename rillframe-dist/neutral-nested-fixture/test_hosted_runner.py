@@ -5,7 +5,8 @@ from unittest.mock import patch,Mock,MagicMock
 from run_hosted_fixture import (oracle,validate_ports,empty_ports,EXPECTED,OwnerError,
  failure_code,bounded_log,port_summary,receipt,Stage,main,final_drain,
  adb_environment,adb_server_args,probe_transport,legacy_bind_failure,ADB_SOCKET,ADB_PORT,PKG,
- install_result,installed_uid,installed_path,installed_sha,host_apk_sha,residual_details)
+ install_result,installed_uid,installed_path,installed_sha,host_apk_sha,residual_details,
+ instrumentation_observation,reap_owned_groups,own_children_absent)
 GOOD="INSTRUMENTATION_RESULT: stream=NestedFixture PASS ["+", ".join(EXPECTED)+"]\n\nINSTRUMENTATION_CODE: -1\n"
 class RunnerTests(unittest.TestCase):
  def test_exact_markers(self):oracle(GOOD)
@@ -48,7 +49,7 @@ class RunnerTests(unittest.TestCase):
    ("adb_listener","FAIL"),("teardown","START"),("teardown","PASS")])
  def test_successful_markers_forced_drain_nonpass(self):
   b=io.StringIO()
-  with patch("run_hosted_fixture.rows",return_value={}),patch("run_hosted_fixture.os.killpg",side_effect=ProcessLookupError,create=True),redirect_stdout(b):
+  with patch("run_hosted_fixture.rows",return_value={}),patch("run_hosted_fixture.os.killpg",side_effect=ProcessLookupError,create=True),patch("run_hosted_fixture.reap_owned_groups",return_value=[]),patch("run_hosted_fixture.group_members",return_value=([{}],{})),patch("run_hosted_fixture.own_children_absent",return_value=True),redirect_stdout(b):
    self.assertFalse(final_drain(True,[Mock(returncode=-9,pid=42)],1))
   out=b.getvalue()
   self.assertIn('"code":"FORCED_DRAIN"',out)
@@ -58,7 +59,7 @@ class RunnerTests(unittest.TestCase):
  def test_natural_drain_only_passes_successful_markers(self):
   for native in (False,True):
    b=io.StringIO()
-   with patch("run_hosted_fixture.rows",return_value={}),patch("run_hosted_fixture.os.killpg",side_effect=ProcessLookupError,create=True),redirect_stdout(b):
+   with patch("run_hosted_fixture.rows",return_value={}),patch("run_hosted_fixture.os.killpg",side_effect=ProcessLookupError,create=True),patch("run_hosted_fixture.reap_owned_groups",return_value=[]),patch("run_hosted_fixture.group_members",return_value=([{}],{})),patch("run_hosted_fixture.own_children_absent",return_value=True),redirect_stdout(b):
     self.assertEqual(final_drain(native,[Mock(returncode=-15,pid=42)],0),native)
    self.assertEqual("native acceptance PASS" in b.getvalue(),native)
  def test_incomplete_drain_cannot_report_success(self):
@@ -67,7 +68,7 @@ class RunnerTests(unittest.TestCase):
   def fail(root,stage):
    stage("instrumentation");stage("teardown")
    return final_drain(True,[Mock(returncode=-15,pid=42)],0)
-  with patch("run_hosted_fixture.execute",fail),patch("run_hosted_fixture.rows",return_value={}),patch("run_hosted_fixture.os.killpg",return_value=None,create=True),redirect_stdout(b):
+  with patch("run_hosted_fixture.execute",fail),patch("run_hosted_fixture.rows",return_value={}),patch("run_hosted_fixture.os.killpg",return_value=None,create=True),patch("run_hosted_fixture.reap_owned_groups",return_value=[]),patch("run_hosted_fixture.group_members",return_value=([{"Z":1}],{})),patch("run_hosted_fixture.own_children_absent",return_value=True),patch("run_hosted_fixture.time.monotonic",side_effect=[0,11]),redirect_stdout(b):
    self.assertFalse(main(Path(".")))
   self.assertIn('"code":"GROUP_DRAIN"',b.getvalue())
   self.assertNotIn('"stage":"teardown","state":"PASS"',b.getvalue())
@@ -77,7 +78,7 @@ class RunnerTests(unittest.TestCase):
   def fail(root,stage):
    stage("instrumentation");stage("teardown")
    return final_drain(True,[],0)
-  with patch("run_hosted_fixture.execute",fail),patch("run_hosted_fixture.rows",return_value={5037:[("127.0.0.1:5037",[99])]}),patch("run_hosted_fixture.time.monotonic",side_effect=[0,11]),patch("run_hosted_fixture.os.getpgid",side_effect=ProcessLookupError,create=True),redirect_stdout(b):
+  with patch("run_hosted_fixture.execute",fail),patch("run_hosted_fixture.rows",return_value={5037:[("127.0.0.1:5037",[99])]}),patch("run_hosted_fixture.time.monotonic",side_effect=[0,11]),patch("run_hosted_fixture.os.getpgid",side_effect=ProcessLookupError,create=True),patch("run_hosted_fixture.reap_owned_groups",return_value=[]),patch("run_hosted_fixture.group_members",return_value=([],{})),patch("run_hosted_fixture.own_children_absent",return_value=True),redirect_stdout(b):
    self.assertFalse(main(Path(".")))
   self.assertIn('"code":"PORT_DRAIN"',b.getvalue())
   self.assertNotIn('"stage":"teardown","state":"PASS"',b.getvalue())
@@ -177,6 +178,44 @@ class RunnerTests(unittest.TestCase):
   self.assertEqual((detail["owned_group"],detail["other_group"],detail["unknown_group"]),(1,1,1))
   self.assertEqual(detail["states"],{"S":1,"Z":1,"unknown":1})
   self.assertNotIn("127.0.0.1",json.dumps(detail))
+ def test_instrumentation_raw_result_and_failure_redaction(self):
+  for stream,code,want in (("NestedFixture FAIL [] reason=AssertionError:real progressive load",0,"PROGRESSIVE_LOAD"),
+                           ("NestedFixture FAIL ["+EXPECTED[0]+"] reason=AssertionError:private/token",0,"OTHER_FIXTURE_FAILURE")):
+   out="INSTRUMENTATION_RESULT: stream="+stream+"\n\nINSTRUMENTATION_CODE: "+str(code)+"\n"
+   d=instrumentation_observation(Mock(stdout=out,stderr="",returncode=0))
+   self.assertEqual(d["failure_code"],want)
+   self.assertTrue(d["ordered_prefix"])
+   self.assertNotIn("private",json.dumps(d))
+   with self.assertRaises(OwnerError):oracle(out)
+  d=instrumentation_observation(Mock(stdout=GOOD,stderr="",returncode=0))
+  self.assertEqual(d["known_observed_cases"],list(EXPECTED))
+  self.assertEqual(d["instrumentation_codes"],[-1])
+  with self.assertRaises(OwnerError):oracle(GOOD.replace("INSTRUMENTATION_RESULT: stream=",""))
+  with self.assertRaises(OwnerError):oracle(GOOD+"INSTRUMENTATION_RESULT: shortMsg=unknown\n")
+ def test_unknown_case_and_framework_crash_sanitized(self):
+  out="INSTRUMENTATION_RESULT: stream=NestedFixture FAIL [private/name] reason=IllegalStateException:private/token\nINSTRUMENTATION_RESULT: shortMsg=Process crashed.\nINSTRUMENTATION_CODE: 0\n"
+  d=instrumentation_observation(Mock(stdout=out,stderr="secret",returncode=0))
+  self.assertEqual(d["unknown_case_count"],1)
+  self.assertFalse(d["ordered_prefix"])
+  self.assertIn("PROCESS_CRASHED",d["known_labels"])
+  self.assertNotIn("private",json.dumps(d));self.assertNotIn("secret",json.dumps(d))
+ def test_reap_exact_adopted_group_only(self):
+  wait=Mock(side_effect=[(501,0),ChildProcessError(),(0,0)])
+  with patch("run_hosted_fixture.os.waitpid",wait),patch("run_hosted_fixture.os.WNOHANG",1,create=True),patch("run_hosted_fixture.os.waitstatus_to_exitcode",return_value=0,create=True):
+   self.assertEqual(reap_owned_groups([Mock(pid=42),Mock(pid=43)]),[0])
+  self.assertEqual([c.args for c in wait.call_args_list],[(-42,1),(-42,1),(-43,1)])
+ def test_drain_reaps_adopted_then_requires_group_absence(self):
+  b=io.StringIO()
+  with patch("run_hosted_fixture.rows",return_value={}),patch("run_hosted_fixture.group_presence",side_effect=[["present"],["absent"]]),patch("run_hosted_fixture.reap_owned_groups",side_effect=[[],[0]]),patch("run_hosted_fixture.group_members",side_effect=[([{"Z":1}],{}),([{}],{})]),patch("run_hosted_fixture.own_children_absent",side_effect=[False,True]),patch("run_hosted_fixture.time.sleep"),redirect_stdout(b):
+   self.assertTrue(final_drain(True,[Mock(pid=42,returncode=0)],0))
+  self.assertIn('"reaped_owned_descendants":1',b.getvalue())
+ def test_abnormal_or_unscoped_child_fail_closed(self):
+  with patch("run_hosted_fixture.rows",return_value={}),patch("run_hosted_fixture.group_presence",return_value=["absent"]),patch("run_hosted_fixture.reap_owned_groups",return_value=[-9]),patch("run_hosted_fixture.group_members",return_value=([{}],{})),patch("run_hosted_fixture.own_children_absent",return_value=True):
+   with self.assertRaises(OwnerError) as cm:final_drain(True,[Mock(pid=42,returncode=0)],0)
+   self.assertEqual(str(cm.exception),"DESCENDANT_ABNORMAL_EXIT")
+  with patch("run_hosted_fixture.rows",return_value={}),patch("run_hosted_fixture.group_presence",return_value=["absent"]),patch("run_hosted_fixture.reap_owned_groups",return_value=[]),patch("run_hosted_fixture.group_members",return_value=([{}],{"Z":1})),patch("run_hosted_fixture.own_children_absent",return_value=False),patch("run_hosted_fixture.time.monotonic",side_effect=[0,11]):
+   with self.assertRaises(OwnerError) as cm:final_drain(True,[Mock(pid=42,returncode=0)],0)
+   self.assertEqual(str(cm.exception),"ADOPTED_DESCENDANT")
  def test_outer_failure_redacted_and_nonpass(self):
   b=io.StringIO()
   def fail(root,stage):

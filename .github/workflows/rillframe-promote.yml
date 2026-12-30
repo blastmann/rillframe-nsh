@@ -1,86 +1,184 @@
-name: Promote verified standalone NSH packages
+# Review template only. Materialize on an isolated ref using the existing
+# registered rillframe-promote.yml; never replace main legacy promotion.
+name: NSH Android and Linux CLI source material observation
 on:
   workflow_dispatch:
     inputs:
-      run:
-        description: Successful standalone build run ID
-        required: true
-        type: string
-      attempt:
-        description: Verified build attempt
-        required: true
-        type: string
-      recipe:
-        description: Exact packaging recipe commit
-        required: true
-        type: string
-      source:
-        description: Exact NSH runtime source commit
-        required: true
-        type: string
-      tree:
-        description: Exact NSH runtime source tree
-        required: true
-        type: string
-      tag:
-        description: Versioned tag (nsh-0.9.0-rN)
-        required: true
-        type: string
-      android_embed:
-        description: Also verify or promote the same run's standalone Android embedding AAR (r4+)
+      candidate:
+        description: Actual candidate-only linked/source observation (no publish)
         type: boolean
         default: false
-      publish:
-        description: Publish immutable verified assets (default dry run)
-        type: boolean
-        default: false
+      expected_head:
+        required: true
+        type: string
+      expected_tree:
+        required: true
+        type: string
 permissions:
-  actions: read
   contents: read
-concurrency:
-  group: main
-  cancel-in-progress: false
-env:
-  RELEASE_RUN: ${{ inputs.run }}
-  RELEASE_ATTEMPT: ${{ inputs.attempt }}
-  RELEASE_RECIPE: ${{ inputs.recipe }}
-  RELEASE_SOURCE: ${{ inputs.source }}
-  RELEASE_TREE: ${{ inputs.tree }}
-  RELEASE_TAG: ${{ inputs.tag }}
-  RELEASE_ANDROID_EMBED: ${{ inputs.android_embed }}
+  actions: read
 jobs:
-  validate:
+  observe:
+    if: github.repository == 'blastmann/rillframe-nsh' && github.ref == 'refs/heads/dot/android-0111-release-graph' && github.run_attempt == 1 && inputs.candidate == true
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [android, linux-cli]
     runs-on: ubuntu-24.04
-    timeout-minutes: 80
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
-        with:
-          persist-credentials: false
-      - name: Dry run against hosted artifacts
-        env:
-          GH_TOKEN: ${{ github.token }}
-        shell: bash
-        run: |
-          args=()
-          if [[ "$RELEASE_ANDROID_EMBED" == "true" ]]; then args+=(--android-embed); fi
-          python3 -B rillframe-dist/promote.py --run "$RELEASE_RUN" --attempt "$RELEASE_ATTEMPT" --recipe "$RELEASE_RECIPE" --source "$RELEASE_SOURCE" --tree "$RELEASE_TREE" --tag "$RELEASE_TAG" "${args[@]}"
-  publish:
-    if: inputs.publish && github.ref_name == 'main'
-    needs: validate
-    runs-on: ubuntu-24.04
-    timeout-minutes: 80
+    timeout-minutes: 150
     permissions:
+      contents: read
       actions: read
-      contents: write
+      id-token: write
+      attestations: write
+    env:
+      RUSTUP_TOOLCHAIN: '1.99.1'
+      CARGO_BUILD_JOBS: '4'
+      CARGO_INCREMENTAL: '0'
+      CARGO_PROFILE_DEV_DEBUG: '0'
+      CARGO_PROFILE_TEST_DEBUG: '0'
+      NSH_AUDIT_PART: ${{ matrix.part }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           persist-credentials: false
-      - name: Verify again and publish
+          sparse-checkout-cone-mode: false
+          sparse-checkout: |
+            candidate
+            rillframe-dist/compat-0111
+            rillframe-dist/android_0111_link_observer.py
+            rillframe-dist/android_0111_material_observation.py
+            rillframe-dist/test_android_0111_material_observation.py
+      - name: Gate exact reviewed identity and observer tests
         env:
-          GH_TOKEN: ${{ github.token }}
+          EXPECTED_HEAD: ${{ inputs.expected_head }}
+          EXPECTED_TREE: ${{ inputs.expected_tree }}
         shell: bash
         run: |
-          args=()
-          if [[ "$RELEASE_ANDROID_EMBED" == "true" ]]; then args+=(--android-embed); fi
-          python3 -B rillframe-dist/promote.py --publish --run "$RELEASE_RUN" --attempt "$RELEASE_ATTEMPT" --recipe "$RELEASE_RECIPE" --source "$RELEASE_SOURCE" --tree "$RELEASE_TREE" --tag "$RELEASE_TAG" "${args[@]}"
+          set -euo pipefail
+          [[ "$EXPECTED_HEAD" =~ ^[0-9a-f]{40}$ && "$EXPECTED_TREE" =~ ^[0-9a-f]{40}$ ]]
+          [[ "$GITHUB_SHA" = "$EXPECTED_HEAD" && "$(git rev-parse HEAD)" = "$EXPECTED_HEAD" && "$(git rev-parse HEAD^{tree})" = "$EXPECTED_TREE" ]]
+          [[ -z "$(git status --porcelain --untracked-files=no)" ]]
+          (cd rillframe-dist && python3 -B -m unittest test_android_0111_material_observation -v)
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          repository: longbridge/nsh
+          ref: 9b9260cd8ce04e797729e424c6188f79715bce85
+          path: upstream
+          persist-credentials: false
+      - if: matrix.part == 'android'
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: 3c40b578ffc4fd377d57264976c4786ddc32c166
+          path: previous
+          sparse-checkout-cone-mode: false
+          sparse-checkout: /crates/nsh-platform-android/kotlin/com/longbridge/nsh/VideoAudioFocus.kt
+          persist-credentials: false
+      - run: python3 -B candidate/source.py upstream
+      - run: python3 -B candidate/wire.py upstream
+      - if: matrix.part == 'android'
+        uses: actions/setup-java@dded0888837ed1f317902acf8a20df0ad188d165
+        with:
+          distribution: temurin
+          java-version: '21'
+      - if: matrix.part == 'android'
+        uses: actions-rust-lang/setup-rust-toolchain@a188e68d0fd2bd36ad51dccb2b07ba6e75105f30
+        with:
+          toolchain: 1.99.1
+          target: aarch64-linux-android,armv7-linux-androideabi,x86_64-linux-android
+          cache: false
+          build-warnings: ''
+      - if: matrix.part == 'linux-cli'
+        uses: actions-rust-lang/setup-rust-toolchain@a188e68d0fd2bd36ad51dccb2b07ba6e75105f30
+        with:
+          toolchain: 1.99.1
+          cache: false
+          override: false
+          build-warnings: ''
+      - name: Install exact existing producer Linux dependencies
+        run: sudo apt-get update && sudo apt-get install -y libgtk-4-dev libasound2-dev libwayland-dev pkg-config clang libclang-dev
+      - if: matrix.part == 'android'
+        name: Install pinned Android and Kotlin toolchains (same producer recipe)
+        shell: bash
+        run: |
+          set -euo pipefail
+          sdk="$RUNNER_TEMP/android-sdk"
+          mkdir -p "$sdk/cmdline-tools"
+          curl --fail --location --retry 3 https://dl.google.com/android/repository/commandlinetools-linux-11076708_latest.zip -o "$RUNNER_TEMP/android-cli.zip"
+          echo "2d2d50857e4eb553af5a6dc3ad507a17adf43d115264b1afc116f95c92e5e258  $RUNNER_TEMP/android-cli.zip" | sha256sum --check
+          unzip -q "$RUNNER_TEMP/android-cli.zip" -d "$sdk/cmdline-tools"
+          mv "$sdk/cmdline-tools/cmdline-tools" "$sdk/cmdline-tools/latest"
+          manager="$sdk/cmdline-tools/latest/bin/sdkmanager"
+          # Reuse only the exact already accepted hosted SDK license. No broad
+          # --licenses or implicit acceptance; fail if new approval is needed.
+          token=efa68a6b3c661d18699d5c026771d5911cdc2f83
+          [[ -f "$ANDROID_HOME/licenses/android-sdk-license" && ! -L "$ANDROID_HOME/licenses/android-sdk-license" ]]
+          grep -Fxq "$token" "$ANDROID_HOME/licenses/android-sdk-license"
+          mkdir "$sdk/licenses"
+          printf '%s\n' "$token" > "$sdk/licenses/android-sdk-license"
+          "$manager" --sdk_root="$sdk" --channel=0 'platforms;android-35' 'build-tools;35.0.0' 'ndk;30.0.16248370' </dev/null
+          ndk="$sdk/ndk/30.0.16248370"
+          bin="$ndk/toolchains/llvm/prebuilt/linux-x86_64/bin"
+          echo "ANDROID_HOME=$sdk" >> "$GITHUB_ENV"
+          echo "ANDROID_NDK_HOME=$ndk" >> "$GITHUB_ENV"
+          echo "CXX_aarch64_linux_android=$bin/aarch64-linux-android28-clang++" >> "$GITHUB_ENV"
+          echo "CXX_armv7_linux_androideabi=$bin/armv7a-linux-androideabi28-clang++" >> "$GITHUB_ENV"
+          echo "CXX_x86_64_linux_android=$bin/x86_64-linux-android28-clang++" >> "$GITHUB_ENV"
+          curl --fail --location --retry 3 https://github.com/JetBrains/kotlin/releases/download/v2.1.20/kotlin-compiler-2.1.20.zip -o "$RUNNER_TEMP/kotlin.zip"
+          echo "a118197b0de55ffab2bc8d5cd03a5e39033cfb53383d6931bc761dec0784891a  $RUNNER_TEMP/kotlin.zip" | sha256sum --check
+          unzip -q "$RUNNER_TEMP/kotlin.zip" -d "$RUNNER_TEMP/kotlin"
+          echo "KOTLIN_HOME=$RUNNER_TEMP/kotlin/kotlinc" >> "$GITHUB_ENV"
+      - name: Fetch only locked target graph inputs before observed build
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd upstream
+          echo 'b1654ecddebcfddec14f23cce0442e708479602df4f28f6cbdbdf417a68e9cb0  Cargo.lock' | sha256sum -c -
+          if [[ "$NSH_AUDIT_PART" == android ]]; then
+            targets=(aarch64-linux-android armv7-linux-androideabi x86_64-linux-android)
+          else
+            targets=(x86_64-unknown-linux-gnu)
+          fi
+          for target in "${targets[@]}"; do
+            cargo fetch --locked --target "$target"
+            cargo metadata --locked --offline --format-version 1 --filter-platform "$target" >/dev/null
+          done
+          echo 'b1654ecddebcfddec14f23cce0442e708479602df4f28f6cbdbdf417a68e9cb0  Cargo.lock' | sha256sum -c -
+          git diff --exit-code --quiet HEAD
+      - name: Build existing exact producer with actual root-link observation
+        shell: bash
+        run: |
+          set -euo pipefail
+          umask 077
+          command -v readelf
+          mkdir "$RUNNER_TEMP/nsh-0111-link-observation"
+          export NSH_AUDIT_DIR="$RUNNER_TEMP/nsh-0111-link-observation"
+          export NSH_AUDIT_SOURCE="$GITHUB_WORKSPACE/upstream"
+          [[ -x rillframe-dist/android_0111_link_observer.py ]]
+          export RUSTC_WRAPPER="$GITHUB_WORKSPACE/rillframe-dist/android_0111_link_observer.py"
+          if [[ "$NSH_AUDIT_PART" == android ]]; then
+            python3 -B candidate/android.py upstream out/android
+            product=out/android/nsh.aar
+          else
+            python3 -B candidate/cli.py upstream out/cli
+            product=out/cli/nsh
+          fi
+          unset RUSTC_WRAPPER
+          python3 -B rillframe-dist/android_0111_material_observation.py --part "$NSH_AUDIT_PART" --source upstream --map-dir "$NSH_AUDIT_DIR" --product "$product" --out evidence/material-observation.json
+          # The exact candidate bytes may differ from historical validated AAR/CLI.
+          # Never claim a previously tested binary covers these new outputs.
+          printf '%s\n' "$product" > evidence/product-name.txt
+          sha256sum "$product" evidence/material-observation.json > evidence/subject-checksums.txt
+      - name: Attest actual candidate products and material report (not release)
+        uses: actions/attest-build-provenance@977bb373ede98d70efdf65b84cb5f73e068dcc2a
+        with:
+          subject-checksums: evidence/subject-checksums.txt
+      - name: Retain exact candidate and bounded public material observations
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+        with:
+          name: android-0111-material-observation-${{ matrix.part }}-${{ github.run_attempt }}
+          path: |
+            out/
+            evidence/
+          if-no-files-found: error
+          retention-days: 7

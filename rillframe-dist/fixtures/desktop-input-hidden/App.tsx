@@ -1,4 +1,5 @@
-import { host, mount, View, Text, Input } from "nsh";
+import { host, mount, View, Text } from "nsh";
+import { Input } from "nsh/base";
 
 mount(() => (
   <View style={{ width: 320, height: 240, padding: 24, backgroundColor: "#141820" }}>

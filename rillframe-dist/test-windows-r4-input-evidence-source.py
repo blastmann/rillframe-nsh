@@ -24,7 +24,11 @@ class EvidenceSource(unittest.TestCase):
     def test_fixture_unfocused_and_capabilities_are_exact(self):
         fixture=HERE/"fixtures/desktop-input-hidden"
         source=(fixture/"App.tsx").read_text()
+        self.assertIn('import { host, mount, View, Text } from "nsh";',source)
+        self.assertIn('import { Input } from "nsh/base";',source)
+        self.assertNotIn('Text, Input } from "nsh"',source)
         self.assertIn("<Input",source);self.assertIn("autoFocus={false}",source)
+        self.assertIn('defaultValue="Synthetic text"',source)
         self.assertIn('host.post("unexpectedFocus", null)',source)
         self.assertNotIn("focus()",source)
         self.assertEqual(json.loads((fixture/"nsh.json").read_bytes())["capabilities"],M["CAPS"])

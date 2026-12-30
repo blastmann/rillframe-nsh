@@ -47,8 +47,8 @@ class Tests(unittest.TestCase):
         verdict=P["baseline_verdict"](self.proposal,mapped)
         tc=P["pinned_history"]()[0]["toolchainObservation"]
         tools={n:{"sha256":r["sha256"],"size":r["size"],"scope":r["scope"],"identitySha256":"a"*64} for n,r in self.proposal["tools"].items()}
-        result={"schema":1,"mode":"pre-cargo-restricted-helper-baseline","status":"OWNED_BASELINE_COLLISION","recipeHead":claim["recipeHead"],"recipeTree":claim["recipeTree"],"runId":4,"runAttempt":1,"proposalSha256":claim["proposalSha256"],"ownerAdmissionSha256":claim["ownerAdmissionSha256"],"claim":claim,"capture":capture,"collisionVerdict":verdict,"toolchainObservation":tc,"heldToolRows":tools,"actualRestrictedChildCaptured":True,"cargoInvokedBeforeBaseline":False,"nativeLoadAuthorized":False,"candidateLoaded":False,"releaseAuthorized":False,"retentionAuthorized":False}
-        return result,{"recipeHeadSha":"2"*40,"recipeTree":"3"*40,"runId":4},{"restrictedSourcePins":sources}
+        result={"schema":1,"mode":"pre-cargo-restricted-helper-baseline","status":"OWNED_BASELINE_COLLISION","recipeHead":claim["recipeHead"],"recipeTree":claim["recipeTree"],"runId":4,"runAttempt":1,"proposalSha256":claim["proposalSha256"],"ownerAdmissionSha256":claim["ownerAdmissionSha256"],"claim":claim,"capture":capture,"collisionVerdict":verdict,"toolchainObservation":tc,"heldToolRows":tools,"ownerScope":"windows-0111-hosted-synthetic-native-only","setupActionProbeScope":P["H"]["SETUP_PROBE_SCOPE"],"actualRestrictedChildCaptured":True,"cargoInvokedBeforeBaseline":False,"nativeLoadAuthorized":False,"candidateLoaded":False,"releaseAuthorized":False,"retentionAuthorized":False}
+        return result,{"recipeHeadSha":"2"*40,"recipeTree":"3"*40,"runId":4},{"restrictedSourcePins":sources,"scope":"windows-0111-hosted-synthetic-native-only"}
     def test_owned_receipt_resealed_negatives(self):
         result,identity,policy=self.mock_owned()
         verify=lambda x:P["verify_owned_receipt"](x,self.proposal,identity,"c"*64,policy)

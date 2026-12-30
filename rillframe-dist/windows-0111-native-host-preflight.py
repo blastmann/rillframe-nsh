@@ -141,7 +141,7 @@ def derive_comparison(r,prior):
             "restrictedHelperStaticCoherent":derive_helper_scope(r)["restrictedHelperStaticCoherent"]}
 
 def identity(env):
-    need(env.get("RF_NATIVE_HOST_0111")=="true" and env.get("RF_NATIVE_0111")=="false","host-only mutually exclusive option")
+    need(env.get("RF_NATIVE_HOST_0111")=="true" and env.get("RF_NATIVE_0111")=="false" and env.get("RF_NATIVE_BASELINE_0111","false")=="false","host-only mutually exclusive option")
     head=OBS["run"](["git","rev-parse","HEAD"]);tree=OBS["run"](["git","rev-parse","HEAD^{tree}"])
     return OBS["hosted_identity"](env,head,tree)
 def observe():

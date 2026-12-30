@@ -17,6 +17,11 @@ on:
         type: boolean
         default: false
         required: true
+      observe_0111_native_baseline:
+        description: Separately admitted restricted helper baseline only (no Cargo, DLL or native fixture)
+        type: boolean
+        default: false
+        required: true
       expected_recipe_sha:
         description: Exact independently reviewed producer recipe commit
         type: string
@@ -44,6 +49,7 @@ jobs:
       LIBCLANG_PATH: C:\Program Files\LLVM\bin
       RF_NATIVE_HOST_0111: ${{ inputs.observe_0111_native_host }}
       RF_NATIVE_0111: ${{ inputs.observe_0111_native }}
+      RF_NATIVE_BASELINE_0111: ${{ inputs.observe_0111_native_baseline }}
       RF_EXPECTED_RECIPE_SHA: ${{ inputs.expected_recipe_sha }}
       RF_EXPECTED_RECIPE_TREE: ${{ inputs.expected_recipe_tree }}
     steps:
@@ -52,6 +58,10 @@ jobs:
           ref: ${{ github.sha }}
           fetch-depth: 0
           persist-credentials: false
+        env:
+          GIT_CONFIG_COUNT: 1
+          GIT_CONFIG_KEY_0: core.autocrlf
+          GIT_CONFIG_VALUE_0: "false"
       - name: Require exact independently reviewed non-main recipe
         shell: pwsh
         run: |
@@ -92,7 +102,9 @@ jobs:
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           python -B rillframe-dist/test-windows-0111-native-evidence.py
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          python -B -c "import runpy; runpy.run_path('rillframe-dist/observe-windows-0111-producer.py')['attest_source_paths'](); runpy.run_path('rillframe-dist/observe-windows-0111-producer.py')['native_preflight']()"
+          python -B rillframe-dist/test-windows-0111-baseline-owner-admission.py
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          python -B -c "import runpy; o=runpy.run_path('rillframe-dist/observe-windows-0111-producer.py'); o['attest_source_paths'](); o['native_preflight'](); o['baseline_only_preflight']()"
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       - uses: actions-rust-lang/setup-rust-toolchain@a188e68d0fd2bd36ad51dccb2b07ba6e75105f30
         with:
@@ -107,7 +119,7 @@ jobs:
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           "RUSTC=$rustc" >> $env:GITHUB_ENV
       - name: Observe hosted native tool and module pins only
-        if: inputs.observe_0111_native_host && !inputs.observe_0111_native
+        if: inputs.observe_0111_native_host && !inputs.observe_0111_native && !inputs.observe_0111_native_baseline
         id: native_host
         timeout-minutes: 8
         run: python -B rillframe-dist/windows-0111-native-host-preflight.py
@@ -124,7 +136,7 @@ jobs:
         id: observe
         run: python -B rillframe-dist/observe-windows-0111-producer.py
       - name: Upload separate sanitized pre-Cargo restricted helper baseline
-        if: always() && inputs.observe_0111_native && steps.observe.outputs.native_baseline_ready == 'true' && steps.observe.outputs.run_id == github.run_id
+        if: always() && (inputs.observe_0111_native || inputs.observe_0111_native_baseline) && steps.observe.outputs.native_baseline_ready == 'true' && steps.observe.outputs.run_id == github.run_id
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
         with:
           name: nsh-windows-0111-native-pre-cargo-baseline-only

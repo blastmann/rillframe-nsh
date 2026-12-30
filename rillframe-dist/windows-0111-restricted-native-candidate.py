@@ -9,7 +9,7 @@ HERE=Path(__file__).resolve().parent
 HEX=re.compile(r"[0-9a-f]{64}\Z")
 DLL="nsh_platform_windows.dll"
 BASELINE_PROPOSAL_SHA256=None
-HOSTED_KEYS=("RF_NATIVE_0111","GITHUB_ACTIONS","RUNNER_ENVIRONMENT","RUNNER_OS","GITHUB_REPOSITORY","GITHUB_EVENT_NAME","GITHUB_RUN_ATTEMPT","GITHUB_REF","GITHUB_WORKFLOW_REF","RF_EXPECTED_RECIPE_SHA","GITHUB_SHA","RF_EXPECTED_RECIPE_TREE","GITHUB_RUN_ID")
+HOSTED_KEYS=("RF_NATIVE_0111","RF_NATIVE_BASELINE_0111","RF_NATIVE_HOST_0111","GITHUB_ACTIONS","RUNNER_ENVIRONMENT","RUNNER_OS","GITHUB_REPOSITORY","GITHUB_EVENT_NAME","GITHUB_RUN_ATTEMPT","GITHUB_REF","GITHUB_WORKFLOW_REF","RF_EXPECTED_RECIPE_SHA","GITHUB_SHA","RF_EXPECTED_RECIPE_TREE","GITHUB_RUN_ID")
 CASES={"test-desktop-embed.py":("--expect-d3d11",),"test-desktop-host-r2.py":(),"test-desktop-host-r3.py":()}
 def require(ok,message):
     if not ok:raise ValueError(message)
@@ -200,8 +200,10 @@ def _writer_transferred(scope):
 
 @_owner_context
 def launch_suspended(primary,argv,env,cwd,stdio,expected_exe,token_state,imp_state,held_api,token_namespace,owned_profile,owned_temp,exe_sha=None,exe_identity=None,nonce=None,parent_pipes=None,*,mode="foreign",baseline_binding=None):
-    """Prospective suspended child API. Hard refusal remains unconditional."""
-    require_admission()
+    """Prospective mode-specific suspended child API. Both owner pins remain absent."""
+    require(mode in ("foreign","baseline"),"exact restricted child mode")
+    if mode=="baseline":require_baseline_admission()
+    else:require_admission()
     # Freeze the exact current owner context; the child cannot supply an
     # alternative hosted identity or inherit any unrelated environment value.
     owner_context={k:os.environ[k] for k in HOSTED_KEYS}
@@ -679,8 +681,8 @@ def capture_own_restricted_child(scope,claim,*,timeout=90):
     return verify_capture(raw,err,verified,job)
 
 def _capture_scoped_raw(scope,claim,*,timeout=90,baseline=False):
-    require_admission()
     if baseline:require_baseline_admission()
+    else:require_admission()
     require(type(timeout) is int and 0<timeout<=90,"owned bounded child capture")
     with _capture_lease(scope,claim,baseline=baseline) as child:
         control_writer=child["controlWriter"];readers=child["readers"]
@@ -808,12 +810,21 @@ def run_one_candidate(template,expected_exe,exe_sha,exe_identity,env,cwd,owned_p
 # Separate pre-Cargo baseline mode. No candidate path/fixture/module handle
 # exists in this claim, and a baseline lease cannot enter the foreign route.
 BASELINE_KEYS={"schema","mode","nonce","recipeHead","recipeTree","runId","childPid","childCreation","childTokenIdentitySha256","childEffectiveStateSha256","parentPid","parentCreation","parentImageSha256","ownerAdmissionSha256","proposalSha256","modulePinsSha256","modulePins","sourcePins"}
-def require_baseline_admission():
+def require_baseline_owner():
+    if os.environ.get("RF_NATIVE_BASELINE_0111","false")=="true":
+        gate=runpy.run_path(str(HERE/"windows-0111-baseline-owner-admission.py"))
+        policy=gate["require_hosted"](os.environ)
+        return gate["POLICY_SHA256"],policy,HERE/gate["POLICY_FILE"]
+    require(os.environ.get("RF_NATIVE_BASELINE_0111","false")=="false","invalid baseline-only option")
     require(BASELINE_PROPOSAL_SHA256 is not None,"RESTRICTED_HELPER_PRE_CARGO_BASELINE_NOT_ADMITTED")
-    _,policy=require_admission()
+    owner_sha,policy=require_admission()
+    return owner_sha,policy,HERE/"windows-0111-native-owner-policy.json"
+def require_baseline_admission():
+    _,policy,_=require_baseline_owner()
+    expected=(policy["proposalSha256"] if os.environ.get("RF_NATIVE_BASELINE_0111","false")=="true" else BASELINE_PROPOSAL_SHA256)
     path=canonical(HERE/"windows-0111-native-owner-policy-proposal.json")
     with path.open("rb") as f:raw=f.read(MAX_CONTROL+1)
-    require(0<len(raw)<=MAX_CONTROL and sha(raw)==BASELINE_PROPOSAL_SHA256,"exact reviewed baseline proposal")
+    require(0<len(raw)<=MAX_CONTROL and sha(raw)==expected,"exact reviewed baseline proposal")
     proposal=exact_json(raw)
     require(proposal["schema"]=="windows-0111-native-owner-policy-proposal-v1" and proposal["restrictedHelperBaselineRequiredBeforeCargo"] is True and proposal["requiredHelperArgv"]==["-I","-S","-B"] and proposal["nativeLoadAuthorized"] is False,"baseline scope")
     return raw,proposal
@@ -842,7 +853,7 @@ def baseline_child_bootstrap(nonce):
     # Exact same interpreter/bootstrap dependencies as candidate mode; no
     # candidate DLL path, fixture bundle, candidate load or external process.
     proposal_raw,proposal=require_baseline_admission()
-    owner_sha,policy=require_admission()
+    owner_sha,policy,owner_path=require_baseline_owner()
     kernel=C.WinDLL("kernel32.dll",winmode=0x800,use_last_error=True)
     getstd=api_fn(kernel,"GetStdHandle",W.HANDLE,[W.DWORD]);ft=api_fn(kernel,"GetFileType",W.DWORD,[W.HANDLE])
     stdio=[getstd(n) for n in (0xfffffff6,0xfffffff5,0xfffffff4)]
@@ -865,6 +876,7 @@ def baseline_child_bootstrap(nonce):
         for n,h in claim["sourcePins"].items():
             item=stack.enter_context(api.held(canonical(HERE/n),False));require(item[2]==h,"baseline held source")
         pr=stack.enter_context(api.held(canonical(HERE/"windows-0111-native-owner-policy-proposal.json"),False));require(pr[2]==claim["proposalSha256"],"held baseline proposal")
+        op=stack.enter_context(api.held(canonical(owner_path),False));require(op[2]==claim["ownerAdmissionSha256"],"held baseline owner policy")
         paths={"system32":api.system_root(),"python":canonical(Path(sys.executable)).parent}
         pinmap={};held={}
         for r in claim["modulePins"]:
@@ -922,7 +934,7 @@ def _run_pre_cargo_baseline(work,identity,policy,progress):
     Caller must persist the returned sanitized receipt AFTER all contexts drain.
     """
     proposal_raw,proposal=require_baseline_admission()
-    owner_sha,actual_policy=require_admission()
+    owner_sha,actual_policy,owner_path=require_baseline_owner()
     require(policy==actual_policy and identity["recipeHeadSha"]==os.environ["GITHUB_SHA"]==os.environ["RF_EXPECTED_RECIPE_SHA"] and identity["recipeTree"]==os.environ["RF_EXPECTED_RECIPE_TREE"] and str(identity["runId"])==os.environ["GITHUB_RUN_ID"] and identity["runAttempt"]==1,"baseline actual owner/recipe identity")
     progress["stage"]="fresh-scratch"
     root=canonical(work)
@@ -981,7 +993,7 @@ def _run_pre_cargo_baseline(work,identity,policy,progress):
             for d in (stage,profile,temp):stack.enter_context(hold_writable_owned_directory(a,canonical(d),imp))
             # Exact held source/proposal/owner and private intent; no ambient
             # path or executable lookup in the restricted child.
-            for path,expected in [(HERE/n,v) for n,v in source.items()]+[(HERE/"windows-0111-native-owner-policy-proposal.json",sha(proposal_raw)),(HERE/"windows-0111-native-owner-policy.json",owner_sha),(intent_path,sha(intent))]:
+            for path,expected in [(HERE/n,v) for n,v in source.items()]+[(HERE/"windows-0111-native-owner-policy-proposal.json",sha(proposal_raw)),(owner_path,owner_sha),(intent_path,sha(intent))]:
                 h=stack.enter_context(a.held(canonical(path),False));require(h[2]==expected,"baseline immutable held input")
                 if path!=intent_path:
                     access=a.effective_access(h[0],imp)
@@ -1022,7 +1034,7 @@ def _run_pre_cargo_baseline(work,identity,policy,progress):
             verdict=pmod["baseline_verdict"](proposal,receipt["child"]["modules"])
             progress["stage"]="owned-context-drain"
         # Only after all token/held file/Job contexts successfully closed.
-        result={"schema":1,"mode":"pre-cargo-restricted-helper-baseline","status":"OWNED_BASELINE_COLLISION" if verdict["collisions"] else "OWNED_BASELINE_COMPATIBLE_PENDING_EXTERNAL_CALLER","recipeHead":identity["recipeHeadSha"],"recipeTree":identity["recipeTree"],"runId":identity["runId"],"runAttempt":1,"proposalSha256":sha(proposal_raw),"ownerAdmissionSha256":owner_sha,"claim":verified,"capture":receipt,"collisionVerdict":verdict,"toolchainObservation":toolchain,"heldToolRows":toolrows,"actualRestrictedChildCaptured":True,"cargoInvokedBeforeBaseline":False,"nativeLoadAuthorized":False,"candidateLoaded":False,"releaseAuthorized":False,"retentionAuthorized":False}
+        result={"schema":1,"mode":"pre-cargo-restricted-helper-baseline","status":"OWNED_BASELINE_COLLISION" if verdict["collisions"] else "OWNED_BASELINE_COMPATIBLE_PENDING_EXTERNAL_CALLER","recipeHead":identity["recipeHeadSha"],"recipeTree":identity["recipeTree"],"runId":identity["runId"],"runAttempt":1,"proposalSha256":sha(proposal_raw),"ownerAdmissionSha256":owner_sha,"claim":verified,"capture":receipt,"collisionVerdict":verdict,"toolchainObservation":toolchain,"heldToolRows":toolrows,"ownerScope":policy["scope"],"setupActionProbeScope":hmod["SETUP_PROBE_SCOPE"],"actualRestrictedChildCaptured":True,"cargoInvokedBeforeBaseline":False,"nativeLoadAuthorized":False,"candidateLoaded":False,"releaseAuthorized":False,"retentionAuthorized":False}
     finally:
         if _writer_transferred(scope):handles.discard(cw)
         cleanup_ok=True
@@ -1033,8 +1045,9 @@ def _run_pre_cargo_baseline(work,identity,policy,progress):
     return result
 if __name__=="__main__":
     try:
-        require_admission()
         require(len(sys.argv)==3 and sys.argv[1] in ("--child","--baseline-child"),"exact dedicated child invocation")
+        if sys.argv[1]=="--baseline-child":require_baseline_admission()
+        else:require_admission()
         result=(baseline_child_bootstrap if sys.argv[1]=="--baseline-child" else child_bootstrap)(sys.argv[2])
         sys.stdout.buffer.write(canonical_json(result));sys.stdout.buffer.flush()
     except Exception:

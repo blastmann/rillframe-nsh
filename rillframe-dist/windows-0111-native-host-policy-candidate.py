@@ -58,9 +58,8 @@ def baseline_verdict(proposal,rows):
     need(("python","python.exe") in observed,"exact interpreter mapping missing")
     return {"status":"DIRECT_BASENAME_COLLISION" if conflicts else "STATIC_ROWS_COMPATIBLE_RESTRICTED_CAPTURE_STILL_REQUIRED","mappedCount":len(rows),"collisions":sorted(conflicts),"restrictedHelperBaselineExecuted":False,"nativeLoadAuthorized":False}
 def require_pre_cargo_baseline(policy):
-    # Future admitted owner must implement a separate typed baseline child
-    # with a real restricted Job/nonce, fresh physical module bindings and
-    # terminal/caller witness. No policy or caller bool can bypass this.
+    # Exact typed baseline owner is separate from full native authority.
+    # Neither a policy proposal nor a caller bool can bypass immutable admission.
     validate_proposal((HERE/"windows-0111-native-owner-policy-proposal.json").read_bytes())
     raw,proposal=N["RESTRICT"]["require_baseline_admission"]()
     return validate_proposal(raw)
@@ -75,8 +74,8 @@ def verify_owned_receipt(result,proposal,identity,owner_sha,policy):
     """Pure strict verification of source-owned pending receipt, not execution
     authority or proof of the external workflow's ultimate caller exit.
     """
-    require_keys={"schema","mode","status","recipeHead","recipeTree","runId","runAttempt","proposalSha256","ownerAdmissionSha256","claim","capture","collisionVerdict","toolchainObservation","heldToolRows","actualRestrictedChildCaptured","cargoInvokedBeforeBaseline","nativeLoadAuthorized","candidateLoaded","releaseAuthorized","retentionAuthorized"}
-    need(type(result) is dict and set(result)==require_keys and type(result["schema"]) is int and result["schema"]==1 and result["mode"]=="pre-cargo-restricted-helper-baseline" and type(result["runAttempt"]) is int and result["runAttempt"]==1 and result["recipeHead"]==identity["recipeHeadSha"] and result["recipeTree"]==identity["recipeTree"] and type(result["runId"]) is int and result["runId"]==identity["runId"] and result["proposalSha256"]==sha(canon(proposal)) and result["ownerAdmissionSha256"]==owner_sha and result["actualRestrictedChildCaptured"] is True and all(result[k] is False for k in ("cargoInvokedBeforeBaseline","nativeLoadAuthorized","candidateLoaded","releaseAuthorized","retentionAuthorized")),"baseline receipt identity/authority")
+    require_keys={"schema","mode","status","recipeHead","recipeTree","runId","runAttempt","proposalSha256","ownerAdmissionSha256","claim","capture","collisionVerdict","toolchainObservation","heldToolRows","ownerScope","setupActionProbeScope","actualRestrictedChildCaptured","cargoInvokedBeforeBaseline","nativeLoadAuthorized","candidateLoaded","releaseAuthorized","retentionAuthorized"}
+    need(type(result) is dict and set(result)==require_keys and type(result["schema"]) is int and result["schema"]==1 and result["mode"]=="pre-cargo-restricted-helper-baseline" and type(result["runAttempt"]) is int and result["runAttempt"]==1 and result["recipeHead"]==identity["recipeHeadSha"] and result["recipeTree"]==identity["recipeTree"] and type(result["runId"]) is int and result["runId"]==identity["runId"] and result["proposalSha256"]==sha(canon(proposal)) and result["ownerAdmissionSha256"]==owner_sha and result["ownerScope"]==policy["scope"] in ("windows-0111-hosted-restricted-helper-baseline-only","windows-0111-hosted-synthetic-native-only") and result["setupActionProbeScope"]==H["SETUP_PROBE_SCOPE"] and result["actualRestrictedChildCaptured"] is True and all(result[k] is False for k in ("cargoInvokedBeforeBaseline","nativeLoadAuthorized","candidateLoaded","releaseAuthorized","retentionAuthorized")),"baseline receipt identity/authority")
     r=N["RESTRICT"];claim=result["claim"];cap=result["capture"]
     r["validate_baseline_claim"](canon(claim),claim["nonce"])
     need(claim["sourcePins"]==policy["restrictedSourcePins"] and all(claim[k]==result[k] for k in ("recipeHead","recipeTree","runId","proposalSha256","ownerAdmissionSha256")),"baseline exact claim identity")

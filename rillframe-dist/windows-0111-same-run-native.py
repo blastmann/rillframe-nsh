@@ -248,7 +248,6 @@ def make_foreign_stage(work,case,api):
     return _make_owned_restricted_data_stage(work,"restricted-abi-"+Path(case).stem,api)
 
 def make_baseline_stage(work,api):
-    need(NATIVE_POLICY_SHA256 is not None,"SAME_RUN_NATIVE_OWNER_POLICY_NOT_ADMITTED")
     RESTRICT["require_baseline_admission"]()
     return _make_owned_restricted_data_stage(work,"restricted-helper-baseline",api)
 

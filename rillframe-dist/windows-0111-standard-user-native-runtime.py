@@ -2,7 +2,7 @@
 No actual native mode is admitted. Existing harmless CPWL layout unchanged.
 """
 import ctypes as C,hashlib,io,json,os,runpy
-from contextlib import ExitStack,redirect_stdout,redirect_stderr
+from contextlib import ExitStack,contextmanager,redirect_stdout,redirect_stderr
 from ctypes import wintypes as W
 from pathlib import Path
 HERE=Path(__file__).resolve().parent
@@ -15,16 +15,26 @@ SYSTEM_VC={"base":"system32","relative":"vcruntime140.dll","sha256":"eb1ee979bf0
 SYSTEM_FH4={"base":"system32","relative":"vcruntime140_1.dll","sha256":"a14b4a42a2c6df04d6d53a8340816023d953406f7f3d94996c7cab30c414ff63","signatureSha256":"41fdfd6dd9f8d841330e6521dfdbf3c213d129ac6c2d5fe15ecbd076de115174","size":50544}
 DIRECT=tuple(sorted(set(PE["IMPORTS"])|{"vcruntime140_1.dll"}))
 CASES=U["CASES"];MARKERS=U["MARKERS"]
-EXTRA_SOURCE_NAMES=("windows-0111-standard-user-native-runtime.py","windows-0111-standard-user-native-child.py","windows-0111-pe-review.py",*CASES)
+EXTRA_SOURCE_NAMES=("windows-0111-standard-user-native-runtime.py","windows-0111-standard-user-native-child.py","windows-0111-standard-user-native-caller.py","windows-0111-standard-user-native-policy.json","windows-0111-pe-review.py",*CASES)
 MAX_CAPTURE=4096
 def need(ok):G["need"](ok,"STANDARD_USER_NATIVE_LAYOUT_NONPASS")
 def sha(raw):return hashlib.sha256(raw).hexdigest()
 def runtime():
     return runpy.run_path(str(HERE/"windows-0111-standard-user-runtime.py"))
-def require_admission():
+def require_admission(env=None):
     # Separate candidate-only gate; no old CPWL flag or harmless receipt
     # substitutes for a future independently pinned native policy.
-    G["need"](False,"STANDARD_USER_NATIVE_BACKEND_NOT_ADMITTED")
+    G["need"](POLICY_SHA256 is not None,"STANDARD_USER_NATIVE_BACKEND_NOT_ADMITTED")
+    env=os.environ if env is None else env;G["require_context"](env)
+    need(env.get("RF_STANDARD_USER_NATIVE_0111")=="true" and env.get("RF_STANDARD_USER_CPWL_0111")=="false" and env.get("RF_STANDARD_USER_PREFLIGHT_0111")=="false")
+    raw=(HERE/"windows-0111-standard-user-native-policy.json").read_bytes();need(sha(raw)==POLICY_SHA256 and raw==G["canonical"](native_policy()))
+    return json.loads(raw)
+def native_policy():
+    # Public exact actual tool and module observations only; no helper trust
+    # inferred from unsigned build-only Cargo/Rustc observations.
+    old=json.loads((HERE/"windows-0111-native-owner-policy-proposal.json").read_bytes());pins=layout_pins()
+    return {"schema":1,"scope":"CURRENT_HOSTED_STANDARD_USER_NATIVE_ONLY","source":G["SOURCE"],"tree":G["SOURCE_TREE"],"lockSha256":G["LOCK"],"historicalRestrictedStatus":"NOT_PASS","historicalHarmlessRunId":52759534341,"currentLayoutRequiredBeforeCargo":True,"modulePinsSha256":sha(G["canonical"](pins)),"removedAppLocalVc":LOCAL_VC,"systemVc":SYSTEM_VC,"systemFh4":SYSTEM_FH4,"tools":old["tools"],"stableToolchain":old["stableToolchain"],"sourceExeAllowedImports":sorted({r["relative"] for r in pins if r["base"]=="system32"}|{n for n in DIRECT if n.startswith("api-ms-")}),"sourceFixtureRequired":True,"foreignCases":list(CASES),"releaseAuthorized":False,"retentionAuthorized":False,"hardwareAcceptance":False}
+
 def layout_pins():
     old=runtime()["cpwl_module_pins"]()
     need(len(old)==79 and old.count(LOCAL_VC)==old.count(SYSTEM_VC)==old.count(SYSTEM_FH4)==1)
@@ -55,7 +65,7 @@ def validate_collision_free_baseline(pins,subset):
 def validate_foreign_claim(row,expected,plan):
     # Public-data recipe/run identity + private nonce and stage identity
     # evidence. No arbitrary executable/command/fixture paths.
-    need(G["exact"](row,"schema recipeHead recipeTree runId nonce case candidateSha256 candidateSize bundleSha256 bundleSize manifestSha256 sourceMaterialSha256 modulePolicySha256 profileIdentitySha256 stationIdentitySha256 desktopIdentitySha256 childToken childRootIdentitySha256 currentHarmlessReceiptSha256 currentLayoutReceiptSha256 currentProducerReceiptSha256 nativePlanSha256") and type(row["schema"]) is int and row["schema"]==1)
+    need(G["exact"](row,"schema recipeHead recipeTree runId nonce case candidateSha256 candidateSize bundleSha256 bundleSize manifestSha256 sourceMaterialSha256 modulePolicySha256 profileIdentitySha256 stationIdentitySha256 desktopIdentitySha256 childToken childRootIdentitySha256 currentHarmlessReceiptSha256 currentLayoutReceiptSha256 currentProducerReceiptSha256 nativePlanSha256 sourceObservationSha256") and type(row["schema"]) is int and row["schema"]==1)
     need(G["exact"](expected,"recipeHead recipeTree runId nonce") and G["commit"](expected["recipeHead"]) and G["commit"](expected["recipeTree"]) and G["uint"](expected["runId"],10**19-1) and expected["runId"]>0 and G["nonce"](expected["nonce"]) and all(type(row[k]) is type(v) and row[k]==v for k,v in expected.items()))
     need(row["case"] in CASES and all(G["digest"](v) for k,v in row.items() if k.endswith("Sha256")) and G["uint"](row["candidateSize"],128<<20) and row["candidateSize"]>0 and G["uint"](row["bundleSize"],16<<20) and row["bundleSize"]>0)
     current=plan["currentSameRun"];candidate=current["candidatePlan"];need(current.get("preflightReceiptVerified") is True and current.get("currentLayoutReceiptSha256")==row["currentLayoutReceiptSha256"]==row["currentHarmlessReceiptSha256"] and plan["status"]=="NOT_ADMITTED" and row["recipeHead"]==candidate["recipeHead"] and row["recipeTree"]==candidate["recipeTree"] and row["runId"]==candidate["runId"] and row["candidateSha256"]==candidate["dll"]["sha256"] and row["candidateSize"]==candidate["dll"]["bytes"] and row["bundleSha256"]==candidate["fixtures"]["generic"]["sha256"] and row["bundleSize"]==candidate["fixtures"]["generic"]["bytes"] and row["currentProducerReceiptSha256"]==plan["currentSameRun"]["originalProducerReceiptSha256"] and row["nativePlanSha256"]==sha(G["canonical"](plan)))
@@ -69,6 +79,13 @@ def foreign_result(raw,claim):
     proof=row["baselineProof"];need(G["exact"](proof,"marker nonce token stationIdentitySha256 desktopIdentitySha256 stationDescriptorSha256 desktopDescriptorSha256 profileIdentitySha256 profileEnvironmentMatched runtimeManifestSha256 stdlibSubset moduleSubset sourceMaterialSha256") and proof["marker"]=="STANDARD_USER_PREFLIGHT_CHILD" and proof["nonce"]==claim["nonce"] and proof["token"]==claim["childToken"] and proof["profileEnvironmentMatched"] is True and proof["runtimeManifestSha256"]==claim["manifestSha256"] and all(proof[k]==claim[k] for k in ("stationIdentitySha256","desktopIdentitySha256","profileIdentitySha256","sourceMaterialSha256")))
     need(all(G["digest"](row[k]) for k in ("mappedBeforeSha256","mappedAfterSha256","mappedFinalSha256")) and row["runtimeSha256"]==SYSTEM_FH4["sha256"] and row["runtimeVcSha256"]==SYSTEM_VC["sha256"] and row["actualHiddenD3dReadback"] is (row["case"]=="test-desktop-host-r3.py") and row["foreignAbiPass"] is True and all(row[k] is False for k in ("hardwareAcceptance","actualProductUiAcceptance","releaseAuthorized")))
     return row
+def preload_fixture_source():
+    # Exact three known source modules, no main/fixture/Win32 call. Populate
+    # their deterministic imports before the baseline captures its closure.
+    for name in CASES:
+        entry=runpy.run_path(str(HERE/name));need(callable(entry.get("main")))
+    import argparse
+    parser=argparse.ArgumentParser(add_help=False);parser.add_argument("fixture");need(parser.parse_args(["generic"]).fixture=="generic")
 def execute_foreign_fixture(case,candidate,bundle,module,expected_handle,claim):
     require_admission()
     need(case==claim["case"] and case in CASES and type(expected_handle) is int and expected_handle>0 and module._handle==expected_handle and Path(module._name)==candidate)
@@ -80,6 +97,60 @@ def execute_foreign_fixture(case,candidate,bundle,module,expected_handle,claim):
     return MARKERS[case]
 
 
+def module_table_row(path,role,digest,identity):
+    need(role in ("runtime","approved-system-module","approved-host-module","candidate") and G["digest"](digest) and G["digest"](identity))
+    return {"path":str(path),"role":role,"sha256":digest,"identitySha256":identity}
+def module_table_sha(rows):
+    need(len(rows)==79 and len({r["path"].casefold() for r in rows})==79)
+    return sha(G["canonical"](sorted(rows,key=lambda r:r["path"].casefold())))
+def source_module_role(row):
+    return "runtime" if row==SYSTEM_FH4 else ("approved-system-module" if row["base"]=="system32" else "approved-host-module")
+def foreign_intent(plan,expected,case,work,source_observation_sha):
+    need(G["exact"](expected,"recipeHead recipeTree runId nonce policySha256") and case in CASES and plan["status"]=="NOT_ADMITTED" and G["digest"](source_observation_sha))
+    current=plan["currentSameRun"];candidate=current["candidatePlan"]
+    need(current["preflightReceiptVerified"] is True and G["digest"](current["currentLayoutReceiptSha256"]) and candidate["nativeAdmissionBlockers"]==[] and all(expected[k]==candidate[k] for k in ("recipeHead","recipeTree","runId")))
+    need(work.is_absolute() and work==work.resolve(strict=True))
+    return {"case":case,"plan":plan,"planPath":work/"standard-user-native-plan.json","sourceObservationPath":work/"standard-user-source-evidence.json","sourceObservationSha256":source_observation_sha,"candidatePath":work/"cargo"/"x86_64-pc-windows-msvc"/"release"/U["DLL"],"bundlePath":work/"generic"/"bundle.nshc"}
+def bind_foreign_claim(intent,expected,harmless,manifest,root_identity,module_sha):
+    plan=intent["plan"];current=plan["currentSameRun"];candidate=current["candidatePlan"]
+    body={"schema":1,**{k:expected[k] for k in ("recipeHead","recipeTree","runId","nonce")},"case":intent["case"],"candidateSha256":candidate["dll"]["sha256"],"candidateSize":candidate["dll"]["bytes"],"bundleSha256":candidate["fixtures"]["generic"]["sha256"],"bundleSize":candidate["fixtures"]["generic"]["bytes"],"manifestSha256":harmless["runtimeManifestSha256"],"sourceMaterialSha256":sha(G["canonical"](manifest["sources"])),"modulePolicySha256":module_sha,**{k:harmless[k] for k in ("profileIdentitySha256","stationIdentitySha256","desktopIdentitySha256")},"childToken":harmless["token"],"childRootIdentitySha256":root_identity,"currentHarmlessReceiptSha256":current["currentLayoutReceiptSha256"],"currentLayoutReceiptSha256":current["currentLayoutReceiptSha256"],"currentProducerReceiptSha256":current["originalProducerReceiptSha256"],"nativePlanSha256":sha(G["canonical"](plan)),"sourceObservationSha256":intent["sourceObservationSha256"]}
+    validate_foreign_claim(body,{k:expected[k] for k in ("recipeHead","recipeTree","runId","nonce")},plan)
+    return {"harmlessClaim":harmless,"nativeClaim":body}
+@contextmanager
+def held_foreign_stage(api,probe,resources,work,parent,user,token,intent,manifest):
+    require_admission()
+    # Exact independent new stage, no mutation of toolcache, source build or
+    # standard harmless runtime. Every byte comes from a held source file.
+    ST=runpy.run_path(str(HERE/"windows-0111-standard-user-stage.py"));rt=runtime();trace=ST["LifecycleTrace"]()
+    candidate=intent["plan"]["currentSameRun"]["candidatePlan"];raw=G["canonical"](intent["plan"])
+    src=U["canonical"](intent["sourceObservationPath"]);source_size=src.stat().st_size;need(0<source_size<=128<<10)
+    inputs=(("candidate/"+U["DLL"],intent["candidatePath"],candidate["dll"]["bytes"],candidate["dll"]["sha256"]),("payload/generic.nshc",intent["bundlePath"],candidate["fixtures"]["generic"]["bytes"],candidate["fixtures"]["generic"]["sha256"]),("native-plan.json",intent["planPath"],len(raw),sha(raw)),("source-observation.json",src,source_size,intent["sourceObservationSha256"]))
+    root=work/"native";need(not root.exists() and not root.is_symlink())
+    with ExitStack() as sources,ExitStack() as destination:
+        stage=ST["RuntimeStage"](api,probe,root,parent,user,destination,trace)
+        try:
+            stage.directories(root)
+            rows=[];system=U["canonical"](api.system_root())
+            for row in manifest["modules"]:
+                path=U["canonical"]((work/"runtime"/"python" if row["base"]=="python" else system)/Path(row["relative"]))
+                h=sources.enter_context(api.held(path,False));need(h[2]==row["sha256"] and api.file_identity(h[0],False)[3]==row["size"])
+                rows.append(module_table_row(path,source_module_role(row),h[2],h[1]))
+            for name,original,size,digest in inputs:
+                p=U["canonical"](original);h=sources.enter_context(api.held(p,False));need(h[2]==digest and api.file_identity(h[0],False)[3]==size)
+                dest,held=stage.copy("source",name,h[0],size,digest)
+                if name.startswith("candidate/"):rows.append(module_table_row(dest,"candidate",held[2],held[1]))
+            # Same actual ordinary token access; strict as in existing runtime.
+            imp=W.HANDLE();need(api.duplicate(token,0x8|0x4,None,2,2,C.byref(imp)) and imp.value)
+            try:
+                for p,directory,identity,digest,descriptor in stage.owned:
+                    held=sources.enter_context(stage.held_directory(p,descriptor) if directory else api.held(U["canonical"](p),False))
+                    observed=stage.identity(held[0],p,directory,descriptor)
+                    need(observed[:3]==identity[:3] and (directory or observed==identity and held[2]==digest) and rt["read_only_mask"](api.effective_access(held[0],imp),directory))
+            finally:need(api.close(imp))
+            yield module_table_sha(rows)
+        finally:
+            resources.no_launch_if_fresh();resources.child_closed()
+            sources.close();destination.close();stage.clean()
 def actual_foreign_case(claim,expected,plan,work,baseline_proof,manifest,api):
     """Future exact standard-user child. Admission hardfalse before APIs.
     No restricted-generation policy or caller-supplied module handle.
@@ -125,10 +196,10 @@ def actual_foreign_case(claim,expected,plan,work,baseline_proof,manifest,api):
         def pin(p,role,digest,size):
             p=U["canonical"](p);key=str(p).casefold();need(key not in held)
             h=stack.enter_context(api.held(p,False));need(h[2]==digest and api.file_identity(h[0],False)[3]==size and rt["read_only_mask"](api.effective_access(h[0],imp),False))
-            held[key]=h;table[key]={"path":str(p),"role":role,"sha256":digest,"identitySha256":h[1]};return h
+            held[key]=h;table[key]=module_table_row(p,role,digest,h[1]);return h
         for row in manifest["modules"]:
             path=(pyroot if row["base"]=="python" else system)/Path(row["relative"])
-            role="runtime" if row==SYSTEM_FH4 else ("approved-system-module" if row["base"]=="system32" else "approved-host-module")
+            role=source_module_role(row)
             pin(path,role,row["sha256"],row["size"])
         ch=pin(candidate,"candidate",claim["candidateSha256"],claim["candidateSize"]);bh=stack.enter_context(api.held(bundle,False))
         need(bh[2]==claim["bundleSha256"] and api.file_identity(bh[0],False)[3]==claim["bundleSize"] and rt["read_only_mask"](api.effective_access(bh[0],imp),False))
@@ -136,7 +207,7 @@ def actual_foreign_case(claim,expected,plan,work,baseline_proof,manifest,api):
             held_dir=stack.enter_context(api.held(U["canonical"](directory),True));need(rt["read_only_mask"](api.effective_access(held_dir[0],imp),True))
         for row in manifest["sources"]:
             h=stack.enter_context(api.held(U["canonical"](HERE/row["relative"]),False));need(h[2]==row["sha256"] and api.file_identity(h[0],False)[3]==row["size"] and rt["read_only_mask"](api.effective_access(h[0],imp),False))
-        need(claim["modulePolicySha256"]==sha(G["canonical"](sorted(table.values(),key=lambda r:r["path"].casefold()))))
+        need(claim["modulePolicySha256"]==module_table_sha(list(table.values())))
         with candidate.open("rb") as f:raw=f.read((128<<20)+1)
         need(len(raw)==claim["candidateSize"] and sha(raw)==claim["candidateSha256"])
         pe=PE["inspect"](raw,expected_exports=U["EXPECTED_EXPORTS"],observe_imports=True,observe_runtime_symbols=True)

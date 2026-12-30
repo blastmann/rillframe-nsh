@@ -508,7 +508,7 @@ class Producer(unittest.TestCase):
         self.assertNotIn("nsh_platform_windows.dll", workflow)
         for name in M["EVIDENCE_NAMES"] | {"SHA256SUMS"}:
             self.assertIn("/evidence/" + name, workflow)
-        self.assertEqual(workflow.count("actions/upload-artifact@"), 5)
+        self.assertEqual(workflow.count("actions/upload-artifact@"), 8)
         self.assertEqual(workflow.count("/standard-user-preflight.json"),0)
         self.assertEqual(workflow.count("/standard-user-cpwl-preflight.json"),1)
         self.assertIn("observe_0111_standard_user_cpwl:",workflow)
@@ -518,6 +518,13 @@ class Producer(unittest.TestCase):
         self.assertIn("(inputs.observe_0111_native || inputs.observe_0111_native_baseline) && steps.observe.outputs.native_baseline_ready == 'true'",workflow)
         self.assertEqual(workflow.count("/native-baseline-evidence/native-baseline-evidence.json"),1)
         self.assertNotIn("/native-baseline-evidence/**",workflow)
+        self.assertIn("observe_0111_standard_user_native:",workflow)
+        self.assertIn("Separate standard native only",workflow)
+        self.assertLess(workflow.index("name: Separate current CPWL native-layout preflight"),workflow.index("uses: actions-rust-lang/setup-rust-toolchain@"))
+        self.assertLess(workflow.index("name: Observe locked graph"),workflow.index("name: Exact current standard-user three foreign fixtures"))
+        for name in ("summary.json","test-desktop-embed.json","test-desktop-host-r2.json","test-desktop-host-r3.json"):
+            self.assertEqual(workflow.count("/standard-user-foreign-evidence/"+name),1)
+        self.assertNotIn("/standard-user-foreign-evidence/*",workflow)
         self.assertIn("observe_0111_native_host:",workflow)
         self.assertIn("if: '!inputs.observe_0111_native_host && !inputs.observe_0111_standard_user_preflight && !inputs.observe_0111_standard_user_cpwl'",workflow)
         self.assertEqual(workflow.count("/evidence/host-pins.json"),1)

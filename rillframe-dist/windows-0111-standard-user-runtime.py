@@ -33,7 +33,7 @@ def imported_stdlib(pyroot,modules,*,native_layout=False):
         # Only the exact admitted entry is owned source rather than stdlib.
         # Other modules, even ones claiming the same path, are not excluded.
         # The entry remains independently pinned/copied/held in source rows.
-        entry_names=("windows-0111-standard-user-child.py","windows-0111-standard-user-caller.py","windows-0111-standard-user-cpwl-caller.py","windows-0111-standard-user-cpwl-child.py")+(("windows-0111-standard-user-native-child.py",) if native_layout else ())
+        entry_names=("windows-0111-standard-user-child.py","windows-0111-standard-user-caller.py","windows-0111-standard-user-cpwl-caller.py","windows-0111-standard-user-cpwl-child.py")+(("windows-0111-standard-user-native-child.py","windows-0111-standard-user-native-caller.py",) if native_layout else ())
         if module_name=="__main__" and p in tuple(HERE/n for n in entry_names):
             names=runpy.run_path(str(HERE/"windows-0111-standard-user-native-runtime.py"))["layout_source_names"]() if native_layout else source_inventory_names()
             need(U["canonical"](p)==HERE/p.name and p.name in names);continue

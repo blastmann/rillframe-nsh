@@ -79,6 +79,19 @@ def bind_current_layout(plan,raw,step):
     # Immutable structural binding; the future actual workflow independently
     # proves step ownership and checks this before build and native execution.
     return {**plan,"currentSameRun":{**c,"preflightReceiptVerified":True,"currentLayoutReceiptSha256":sha(raw),"currentLayoutExternalStepSha256":sha(G["canonical"](step)),"currentLayoutProofNonce":row["nonce"],"currentLayoutExternalStepVerified":False}}
+def standard_source_policy():
+    N=runpy.run_path(str(HERE/"windows-0111-standard-user-native-runtime.py"));p=N["native_policy"]();tools=p["tools"]
+    d3d=next(r for r in N["layout_pins"]() if r["base"]=="system32" and r["relative"]=="d3d11.dll")
+    return {"scope":"STANDARD_USER_NATIVE_SOURCE_FIXTURE_ONLY","cargoSha256":tools["cargoProxy"]["sha256"],"pythonSha256":tools["python"]["sha256"],"linkerSha256":tools["link.exe"]["sha256"],"d3d11Sha256":d3d["sha256"],"sourceExeAllowedImports":p["sourceExeAllowedImports"],"allowHostedD3dFixture":True,"releaseAuthorized":False,"retentionAuthorized":False}
+def validate_source_observation(row,plan):
+    E=runpy.run_path(str(HERE/"windows-0111-native-evidence.py"));policy=standard_source_policy()
+    need(G["exact"](row,"schema status planSha256 source hardwareAcceptance releaseAuthorized externalCallerVerified") and row["schema"]==1 and row["status"]=="SOURCE_FIXTURES_PENDING_EXTERNAL_CALLER" and row["planSha256"]==sha(G["canonical"](plan)) and all(row[k] is False for k in ("hardwareAcceptance","releaseAuthorized","externalCallerVerified")),"exact source observation scope")
+    s=row["source"];need(G["exact"](s,"sourceCompile actualTestExe sourceImports listing sourceCapture sourceTests d3d nativeCandidateDllUsedBySourceTests") and M["exact_meta"](s["actualTestExe"]) and type(s["sourceImports"]) is list and s["sourceImports"]==sorted(set(s["sourceImports"])) and set(s["sourceImports"])<=set(policy["sourceExeAllowedImports"]) and s["nativeCandidateDllUsedBySourceTests"] is False,"actual source-only test executable")
+    E["source_capture"](s["sourceCompile"],False);E["source_capture"](s["listing"]);E["source_capture"](s["sourceCapture"]);E["test_result"](s["sourceTests"],M["CASES"],s["sourceCapture"])
+    d=s["d3d"];need(G["exact"](d,"status driverKind hardwareAcceptance capability capabilityCapture capture result") and d["status"]=="ACTUAL_SOURCE_D3D_FIXTURE_PENDING_CALLER" and d["driverKind"]=="unknown" and d["hardwareAcceptance"] is False,"actual D3D source fixture")
+    c=d["capability"];need(G["exact"](c,"status featureLevel windowStationObserved hardwareAcceptance") and c["status"]=="ACTUAL_HOSTED_WARP_CAPABILITY" and type(c["featureLevel"]) is int and c["featureLevel"]>0 and c["windowStationObserved"] is True and c["hardwareAcceptance"] is False,"actual WARP capability")
+    E["source_capture"](d["capabilityCapture"]);need(sha(M["canonical"](c))==d["capabilityCapture"]["stdoutSha256"],"actual capability stdout digest")
+    E["source_capture"](d["capture"]);E["test_result"](d["result"],[M["D3D"]],d["capture"]);return row
 def require_native_admission(*_args,**_kwargs):
     # No environment flag, historical pass, caller boolean or plan can activate.
     raise ValueError("STANDARD_USER_NATIVE_BACKEND_NOT_ADMITTED")

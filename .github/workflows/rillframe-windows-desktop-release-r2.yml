@@ -32,6 +32,11 @@ on:
         type: boolean
         default: false
         required: true
+      observe_0111_standard_user_native:
+        description: Separate same-run standard-user hosted source/foreign native evidence only (no release)
+        type: boolean
+        default: false
+        required: true
       expected_recipe_sha:
         description: Exact independently reviewed producer recipe commit
         type: string
@@ -61,6 +66,7 @@ jobs:
       RF_NATIVE_0111: ${{ inputs.observe_0111_native }}
       RF_NATIVE_BASELINE_0111: ${{ inputs.observe_0111_native_baseline }}
       RF_STANDARD_USER_CPWL_0111: ${{ inputs.observe_0111_standard_user_cpwl }}
+      RF_STANDARD_USER_NATIVE_0111: ${{ inputs.observe_0111_standard_user_native }}
       RF_STANDARD_USER_PREFLIGHT_0111: ${{ inputs.observe_0111_standard_user_preflight }}
       RF_EXPECTED_RECIPE_SHA: ${{ inputs.expected_recipe_sha }}
       RF_EXPECTED_RECIPE_TREE: ${{ inputs.expected_recipe_tree }}
@@ -83,6 +89,8 @@ jobs:
           if ($env:RF_STANDARD_USER_PREFLIGHT_0111 -ne 'false') { throw 'Old CreateProcessAsUser preflight retired' }
           if ($env:RF_STANDARD_USER_CPWL_0111 -notin @('true','false')) { throw 'Invalid CPWL mode' }
           if ($env:RF_STANDARD_USER_CPWL_0111 -eq 'true' -and ($env:RF_NATIVE_0111 -ne 'false' -or $env:RF_NATIVE_HOST_0111 -ne 'false' -or $env:RF_NATIVE_BASELINE_0111 -ne 'false')) { throw 'Separate CPWL only' }
+          if ($env:RF_STANDARD_USER_NATIVE_0111 -notin @('true','false')) { throw 'Invalid standard native mode' }
+          if ($env:RF_STANDARD_USER_NATIVE_0111 -eq 'true' -and ($env:RF_STANDARD_USER_CPWL_0111 -ne 'false' -or $env:RF_NATIVE_0111 -ne 'false' -or $env:RF_NATIVE_HOST_0111 -ne 'false' -or $env:RF_NATIVE_BASELINE_0111 -ne 'false')) { throw 'Separate standard native only' }
           $head = git rev-parse HEAD
           if ($LASTEXITCODE -ne 0 -or $head -cne $env:GITHUB_SHA -or $head -cne $env:RF_EXPECTED_RECIPE_SHA) { throw 'Recipe head differs' }
           $tree = git rev-parse 'HEAD^{tree}'
@@ -131,6 +139,10 @@ jobs:
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           python -B rillframe-dist/test-windows-0111-standard-user-cpwl.py
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          python -B rillframe-dist/test-windows-0111-standard-user-native-plan.py
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          python -B rillframe-dist/test-windows-0111-standard-user-native-runtime.py
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           python -B -c "import runpy,os; o=runpy.run_path('rillframe-dist/observe-windows-0111-producer.py'); o['attest_source_paths'](); o['standard_preflight']() if os.environ.get('RF_STANDARD_USER_CPWL_0111')=='true' else (o['native_preflight'](),o['baseline_only_preflight']())"
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       - name: Separate harmless CPWL standard-user preflight
@@ -144,6 +156,19 @@ jobs:
         with:
           name: nsh-windows-0111-standard-user-cpwl-only
           path: ${{ runner.temp }}/nsh-0111-cpwl-preflight-${{ github.run_id }}/standard-user-cpwl-preflight.json
+          if-no-files-found: error
+          retention-days: 7
+      - name: Separate current CPWL native-layout preflight
+        if: inputs.observe_0111_standard_user_native
+        timeout-minutes: 8
+        id: native_layout
+        run: python -I -S -B rillframe-dist/windows-0111-standard-user-native-caller.py baseline
+      - name: Upload sanitized current standard native layout evidence
+        if: always() && inputs.observe_0111_standard_user_native && steps.native_layout.outputs.layout_evidence_ready == 'true' && steps.native_layout.outputs.run_id == github.run_id
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+        with:
+          name: nsh-windows-0111-standard-native-layout-only
+          path: ${{ runner.temp }}/nsh-0111-standard-native-layout-${{ github.run_id }}/native-layout.json
           if-no-files-found: error
           retention-days: 7
       - uses: actions-rust-lang/setup-rust-toolchain@a188e68d0fd2bd36ad51dccb2b07ba6e75105f30
@@ -176,6 +201,10 @@ jobs:
       - name: Observe locked graph, same-source CLI and Windows DLL/ABI evidence
         if: '!inputs.observe_0111_native_host && !inputs.observe_0111_standard_user_preflight && !inputs.observe_0111_standard_user_cpwl'
         id: observe
+        env:
+          RF_STANDARD_LAYOUT_OUTCOME: ${{ steps.native_layout.outcome }}
+          RF_STANDARD_LAYOUT_RUN_ID: ${{ steps.native_layout.outputs.run_id }}
+          RF_STANDARD_LAYOUT_RECEIPT_SHA: ${{ steps.native_layout.outputs.layout_receipt_sha }}
         run: python -B rillframe-dist/observe-windows-0111-producer.py
       - name: Upload separate sanitized pre-Cargo restricted helper baseline
         if: always() && (inputs.observe_0111_native || inputs.observe_0111_native_baseline) && steps.observe.outputs.native_baseline_ready == 'true' && steps.observe.outputs.run_id == github.run_id
@@ -203,5 +232,36 @@ jobs:
         with:
           name: nsh-windows-0111-native-observation-only
           path: ${{ runner.temp }}/nsh-0111-producer-${{ github.run_id }}/native-evidence/native-evidence.json
+          if-no-files-found: error
+          retention-days: 7
+      - name: Upload sanitized standard native source proof only
+        if: always() && inputs.observe_0111_standard_user_native && steps.observe.outputs.standard_source_evidence_ready == 'true' && steps.observe.outputs.run_id == github.run_id
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+        with:
+          name: nsh-windows-0111-standard-native-source-only
+          path: |
+            ${{ runner.temp }}/nsh-0111-producer-${{ github.run_id }}/standard-user-native-plan.json
+            ${{ runner.temp }}/nsh-0111-producer-${{ github.run_id }}/standard-user-source-evidence.json
+          if-no-files-found: error
+          retention-days: 7
+      - name: Exact current standard-user three foreign fixtures
+        if: inputs.observe_0111_standard_user_native && steps.observe.outcome == 'success' && steps.observe.outputs.standard_source_ready == 'true' && steps.observe.outputs.run_id == github.run_id
+        timeout-minutes: 20
+        id: standard_foreign
+        env:
+          RF_STANDARD_LAYOUT_OUTCOME: ${{ steps.native_layout.outcome }}
+          RF_STANDARD_LAYOUT_RUN_ID: ${{ steps.native_layout.outputs.run_id }}
+          RF_STANDARD_LAYOUT_RECEIPT_SHA: ${{ steps.native_layout.outputs.layout_receipt_sha }}
+        run: python -I -S -B rillframe-dist/windows-0111-standard-user-native-caller.py foreign
+      - name: Upload sanitized standard-user foreign proof only
+        if: always() && inputs.observe_0111_standard_user_native && steps.standard_foreign.outputs.foreign_evidence_ready == 'true' && steps.standard_foreign.outputs.run_id == github.run_id
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+        with:
+          name: nsh-windows-0111-standard-native-foreign-only
+          path: |
+            ${{ runner.temp }}/nsh-0111-producer-${{ github.run_id }}/standard-user-foreign-evidence/summary.json
+            ${{ runner.temp }}/nsh-0111-producer-${{ github.run_id }}/standard-user-foreign-evidence/test-desktop-embed.json
+            ${{ runner.temp }}/nsh-0111-producer-${{ github.run_id }}/standard-user-foreign-evidence/test-desktop-host-r2.json
+            ${{ runner.temp }}/nsh-0111-producer-${{ github.run_id }}/standard-user-foreign-evidence/test-desktop-host-r3.json
           if-no-files-found: error
           retention-days: 7

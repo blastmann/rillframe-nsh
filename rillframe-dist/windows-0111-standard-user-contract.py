@@ -34,7 +34,8 @@ def exact(x,keys):return type(x) is dict and set(x)==set(keys.split())
 def require_context(env):
     expect={"RF_NATIVE_HOST_0111":"false","RF_NATIVE_0111":"false","RF_NATIVE_BASELINE_0111":"false","GITHUB_ACTIONS":"true","RUNNER_ENVIRONMENT":"github-hosted","RUNNER_OS":"Windows","GITHUB_REPOSITORY":REPO,"GITHUB_EVENT_NAME":"workflow_dispatch","GITHUB_RUN_ATTEMPT":"1","GITHUB_REF":REF,"GITHUB_WORKFLOW_REF":WORKFLOW}
     old=env.get("RF_STANDARD_USER_PREFLIGHT_0111","false");new=env.get("RF_STANDARD_USER_CPWL_0111","false")
-    need((old,new) in (("true","false"),("false","true")),"exact exclusive standard-user mode")
+    native=env.get("RF_STANDARD_USER_NATIVE_0111","false")
+    need((old,new,native) in (("true","false","false"),("false","true","false"),("false","false","true")),"exact exclusive standard-user mode")
     need(all(env.get(k)==v for k,v in expect.items()) and commit(env.get("RF_EXPECTED_RECIPE_SHA")) and env.get("RF_EXPECTED_RECIPE_SHA")==env.get("GITHUB_SHA") and commit(env.get("RF_EXPECTED_RECIPE_TREE")) and re.fullmatch("[1-9][0-9]{0,18}",env.get("GITHUB_RUN_ID","")) is not None,"exact independent hosted standard-user context")
 def require_cpas_admission(env):
     # Prior CPAS returned 1314; no shared CPWL permit ever reactivates it.
@@ -49,11 +50,15 @@ def require_preflight_admission(env):
     # Shared material/account/profile/UI helpers only. The old entry and
     # old CPAS launcher independently demand retired CPAS admission.
     require_context(env)
+    if env.get("RF_STANDARD_USER_NATIVE_0111")=="true":return require_native_admission(env)
     if env.get("RF_STANDARD_USER_CPWL_0111")=="true":return require_cpwl_admission(env)
     return require_cpas_admission(env)
 def require_native_admission(env):
     require_context(env)
-    need(False,"STANDARD_USER_NATIVE_BACKEND_NOT_ADMITTED")
+    need(env.get("RF_STANDARD_USER_NATIVE_0111")=="true","STANDARD_USER_NATIVE_BACKEND_NOT_ADMITTED")
+    import runpy
+    runpy.run_path(str(HERE/"windows-0111-standard-user-native-runtime.py"))["require_admission"](env)
+    return runpy.run_path(str(HERE/"windows-0111-standard-user-admission.py"))["require_cpwl_material"]()
 
 def validate_token(row,account_sid_hash):
     # Values MUST originate from the token HANDLE of the actual suspended

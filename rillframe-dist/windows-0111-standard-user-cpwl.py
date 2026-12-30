@@ -2,7 +2,7 @@
 Historical CreateProcessAsUserW 1314 is never retried or reclassified by this module.
 """
 import ctypes as C,hashlib,json,os,re,runpy,subprocess,threading,time
-from contextlib import ExitStack,contextmanager
+from contextlib import ExitStack,contextmanager,nullcontext
 from ctypes import wintypes as W
 from pathlib import Path
 HERE=Path(__file__).resolve().parent
@@ -22,6 +22,7 @@ def need(ok):G["need"](ok,"STANDARD_USER_CPWL_NONPASS")
 def require_admission():
     # Explicit separate shared helper admission, never old CPAS policy.
     need(CPWL_ADMISSION=="EXPLICIT_CPWL_POLICY_ONLY")
+    if os.environ.get("RF_STANDARD_USER_NATIVE_0111")=="true":return G["require_native_admission"](os.environ)
     return G["require_cpwl_admission"](os.environ)
 def sha(raw):return hashlib.sha256(raw).hexdigest()
 def physical_digest(identity):return sha(G["canonical"](list(identity[:3])))
@@ -149,13 +150,18 @@ class OwnedCapture:
 
 def validate_file_proof(raw,claim):
     return J["validate_proof"](raw,claim)
-def validate_capture_receipt(row,raw,claim_raw):
+def validate_capture_receipt(row,raw,claim_raw,*,native_plan=None):
     need(G["exact"](row,"schema mode claimSize claimSha256 resultSize resultSha256 claimIdentitySha256 resultIdentitySha256 noDeleteHold noWriteFinalHold naturalDrain") and type(row["schema"]) is int and row["schema"]==1 and row["mode"]=="OWNED_FILE_CAPTURE")
     need(type(raw) is bytes and type(claim_raw) is bytes and 0<len(raw)<=CAP and 0<len(claim_raw)<=CAP)
     need(type(row["claimSize"]) is int and row["claimSize"]==len(claim_raw) and row["claimSha256"]==sha(claim_raw) and type(row["resultSize"]) is int and row["resultSize"]==len(raw) and row["resultSha256"]==sha(raw))
     need(all(row[k] is True for k in ("noDeleteHold","noWriteFinalHold","naturalDrain")) and all(G["digest"](row[k]) for k in ("claimIdentitySha256","resultIdentitySha256")) and row["claimIdentitySha256"]!=row["resultIdentitySha256"])
     env=json.loads(claim_raw);need(claim_raw==G["canonical"](env) and G["exact"](env,"schema claim claimIdentitySha256 resultIdentitySha256") and type(env["schema"]) is int and env["schema"]==1 and all(env[k]==row[k] for k in ("claimIdentitySha256","resultIdentitySha256")))
-    validate_file_proof(raw,env["claim"]);return row
+    if native_plan is None:validate_file_proof(raw,env["claim"])
+    else:
+        N=runpy.run_path(str(HERE/"windows-0111-standard-user-native-runtime.py"));typed=env["claim"];need(G["exact"](typed,"harmlessClaim nativeClaim"))
+        native=typed["nativeClaim"];N["validate_foreign_claim"](native,{k:native[k] for k in ("recipeHead","recipeTree","runId","nonce")},native_plan)
+        result=N["foreign_result"](raw,native);validate_file_proof(G["canonical"](result["baselineProof"]),typed["harmlessClaim"])
+    return row
 
 PHASES=frozenset(("admission","account","userenv-observation","stage","material","userenv-review","profile","ui","manifest","resources","account-cleanup","capture-prepare","job-create","job-limits","process-create","job-assign","birth","claim-bind","resume","capture","result","cleanup"))
 FLAGS=("ledgerStarted","jobCreated","processCreated","processHandlePresent","threadHandlePresent","processHandles","assigned","resumed","rootSignaled","cleanupDrainVerified","ledgerClosed","captureRemoved")
@@ -208,17 +214,17 @@ def validate_trace(row):
                 need(root["exitCode"]==row["rootExit"] and root["newObserved"] is True and root["ownerTokenMatched"] is True and root["adminEnabled"] is False and root["restricted"] is False and root["tokenType"]==1 and root["executableSha256"]=="4d6f5f81a4bca11191c4c7c6b43632694d0a4ce74e068619d8fdc161d469859a" and root["size"]==104952)
     need(row["firstFailure"] is not None or row["rollbackFailure"] is not None);return row
 
-def run_cpwl(ledger,api,stage,credential,name,identity,old,privileges,desktop,profile,temp,work,claim,policy,parent,trace,userenv_observation=None,*,native_layout=False):
-    need(type(native_layout) is bool)
+def run_cpwl(ledger,api,stage,credential,name,identity,old,privileges,desktop,profile,temp,work,claim,policy,parent,trace,userenv_observation=None,*,native_layout=False,native_intent=None):
+    need(type(native_layout) is bool and (native_intent is None or native_layout))
     if native_layout:runpy.run_path(str(HERE/"windows-0111-standard-user-native-runtime.py"))["require_admission"]()
     require_admission()
     runpy.run_path(str(HERE/"windows-0111-standard-user-cpwl-userenv.py"))["require_reviewed"](userenv_observation)
-    try:return _run_cpwl(ledger,api,stage,credential,name,identity,old,privileges,desktop,profile,temp,work,claim,policy,parent,trace,native_layout=native_layout)
+    try:return _run_cpwl(ledger,api,stage,credential,name,identity,old,privileges,desktop,profile,temp,work,claim,policy,parent,trace,native_layout=native_layout,native_intent=native_intent)
     except Exception as problem:
         if trace.first is None and trace.rollback is None:trace.capture(problem)
         raise
-def _run_cpwl(ledger,api,stage,credential,name,identity,old,privileges,desktop,profile,temp,work,claim,policy,parent,trace,*,native_layout=False):
-    need(type(native_layout) is bool)
+def _run_cpwl(ledger,api,stage,credential,name,identity,old,privileges,desktop,profile,temp,work,claim,policy,parent,trace,*,native_layout=False,native_intent=None):
+    need(type(native_layout) is bool and (native_intent is None or native_layout))
     if native_layout:runpy.run_path(str(HERE/"windows-0111-standard-user-native-runtime.py"))["require_admission"]()
     need(type(ledger) is J["JobLedger"] and threading.current_thread() is threading.main_thread() and threading.active_count()==1 and type(credential) is OneShotCredential and credential.name==name)
     need(name==A["account_name"](claim["nonce"]) and api.get(name)==identity and stage.parent==parent and stage.user==identity[0])
@@ -228,7 +234,7 @@ def _run_cpwl(ledger,api,stage,credential,name,identity,old,privileges,desktop,p
     need(exe==work/"runtime"/"python"/"python.exe" and source==work/"runtime"/"source")
     entry=U["canonical"](source/("windows-0111-standard-user-native-child.py" if native_layout else "windows-0111-standard-user-cpwl-child.py"))
     env=J["child_environment"](os.environ,U["canonical"](a.system_root()).parent,U["canonical"](profile),U["canonical"](temp))
-    cmd=C.create_unicode_buffer(subprocess.list2cmdline([str(exe),"-I","-S","-B",str(entry),*(["baseline"] if native_layout else []),claim["nonce"]]))
+    cmd=C.create_unicode_buffer(subprocess.list2cmdline([str(exe),"-I","-S","-B",str(entry),*(["foreign" if native_intent else "baseline"] if native_layout else []),claim["nonce"]]))
     envbuf=C.create_unicode_buffer("\0".join(f"{k}={v}" for k,v in sorted(env.items(),key=lambda r:r[0].casefold()))+"\0\0")
     k=C.WinDLL("kernel32.dll",winmode=0x800,use_last_error=True);adv=C.WinDLL("advapi32.dll",winmode=0x800,use_last_error=True);bind=A["bind"]
     create=bind(adv,"CreateProcessWithLogonW",B,list(CPWL_ARGS));createjob=bind(k,"CreateJobObjectW",H,[P,W.LPCWSTR]);setjob=bind(k,"SetInformationJobObject",B,[H,C.c_int,P,D]);assign=bind(k,"AssignProcessToJobObject",B,[H,H]);query=bind(k,"QueryInformationJobObject",B,[H,C.c_int,P,D,C.POINTER(D)])
@@ -277,7 +283,11 @@ def _run_cpwl(ledger,api,stage,credential,name,identity,old,privileges,desktop,p
         trace.begin("job-assign");need(assign(job,proc));assigned=True;trace.row["assigned"]=True
         trace.begin("birth");pb,tb=birth(birthp,proc),birth(birtht,thread);actual=token();verify_identity(pi,pb,tb,actual)
         observer.bind_root(proc,int(pi.pid),pb,eh[2],actual['sessionId']);observer.poll()
-        trace.begin("claim-bind");bound={**claim,"token":actual};claim_raw=cap.bind_claim(bound)
+        trace.begin("claim-bind");bound={**claim,"token":actual}
+        if native_intent is not None:
+            N=runpy.run_path(str(HERE/"windows-0111-standard-user-native-runtime.py"));intent,expected,module_sha=native_intent
+            bound=N["bind_foreign_claim"](intent,expected,bound,manifest,sha(G["canonical"]([int(pi.pid),str(pb)])),module_sha)
+        claim_raw=cap.bind_claim(bound)
         verify_identity(pi,pb,tb,actual)
         trace.begin("resume");need(resume(thread)==1);trace.row["resumed"]=True
         trace.begin("capture");deadline=time.monotonic()+DEADLINE
@@ -308,11 +318,15 @@ def _run_cpwl(ledger,api,stage,credential,name,identity,old,privileges,desktop,p
         natural=True
         # No stdout/stderr claim. Actual owned files are the only output.
         trace.begin("result");raw,again=cap.finish();need(again==claim_raw and getpid(proc)==pi.pid and birth(birthp,proc)==pb)
-        proof=validate_file_proof(raw,bound)
+        foreign=None
+        if native_intent is None:proof=validate_file_proof(raw,bound)
+        else:
+            foreign=N["foreign_result"](raw,bound["nativeClaim"]);proof=validate_file_proof(G["canonical"](foreign["baselineProof"]),bound["harmlessClaim"])
         runtime["verify_subset"](manifest["modules"],proof["moduleSubset"],native_layout=native_layout);runtime["verify_subset"](manifest["stdlib"],proof["stdlibSubset"])
         receipt={"schema":1,"mode":"OWNED_FILE_CAPTURE","claimSize":len(claim_raw),"claimSha256":sha(claim_raw),"resultSize":len(raw),"resultSha256":sha(raw),"claimIdentitySha256":physical_digest(cap.rows["claim"][1]),"resultIdentitySha256":physical_digest(cap.rows["result"][1]),"noDeleteHold":True,"noWriteFinalHold":True,"naturalDrain":True}
-        validate_capture_receipt(receipt,raw,claim_raw)
+        validate_capture_receipt(receipt,raw,claim_raw,**({"native_plan":intent["plan"]} if native_intent is not None else {}))
         result={"actualChildToken":actual,"childProof":proof,"fileCapture":receipt,"memberDiagnostic":trace.memberDiagnostic,"job":{"rootIdentitySha256":sha(G["canonical"]([int(pi.pid),str(pb)])),"executableSha256":eh[2],"assignedBeforeResume":True,"rootExit":0,"totalProcesses":2,"activeProcesses":0,"naturalDrain":True,"timeout":False,"forcedTermination":False}}
+        if foreign is not None:result["typedForeign"]={"claim":bound["nativeClaim"],"result":foreign}
     except Exception as problem:trace.capture(problem);raise
     finally:
         try:
@@ -346,10 +360,12 @@ def require_credential_completion(credential,capture_removed):
     need(type(credential) is OneShotCredential and credential.wiped is True and credential.accepted is True and capture_removed is True)
 
 def validate_pending(row,expected,*,native_layout=False):
-    need(type(native_layout) is bool)
+    return _validate_pending_common(row,expected,native_layout=native_layout,foreign=False)
+def _validate_pending_common(row,expected,*,native_layout=False,foreign=False):
+    need(type(native_layout) is bool and type(foreign) is bool and (not foreign or native_layout))
     need(G["exact"](expected,"recipeHead recipeTree runId nonce policySha256") and G["commit"](expected["recipeHead"]) and G["commit"](expected["recipeTree"]) and G["uint"](expected["runId"],10**19-1) and expected["runId"]>0 and G["nonce"](expected["nonce"]) and G["digest"](expected["policySha256"]))
-    need(G["exact"](row,"schema memberDiagnostic userenvObservation status recipeHead recipeTree runId nonce policySha256 restrictedBaseline previousCpasNonpass account token actualChildToken membershipProvisioning ownedUI profileIdentitySha256 runtimeManifest job fileCapture childProof cleanup externalCallerVerified cargoInvoked candidateLoaded nativeLoadAuthorized releaseAuthorized retentionAuthorized") and type(row["schema"]) is int and row["schema"]==(4 if native_layout else 3) and all(type(row[k]) is type(v) and row[k]==v for k,v in expected.items()))
-    need(row["status"]==("STANDARD_USER_NATIVE_LAYOUT_PENDING_EXTERNAL_CALLER" if native_layout else "STANDARD_USER_CPWL_PENDING_EXTERNAL_CALLER") and all(row[k] is False for k in ("externalCallerVerified","cargoInvoked","candidateLoaded","nativeLoadAuthorized","releaseAuthorized","retentionAuthorized")))
+    need(G["exact"](row,"schema memberDiagnostic userenvObservation status recipeHead recipeTree runId nonce policySha256 restrictedBaseline previousCpasNonpass account token actualChildToken membershipProvisioning ownedUI profileIdentitySha256 runtimeManifest job fileCapture childProof cleanup externalCallerVerified cargoInvoked candidateLoaded nativeLoadAuthorized releaseAuthorized retentionAuthorized"+(" typedForeign" if foreign else "")) and type(row["schema"]) is int and row["schema"]==(5 if foreign else 4 if native_layout else 3) and all(type(row[k]) is type(v) and row[k]==v for k,v in expected.items()))
+    need(row["status"]==("STANDARD_USER_NATIVE_FOREIGN_PENDING_EXTERNAL_CALLER" if foreign else "STANDARD_USER_NATIVE_LAYOUT_PENDING_EXTERNAL_CALLER" if native_layout else "STANDARD_USER_CPWL_PENDING_EXTERNAL_CALLER") and row["candidateLoaded"] is foreign and all(row[k] is False for k in ("externalCallerVerified","cargoInvoked","nativeLoadAuthorized","releaseAuthorized","retentionAuthorized")))
     need(row["restrictedBaseline"]=={"status":"NOT_PASS","runId":G["RESTRICTED_RUN"],"jobId":G["RESTRICTED_JOB"],"artifactId":G["RESTRICTED_ARTIFACT"],"receiptSha256":G["RESTRICTED_RECEIPT"]})
     need(row["previousCpasNonpass"]=={"runId":52746097448,"status":"NOT_PASS","win32Error":1314,"receiptSha256":"1771d3ba6592c088359985a3837c89c2e0be3230b93ced9b2877bda25d38fde6"})
     account=row["account"];need(G["exact"](account,"newAccount createdByOwner userSidSha256 localAccount nonexistingBefore builtinUsersOnly credentialRedacted") and all(account[k] is True for k in account if k!="userSidSha256") and G["digest"](account["userSidSha256"]))
@@ -367,7 +383,8 @@ def validate_pending(row,expected,*,native_layout=False):
     raw=G["canonical"](proof);validate_file_proof(raw,claim)
     need(proof["sourceMaterialSha256"]==sha(G["canonical"](manifest["sources"])))
     runtime["verify_subset"](manifest["stdlib"],proof["stdlibSubset"]);runtime["verify_subset"](manifest["modules"],proof["moduleSubset"],native_layout=native_layout)
-    c=row["fileCapture"];env={"schema":1,"claim":claim,"claimIdentitySha256":c["claimIdentitySha256"],"resultIdentitySha256":c["resultIdentitySha256"]};validate_capture_receipt(c,raw,G["canonical"](env))
+    if not foreign:
+        c=row["fileCapture"];env={"schema":1,"claim":claim,"claimIdentitySha256":c["claimIdentitySha256"],"resultIdentitySha256":c["resultIdentitySha256"]};validate_capture_receipt(c,raw,G["canonical"](env))
     clean=row["cleanup"];need(G["exact"](clean,"accountDeletedExactSid accountAbsent profileOwned profileRemoved stageOwned stageRemoved stationClosed desktopClosed originalStationRestored originalDesktopRestored allHandlesClosed captureRemoved credentialWiped") and all(v is True for v in clean.values()))
     return row
 def validate_detail(row):
@@ -402,8 +419,8 @@ def failure_detail(details,problem):
     for key,trace in (("profileDiagnostic",details.get("profile")),("uiDiagnostic",details.get("ui"))):
         if trace is not None and (trace.first is not None or trace.rollback is not None):row[key]=trace.report()
     return validate_detail(row)
-def run_preflight(policy,expected,*,native_layout=False):
-    need(type(native_layout) is bool)
+def run_preflight(policy,expected,*,native_layout=False,native_intent=None):
+    need(type(native_layout) is bool and (native_intent is None or native_layout))
     if native_layout:runpy.run_path(str(HERE/"windows-0111-standard-user-native-runtime.py"))["require_admission"]()
     reviewed=require_admission()
     if native_layout:
@@ -412,7 +429,7 @@ def run_preflight(policy,expected,*,native_layout=False):
     else:need(policy["modulePins"]==reviewed["modulePins"] and len(policy["modulePins"])==79)
     need(policy["admissionSha256"]==sha(G["canonical"](reviewed)))
     cpwl_trace=Trace();details={}
-    try:return _run_preflight(policy,expected,cpwl_trace,details,**({"native_layout":True} if native_layout else {}))
+    try:return _run_preflight(policy,expected,cpwl_trace,details,**({"native_layout":True,"native_intent":native_intent} if native_layout else {}))
     except Exception as problem:
         if cpwl_trace.first is None and cpwl_trace.rollback is None:cpwl_trace.capture(problem)
         # Keep the original finite material/owner/profile/UI facts even if
@@ -436,7 +453,7 @@ def defer_exact_failed_root(problem,cpwl_trace,resources,owner_trace,credential)
     owner_trace.capture(problem)
     need(owner_trace.first is not None and owner_trace.first["phase"]=="job-call" and owner_trace.cleanup is None)
     return problem
-def _run_preflight(policy,expected,cpwl_trace,details,*,native_layout=False):
+def _run_preflight(policy,expected,cpwl_trace,details,*,native_layout=False,native_intent=None):
     if native_layout:runpy.run_path(str(HERE/"windows-0111-standard-user-native-runtime.py"))["require_admission"]()
     # Deliberately separate owner/mint; reusable existing stage/profile
     # operations, never an automatic CPAS fallback.
@@ -480,14 +497,16 @@ def _run_preflight(policy,expected,cpwl_trace,details,*,native_layout=False):
                                             cpwl_trace.begin("manifest")
                                             with O["held_manifest"](api.a,resources,work,manifest,trace,cpwl=True,**({"native_layout":True} if native_layout else {})) as manifest_sha:
                                                 claim={"nonce":nonce,"token":old,"privilegeNames":list(priv),"runtimeManifestSha256":manifest_sha,"profileIdentitySha256":physical_digest(physical),**{k:ui[role][sub] for k,role,sub in (("stationIdentitySha256","window-station","identitySha256"),("desktopIdentitySha256","desktop","identitySha256"),("stationDescriptorSha256","window-station","descriptorSha256"),("desktopDescriptorSha256","desktop","descriptorSha256"))}}
-                                                trace.begin("job-call");trace.jobCalled=True
-                                                try:
-                                                    job=run_cpwl(resources._ledger,api,stage,credential,name,identity,old,priv,desktop,profile,temp,work,claim,{"pythonPath":str(stage.root/"python"/"python.exe"),"pythonSha256":policy["pythonSha256"],"sourceRoot":str(stage.root/"source"),"sourcePins":policy["sourcePins"]},parent,cpwl_trace,details["userenv"],**({"native_layout":True} if native_layout else {}))
-                                                except Exception as problem:
-                                                    # A failed root can still have a genuinely complete exact owned drain.
-                                                    # Holding this primary in memory permits normal dependent unwind only.
-                                                    try:deferred_failure=defer_exact_failed_root(problem,cpwl_trace,resources,trace,credential)
-                                                    except Exception:raise problem from None
+                                                foreign_stage=(runpy.run_path(str(HERE/"windows-0111-standard-user-native-runtime.py"))["held_foreign_stage"](api.a,scope.ui,resources,work,parent,identity[0],token,native_intent,manifest) if native_intent is not None else nullcontext(None))
+                                                with foreign_stage as module_sha:
+                                                    trace.begin("job-call");trace.jobCalled=True
+                                                    try:
+                                                        job=run_cpwl(resources._ledger,api,stage,credential,name,identity,old,priv,desktop,profile,temp,work,claim,{"pythonPath":str(stage.root/"python"/"python.exe"),"pythonSha256":policy["pythonSha256"],"sourceRoot":str(stage.root/"source"),"sourcePins":policy["sourcePins"]},parent,cpwl_trace,details["userenv"],**({"native_layout":True,"native_intent":(native_intent,expected,module_sha) if native_intent is not None else None} if native_layout else {}))
+                                                    except Exception as problem:
+                                                        # A failed root can still have a genuinely complete exact owned drain.
+                                                        # Holding this primary in memory permits normal dependent unwind only.
+                                                        try:deferred_failure=defer_exact_failed_root(problem,cpwl_trace,resources,trace,credential)
+                                                        except Exception:raise problem from None
                                         finally:resources.no_launch_if_fresh()
                             finally:resources.no_launch_if_fresh()
             cpwl_trace.begin("resources");resources.complete_resources();cpwl_trace.begin("account-cleanup")
@@ -507,7 +526,22 @@ def _run_preflight(policy,expected,cpwl_trace,details,*,native_layout=False):
         raise deferred_failure
     require_credential_completion(credential,cpwl_trace.row["captureRemoved"])
     result={"schema":4 if native_layout else 3,"userenvObservation":details["userenv"],"status":"STANDARD_USER_NATIVE_LAYOUT_PENDING_EXTERNAL_CALLER" if native_layout else "STANDARD_USER_CPWL_PENDING_EXTERNAL_CALLER",**expected,"restrictedBaseline":{"status":"NOT_PASS","runId":G["RESTRICTED_RUN"],"jobId":G["RESTRICTED_JOB"],"artifactId":G["RESTRICTED_ARTIFACT"],"receiptSha256":G["RESTRICTED_RECEIPT"]},"previousCpasNonpass":{"runId":52746097448,"status":"NOT_PASS","win32Error":1314,"receiptSha256":"1771d3ba6592c088359985a3837c89c2e0be3230b93ced9b2877bda25d38fde6"},"account":{"newAccount":True,"createdByOwner":True,"userSidSha256":identity[1],"localAccount":True,"nonexistingBefore":True,"builtinUsersOnly":True,"credentialRedacted":True},"token":old,"membershipProvisioning":api.provisioning_receipt(),"ownedUI":{**{k:claim[k] for k in ("stationIdentitySha256","desktopIdentitySha256","stationDescriptorSha256","desktopDescriptorSha256")},**dict.fromkeys(("ownedNonceMatched","noninteractive","explicitDesktop","originalUnchanged"),True)},"profileIdentitySha256":claim["profileIdentitySha256"],"runtimeManifest":manifest,**job,"cleanup":dict.fromkeys("accountDeletedExactSid accountAbsent profileOwned profileRemoved stageOwned stageRemoved stationClosed desktopClosed originalStationRestored originalDesktopRestored allHandlesClosed captureRemoved credentialWiped".split(),True),**dict.fromkeys("externalCallerVerified cargoInvoked candidateLoaded nativeLoadAuthorized releaseAuthorized retentionAuthorized".split(),False)}
+    if native_intent is not None:
+        result.update(schema=5,status="STANDARD_USER_NATIVE_FOREIGN_PENDING_EXTERNAL_CALLER",candidateLoaded=True)
+        return validate_typed_foreign_pending(result,expected,native_intent)
     return validate_pending(result,expected,native_layout=native_layout)
+def validate_typed_foreign_pending(row,expected,intent):
+    N=runpy.run_path(str(HERE/"windows-0111-standard-user-native-runtime.py"));need("typedForeign" in row)
+    typed=row["typedForeign"];need(G["exact"](typed,"claim result"));claim=typed["claim"];need(claim["sourceObservationSha256"]==intent["sourceObservationSha256"])
+    N["validate_foreign_claim"](claim,{k:expected[k] for k in ("recipeHead","recipeTree","runId","nonce")},intent["plan"])
+    actual=N["foreign_result"](G["canonical"](typed["result"]),claim);need(actual["baselineProof"]==row["childProof"] and row["job"]["rootIdentitySha256"]==claim["childRootIdentitySha256"])
+    harmless={"nonce":row["nonce"],"token":row["actualChildToken"],"privilegeNames":list(A["PRIVILEGE_NAMES"]),"runtimeManifestSha256":sha(G["canonical"](row["runtimeManifest"])),"profileIdentitySha256":row["profileIdentitySha256"],**{k:row["ownedUI"][k] for k in ("stationIdentitySha256","desktopIdentitySha256","stationDescriptorSha256","desktopDescriptorSha256")}}
+    cap=row["fileCapture"];envelope={"schema":1,"claim":{"harmlessClaim":harmless,"nativeClaim":claim},"claimIdentitySha256":cap["claimIdentitySha256"],"resultIdentitySha256":cap["resultIdentitySha256"]}
+    validate_capture_receipt(cap,G["canonical"](actual),G["canonical"](envelope),native_plan=intent["plan"])
+    # Same exact lifetime/account/UI/manifest/token gates; validate captures
+    # separately on true actual foreign bytes (no fake harmless receipt).
+    return _validate_pending_common(row,expected,native_layout=True,foreign=True)
+
 def validate_failure(row,expected):
     need(G["exact"](expected,"recipeHead recipeTree runId nonce policySha256") and G["commit"](expected["recipeHead"]) and G["commit"](expected["recipeTree"]) and G["uint"](expected["runId"],10**19-1) and expected["runId"]>0 and G["nonce"](expected["nonce"]) and G["digest"](expected["policySha256"]))
     need(type(row) is dict and type(row.get("schema")) is int and row["schema"] in (1,2))

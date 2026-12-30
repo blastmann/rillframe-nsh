@@ -168,11 +168,23 @@ def read_canonical(path,cap=1<<20):
 def exclusive_json(path,value):
     with Path(path).open("xb") as f:f.write(canonical(value))
 
-def compile_source_child(plan_path,policy_path,root,target,cargo,work):
+def require_standard_source_policy(policy,plan):
+    # Distinct dormant standard-user owner admission; never reactivate the
+    # historical restricted owner pin or treat old restricted baseline as pass.
+    N=runpy.run_path(str(HERE/"windows-0111-standard-user-native-runtime.py"));approved=N["require_admission"]()
+    need(plan["status"]=="PLAN_ONLY_NOT_ADMITTED" and plan["nativeAdmissionBlockers"]==[] and all(plan[k]==approved[k] for k in ("source","tree","lockSha256")),"exact same-source standard native plan")
+    tools=approved["tools"];d3d=next(r for r in N["layout_pins"]() if r["base"]=="system32" and r["relative"]=="d3d11.dll")
+    expected={"scope":"STANDARD_USER_NATIVE_SOURCE_FIXTURE_ONLY","cargoSha256":tools["cargoProxy"]["sha256"],"pythonSha256":tools["python"]["sha256"],"linkerSha256":tools["link.exe"]["sha256"],"d3d11Sha256":d3d["sha256"],"sourceExeAllowedImports":approved["sourceExeAllowedImports"],"allowHostedD3dFixture":approved["sourceFixtureRequired"],"releaseAuthorized":False,"retentionAuthorized":False}
+    need(policy==expected and plan["recipeHead"]==os.environ["GITHUB_SHA"]==os.environ["RF_EXPECTED_RECIPE_SHA"] and plan["recipeTree"]==os.environ["RF_EXPECTED_RECIPE_TREE"] and plan["runId"]==int(os.environ["GITHUB_RUN_ID"]),"exact current standard source policy")
+    return expected
+def compile_source_child(plan_path,policy_path,root,target,cargo,work,*,standard=False):
     """Actual future child is itself in existing parent's owned Job."""
-    need(NATIVE_POLICY_SHA256 is not None,"SAME_RUN_NATIVE_OWNER_POLICY_NOT_ADMITTED")
-    plan=read_canonical(plan_path);policy=read_canonical(policy_path);require_native_admission(policy,plan)
-    need(OWNER["require_hosted"](os.environ)==policy,"held source child owner policy")
+    if standard:runpy.run_path(str(HERE/"windows-0111-standard-user-native-runtime.py"))["require_admission"]()
+    else:need(NATIVE_POLICY_SHA256 is not None,"SAME_RUN_NATIVE_OWNER_POLICY_NOT_ADMITTED")
+    plan=read_canonical(plan_path);policy=read_canonical(policy_path)
+    if standard:require_standard_source_policy(policy,plan)
+    else:
+        require_native_admission(policy,plan);need(OWNER["require_hosted"](os.environ)==policy,"held source child owner policy")
     root=Path(root);target=Path(target);work=Path(work);cargo=recipe_file(cargo)
     need(Path(os.environ["CARGO_TARGET_DIR"])==target and target==work/"cargo" and file_meta(cargo)["sha256"]==policy["cargoSha256"],"source compile pinned target/tool")
     need(sha((root/"Cargo.lock").read_bytes().replace(b"\r\n",b"\n"))==LOCK,"source compile immutable lock")
@@ -234,8 +246,9 @@ def validate_owned_capture(obs,*,single):
     need(obs["stdoutBytes"]==len(obs["stdout"].encode("utf8")) and obs["stdoutSha256"]==sha(obs["stdout"].encode("utf8")),"source stdout identity")
     return {k:v for k,v in obs.items() if k!="stdout"}|{"status":"SOURCE_OWNED_CAPTURE_PENDING_EXTERNAL_CALLER"}
 
-def copy_exact_source_exe(source,stage,expected):
-    need(NATIVE_POLICY_SHA256 is not None,"SAME_RUN_NATIVE_OWNER_POLICY_NOT_ADMITTED")
+def copy_exact_source_exe(source,stage,expected,*,standard=False):
+    if standard:runpy.run_path(str(HERE/"windows-0111-standard-user-native-runtime.py"))["require_admission"]()
+    else:need(NATIVE_POLICY_SHA256 is not None,"SAME_RUN_NATIVE_OWNER_POLICY_NOT_ADMITTED")
     stage.mkdir(exist_ok=False);dest=stage/source.name
     with source.open("rb") as src,dest.open("xb") as out:shutil.copyfileobj(src,out,1<<20)
     need(file_meta(dest)==expected==file_meta(source),"source test executable copy differs")
@@ -307,11 +320,14 @@ def module_policy_for_case(policy,plan,api,staged,python,baseline):
     RESTRICT["validate_parent_baseline_access"](rows,raw)
     return rows,raw
 
-def hosted_d3d_capability_child(plan_path,policy_path):
+def hosted_d3d_capability_child(plan_path,policy_path,*,standard=False):
     """Future isolated source-hosted WARP capability, not hardware proof."""
-    need(NATIVE_POLICY_SHA256 is not None,"SAME_RUN_NATIVE_OWNER_POLICY_NOT_ADMITTED")
-    plan=read_canonical(plan_path);policy=read_canonical(policy_path);require_native_admission(policy,plan)
-    need(OWNER["require_hosted"](os.environ)==policy,"held source child owner policy")
+    if standard:runpy.run_path(str(HERE/"windows-0111-standard-user-native-runtime.py"))["require_admission"]()
+    else:need(NATIVE_POLICY_SHA256 is not None,"SAME_RUN_NATIVE_OWNER_POLICY_NOT_ADMITTED")
+    plan=read_canonical(plan_path);policy=read_canonical(policy_path)
+    if standard:require_standard_source_policy(policy,plan)
+    else:
+        require_native_admission(policy,plan);need(OWNER["require_hosted"](os.environ)==policy,"held source child owner policy")
     need(policy["allowHostedD3dFixture"] is True and digest(policy["d3d11Sha256"]),"exact hosted D3D capability policy")
     a=runpy.run_path(str(HERE/"windows-0111-restricted-access-observation.py"))["APIs"]()
     d3d=a.system_root()/"d3d11.dll"
@@ -344,14 +360,15 @@ class SourceStageFailure(ValueError):
         super().__init__("source native stage nonpass")
         self.stage=stage;self.completed=completed
 
-def source_capture_commands(policy,plan,root,target,work,env,tool_paths):
-    need(NATIVE_POLICY_SHA256 is not None,"SAME_RUN_NATIVE_OWNER_POLICY_NOT_ADMITTED")
+def source_capture_commands(policy,plan,root,target,work,env,tool_paths,*,standard=False):
+    if standard:require_standard_source_policy(policy,plan)
+    else:need(NATIVE_POLICY_SHA256 is not None,"SAME_RUN_NATIVE_OWNER_POLICY_NOT_ADMITTED")
     progress={"stage":"source-compile-prepare","completed":{}}
-    try:return _source_capture_commands(policy,plan,root,target,work,env,tool_paths,progress)
+    try:return _source_capture_commands(policy,plan,root,target,work,env,tool_paths,progress,standard=standard)
     except (OSError,ValueError,RuntimeError,KeyError,subprocess.SubprocessError) as exc:
         raise SourceStageFailure(progress["stage"],progress["completed"]) from None
 
-def _source_capture_commands(policy,plan,root,target,work,env,tool_paths,progress):
+def _source_capture_commands(policy,plan,root,target,work,env,tool_paths,progress,*,standard=False):
     # Existing reviewed owned Job helper with prospective structured receipt.
     capture=runpy.run_path(str(HERE/"windows-0111-owned-native.py"))["capture_native_proof"]
     cargo=recipe_file(Path(shutil.which("cargo",path=env["PATH"])))
@@ -371,7 +388,7 @@ def _source_capture_commands(policy,plan,root,target,work,env,tool_paths,progres
             f=held.enter_context(api.held(recipe_file(p),False));need(f[2]==h,"held exact source compile tool")
         for p,value in ((plan_path,plan),(policy_path,policy)):
             f=held.enter_context(api.held(p,False));need(f[2]==sha(canonical(value)),"held source compile input")
-        obs=capture([str(python),"-I","-S","-B",str(HERE/"windows-0111-same-run-native.py"),"--compile-source",str(plan_path),str(policy_path),str(root),str(target),str(cargo),str(work)],work,compile_env,timeout=900,observed=True)
+        obs=capture([str(python),"-I","-S","-B",str(HERE/"windows-0111-same-run-native.py"),("--compile-standard-source" if standard else "--compile-source"),str(plan_path),str(policy_path),str(root),str(target),str(cargo),str(work)],work,compile_env,timeout=900,observed=True)
     compile_capture=validate_owned_capture(obs,single=False)
     progress["completed"]["compileCapture"]=compile_capture
     progress["stage"]="source-test-executable-admission"
@@ -382,7 +399,7 @@ def _source_capture_commands(policy,plan,root,target,work,env,tool_paths,progres
     with exe.open("rb") as f:raw=f.read(MAX_EXE+1)
     imports=source_exe_imports(raw);allowed=policy["sourceExeAllowedImports"]
     need(type(allowed) is list and allowed==sorted(set(allowed)) and all(re.fullmatch(r"[a-z0-9_.-]+\.dll",x) for x in allowed) and set(imports)<=set(allowed),"source test executable unreviewed imports")
-    testroot=work/"source-native-tests";testexe=copy_exact_source_exe(exe,testroot,result["testExe"])
+    testroot=work/"source-native-tests";testexe=copy_exact_source_exe(exe,testroot,result["testExe"],standard=standard)
     progress["completed"]["actualTestExe"]=result["testExe"];progress["completed"]["sourceImports"]=imports
     for name in ("profile","temp","d3d-data"):(testroot/name).mkdir()
     sysroot=Path(env["SystemRoot"]);testenv={"SystemRoot":str(sysroot),"WINDIR":str(sysroot),"PATH":str(sysroot/"System32"),"USERPROFILE":str(testroot/"profile"),"TEMP":str(testroot/"temp"),"TMP":str(testroot/"temp")}
@@ -406,7 +423,7 @@ def _source_capture_commands(policy,plan,root,target,work,env,tool_paths,progres
             try:
                 # Separate bounded real capability probe within owned hosted Job;
                 # no real device or hardware acceptance inferred.
-                probed=capture([str(python),"-I","-S","-B",str(HERE/"windows-0111-same-run-native.py"),"--probe-d3d",str(plan_path),str(policy_path)],work,compile_env,timeout=45,observed=True)
+                probed=capture([str(python),"-I","-S","-B",str(HERE/"windows-0111-same-run-native.py"),("--probe-standard-d3d" if standard else "--probe-d3d"),str(plan_path),str(policy_path)],work,compile_env,timeout=45,observed=True)
                 capability_capture=validate_owned_capture(probed,single=True)
                 capability=strict_json(probed["stdout"].encode())
                 need(set(capability)=={"status","featureLevel","windowStationObserved","hardwareAcceptance"} and capability["status"]=="ACTUAL_HOSTED_WARP_CAPABILITY" and type(capability["featureLevel"]) is int and capability["featureLevel"]>0 and capability["windowStationObserved"] is True and capability["hardwareAcceptance"] is False,"actual hosted WARP capability missing")
@@ -482,9 +499,8 @@ def run_same_run_native(receipt,graph_raw,policy,*,root,work,target,dll,staged,c
     return {"schema":1,"status":"SAME_RUN_NATIVE_RESULT_PENDING_EXTERNAL_CALLER","planSha256":sha(canonical(plan)),"source":source,"foreign":results,"actualCandidateDllSha256":plan["dll"]["sha256"],"hardwareAcceptance":False,"releaseAuthorized":False,"retentionAuthorized":False}
 if __name__=="__main__":
     try:
-        need(NATIVE_POLICY_SHA256 is not None,"SAME_RUN_NATIVE_OWNER_POLICY_NOT_ADMITTED")
-        if len(sys.argv)==8 and sys.argv[1]=="--compile-source":result=compile_source_child(*sys.argv[2:])
-        elif len(sys.argv)==4 and sys.argv[1]=="--probe-d3d":result=hosted_d3d_capability_child(*sys.argv[2:])
+        if len(sys.argv)==8 and sys.argv[1] in ("--compile-source","--compile-standard-source"):result=compile_source_child(*sys.argv[2:],standard=sys.argv[1]=="--compile-standard-source")
+        elif len(sys.argv)==4 and sys.argv[1] in ("--probe-d3d","--probe-standard-d3d"):result=hosted_d3d_capability_child(*sys.argv[2:],standard=sys.argv[1]=="--probe-standard-d3d")
         else:raise ValueError("exact source child invocation")
         sys.stdout.buffer.write(canonical(result));sys.stdout.buffer.flush()
     except Exception:

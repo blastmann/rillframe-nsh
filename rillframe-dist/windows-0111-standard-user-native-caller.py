@@ -1,0 +1,85 @@
+"""Dormant same-job candidate layout and fixed foreign-series caller."""
+import hashlib,json,os,runpy,secrets,subprocess,sys
+from pathlib import Path
+HERE=Path(__file__).resolve().parent
+N=runpy.run_path(str(HERE/"windows-0111-standard-user-native-runtime.py"));G=N["G"];need=N["need"]
+C=runpy.run_path(str(HERE/"windows-0111-standard-user-caller.py"));P=runpy.run_path(str(HERE/"windows-0111-standard-user-cpwl.py"))
+sha=N["sha"]
+def effective_policy(policy,head):
+    base=C["runtime_policy"](policy,head);extra={}
+    for n in N["EXTRA_SOURCE_NAMES"]:
+        raw=subprocess.check_output(["git","show",head+":rillframe-dist/"+n],cwd=HERE.parent,timeout=30)
+        p=C["ordinary"](HERE/n,False);need(0<len(raw)<=1<<20 and p.read_bytes()==raw);extra[n]=sha(raw)
+    row={**base,"modulePins":N["layout_pins"](),"sourcePins":{**base["sourcePins"],**extra}}
+    need(sorted(row["sourcePins"])==N["layout_source_names"]());N["preload_fixture_source"]();return row
+def read_raw(path,cap):
+    p=C["ordinary"](path,False);n=p.stat().st_size;need(0<n<=cap)
+    raw=p.read_bytes();need(len(raw)==n);return raw
+def save(path,row):
+    raw=G["canonical"](row);need(0<len(raw)<=512<<10)
+    runpy.run_path(str(HERE/"windows-desktop-source-paths.py"))["require_no_private_paths"](raw)
+    with path.open("xb") as f:f.write(raw);f.flush();os.fsync(f.fileno())
+    need(read_raw(path,512<<10)==raw);return sha(raw)
+def identity():
+    N["require_admission"]();need(os.name=="nt")
+    observer=runpy.run_path(str(HERE/"observe-windows-0111-producer.py"));head=observer["run"](["git","rev-parse","HEAD"]);tree=observer["run"](["git","rev-parse","HEAD^{tree}"])
+    observer["hosted_identity"](os.environ,head,tree);observer["attest_source_paths"]()
+    runner=C["ordinary"](Path(os.environ["RUNNER_TEMP"]).resolve(strict=True),True);run=int(os.environ["GITHUB_RUN_ID"])
+    return observer,{"recipeHead":head,"recipeTree":tree,"runId":run},runner
+def expected(base,policy):return {**base,"nonce":secrets.token_hex(16),"policySha256":sha(G["canonical"](policy))}
+def workflow_output(runner,values):
+    out=C["ordinary"](Path(os.environ["GITHUB_OUTPUT"]),False);need(out.is_relative_to(runner) and out.parent.name=="_runner_file_commands")
+    with out.open("a",encoding="ascii",newline="\n") as f:
+        for k,v in values.items():f.write(k+"="+str(v)+"\n")
+def baseline():
+    observer,base,runner=identity();policy=G["require_native_admission"](os.environ);scope=expected(base,policy)
+    dest=runner/f"nsh-0111-standard-native-layout-{base['runId']}";need(not dest.exists() and not (runner/"nsh-desktop-cargo").exists() and not (runner/f"nsh-0111-producer-{base['runId']}").exists());dest.mkdir(exist_ok=False)
+    try:
+        row=P["run_preflight"](effective_policy(policy,base["recipeHead"]),scope,native_layout=True);P["validate_pending"](row,scope,native_layout=True)
+        N["validate_collision_free_baseline"](row["runtimeManifest"]["modules"],row["childProof"]["moduleSubset"])
+        observer["attest_source_paths"]();need(not (runner/"nsh-desktop-cargo").exists() and not (runner/("rf-standard-preflight-"+scope["nonce"])).exists());status=0
+    except Exception as problem:
+        row=P["failure"](scope,problem);status=2
+    digest=save(dest/"native-layout.json",row);workflow_output(runner,{"layout_evidence_ready":"true","run_id":base["runId"],"layout_receipt_sha":digest})
+    return status
+def layout_step(base,runner,env):
+    need(env.get("RF_STANDARD_LAYOUT_OUTCOME")=="success" and env.get("RF_STANDARD_LAYOUT_RUN_ID")==str(base["runId"]) and G["digest"](env.get("RF_STANDARD_LAYOUT_RECEIPT_SHA")))
+    raw=read_raw(runner/f"nsh-0111-standard-native-layout-{base['runId']}"/"native-layout.json",128<<10);need(sha(raw)==env["RF_STANDARD_LAYOUT_RECEIPT_SHA"])
+    row=json.loads(raw);need(raw==G["canonical"](row));scope={**base,"nonce":row["nonce"],"policySha256":sha(G["canonical"](G["require_native_admission"](env)))};P["validate_pending"](row,scope,native_layout=True);N["validate_collision_free_baseline"](row["runtimeManifest"]["modules"],row["childProof"]["moduleSubset"])
+    step={**base,"runAttempt":1,"jobName":"observe-windows-0111-producer","stepName":"Separate current CPWL native-layout preflight","outcome":"success","receiptSha256":sha(raw)}
+    return raw,step
+def foreign_series():
+    observer,base,runner=identity();policy=G["require_native_admission"](os.environ);raw,step=layout_step(base,runner,os.environ)
+    # Only the one same-job producer work root and canonical plan; no arbitrary
+    # path or untrusted user argument is accepted. The caller later requires
+    # actual separate workflow outcome for final qualification.
+    work=C["ordinary"](runner/f"nsh-0111-producer-{base['runId']}",True);plan_raw=read_raw(work/"standard-user-native-plan.json",128<<10);plan=json.loads(plan_raw);need(plan_raw==G["canonical"](plan))
+    need(plan["currentSameRun"]["currentLayoutReceiptSha256"]==sha(raw) and plan["currentSameRun"]["currentLayoutExternalStepSha256"]==sha(G["canonical"](step)))
+    receipt=read_raw(work/"evidence/producer-evidence.json",4<<20);graph=read_raw(work/"evidence/cargo-review.json",4<<20)
+    Q=runpy.run_path(str(HERE/"windows-0111-standard-user-native-plan.py"));prior=Q["HISTORY"]
+    recomputed=Q["bind_current_layout"](Q["build_plan"](receipt,graph,(prior/"standard-user-cpwl-preflight.json").read_bytes(),(prior/"external-caller-observation.json").read_bytes()),raw,step);need(recomputed==plan)
+    # Producer must have completed exact independent source27 and WARP
+    # evidence; never continue to a candidate mapping after source nonpass.
+    source_raw=read_raw(work/"standard-user-source-evidence.json",128<<10);source=json.loads(source_raw);need(source_raw==G["canonical"](source));Q["validate_source_observation"](source,plan)
+    dest=work/"standard-user-foreign-evidence";need(not dest.exists());dest.mkdir(exist_ok=False);effective=effective_policy(policy,base["recipeHead"]);results=[];seen=set();roots=set();users=set()
+    for case in N["CASES"]:
+        scope=expected(base,policy);need(scope["nonce"] not in seen);seen.add(scope["nonce"])
+        intent=N["foreign_intent"](plan,scope,case,work,sha(source_raw))
+        try:
+            row=P["run_preflight"](effective,scope,native_layout=True,native_intent=intent);P["validate_typed_foreign_pending"](row,scope,intent)
+            root=row["job"]["rootIdentitySha256"];user=row["account"]["userSidSha256"]
+            need(root not in roots and user not in users and not (runner/("rf-standard-preflight-"+scope["nonce"])).exists());roots.add(root);users.add(user);status=0
+        except Exception as problem:
+            failed=P["failure"](scope,problem)
+            row={"schema":1,"status":"STANDARD_USER_FOREIGN_NONPASS","case":case,**scope,"jobDiagnostic":failed["jobDiagnostic"],"cleanupDetail":failed["cleanupDetail"],"accountCleanupVerified":failed["accountCleanupVerified"],"candidateLoadObserved":"UNKNOWN","foreignAbiPass":False,"releaseAuthorized":False};status=2
+        digest=save(dest/(Path(case).stem+".json"),row);results.append({"case":case,"receiptSha256":digest,"status":row["status"]})
+        if status:break
+    observer["attest_source_paths"]()
+    pending={"schema":1,"scope":"SAME_RUN_STANDARD_USER_NATIVE_ONLY","status":"PENDING_EXTERNAL_CALLER" if len(results)==3 and status==0 else "NONPASS","recipe":base,"layoutSha256":sha(raw),"sourceSha256":sha(source_raw),"planSha256":sha(plan_raw),"foreign":results,"externalCallerVerified":False,"actualProductUiAcceptance":False,"hardwareAcceptance":False,"rightsApproved":False,"packageApproved":False,"releaseAuthorized":False,"retentionAuthorized":False}
+    save(dest/"summary.json",pending);workflow_output(runner,{"foreign_evidence_ready":"true","run_id":base["runId"]})
+    return 0 if pending["status"]=="PENDING_EXTERNAL_CALLER" else 2
+if __name__=="__main__":
+    try:
+        N["require_admission"]();need(len(sys.argv)==2 and sys.argv[1] in ("baseline","foreign"));code=baseline() if sys.argv[1]=="baseline" else foreign_series()
+    except Exception:code=2;print("STANDARD_USER_NATIVE_NOT_ADMITTED_OR_NONPASS")
+    raise SystemExit(code)

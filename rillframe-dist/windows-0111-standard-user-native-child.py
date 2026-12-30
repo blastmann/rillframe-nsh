@@ -15,6 +15,7 @@ def main():
     case,nonce=sys.argv[1:];work=Path.cwd();U=N["U"]
     need(HERE==work/"runtime"/"source" and Path(sys.executable)==work/"runtime"/"python"/"python.exe")
     R=runpy.run_path(str(HERE/"windows-0111-restricted-access-observation.py"));api=R["APIs"]()
+    N["preload_fixture_source"]()
     collect=runpy.run_path(str(HERE/"windows-0111-standard-user-child.py"))["collect_proof"]
     claim=U["canonical"](work/"cpwl-claim.json");result=U["canonical"](work/"cpwl-result.json")
     with contextmanager(C["read_claim"])(api,claim) as env:
@@ -34,6 +35,8 @@ def main():
                     row=json.loads(raw);need(raw==G["canonical"](row));return row
             plan=read_held(work/"native"/"source"/"native-plan.json",native["nativePlanSha256"],128<<10)
             manifest=read_held(work/"runtime-manifest.json",native["manifestSha256"],128<<10)
+            source=read_held(work/"native"/"source"/"source-observation.json",native["sourceObservationSha256"],128<<10)
+            need(source["status"]=="SOURCE_FIXTURES_PENDING_EXTERNAL_CALLER" and source["planSha256"]==native["nativePlanSha256"] and source["externalCallerVerified"] is False and source["source"]["nativeCandidateDllUsedBySourceTests"] is False)
             expected={"recipeHead":os.environ["GITHUB_SHA"],"recipeTree":os.environ["RF_EXPECTED_RECIPE_TREE"],"runId":int(os.environ["GITHUB_RUN_ID"]),"nonce":nonce}
             actual=N["actual_foreign_case"](native,expected,plan,work,proof,manifest,api)
             raw=G["canonical"](actual);failed=False

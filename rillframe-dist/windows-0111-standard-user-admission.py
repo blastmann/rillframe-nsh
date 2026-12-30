@@ -5,8 +5,8 @@ HERE=Path(__file__).resolve().parent
 G=runpy.run_path(str(HERE/"windows-0111-standard-user-contract.py"))
 R=runpy.run_path(str(HERE/"windows-0111-standard-user-runtime.py"))
 POLICY_SHA256=None # Retired CPAS actual 1314; no retry or implicit alternative
-CPWL_POLICY_SHA256='a65caa83061608f4063d3bacb2f3fdba352047248e36847a58ab0da7377a9306' # Explicit separate CPWL only
-PROPOSAL_SHA256="a65caa83061608f4063d3bacb2f3fdba352047248e36847a58ab0da7377a9306"
+CPWL_POLICY_SHA256='621df855a877ac7a4a9a5ccf8040273d1469edb78def0973147c4f20b5d28c0d' # Explicit separate CPWL only
+PROPOSAL_SHA256="621df855a877ac7a4a9a5ccf8040273d1469edb78def0973147c4f20b5d28c0d"
 REVIEWED_BASE="5dce6ba09749b736210b77038a2f54f0efb8b584"
 REVIEWED_TREE="e61b6cfec0cd8cfa86892e79f118a96f8f53ecce"
 SOURCE_NAMES=set("windows-0111-standard-user-contract.py windows-0111-standard-user-account.py windows-0111-standard-user-scope.py windows-0111-standard-user-child.py windows-0111-standard-user-cpwl.py windows-0111-standard-user-cpwl-child.py windows-0111-standard-user-cpwl-caller.py windows-0111-standard-user-cpwl-userenv.py windows-0111-standard-user-cpwl-diagnostic.py windows-0111-standard-user-job.py windows-0111-standard-user-owner.py windows-0111-standard-user-runtime.py windows-0111-standard-user-stage.py windows-0111-standard-user-caller.py windows-0111-restricted-access-observation.py windows-0111-restricted-native-candidate.py windows-0111-native-owner-policy-proposal.json windows-0111-held-signature-observation.py windows-0111-native-host-preflight.py windows-0111-toolchain-observation.py".split())
@@ -124,6 +124,8 @@ def require_hosted(env):
 def require_cpwl_hosted(env):
     G["require_context"](env)
     need(env.get("RF_STANDARD_USER_CPWL_0111")=="true" and env.get("RF_STANDARD_USER_PREFLIGHT_0111")=="false")
+    return require_cpwl_material()
+def require_cpwl_material():
     G["need"](CPWL_POLICY_SHA256 is not None,"STANDARD_USER_CPWL_BACKEND_NOT_ADMITTED")
     raw=ordinary(HERE/"windows-0111-standard-user-policy-proposal.json")
     need(POLICY_SHA256 is None and CPWL_POLICY_SHA256==PROPOSAL_SHA256==sha(raw))

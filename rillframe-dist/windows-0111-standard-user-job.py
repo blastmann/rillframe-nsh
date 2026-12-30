@@ -25,6 +25,8 @@ def child_environment(host,system,profile,temp):
     G["require_context"](host)
     need(all(isinstance(x,Path) and x.is_absolute() for x in (system,profile,temp)) and profile!=temp and not profile.is_relative_to(system) and not temp.is_relative_to(system),"inputs")
     env={k:host[k] for k in HOST_KEYS}
+    if host.get("RF_STANDARD_USER_NATIVE_0111")=="true":
+        G["require_native_admission"](host);env["RF_STANDARD_USER_NATIVE_0111"]="true"
     env.update(U["child_environment_paths"](system,profile,temp))
     need(all(type(k) is str and type(v) is str and k and v and "=" not in k and "\0" not in k+v for k,v in env.items()),"inputs")
     return env

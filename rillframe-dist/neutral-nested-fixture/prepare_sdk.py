@@ -1,10 +1,11 @@
 """Bounded official SDK preparation, only missing two reviewed packages.
 
-No user machine, license acceptance, update, fallback or retry. Google archive
+No user machine, blanket license acceptance, update, fallback or retry. Google archive
 SHA1s are pins from official metadata; sdkmanager downloads/validates them.
 Installed package files are independently hashed; archive bytes are not retained.
 """
 import hashlib,json,os,re,shutil,signal,stat,subprocess,sys,time,urllib.request,xml.etree.ElementTree as ET
+from contextlib import contextmanager
 from pathlib import Path
 from preflight_hosted import Ops,inventory,failures,hosted_context,GIB,PINNED_SDK_MISSING
 REPO="https://dl.google.com/android/repository/"
@@ -70,6 +71,7 @@ def validate_metadata(raw,package):
  need(url==pin["archive"] and int(val(c,"size"))==pin["size"] and checksum.get("type")=="sha1" and (checksum.text or "").strip()==pin["sha1"],"archive pin drift")
 def check_metadata():
  for package,pin in PIN.items():validate_metadata(read_metadata(pin["metadata"]),package)
+ return LICENSE_HASH
 def available(text):
  found={};section=False
  for line in text.splitlines():
@@ -100,6 +102,78 @@ def verify_delta(prior,after):
 def license_present(root):
  p=root/"licenses/android-sdk-license"
  return p.is_file() and not p.is_symlink() and p.stat().st_size<=16384 and LICENSE_HASH in p.read_text().splitlines()
+def regular(info):
+ return stat.S_ISREG(info.st_mode) and info.st_nlink==1
+def license_snapshot(root):
+ directory=root/"licenses"
+ if not directory.exists():
+  need(not directory.is_symlink(),"SDK licenses path is a symlink")
+  return None
+ need(stat.S_ISDIR(directory.lstat().st_mode) and not directory.is_symlink(),"SDK licenses directory not ordinary")
+ result={}
+ for f in directory.iterdir():
+  info=f.lstat();need(regular(info) and info.st_size<=65536,"unexpected license entry")
+  result[f.name]=f.read_bytes();need(len(result)<=128,"license inventory bound")
+ return result
+
+@contextmanager
+def scoped_license(root,approved,verified_hash):
+ """Temporarily append only the explicitly approved exact SDK token.
+
+ The accepted-token format follows AOSP License.getLicenseHash()/setAccepted:
+ newline and raw UTF-8 text SHA1. The entire original license inventory must
+ survive unchanged, including if installation fails.
+ """
+ need(verified_hash==LICENSE_HASH,"official SDK license proof missing")
+ prior=license_snapshot(root);directory=root/"licenses";path=directory/"android-sdk-license"
+ previous=None if prior is None else prior.get(path.name)
+ if previous is not None and LICENSE_HASH.encode() in previous.splitlines():
+  try:yield
+  finally:
+   need(license_snapshot(root)==prior,"preexisting SDK licenses changed")
+   print("EXACT_SDK_LICENSE_PREEXISTING_UNCHANGED",flush=True)
+  return
+ need(approved is True,"required Android SDK license not previously accepted; explicit exact approval required")
+ need(previous is None or len(previous)<=16384,"original SDK license file bound")
+ created_directory=prior is None
+ if created_directory:directory.mkdir(mode=0o700,exist_ok=False)
+ need(not directory.is_symlink() and stat.S_ISDIR(directory.lstat().st_mode),"unsafe SDK license directory")
+ created_file=previous is None
+ original=previous or b""
+ token=b"\n"+LICENSE_HASH.encode("ascii")+b"\n"
+ expected=original+token
+ flags=os.O_RDWR|getattr(os,"O_NOFOLLOW",0)|getattr(os,"O_BINARY",0)
+ if created_file:flags|=os.O_CREAT|os.O_EXCL
+ else:need(regular(path.lstat()),"unsafe original SDK license file")
+ fd=os.open(path,flags,0o600)
+ try:
+  with os.fdopen(fd,"r+b") as f:
+   identity=os.fstat(f.fileno());need(regular(identity),"SDK license file not ordinary")
+   now=path.lstat();need((now.st_dev,now.st_ino)==(identity.st_dev,identity.st_ino),"SDK license file identity changed")
+   need(f.read(16385)==original,"SDK license changed before acceptance")
+   f.seek(0,os.SEEK_END);f.write(token);f.flush();os.fsync(f.fileno())
+   try:
+    need(license_present(root),"exact SDK token not visible")
+    print("EXACT_SDK_LICENSE_TEMPORARY_ACCEPTANCE",LICENSE_HASH,flush=True)
+    yield
+   finally:
+    now=path.lstat();need(regular(now) and (now.st_dev,now.st_ino)==(identity.st_dev,identity.st_ino),"SDK license identity changed during setup")
+    f.seek(0);need(f.read(len(expected)+1)==expected,"SDK license contents changed during setup")
+    if not created_file:f.truncate(len(original));f.flush();os.fsync(f.fileno())
+  if created_file:
+   now=path.lstat();need(regular(now) and (now.st_dev,now.st_ino)==(identity.st_dev,identity.st_ino) and path.read_bytes()==expected,"owned temporary license changed")
+   path.unlink()
+  if created_directory:directory.rmdir()
+ finally:
+  # On any failure, do not alter unknown files or try to 'repair' tampering.
+  # For a normal install error the inner finally restored the original bytes;
+  # if the file was newly created, handle that exact file after fd close.
+  if created_file and path.exists() and "identity" in locals():
+   now=path.lstat()
+   if regular(now) and (now.st_dev,now.st_ino)==(identity.st_dev,identity.st_ino) and path.read_bytes()==expected:path.unlink()
+  if created_directory and directory.exists() and not directory.is_symlink() and not any(directory.iterdir()):directory.rmdir()
+  need(license_snapshot(root)==prior,"SDK license inventory not restored")
+  print("EXACT_SDK_LICENSE_RESTORED",flush=True)
 def allowed_missing(rows):
  missing=set(failures(rows));return bool(missing) and missing==MISSING
 class ReadOnlyOps(Ops):
@@ -135,10 +209,11 @@ def main():
  initial=shutil.disk_usage(root).free;need(initial>=INIT,"SDK setup disk preflight")
  deadline=time.monotonic()+MAX_SETUP
  prior=package_map(root);need(not (set(prior)&set(PIN)),"pinned package already registered")
- # No writes to licenses. Existing image-provided acceptance required.
- need(license_present(root),"required Android SDK license not previously accepted")
- license_sha=sha(root/"licenses/android-sdk-license")
- check_metadata()
+ # Only an explicit exact license flag may authorize a temporary acceptance.
+ approved=e.get("SDK_LICENSE_APPROVED")=="true"
+ need(license_present(root) or approved,"required Android SDK license not previously accepted; explicit exact approval required")
+ baseline_license_inventory=license_snapshot(root)
+ verified_license=check_metadata()
  childenv={k:e[k] for k in ("PATH","JAVA_HOME","LANG","LC_ALL","TZ") if k in e}
  home=work/"home";home.mkdir();scratch=work/"tmp";scratch.mkdir()
  childenv.update(HOME=str(home),ANDROID_USER_HOME=str(home),ANDROID_HOME=str(root),ANDROID_SDK_ROOT=str(root),TMPDIR=str(scratch),JAVA_TOOL_OPTIONS=f"-Duser.home={home}")
@@ -146,14 +221,16 @@ def main():
  r=subprocess.run(base+["--list"],env=childenv,stdin=subprocess.DEVNULL,capture_output=True,timeout=45,text=True)
  need(r.returncode==0 and len(r.stdout)<=4<<20,"SDK manager list failed")
  print("Exact available revisions",json.dumps(available(r.stdout),sort_keys=True))
- check_metadata()
+ verified_license=check_metadata()
+ need(license_snapshot(root)==baseline_license_inventory,"SDK license inventory changed before install")
  print("Pinned compressed archives total bytes",sum(p["size"] for p in PIN.values()))
  print("Existing SDKmanager SHA256",sha(sdkmanager))
  # sdkmanager official package IDs only; no --update, --licenses, yes-pipe or retry.
- bounded_manager(base+["--install",EMULATOR,IMAGE],childenv,work/"install.log",min(deadline,time.monotonic()+MAX_INSTALL),root,initial)
+ with scoped_license(root,approved,verified_license):
+  bounded_manager(base+["--install",EMULATOR,IMAGE],childenv,work/"install.log",min(deadline,time.monotonic()+MAX_INSTALL),root,initial)
+ need(license_snapshot(root)==baseline_license_inventory,"SDK license inventory changed after install")
  check_metadata()
  after=package_map(root);verify_delta(prior,after)
- need(license_present(root) and sha(root/"licenses/android-sdk-license")==license_sha,"accepted licenses changed")
  for relative in ("emulator/package.xml","emulator/emulator","system-images/android-35/google_apis/x86_64/package.xml","system-images/android-35/google_apis/x86_64/system.img"):
   p=root/relative;need(p.is_file() and not p.is_symlink(),"installed file missing")
   print("Installed SHA256",relative,sha(p))

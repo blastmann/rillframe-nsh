@@ -10,6 +10,10 @@ on:
         description: Prepare only pinned missing emulator and API35 x86_64 system image
         type: boolean
         default: false
+      accept_sdk_license:
+        description: Accept this run only, Android SDK license efa68a6b3c661d18699d5c026771d5911cdc2f83 for pinned two packages
+        type: boolean
+        default: false
       expected_head:
         description: Independently reviewed branch commit
         required: true
@@ -58,6 +62,7 @@ jobs:
         if: inputs.prepare_sdk == true
         env:
           SDK_PREPARE: ${{ inputs.prepare_sdk }}
+          SDK_LICENSE_APPROVED: ${{ inputs.accept_sdk_license }}
         run: |
           cd rillframe-dist/neutral-nested-fixture
           python3 -B prepare_sdk.py

@@ -43,6 +43,44 @@ class Tests(unittest.TestCase):
  def test_existing_license_only(self):
   with tempfile.TemporaryDirectory() as d:
    r=Path(d);self.assertFalse(p.license_present(r));(r/"licenses").mkdir();f=r/"licenses/android-sdk-license";f.write_text("other\n");self.assertFalse(p.license_present(r));f.write_text("other\n"+p.LICENSE_HASH+"\n");self.assertTrue(p.license_present(r))
+ def test_exact_approved_license_append_restore(self):
+  with tempfile.TemporaryDirectory() as d:
+   r=Path(d);(r/"licenses").mkdir();f=r/"licenses/android-sdk-license";f.write_bytes(b"old-license-token\n");other=r/"licenses/other";other.write_bytes(b"other-token")
+   baseline=p.license_snapshot(r)
+   with p.scoped_license(r,True,p.LICENSE_HASH):
+    self.assertEqual(f.read_bytes(),b"old-license-token\n\n"+p.LICENSE_HASH.encode()+b"\n")
+    self.assertEqual(other.read_bytes(),b"other-token")
+   self.assertEqual(p.license_snapshot(r),baseline)
+ def test_rejects_no_approval_or_wrong_proof_without_writes(self):
+  with tempfile.TemporaryDirectory() as d:
+   r=Path(d);self.assertIsNone(p.license_snapshot(r))
+   for approve,proof in ((False,p.LICENSE_HASH),(True,"0"*40)):
+    with self.assertRaises(RuntimeError),p.scoped_license(r,approve,proof):self.fail("entered")
+    self.assertIsNone(p.license_snapshot(r))
+ def test_created_token_restored_when_install_fails(self):
+  with tempfile.TemporaryDirectory() as d:
+   r=Path(d)
+   with self.assertRaisesRegex(ValueError,"install failure"):
+    with p.scoped_license(r,True,p.LICENSE_HASH):
+     self.assertTrue(p.license_present(r));raise ValueError("install failure")
+   self.assertIsNone(p.license_snapshot(r))
+ def test_prior_acceptance_no_mutation(self):
+  with tempfile.TemporaryDirectory() as d:
+   r=Path(d);(r/"licenses").mkdir();f=r/"licenses/android-sdk-license";prior=b"old\n"+p.LICENSE_HASH.encode()+b"\n";f.write_bytes(prior)
+   with p.scoped_license(r,False,p.LICENSE_HASH):self.assertEqual(f.read_bytes(),prior)
+   self.assertEqual(f.read_bytes(),prior)
+ def test_other_license_change_rejected(self):
+  with tempfile.TemporaryDirectory() as d:
+   r=Path(d);(r/"licenses").mkdir();f=r/"licenses/android-sdk-license";f.write_bytes(b"old");other=r/"licenses/other";other.write_bytes(b"old")
+   with self.assertRaisesRegex(RuntimeError,"inventory not restored"):
+    with p.scoped_license(r,True,p.LICENSE_HASH):other.write_bytes(b"changed")
+   self.assertEqual(f.read_bytes(),b"old");self.assertEqual(other.read_bytes(),b"changed")
+ def test_license_content_tampering_rejected_and_preserved(self):
+  with tempfile.TemporaryDirectory() as d:
+   r=Path(d);(r/"licenses").mkdir();f=r/"licenses/android-sdk-license";f.write_bytes(b"old")
+   with self.assertRaises(RuntimeError):
+    with p.scoped_license(r,True,p.LICENSE_HASH):f.write_bytes(b"unknown")
+   self.assertEqual(f.read_bytes(),b"unknown")
  def test_exact_download_bound(self):
   self.assertEqual(sum(x["size"] for x in p.PIN.values()),2088884790)
   self.assertEqual(set(p.PIN),{p.EMULATOR,p.IMAGE})

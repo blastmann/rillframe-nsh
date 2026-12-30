@@ -57,6 +57,27 @@ def expected_outdir(source,target):
     # one Linux HOST target (no target triple subdirectory).
     return source/"target"/"release"/"deps" if target=="x86_64-unknown-linux-gnu" else source/"target"/target/"release"/"deps"
 
+def scope_observation(p,source,outdir,target,ordinal):
+    # Lexical diagnostic only. Never resolve/open a rejected path, never
+    # publish its directory, and do not broaden the production acceptance gate.
+    need(target in ROOTS and type(ordinal) is int and 1<=ordinal<=100000,"SCOPE_DIAGNOSTIC_IDENTITY")
+    name_ok=RNAME.fullmatch(p.name) is not None
+    direct=p.parent==outdir
+    if direct:relation="EXPECTED_DEPS_DIRECT"
+    elif p.parent.parent==outdir and re.fullmatch(r"rustc[A-Za-z0-9]{6,32}",p.parent.name):
+        relation="EXPECTED_DEPS_RUSTC_TEMP_CHILD"
+    elif p.parent.is_relative_to(outdir):relation="OTHER_EXPECTED_DEPS_DESCENDANT"
+    elif p.parent.is_relative_to(source):relation="OTHER_OWNED_SOURCE"
+    else:relation="OUTSIDE_OWNED_SOURCE"
+    row={"target":target,"ordinal":ordinal,"expectedCount":ROOTS[target][2],
+         "pathTokenSha256":sha(str(p).encode()),"basenameSha256":sha(p.name.encode()),
+         "parentRelation":relation,"parentMatches":direct,"nameGrammarMatches":name_ok}
+    # Public crate-generated basename only, from exact intended directory or
+    # its immediate rustc-shaped child. No arbitrary external filename/path.
+    if relation in ("EXPECTED_DEPS_DIRECT","EXPECTED_DEPS_RUSTC_TEMP_CHILD") and re.fullmatch(r"[A-Za-z0-9_.+-]{1,160}\.rcgu\.o",p.name):
+        row["basename"]=p.name
+    return row
+
 def binding(argv,stack,source,outdir,audit,target,mapfile):
     source=exactpath(source);outdir=exactpath(outdir);audit=exactpath(audit)
     need(outdir==expected_outdir(source,target),"ROOT_OUTDIR")
@@ -71,7 +92,10 @@ def binding(argv,stack,source,outdir,audit,target,mapfile):
     root=[]
     for val in values:
         if val.endswith(".rcgu.o"):
-            p=lexical_path(val,True,"ROOT_OBJECT_LEXICAL");need(p.parent==outdir and RNAME.fullmatch(p.name) is not None,"ROOT_OBJECT_SCOPE")
+            p=lexical_path(val,True,"ROOT_OBJECT_LEXICAL")
+            if not (p.parent==outdir and RNAME.fullmatch(p.name) is not None):
+                print("ROOT_OBJECT_SCOPE_OBSERVATION "+json.dumps(scope_observation(p,source,outdir,target,len(root)+1),sort_keys=True,separators=(",",":")),file=sys.stderr,flush=True)
+                raise ValueError("ROOT_OBJECT_SCOPE")
             q=Held(stack,p,128<<20);elf(q,target);root.append(q)
     need(len(root)==ROOTS[target][2] and len({x.path for x in root})==len(root) and sum(x.size for x in root)<=512<<20,"ROOT_OBJECT_INVENTORY")
     return root,rsp,output
@@ -200,10 +224,45 @@ def prepare(args,part,target,source,outdir,audit,mapfile,env):
     i,prefix=loc[0];argv[i]=prefix+str(proxy)
     env=dict(env);env.update(NSH_WITNESS_TARGET=target,NSH_WITNESS_SOURCE=str(source),NSH_WITNESS_OUTDIR=str(outdir),NSH_WITNESS_AUDIT=str(audit),NSH_WITNESS_MAP=str(mapfile),NSH_WITNESS_DRIVER=str(driver),NSH_WITNESS_PROXY=str(proxy))
     return argv,env,pin
+def preflight_scope(argv,source,outdir,audit,target,mapfile,driver,pin,env):
+    # Dedicated tiny synthetic fixture; deliberately stop before linking even
+    # if every prior production scope rule would pass.
+    runner=exactpath(env["RUNNER_TEMP"])
+    need(env.get("NSH_ROOT_SCOPE_PREFLIGHT")=="1" and env.get("NSH_ROOT_SCOPE_PREFLIGHT_ONLY")=="true"
+         and env.get("GITHUB_EVENT_NAME")=="workflow_dispatch" and env.get("GITHUB_REF")=="refs/heads/dot/android-0111-release-graph"
+         and env.get("GITHUB_RUN_ATTEMPT")=="1" and target=="aarch64-linux-android" and
+         exactpath(source)==runner/"nsh-root-scope-preflight-fixture" and
+         exactpath(audit)==runner/"nsh-root-scope-preflight-audit","PREFLIGHT_SCOPE")
+    need(exactpath(outdir)==expected_outdir(exactpath(source),target) and mapfile==audit/(target+".map"),"PREFLIGHT_OUTDIR")
+    with contextlib.ExitStack() as stack:
+        held=Held(stack,driver.resolve(strict=True),256<<20)
+        need(actual_driver_pin(driver,held)==pin,"PREFLIGHT_DRIVER_PIN")
+        values,_=flatten(argv,stack,source,outdir,audit)
+        need(values.count("-Wl,-Map,"+str(mapfile))==1 and sum(x.startswith("-Wl,-Map") for x in values)==1,"PREFLIGHT_MAP_ARG")
+        outputs=[values[i+1] for i,a in enumerate(values[:-1]) if a=="-o"]
+        need(len(outputs)==1 and Path(outputs[0]).parent==outdir and re.fullmatch(r"libnsh(?:-[0-9a-f]{16})?\.so",Path(outputs[0]).name),"PREFLIGHT_OUTPUT")
+        rows=[]
+        for val in values:
+            if val.endswith(".rcgu.o"):
+                p=lexical_path(val,True,"ROOT_OBJECT_LEXICAL")
+                rows.append(scope_observation(p,source,outdir,target,len(rows)+1))
+                need(len(rows)<=8,"PREFLIGHT_OBJECT_BOUND")
+        need(bool(rows),"PREFLIGHT_NO_ROOT_OBJECTS")
+        held.recheck()
+    return {"schema":1,"scope":"SYNTHETIC_ROOT_SCOPE_PREFLIGHT_NOT_PRODUCT",
+            "target":target,"driver":pin,"argumentCount":len(argv),"argvSha256":sha(pack(argv)),
+            "objectObservations":rows,"sentinelExit":86,"realLinkerInvoked":False,
+            "productBuilt":False,"objectBytesRetained":False,"releaseAuthorized":False}
+
 def main():
     hosted(os.environ);target=os.environ["NSH_WITNESS_TARGET"];source=Path(os.environ["NSH_WITNESS_SOURCE"]);outdir=Path(os.environ["NSH_WITNESS_OUTDIR"]);audit=Path(os.environ["NSH_WITNESS_AUDIT"]);m=Path(os.environ["NSH_WITNESS_MAP"]);driver=os.environ["NSH_WITNESS_DRIVER"]
     need(Path(sys.argv[0]).resolve(strict=True)==exactpath(os.environ["NSH_WITNESS_PROXY"]) and exactpath(audit).parent==exactpath(os.environ["RUNNER_TEMP"]),"PROXY_IDENTITY")
     with (audit/(target+".root-link.intent")).open("x",encoding="ascii") as f:f.write(target+"\n")
+    if os.environ.get("NSH_ROOT_SCOPE_PREFLIGHT")=="1":
+        receipt=preflight_scope(sys.argv[1:],source,outdir,audit,target,m,driver,expected_driver_pin(os.environ,target),os.environ)
+        with (audit/(target+".scope-preflight.json")).open("xb") as f:f.write(pack(receipt))
+        print("ROOT_SCOPE_PREFLIGHT_SENTINEL_EXIT_86",file=sys.stderr,flush=True)
+        return 86
     rc,receipt=witness(sys.argv[1:],source,outdir,audit,target,m,driver,expected_driver_pin(os.environ,target),lambda argv:subprocess.run(argv,check=False).returncode)
     if rc:return rc
     with (audit/(target+".root-link.json")).open("xb") as f:f.write(pack(receipt))

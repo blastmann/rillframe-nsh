@@ -46,7 +46,7 @@ before build and in the actual material observer. The new candidate manifest
 binds the selected lock, actual AAR hash, recipe/run and prior resolver evidence,
 and is additionally included in the artifact attestation. Original mode stays
 default and rejects substituted lock. The CLI source candidate is prepared separately but the existing Android-only workflow does not activate it.
-The candidate mode itself has not been run; previous native evidence is unchanged.
+The first candidate-only Android run below failed at the strict root-object witness; previous native evidence is unchanged.
 
 No native/build/relink proof, rights decision, release, workflow activation or
 consumer change is implied. Existing seven native cases apply only to their
@@ -97,3 +97,38 @@ passes its reviewed linker, uses --locked, and binds the selected lock, actual
 CLI bytes/version, recipe/run and driver observation pin in the receipt and
 material report. Historical CLI evidence is not reused for these new bytes.
 No native/relink/rights/release approval is implied by the preflight or source.
+
+
+## Actual frozen Android root witness NONPASS and synthetic grammar preflight
+
+Manual run 52725790809, job 163182641734, recipe f851cd5042665bbda35c5fba4127e0447d1c9f84,
+tree d6a25939ad4d6b67daee381b500fd2e9efb5ac86, attempt 1. Actual source and
+observer tests, fresh exact SDK/Kotlin/root driver preflight, selected frozen
+lock and all three target graph gates passed (steps 1–13). Step 14 stopped
+at the first arm64 root-link witness with ROOT_OBJECT_SCOPE, exit 2, after
+dependency compilation. The real linker did not run for that root. The
+rustc diagnostic omitted two object filenames, so the failing exact parent
+or basename predicate is not known. No AAR, attestation or artifact retained;
+steps 15/16 skipped. Actual API job log 366203 bytes SHA256
+8a029c3ac47dcb7f9de96d896a4f9037ba2fea43f9597420c84a17cd93ed503f.
+Previous exact AAR maps had two direct deps rcgu objects for each ABI,
+including arm64 nsh.0qvebi35yymqbpqeq4v9cio9d.rcgu.o and
+nsh.nsh.2f78ad6ce9faaf22-cgu.0.rcgu.o; both match the existing grammar.
+No assumption is made that the new objects have those names or parent.
+
+The source-only root_scope_preflight_only option defaults false and excludes
+all producer/resolver/frozen/witness activation inputs. It uses the existing
+pinned Rust 1.99.1/aarch64 target and fresh exact prior SDK driver pins. A tiny
+synthetic dependency-free package named nsh-platform-android 0.11.1, lib
+nsh cdylib+rlib, release opt3/fat LTO/codegen1 and the actual three build.rs
+Android link arguments exercises the same root observer/witness proxy. It
+requires the explicit pinned NDK driver but intentionally stops with sentinel
+86 before real linker execution; Cargo expected exit 101. Only bounded
+sanitized object-scope categories and hashes, with safe crate-generated
+basenames inside exact deps or immediate rustc-shaped child, are retained.
+No raw object bytes, arbitrary filenames, actual producer build, native
+execution, SDK/license change, relink or release. Strict product root scope
+acceptance remains unchanged. A synthetic observation may explain current
+rustc path/name grammar but does not prove the actual full producer's omitted
+objects. Actual preflight not yet run; do not widen scope or retry product
+solely by guess.

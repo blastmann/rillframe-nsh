@@ -12,6 +12,14 @@ on:
         description: Observe native iOS toolchain only (no build)
         type: boolean
         default: false
+      ios_native_probe:
+        description: Compile neutral native SwiftUI and AVKit sample only
+        type: boolean
+        default: false
+      ios_probe_simulator:
+        description: Explicitly run neutral XCTest on existing simulator after build
+        type: boolean
+        default: false
       expected_head:
         description: Exact reviewed iOS recipe commit
         type: string
@@ -27,7 +35,9 @@ jobs:
       ${{ !(github.repository == 'blastmann/rillframe-nsh' &&
       github.event_name == 'workflow_dispatch' &&
       github.ref == 'refs/heads/dot/ios-0111-phase0' &&
-      inputs.ios_preflight == true && inputs.android_embed == false) }}
+      inputs.android_embed == false &&
+      ((inputs.ios_preflight == true && inputs.ios_native_probe == false && inputs.ios_probe_simulator == false) ||
+      (inputs.ios_preflight == false && inputs.ios_native_probe == true))) }}
     runs-on: ubuntu-24.04
     timeout-minutes: 2
     steps:
@@ -48,7 +58,8 @@ jobs:
       github.repository == 'blastmann/rillframe-nsh' &&
       github.event_name == 'workflow_dispatch' &&
       github.ref == 'refs/heads/dot/ios-0111-phase0' &&
-      inputs.ios_preflight == true && inputs.android_embed == false
+      inputs.ios_preflight == true && inputs.android_embed == false &&
+      inputs.ios_native_probe == false && inputs.ios_probe_simulator == false
     runs-on: macos-15
     timeout-minutes: 10
     permissions:
@@ -89,5 +100,48 @@ jobs:
         with:
           name: ios-0111-native-preflight-1
           path: ${{ runner.temp }}/ios-0111-native-preflight.json
+          if-no-files-found: ignore
+          retention-days: 3
+
+  ios-neutral-native-probe:
+    if: >-
+      github.repository == 'blastmann/rillframe-nsh' &&
+      github.event_name == 'workflow_dispatch' &&
+      github.ref == 'refs/heads/dot/ios-0111-phase0' &&
+      inputs.ios_native_probe == true && inputs.ios_preflight == false &&
+      inputs.android_embed == false
+    runs-on: macos-26
+    timeout-minutes: 20
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+          submodules: false
+      - name: Exact source guard and neutral unsigned host build
+        shell: bash
+        env:
+          EXPECTED_HEAD: ${{ inputs.expected_head }}
+          EXPECTED_TREE: ${{ inputs.expected_tree }}
+          IOS_RUNNER_LABEL: macos-26
+          IOS_NATIVE_PROBE: ${{ inputs.ios_native_probe }}
+          IOS_PREFLIGHT: ${{ inputs.ios_preflight }}
+          ANDROID_EMBED: ${{ inputs.android_embed }}
+          IOS_SIMULATOR_TEST: ${{ inputs.ios_probe_simulator }}
+        run: |
+          set -euo pipefail
+          [[ "$GITHUB_RUN_ATTEMPT" == 1 && "$EXPECTED_HEAD" =~ ^[0-9a-f]{40}$ && "$EXPECTED_TREE" =~ ^[0-9a-f]{40}$ ]]
+          [[ "$GITHUB_SHA" == "$EXPECTED_HEAD" && "$(git rev-parse HEAD)" == "$EXPECTED_HEAD" ]]
+          [[ "$(git rev-parse 'HEAD^{tree}')" == "$EXPECTED_TREE" ]]
+          [[ -z "$(git status --porcelain --untracked-files=all)" ]]
+          python3 -B rillframe-dist/test_ios_0111_neutral_probe.py
+          python3 -B rillframe-dist/ios_0111_neutral_probe.py --output "$RUNNER_TEMP/neutral-ios-probe.json"
+      - name: Retain only sanitized neutral native evidence
+        if: always()
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+        with:
+          name: ios-0111-neutral-native-probe-1
+          path: ${{ runner.temp }}/neutral-ios-probe.json
           if-no-files-found: ignore
           retention-days: 3

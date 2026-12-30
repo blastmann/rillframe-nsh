@@ -9,6 +9,7 @@ import os,re,shutil,stat,subprocess,sys
 REPO="blastmann/rillframe-nsh"
 ROOTS={"/usr/local/lib/android/sdk","/usr/lib/android-sdk","/opt/android-sdk"}
 GIB=1024**3
+PINNED_SDK_MISSING={"emulator_binary","system_image_api35_google_apis_x86_64","system_image_package_metadata","emulator_accel_check"}
 SDK_FILES={
  "api35_android_jar":"platforms/android-35/android.jar",
  "build_tools_35_0_1_aapt2":"build-tools/35.0.1/aapt2",
@@ -20,10 +21,11 @@ SDK_FILES={
  "platform_tools_adb":"platform-tools/adb",
  "emulator_binary":"emulator/emulator",
  "avdmanager":"cmdline-tools/latest/bin/avdmanager",
+ "sdkmanager":"cmdline-tools/latest/bin/sdkmanager",
  "system_image_api35_google_apis_x86_64":"system-images/android-35/google_apis/x86_64/system.img",
  "system_image_package_metadata":"system-images/android-35/google_apis/x86_64/package.xml",
 }
-EXECUTABLES={"build_tools_35_0_1_aapt2","build_tools_35_0_1_d8","build_tools_35_0_1_apksigner","build_tools_35_0_1_zipalign","platform_tools_adb","emulator_binary","avdmanager"}
+EXECUTABLES={"build_tools_35_0_1_aapt2","build_tools_35_0_1_d8","build_tools_35_0_1_apksigner","build_tools_35_0_1_zipalign","platform_tools_adb","emulator_binary","avdmanager","sdkmanager"}
 
 class Ops:
  def directory(self,p):return p.is_dir()
@@ -90,6 +92,8 @@ def failures(rows):
 
 def hosted_context(e,platform):
  return (platform.startswith("linux") and e.get("RUNNER_ENVIRONMENT")=="github-hosted" and e.get("GITHUB_ACTIONS")=="true" and e.get("GITHUB_REPOSITORY")==REPO and e.get("GITHUB_EVENT_NAME")=="workflow_dispatch" and e.get("GITHUB_REF")=="refs/heads/codex/nsh-0111-generic-nested-view" and e.get("GITHUB_RUN_ATTEMPT")=="1")
+def may_prepare(e,missing):
+ return e.get("SDK_PREPARE")=="true" and set(missing)==PINNED_SDK_MISSING
 def main():
  e=os.environ
  if not hosted_context(e,sys.platform):
@@ -97,6 +101,9 @@ def main():
  rows=inventory(e,Ops())
  for label,status,detail in rows:print(f"PREFLIGHT {label} {status} {detail}",flush=True)
  missing=failures(rows)
- if missing:raise SystemExit("PREFLIGHT_BLOCKERS="+",".join(missing))
+ if missing:
+  if may_prepare(e,missing):
+   print("PREFLIGHT_EXACT_SDK_PREPARATION_ALLOWED");return
+  raise SystemExit("PREFLIGHT_BLOCKERS="+",".join(missing))
  print("PREFLIGHT_ALL_REQUIRED_PASS")
 if __name__=="__main__":main()

@@ -6,6 +6,10 @@ on:
         description: Run exact neutral hosted diagnostic (no release)
         type: boolean
         default: false
+      prepare_sdk:
+        description: Prepare only pinned missing emulator and API35 x86_64 system image
+        type: boolean
+        default: false
       expected_head:
         description: Independently reviewed branch commit
         required: true
@@ -21,7 +25,7 @@ jobs:
   neutral:
     if: github.repository == 'blastmann/rillframe-nsh' && github.ref == 'refs/heads/codex/nsh-0111-generic-nested-view' && github.run_attempt == '1' && inputs.candidate == true
     runs-on: ubuntu-24.04
-    timeout-minutes: 15
+    timeout-minutes: 23
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
@@ -41,7 +45,23 @@ jobs:
           python3 -B test_hosted_runner.py
           python3 -B test_fetch_inputs.py
           python3 -B test_preflight_hosted.py
-      - name: Preflight preinstalled KVM and official Android tools
+          python3 -B test_prepare_sdk.py
+      - name: Preflight KVM and official Android prerequisites
+        shell: bash
+        env:
+          SDK_PREPARE: ${{ inputs.prepare_sdk }}
+        run: |
+          set -Eeuo pipefail
+          cd rillframe-dist/neutral-nested-fixture
+          python3 -B preflight_hosted.py
+      - name: Prepare only reviewed missing official emulator and API35 image
+        if: inputs.prepare_sdk == true
+        env:
+          SDK_PREPARE: ${{ inputs.prepare_sdk }}
+        run: |
+          cd rillframe-dist/neutral-nested-fixture
+          python3 -B prepare_sdk.py
+      - name: Require all actual SDK and hardware acceleration prerequisites
         shell: bash
         run: |
           set -Eeuo pipefail

@@ -2,7 +2,7 @@
 import unittest,stat
 from types import SimpleNamespace
 from unittest.mock import patch
-from preflight_hosted import inventory,failures,SDK_FILES,GIB,Ops,hosted_context,REPO
+from preflight_hosted import inventory,failures,SDK_FILES,GIB,Ops,hosted_context,REPO,may_prepare,PINNED_SDK_MISSING
 E={"ANDROID_HOME":"/usr/local/lib/android/sdk","RUNNER_TEMP":"/tmp/neutral"}
 class Fake:
  def __init__(self,missing=(),kvm=True,rw=True,permit=True,accel=True,disk=13*GIB):
@@ -34,6 +34,12 @@ class Tests(unittest.TestCase):
   replaced=SimpleNamespace(st_mode=stat.S_IFCHR,st_dev=1,st_ino=4,st_rdev=3)
   with patch("pathlib.Path.lstat",side_effect=[old,old,replaced]),patch("os.getuid",return_value=1000,create=True),patch("os.getgid",return_value=1000,create=True),patch("subprocess.run") as run:
    self.assertFalse(Ops().kvm_prepare());run.assert_not_called()
+ def test_sdk_setup_opt_in_exact_only(self):
+  self.assertFalse(may_prepare({},PINNED_SDK_MISSING))
+  self.assertFalse(may_prepare({"SDK_PREPARE":"false"},PINNED_SDK_MISSING))
+  self.assertTrue(may_prepare({"SDK_PREPARE":"true"},PINNED_SDK_MISSING))
+  self.assertFalse(may_prepare({"SDK_PREPARE":"true"},PINNED_SDK_MISSING|{"kvm_device_present"}))
+  self.assertFalse(may_prepare({"SDK_PREPARE":"true"},set()))
  def test_ready(self):
   f=Fake();self.assertEqual(failures(inventory(E,f)),[]);self.assertEqual(f.prepares,0);self.assertEqual(f.accels,1)
  def test_kvm_missing_and_multiple_sdk_missing(self):

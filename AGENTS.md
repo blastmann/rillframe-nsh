@@ -559,6 +559,12 @@ Details and examples: "Commits and pull requests" in `CONTRIBUTING.md`.
 - Split work only when it can land independently or needs an isolated release, rollback or incompatible
   dependency graph. Explain the split and cross-link the related PRs. Keep unrelated changes out of each PR.
   Preserve reviewed source and release references. These rules grant no merge or release permission.
+- For a multi-platform dependency upgrade in this fork, aim for **3-4 active logical PRs total**, including stacked
+  PRs. Push isolated validation-only branches when exact CI recipes require separation; do not open step PRs for them.
+  Record exact source revision/tree, run, artifact/checksum and actual PASS/NON_PASS/NOT_RUN in the milestone's
+  evidence. Close a superseded PR only after its successor records the evidence and remaining tasks and no active
+  dependent needs it. Retain referenced branches, commits, tags and receipts; never delete or rewrite history, force
+  a merge, bypass independent verification, or merge incomplete work just to reduce the PR count.
 - A PR that adds, changes or removes public API (Rust items, JS exports, elements, props, style keys, Tailwind
   utilities, `nsh.json` keys, CLI flags, SDK APIs) lists every item under `## Public API` with its signature and one
   line on its purpose; changes to existing items also go under `## Breaking Changes` with `diff` blocks

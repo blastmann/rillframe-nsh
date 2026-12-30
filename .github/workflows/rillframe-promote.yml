@@ -197,13 +197,25 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           persist-credentials: false
+      - name: Preflight exact same-run bridge artifact identity
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SOURCE_BRIDGE_ARTIFACT_ID: ${{ needs.frozen-source-intake.outputs.artifact-id }}
+        shell: bash
+        run: python3 -B rillframe-dist/android_0111_frozen_hosted_promotion.py bridge-preflight --output frozen-bridge-input
+      - name: Download only exact same-run source bridge artifact
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          artifact-ids: ${{ needs.frozen-source-intake.outputs.artifact-id }}
+          path: frozen-bridge-input
+          merge-multiple: false
       - name: Assemble exact reviewed frozen candidate
         env:
           GH_TOKEN: ${{ github.token }}
           SOURCE_BRIDGE_ARTIFACT_ID: ${{ needs.frozen-source-intake.outputs.artifact-id }}
         shell: bash
         run: |
-          python3 -B rillframe-dist/android_0111_frozen_hosted_promotion.py candidate --output frozen-candidate
+          python3 -B rillframe-dist/android_0111_frozen_hosted_promotion.py candidate --output frozen-candidate --bridge-input frozen-bridge-input
           (cd frozen-candidate && sha256sum -- * > ../frozen-subjects.txt)
       - name: Attest five candidate assets
         uses: actions/attest-build-provenance@977bb373ede98d70efdf65b84cb5f73e068dcc2a

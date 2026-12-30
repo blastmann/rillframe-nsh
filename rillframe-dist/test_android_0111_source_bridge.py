@@ -81,19 +81,69 @@ class Bridge(unittest.TestCase):
             self.assertEqual(api("releases/assets/973087945"),asset)
             self.assertEqual(api("releases/assets/973087945",raw=True),data)
             return {"checked":True},{"checked":True}
-        return pin,routes,validate
+        return pin,routes,validate,receipt,data
     def test_candidate_transport_pinned_wrapper_and_underlying(self):
-        pin,routes,validate=self.make_candidate()
+        pin,routes,validate,receipt,data=self.make_candidate()
         e={**env(),"SOURCE_BRIDGE_ARTIFACT_ID":"4"}
+        def prepare(td,receipt,data):
+            root=Path(td);bridge=root/"download";member=bridge/H.BRIDGE_ARTIFACT;member.mkdir(parents=True)
+            (member/"review-source-only.zip").write_bytes(data);(member/"source-intake-observation.json").write_bytes(P.pack(receipt))
+            return root,bridge
         with tempfile.TemporaryDirectory() as td,patch.object(H,"staging",validate):
-            c,p,root=H.bridge_staging(Path(td),e,pin,lambda route,**kw:routes[route]);self.assertTrue(c["checked"] and p["checked"])
-        for route,key,value in (("actions/artifacts/4","expired",True),("actions/artifacts/4","workflow_run",{"id":8,"head_sha":"a"*40}),("actions/artifacts/4","digest","sha256:"+"f"*64),("actions/runs/9","run_attempt",2)):
+            root,bridge=prepare(td,receipt,data)
+            c,p,stage=H.bridge_staging(root,e,pin,lambda route,**kw:routes[route],bridge=bridge);self.assertTrue(c["checked"] and p["checked"])
+        for route,key,value in (("actions/artifacts/4","expired",True),("actions/artifacts/4","workflow_run",{"id":8,"head_sha":"a"*40}),("actions/artifacts/4","digest","unknown"),("actions/runs/9","run_attempt",2)):
             altered={**routes,route:{**routes[route],key:value}}
             with tempfile.TemporaryDirectory() as td,patch.object(H,"staging",side_effect=AssertionError("source parsing before identity")),self.assertRaises(ValueError):
-                H.bridge_staging(Path(td),e,pin,lambda route,**kw:altered[route])
+                root,bridge=prepare(td,receipt,data)
+                H.bridge_staging(root,e,pin,lambda route,**kw:altered[route],bridge=bridge)
         for change in (lambda r:r.update(repositoryMutationPerformed=True),lambda r:r.update(run=8),lambda r:r.update(requestedTree="c"*40),lambda r:r["release"].update(published_at="now")):
-            pin,altered,_=self.make_candidate(change)
+            pin,altered,_,bad,data=self.make_candidate(change)
             with tempfile.TemporaryDirectory() as td,patch.object(H,"staging",side_effect=AssertionError("source parsing before identity")),self.assertRaises(ValueError):
-                H.bridge_staging(Path(td),e,pin,lambda route,**kw:altered[route])
+                root,bridge=prepare(td,bad,data)
+                H.bridge_staging(root,e,pin,lambda route,**kw:altered[route],bridge=bridge)
+        with tempfile.TemporaryDirectory() as td,patch.object(H,"staging",side_effect=AssertionError("source parsing before inventory")),self.assertRaises(ValueError):
+            root,bridge=prepare(td,receipt,data);(bridge/"unexpected").mkdir()
+            H.bridge_staging(root,e,pin,lambda route,**kw:routes[route],bridge=bridge)
+        with tempfile.TemporaryDirectory() as td,patch.object(H,"staging",validate),self.assertRaises(ValueError):
+            root,bridge=prepare(td,receipt,b"changed")
+            H.bridge_staging(root,e,pin,lambda route,**kw:routes[route],bridge=bridge)
+
+    def test_pinned_action_exact_id_only(self):
+        candidate=WF.read_text().split("  frozen-candidate:\n",1)[1].split("  frozen-publication:",1)[0]
+        self.assertIn("actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093",candidate)
+        self.assertIn("artifact-ids: ${{ needs.frozen-source-intake.outputs.artifact-id }}",candidate)
+        self.assertIn("merge-multiple: false",candidate)
+        self.assertNotIn("github-token:",candidate);self.assertNotIn("run-id:",candidate);self.assertNotIn("pattern:",candidate)
+        self.assertIn("bridge-preflight --output frozen-bridge-input",candidate)
+        self.assertLess(candidate.index("bridge-preflight"),candidate.index("actions/download-artifact"))
+
+    def test_redirect_safe_producer_wrapper(self):
+        import urllib.error
+        secret="test-token";data=b"exact";url="https://unit.blob.core.windows.net/blob?opaque=signature"
+        class Response(io.BytesIO):
+            status=200
+        calls=[]
+        def opener(req,timeout):
+            calls.append(req)
+            if len(calls)==1:raise urllib.error.HTTPError(req.full_url,302,"",{"Location":url},None)
+            return Response(data)
+        self.assertEqual(H.artifact_raw("actions/artifacts/123/zip",len(data),secret,opener),data)
+        self.assertEqual(calls[0].get_header("Authorization"),"Bearer "+secret)
+        self.assertEqual(calls[0].get_header("Accept"),"application/vnd.github+json")
+        self.assertIsNone(calls[1].get_header("Authorization"))
+        self.assertEqual(calls[1].full_url,url)
+        for loc in ("http://unit.blob.core.windows.net/blob","https://unit.blob.core.windows.net.evil.test/blob","https://name:pass@unit.blob.core.windows.net/blob","https://unit.blob.core.windows.net:81/blob"):
+            def bad(req,timeout):raise urllib.error.HTTPError(req.full_url,302,"",{"Location":loc},None)
+            with self.assertRaises(ValueError):H.artifact_raw("actions/artifacts/123/zip",len(data),secret,bad)
+        for status in (401,403,404):
+            def denied(req,timeout):raise urllib.error.HTTPError(req.full_url,status,"",{},None)
+            with self.assertRaisesRegex(ValueError,f"HTTP status {status}"):H.artifact_raw("actions/artifacts/123/zip",len(data),secret,denied)
+        for payload in (b"tiny",b"oversize"):
+            def wrong(req,timeout):
+                if req.full_url.startswith("https://api.github.com"):raise urllib.error.HTTPError(req.full_url,302,"",{"Location":url},None)
+                return Response(payload)
+            with self.assertRaises(ValueError):H.artifact_raw("actions/artifacts/123/zip",len(data),secret,wrong)
+        with self.assertRaises(ValueError):H.artifact_raw("releases/123",5,secret,opener)
 
 if __name__=="__main__":unittest.main()

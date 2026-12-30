@@ -1,13 +1,15 @@
 """Source-only prospective restricted candidate ABI gate. Not integrated or admitted.
 No caller-supplied Boolean, fixture success, ACL receipt or token is authority.
 """
-import ctypes as C, ctypes.wintypes as W, hashlib, io, json, os, re, runpy, secrets, subprocess, sys, threading, time, weakref
+import ctypes as C, ctypes.wintypes as W, hashlib, io, json, os, re, runpy, secrets, shutil, subprocess, sys, threading, time, weakref
 from contextlib import ExitStack,contextmanager,redirect_stdout,redirect_stderr
 from pathlib import Path,PureWindowsPath
 
 HERE=Path(__file__).resolve().parent
 HEX=re.compile(r"[0-9a-f]{64}\Z")
 DLL="nsh_platform_windows.dll"
+BASELINE_PROPOSAL_SHA256=None
+HOSTED_KEYS=("RF_NATIVE_0111","GITHUB_ACTIONS","RUNNER_ENVIRONMENT","RUNNER_OS","GITHUB_REPOSITORY","GITHUB_EVENT_NAME","GITHUB_RUN_ATTEMPT","GITHUB_REF","GITHUB_WORKFLOW_REF","RF_EXPECTED_RECIPE_SHA","GITHUB_SHA","RF_EXPECTED_RECIPE_TREE","GITHUB_RUN_ID")
 CASES={"test-desktop-embed.py":("--expect-d3d11",),"test-desktop-host-r2.py":(),"test-desktop-host-r3.py":()}
 def require(ok,message):
     if not ok:raise ValueError(message)
@@ -51,10 +53,13 @@ def check_module(claim,observed):
     require(type(observed["moduleHandle"]) is int and observed["moduleHandle"]>0 and type(observed["runtimeHandle"]) is int and observed["runtimeHandle"]>0 and observed["moduleHandle"]!=observed["runtimeHandle"],"module handle invalid")
     require(observed["candidateDirectoryCollision"] is False and observed["defaultSearchSystem32Only"] is True and observed["activationContextUnredirected"] is True,"unsafe loader context")
     return observed["moduleHandle"]
-def check_environment(env,system_root,owned_profile,owned_temp):
-    require(type(env) is dict and set(env)=={"SystemRoot","WINDIR","PATH","USERPROFILE","TEMP","TMP","PYTHONNOUSERSITE"},"explicit child environment inventory")
+def check_environment(env,system_root,owned_profile,owned_temp,*,hosted_identity=None):
+    paths={"SystemRoot","WINDIR","PATH","USERPROFILE","TEMP","TMP","PYTHONNOUSERSITE"}
+    require(hosted_identity is None or (type(hosted_identity) is dict and set(hosted_identity)==set(HOSTED_KEYS) and all(type(v) is str and v and "\0" not in v for v in hosted_identity.values())),"explicit hosted child context")
+    require(type(env) is dict and set(env)==paths|(set(HOSTED_KEYS) if hosted_identity is not None else set()),"explicit child environment inventory")
+    if hosted_identity is not None:require(all(env[k]==hosted_identity[k] for k in HOSTED_KEYS),"child hosted context differs from owner")
     require(all(type(v) is str and v and "\0" not in v for v in env.values()),"invalid child environment")
-    require(env=={"SystemRoot":str(system_root),"WINDIR":str(system_root),"PATH":str(system_root/"System32"),"USERPROFILE":str(owned_profile),"TEMP":str(owned_temp),"TMP":str(owned_temp),"PYTHONNOUSERSITE":"1"},"child environment path mismatch")
+    require({k:env[k] for k in paths}=={"SystemRoot":str(system_root),"WINDIR":str(system_root),"PATH":str(system_root/"System32"),"USERPROFILE":str(owned_profile),"TEMP":str(owned_temp),"TMP":str(owned_temp),"PYTHONNOUSERSITE":"1"},"child environment path mismatch")
     require(not owned_profile.is_relative_to(system_root) and not owned_temp.is_relative_to(system_root) and owned_profile!=owned_temp,"owned child environment isolation")
 
 def require_fixture_capability(case,observed):
@@ -136,16 +141,16 @@ def _bind_scope_stage(scope,held):
     _require_scope_owner(scope)
     with _SCOPE_LOCK:
         row=_registered_scope(scope)
-        require(row["ownerThread"] is threading.current_thread() and not row["closing"] and not row["captureActive"] and not row["resumed"] and "candidateIdentitySha256" not in row,"duplicate/foreign child stage binding")
+        require(row["mode"]=="foreign" and row["ownerThread"] is threading.current_thread() and not row["closing"] and not row["captureActive"] and not row["resumed"] and "candidateIdentitySha256" not in row,"duplicate/foreign child stage binding")
         row.update(candidateIdentitySha256=held["candidate-file"][1],runtimeIdentitySha256=held["runtime-file"][1],runtimeSha256=held["runtime-file"][2])
 @contextmanager
-def _capture_lease(scope,claim):
+def _capture_lease(scope,claim,*,baseline=False):
     _require_scope_owner(scope)
     with _SCOPE_LOCK:
         row=_registered_scope(scope)
-        require(row["ownerThread"] is threading.current_thread() and not row["closing"] and not row["captureActive"] and not row["resumed"] and row["writer"] is None and type(claim) is dict and claim.get("nonce")==row["nonce"],"restricted child capture lease unavailable")
-        raw=canonical_json(claim);verified=validate_claim(raw,row["nonce"])
-        require(verified["childPid"]==row["pid"] and verified["childCreation"]==row["creation"] and verified["childTokenIdentitySha256"]==row["childTokenIdentitySha256"] and verified["childEffectiveStateSha256"]==row["childEffectiveStateSha256"] and all(verified[k]==row[k] for k in ("candidateIdentitySha256","runtimeIdentitySha256","runtimeSha256")),"restricted child claim differs")
+        require(row["mode"]==("baseline" if baseline else "foreign") and row["ownerThread"] is threading.current_thread() and not row["closing"] and not row["captureActive"] and not row["resumed"] and row["writer"] is None and type(claim) is dict and claim.get("nonce")==row["nonce"],"restricted child capture lease unavailable")
+        raw=canonical_json(claim);verified=(validate_baseline_claim if baseline else validate_claim)(raw,row["nonce"])
+        require(verified["childPid"]==row["pid"] and verified["childCreation"]==row["creation"] and verified["childTokenIdentitySha256"]==row["childTokenIdentitySha256"] and verified["childEffectiveStateSha256"]==row["childEffectiveStateSha256"] and all(verified[k]==row[k] for k in (("proposalSha256","modulePinsSha256") if baseline else ("candidateIdentitySha256","runtimeIdentitySha256","runtimeSha256"))),"restricted child claim differs")
         # Consume the one-use right and publish the exclusive lease while
         # locked. The owner-bound contexts cannot close while this is active,
         # even on a same-thread callback. Do not hold a non-reentrant lock
@@ -194,20 +199,28 @@ def _writer_transferred(scope):
     with _SCOPE_LOCK:return type(scope) is _LiveRestrictedChild and scope in _WRITER_TRANSFERRED
 
 @_owner_context
-def launch_suspended(primary,argv,env,cwd,stdio,expected_exe,token_state,imp_state,held_api,token_namespace,owned_profile,owned_temp,exe_sha=None,exe_identity=None,nonce=None,parent_pipes=None):
+def launch_suspended(primary,argv,env,cwd,stdio,expected_exe,token_state,imp_state,held_api,token_namespace,owned_profile,owned_temp,exe_sha=None,exe_identity=None,nonce=None,parent_pipes=None,*,mode="foreign",baseline_binding=None):
     """Prospective suspended child API. Hard refusal remains unconditional."""
     require_admission()
+    # Freeze the exact current owner context; the child cannot supply an
+    # alternative hosted identity or inherit any unrelated environment value.
+    owner_context={k:os.environ[k] for k in HOSTED_KEYS}
     require(os.name=="nt","Windows required")
     exe=canonical(expected_exe)
     require(type(argv) is list and argv and Path(argv[0])==exe and exe.suffix.lower()==".exe","exact executable")
     require(digest(exe_sha) and digest(exe_identity),"exact executable identity required")
-    require(type(nonce) is str and NONCE_RE.fullmatch(nonce) and argv[-2:]==["--child",nonce],"exact reserved child nonce")
+    require(mode in ("foreign","baseline") and type(nonce) is str and NONCE_RE.fullmatch(nonce),"exact reserved child nonce")
+    require(argv==[str(exe),"-I","-S","-B",str(canonical(HERE/"windows-0111-restricted-native-candidate.py")),"--baseline-child" if mode=="baseline" else "--child",nonce],"exact restricted child argv")
+    if mode=="baseline":
+        proposal_raw,_=require_baseline_admission()
+        require(type(baseline_binding) is dict and set(baseline_binding)=={"proposalSha256","modulePinsSha256"} and baseline_binding["proposalSha256"]==sha(proposal_raw) and digest(baseline_binding["modulePinsSha256"]),"exact baseline launch binding")
+    else:require(baseline_binding is None,"foreign launcher cannot bind baseline")
     require(type(parent_pipes) is tuple and len(parent_pipes)==3 and len(set(parent_pipes+stdio))==6 and all(type(h) is int and h>0 for h in parent_pipes),"exact private control/output pipes")
     require(type(stdio) is tuple and len(stdio)==3 and len(set(stdio))==3 and all(type(h) is int and h>0 for h in stdio),"explicit inherited handle inventory")
     require(type(env) is dict and env and all(type(k) is str and type(v) is str and k and "=" not in k and "\0" not in k+v for k,v in env.items()),"explicit environment")
     require(len({k.casefold() for k in env})==len(env),"environment alias")
     cwd=canonical(cwd)
-    check_environment(env,held_api.system_root().parent,canonical(owned_profile),canonical(owned_temp))
+    check_environment(env,held_api.system_root().parent,canonical(owned_profile),canonical(owned_temp),hosted_identity=owner_context)
     k=C.WinDLL("kernel32.dll",winmode=0x800,use_last_error=True);a=C.WinDLL("advapi32.dll",winmode=0x800,use_last_error=True)
     ptr=C.c_void_p;H=W.HANDLE;D=W.DWORD;B=W.BOOL
     init=api_fn(k,"InitializeProcThreadAttributeList",B,[ptr,D,D,C.POINTER(C.c_size_t)])
@@ -294,9 +307,10 @@ def launch_suspended(primary,argv,env,cwd,stdio,expected_exe,token_state,imp_sta
                     flags=D();require(handle_info(h,C.byref(flags)) and not flags.value&1 and file_type(h)==3,"actual private parent pipe changed")
             recheck()
             scope=_LiveRestrictedChild(_SCOPE_MINT)
-            scoperow={"pid":int(pi.pid),"creation":str(birth),"childTokenIdentitySha256":child_token,"childEffectiveStateSha256":state["effectiveStateSha256"],
+            scoperow={"mode":mode,"pid":int(pi.pid),"creation":str(birth),"childTokenIdentitySha256":child_token,"childEffectiveStateSha256":state["effectiveStateSha256"],
                       "nonce":nonce,"job":job,"process":proc,"thread":thread,"threadId":int(pi.tid),"threadCreation":str(thread_birth),"controlWriter":parent_pipes[0],
                       "readers":{"stdout":parent_pipes[1],"stderr":parent_pipes[2]},"writer":None,"resumed":False,"captureActive":False,"closing":False,"ownerThread":threading.current_thread(),"recheck":recheck,"resume":lambda:resume(thread)}
+            if mode=="baseline":scoperow.update(baseline_binding)
             with _SCOPE_LOCK:_LIVE_SCOPES[scope]=scoperow
             yield scope
         finally:
@@ -362,16 +376,56 @@ def hold_writable_owned_directory(api,path,imp):
         require(identity()==before,"owned data directory identity changed")
     finally:require(api.close(h),"owned directory handle close")
 
+def validate_parent_baseline_access(rows,raw):
+    """Binding only: exact 78 pre-existing modules, excluding new candidate.
+    Caller is the same verified parent and raw is canonical immutable bytes,
+    not received from the suspended child or treated as admission authority.
+    """
+    require(type(rows) is list and len(rows)==79 and type(raw) is bytes and 0<len(raw)<=MAX_CONTROL,"exact baseline access inventory")
+    expected={};candidate=0;allkeys=set()
+    for r in rows:
+        require(type(r) is dict and set(r)=={"path","sha256","identitySha256","role"} and digest(r["sha256"]) and digest(r["identitySha256"]),"exact held module row")
+        path=str(strict_path_text(r["path"]));key=path.casefold()
+        require(key not in allkeys and r["role"] in ("candidate","runtime","approved-host-module","approved-system-module"),"unique module access role/path")
+        allkeys.add(key)
+        if r["role"]=="candidate":candidate+=1
+        else:expected[key]=r
+    require(candidate==1 and len(expected)==78 and sum(r["role"]=="runtime" for r in expected.values())==1,"exact 78 existing module access roles")
+    pins=exact_json(raw);require(type(pins) is list and len(pins)==78,"exact parent baseline access pins")
+    out={};ordered=[]
+    for pin in pins:
+        require(type(pin) is dict and set(pin)=={"path","sha256","identitySha256","role","accessMask"} and type(pin["accessMask"]) is int and 0<pin["accessMask"]<=0xffffffff,"baseline access pin shape")
+        key=str(strict_path_text(pin["path"])).casefold()
+        require(key in expected and key not in out and all(pin[k]==v for k,v in expected[key].items()),"baseline access path/bytes/physical role differs")
+        ordered.append(key);out[key]=pin["accessMask"]
+    require(ordered==sorted(expected),"exact ordered baseline access closure")
+    return out
+
+def check_fresh_module_access(row,access,baseline_access,mapped_readonly):
+    mask=access.get("maximumAllowedMappedAccess")
+    require(access.get("accessCheckApiSuccess") is True and access.get("accessStatus") is True and access.get("readOnlyCandidate") is True and type(mask) is int and mapped_readonly(mask),"fresh candidate module restricted access differs")
+    key=str(strict_path_text(row["path"])).casefold()
+    if row["role"]=="candidate":require(key not in baseline_access,"new candidate cannot claim prior access pin")
+    else:require(key in baseline_access and mask==baseline_access[key],"fresh existing module effective access mask differs from pre-Cargo baseline")
+
 @_owner_context
-def prospective_suspended_scope(candidate,candidate_sha,argv,env,cwd,stdio,exe,owned_profile,owned_temp,exe_sha=None,exe_identity=None,case=None,intent_sha=None,nonce=None,parent_pipes=None):
+def prospective_suspended_scope(candidate,candidate_sha,argv,env,cwd,stdio,exe,owned_profile,owned_temp,exe_sha=None,exe_identity=None,case=None,intent_sha=None,nonce=None,parent_pipes=None,*,module_rows=None,baseline_effective=None,baseline_access_raw=None):
     """Same fresh-token AccessCheck and suspended child scope; admission false."""
     require_admission()
+    baseline_access=validate_parent_baseline_access(module_rows,baseline_access_raw)
     ns=runpy.run_path(str(HERE/"windows-0111-restricted-access-observation.py"))
     a=ns["APIs"]()
     candidate=canonical(candidate);cwd=canonical(cwd);profile=canonical(owned_profile);temp=canonical(owned_temp)
     check_owned_scope(candidate,cwd,profile,temp,case)
     require(digest(intent_sha) and {p.name for p in cwd.iterdir()}=={"profile","temp","intent.json"} and not any(profile.iterdir()) and not any(temp.iterdir()),"owned native data stage not fresh")
     with hold_fresh_access(candidate,candidate_sha,a,ns) as (primary,imp,state,impstate,held),ExitStack() as stack:
+        require(digest(baseline_effective) and state["effectiveStateSha256"]==baseline_effective,"fresh candidate restricted effective state differs from pre-Cargo baseline")
+        require(type(module_rows) is list and len(module_rows)==79,"exact candidate module closure")
+        for r in module_rows:
+            h=stack.enter_context(a.held(canonical(Path(r["path"])),False))
+            require(h[1]==r["identitySha256"] and h[2]==r["sha256"],"fresh candidate module identity differs")
+            access=a.effective_access(h[0],imp)
+            check_fresh_module_access(r,access,baseline_access,ns["mapped_readonly"])
         # Parent-prepared owned writable dirs only. Candidate and ancestors
         # stay readonly, with the same fresh restricted impersonation token.
         for data in (cwd,profile,temp):stack.enter_context(hold_writable_owned_directory(a,data,imp))
@@ -621,8 +675,14 @@ def verify_capture(raw,stderr,claim,job):
 
 def capture_own_restricted_child(scope,claim,*,timeout=90):
     require_admission()
+    raw,err,job,verified=_capture_scoped_raw(scope,claim,timeout=timeout)
+    return verify_capture(raw,err,verified,job)
+
+def _capture_scoped_raw(scope,claim,*,timeout=90,baseline=False):
+    require_admission()
+    if baseline:require_baseline_admission()
     require(type(timeout) is int and 0<timeout<=90,"owned bounded child capture")
-    with _capture_lease(scope,claim) as child:
+    with _capture_lease(scope,claim,baseline=baseline) as child:
         control_writer=child["controlWriter"];readers=child["readers"]
         import _winapi
         k=C.WinDLL("kernel32.dll",winmode=0x800,use_last_error=True);H=W.HANDLE;D=W.DWORD;B=W.BOOL;P=C.c_void_p
@@ -664,11 +724,11 @@ def capture_own_restricted_child(scope,claim,*,timeout=90):
                 if all(eof.values()) and info.active==0:
                     writer.join(timeout=max(0,min(1,deadline-time.monotonic())))
                     require(not writer.is_alive() and write_ok==[True],"control pipe write incomplete")
-                    return verify_capture(bytes(buffers["stdout"]),bytes(buffers["stderr"]),claim,{"rootExitCode":rc,"jobTotalProcesses":int(info.total),"jobActiveProcesses":int(info.active),"stdoutEof":True,"stderrEof":True,"naturalDrain":True,"forcedTermination":False})
+                    return bytes(buffers["stdout"]),bytes(buffers["stderr"]),{"rootExitCode":rc,"jobTotalProcesses":int(info.total),"jobActiveProcesses":int(info.active),"stdoutEof":True,"stderrEof":True,"naturalDrain":True,"forcedTermination":False},claim
                 require(now<root_exit_at,"restricted child exited without natural Job and pipe drain")
             time.sleep(.01)
 
-def run_one_candidate(template,expected_exe,exe_sha,exe_identity,env,cwd,owned_profile,owned_temp):
+def run_one_candidate(template,expected_exe,exe_sha,exe_identity,env,cwd,owned_profile,owned_temp,*,baseline_effective=None,baseline_access_raw=None):
     """Candidate-only parent entry, source review scaffold; no actual execution."""
     require_admission()
     require(os.name=="nt" and os.environ.get("GITHUB_ACTIONS")=="true" and os.environ.get("GITHUB_REPOSITORY")=="blastmann/rillframe-nsh" and os.environ.get("RUNNER_ENVIRONMENT")=="github-hosted" and os.environ.get("GITHUB_RUN_ATTEMPT")=="1" and os.environ.get("GITHUB_EVENT_NAME")=="workflow_dispatch" and os.environ.get("GITHUB_REF")=="refs/heads/dot/windows-0111-notice-candidate-intake" and os.environ.get("RUNNER_OS")=="Windows" and os.environ.get("GITHUB_WORKFLOW_REF")=="blastmann/rillframe-nsh/.github/workflows/rillframe-windows-desktop-release-r2.yml@refs/heads/dot/windows-0111-notice-candidate-intake","exact hosted only")
@@ -685,11 +745,12 @@ def run_one_candidate(template,expected_exe,exe_sha,exe_identity,env,cwd,owned_p
     # placeholder process state below is only structural, never evidence.
     structural=dict(template,nonce=nonce,childPid=2,childCreation="1",childTokenIdentitySha256="0"*64,childEffectiveStateSha256="0"*64,parentPid=1,parentCreation="1",parentImageSha256="0"*64)
     validate_claim(canonical_json(structural),nonce)
+    validate_parent_baseline_access(template["modulePolicy"],baseline_access_raw)
     stage=canonical(cwd);profile=canonical(owned_profile);temp=canonical(owned_temp);candidate=canonical(template["candidatePath"])
     check_owned_scope(candidate,stage,profile,temp,template["case"])
     require({p.name for p in stage.iterdir()}=={"profile","temp"} and not any(profile.iterdir()) and not any(temp.iterdir()),"prior candidate attempt retained; no retry")
     # Durable one-use intent. No overwrite or deletion, including NONPASS.
-    intent=canonical_json({"schema":1,"nonce":nonce,"case":template["case"],"candidateSha256":template["candidateSha256"],"templateSha256":sha(canonical_json(template))})
+    intent=canonical_json({"schema":1,"nonce":nonce,"case":template["case"],"candidateSha256":template["candidateSha256"],"templateSha256":sha(canonical_json(template)),"baselineAccessSha256":sha(baseline_access_raw)})
     with (stage/"intent.json").open("xb") as f:f.write(intent)
     intent_sha=sha(intent)
     # A future exact independently reviewed owner must hold this parent
@@ -722,7 +783,7 @@ def run_one_candidate(template,expected_exe,exe_sha,exe_identity,env,cwd,owned_p
             require(b[1]==template["bundleIdentitySha256"] and b[2]==template["bundleSha256"],"parent held fixture bundle mismatch")
             for row in validate_module_policy(template["modulePolicy"],template).values():
                 h=stack.enter_context(a.held(canonical(row["path"]),False));require(h[1]==row["identitySha256"] and h[2]==row["sha256"],"parent held module policy mismatch")
-            with prospective_suspended_scope(template["candidatePath"],template["candidateSha256"],argv,env,cwd,child_handles,expected_exe,owned_profile,owned_temp,exe_sha,exe_identity,template["case"],intent_sha,nonce,(control_w,stdout_r,stderr_r)) as child_scope:
+            with prospective_suspended_scope(template["candidatePath"],template["candidateSha256"],argv,env,cwd,child_handles,expected_exe,owned_profile,owned_temp,exe_sha,exe_identity,template["case"],intent_sha,nonce,(control_w,stdout_r,stderr_r),module_rows=template["modulePolicy"],baseline_effective=baseline_effective,baseline_access_raw=baseline_access_raw) as child_scope:
                 child=scope_identity(child_scope)
                 require(all(child[k]==template[k] for k in ("candidateIdentitySha256","runtimeIdentitySha256","runtimeSha256")),"same-token stage physical identity changed")
                 for h in child_handles:close_owned(h)
@@ -744,11 +805,237 @@ def run_one_candidate(template,expected_exe,exe_sha,exe_identity,env,cwd,owned_p
             try:close_owned(h)
             except OSError:cleanup_ok=False
         require(cleanup_ok,"owned control/output handles failed to close/drain")
+# Separate pre-Cargo baseline mode. No candidate path/fixture/module handle
+# exists in this claim, and a baseline lease cannot enter the foreign route.
+BASELINE_KEYS={"schema","mode","nonce","recipeHead","recipeTree","runId","childPid","childCreation","childTokenIdentitySha256","childEffectiveStateSha256","parentPid","parentCreation","parentImageSha256","ownerAdmissionSha256","proposalSha256","modulePinsSha256","modulePins","sourcePins"}
+def require_baseline_admission():
+    require(BASELINE_PROPOSAL_SHA256 is not None,"RESTRICTED_HELPER_PRE_CARGO_BASELINE_NOT_ADMITTED")
+    _,policy=require_admission()
+    path=canonical(HERE/"windows-0111-native-owner-policy-proposal.json")
+    with path.open("rb") as f:raw=f.read(MAX_CONTROL+1)
+    require(0<len(raw)<=MAX_CONTROL and sha(raw)==BASELINE_PROPOSAL_SHA256,"exact reviewed baseline proposal")
+    proposal=exact_json(raw)
+    require(proposal["schema"]=="windows-0111-native-owner-policy-proposal-v1" and proposal["restrictedHelperBaselineRequiredBeforeCargo"] is True and proposal["requiredHelperArgv"]==["-I","-S","-B"] and proposal["nativeLoadAuthorized"] is False,"baseline scope")
+    return raw,proposal
+def validate_baseline_claim(raw,nonce,*,consume=False):
+    require(type(raw) is bytes and 0<len(raw)<=MAX_CONTROL and type(nonce) is str and NONCE_RE.fullmatch(nonce),"bounded baseline claim")
+    j=exact_json(raw)
+    require(type(j) is dict and set(j)==BASELINE_KEYS and type(j["schema"]) is int and j["schema"]==1 and j["mode"]=="pre-cargo-baseline" and j["nonce"]==nonce,"baseline claim mode")
+    require(all(type(j[k]) is str and re.fullmatch("[0-9a-f]{40}",j[k]) for k in ("recipeHead","recipeTree")) and type(j["runId"]) is int and j["runId"]>0 and all(type(j[k]) is int and j[k]>0 for k in ("childPid","parentPid")) and j["childPid"]!=j["parentPid"] and all(type(j[k]) is str and re.fullmatch("[1-9][0-9]{0,19}",j[k]) for k in ("childCreation","parentCreation")),"actual baseline process identity")
+    require(all(digest(v) for k,v in j.items() if k.endswith("Sha256")),"baseline claim digests")
+    require(type(j["sourcePins"]) is dict and set(j["sourcePins"])==SOURCE_NAMES and all(digest(v) for v in j["sourcePins"].values()),"baseline source pins")
+    pins=j["modulePins"];require(type(pins) is list and len(pins)==78 and sha(canonical_json(pins))==j["modulePinsSha256"],"baseline physical module pin inventory")
+    keys=set()
+    for row in pins:
+        require(type(row) is dict and set(row)=={"base","relative","identitySha256","sha256","size","signatureSha256","accessMask"} and row["base"] in ("system32","python") and type(row["relative"]) is str and re.fullmatch("[a-z0-9_.-]+(?:/[a-z0-9_.-]+){0,3}",row["relative"]) and not any(p in (".","..") for p in row["relative"].split("/")) and all(digest(row[k]) for k in ("identitySha256","sha256","signatureSha256")) and type(row["size"]) is int and row["size"]>0 and type(row["accessMask"]) is int and 0<row["accessMask"]<2**32,"baseline module pin")
+        key=row["base"],row["relative"];require(key not in keys,"duplicate baseline module pin");keys.add(key)
+    require(("python","python.exe") in keys and nonce not in USED_NONCES,"baseline interpreter/nonce")
+    if consume:USED_NONCES.add(nonce)
+    return j
+def baseline_pin_match(proposal,rows):
+    pins={(r["base"],r["relative"]):r for r in proposal["staticModulePins"]}
+    require(type(rows) is list and len(rows)==len(pins)==78 and len({(r["base"],r["relative"]) for r in rows})==78,"exact baseline pin set")
+    for r in rows:
+        p=pins.get((r["base"],r["relative"]))
+        require(p is not None and all(type(r[k]) is type(p[k]) and r[k]==p[k] for k in ("sha256","size","signatureSha256","accessMask")),"fresh static baseline pin differs")
+def baseline_child_bootstrap(nonce):
+    # Exact same interpreter/bootstrap dependencies as candidate mode; no
+    # candidate DLL path, fixture bundle, candidate load or external process.
+    proposal_raw,proposal=require_baseline_admission()
+    owner_sha,policy=require_admission()
+    kernel=C.WinDLL("kernel32.dll",winmode=0x800,use_last_error=True)
+    getstd=api_fn(kernel,"GetStdHandle",W.HANDLE,[W.DWORD]);ft=api_fn(kernel,"GetFileType",W.DWORD,[W.HANDLE])
+    stdio=[getstd(n) for n in (0xfffffff6,0xfffffff5,0xfffffff4)]
+    require(len(set(stdio))==3 and all(h and ft(h)==3 for h in stdio),"baseline inherited pipe scope")
+    claim=validate_baseline_claim(sys.stdin.buffer.read(MAX_CONTROL+1),nonce,consume=True)
+    require(claim["proposalSha256"]==sha(proposal_raw) and claim["ownerAdmissionSha256"]==owner_sha and claim["sourcePins"]==policy["restrictedSourcePins"] and claim["recipeHead"]==os.environ["RF_EXPECTED_RECIPE_SHA"] and claim["recipeTree"]==os.environ["RF_EXPECTED_RECIPE_TREE"] and str(claim["runId"])==os.environ["GITHUB_RUN_ID"],"baseline owner/run proof")
+    baseline_pin_match(proposal,claim["modulePins"])
+    ns=runpy.run_path(str(HERE/"windows-0111-restricted-access-observation.py"));api=ns["APIs"]()
+    pe=runpy.run_path(str(HERE/"windows-0111-pe-review.py"))
+    require(sorted(set(pe["IMPORTS"])|{"vcruntime140_1.dll"})==sorted(proposal["directConcrete"]+proposal["directVirtual"]),"baseline exact anticipated direct imports")
+    actual_control_parent(claim,api,kernel)
+    stamps=[W.FILETIME() for _ in range(4)]
+    require(api_fn(kernel,"GetProcessTimes",W.BOOL,[W.HANDLE,*([C.POINTER(W.FILETIME)]*4)])(api.process(),*[C.byref(x) for x in stamps]),"baseline actual child creation")
+    creation=str(stamps[0].dwHighDateTime<<32|stamps[0].dwLowDateTime)
+    with api.current_token(query_only=True) as token,api.known_sid("S-1-5-32-544") as admin,api.known_sid("S-1-5-32-545") as users:
+        tokenrow=api.token_state(token,api.sid_hash(admin),api.sid_hash(users),api.dangerous_ids())
+        ns["validate_token"](tokenrow,1);require(ns["token_candidate"](tokenrow),"baseline actual child not restricted")
+        verify_child_identity(claim,os.getpid(),creation,tokenrow)
+    with ExitStack() as stack:
+        for n,h in claim["sourcePins"].items():
+            item=stack.enter_context(api.held(canonical(HERE/n),False));require(item[2]==h,"baseline held source")
+        pr=stack.enter_context(api.held(canonical(HERE/"windows-0111-native-owner-policy-proposal.json"),False));require(pr[2]==claim["proposalSha256"],"held baseline proposal")
+        paths={"system32":api.system_root(),"python":canonical(Path(sys.executable)).parent}
+        pinmap={};held={}
+        for r in claim["modulePins"]:
+            path=canonical(paths[r["base"]]/Path(r["relative"]));key=str(path).casefold()
+            require(key not in pinmap,"baseline canonical path collision")
+            pinmap[key]=r;h=stack.enter_context(api.held(path,False));require(h[1]==r["identitySha256"] and h[2]==r["sha256"] and api.file_identity(h[0],False)[3]==r["size"],"baseline actual held module identity")
+            held[key]=h
+        H=W.HANDLE;D=W.DWORD;B=W.BOOL;P=C.c_void_p
+        require(api_fn(kernel,"SetDefaultDllDirectories",B,[D])(0x800),"baseline System32 search")
+        find=api_fn(kernel,"FindActCtxSectionStringW",B,[D,P,W.ULONG,W.LPCWSTR,C.POINTER(ACTCTX_DATA)])
+        check_actctx_absent(find,[DLL,*proposal["directConcrete"],*proposal["directVirtual"]])
+        getmod=api_fn(kernel,"GetModuleHandleW",H,[W.LPCWSTR]);require(not getmod(DLL),"unexpected candidate mapping")
+        enum=api_fn(kernel,"K32EnumProcessModules",B,[H,C.POINTER(H),D,C.POINTER(D)])
+        filename=api_fn(kernel,"GetModuleFileNameW",D,[H,W.LPWSTR,D])
+        backing=api_fn(kernel,"K32GetMappedFileNameW",D,[H,P,W.LPWSTR,D])
+        modules=(H*192)();size=D();require(enum(api.process(),modules,C.sizeof(modules),C.byref(size)) and 0<size.value<=C.sizeof(modules) and size.value%C.sizeof(H)==0,"baseline bounded module census")
+        result=[];seen=set()
+        for h in modules[:size.value//C.sizeof(H)]:
+            b=C.create_unicode_buffer(32768);n=filename(h,b,len(b));require(0<n<len(b)-1,"baseline mapped path")
+            key=str(canonical(Path(b.value))).casefold();require(key not in seen and key in pinmap,"unknown or duplicate baseline mapping")
+            seen.add(key);hh=held[key];m=C.create_unicode_buffer(32768);f=C.create_unicode_buffer(32768)
+            mn=backing(api.process(),P(h),m,len(m));fn=api.final(hh[0],f,len(f),2)
+            require(0<mn<len(m)-1 and 0<fn<len(f)-1 and m.value.casefold()==f.value.casefold(),"baseline mapped NT backing")
+            result.append({**pinmap[key],"mappedBackingVerified":True})
+        result.sort(key=lambda r:(r["base"],r["relative"]))
+    return {"schema":1,"mode":"pre-cargo-baseline","nonce":nonce,"claimSha256":sha(canonical_json(claim)),"pid":os.getpid(),"creation":creation,"childTokenIdentitySha256":tokenrow["identitySha256"],"modules":result,"noCandidateMapped":True}
+def verify_baseline_capture(raw,stderr,job,claim):
+    require(type(raw) is bytes and 0<len(raw)<=MAX_CAPTURE and stderr==b"" and type(stderr) is bytes,"bounded baseline output")
+    require(type(job) is dict and set(job)=={"rootExitCode","jobTotalProcesses","jobActiveProcesses","stdoutEof","stderrEof","naturalDrain","forcedTermination"} and all(type(job[k]) is int and job[k]==v for k,v in (("rootExitCode",0),("jobTotalProcesses",1),("jobActiveProcesses",0))) and all(job[k] is True for k in ("stdoutEof","stderrEof","naturalDrain")) and job["forcedTermination"] is False,"baseline actual natural Job/pipe drain")
+    r=exact_json(raw)
+    expected={"schema":1,"mode":"pre-cargo-baseline","nonce":claim["nonce"],"claimSha256":sha(canonical_json(claim)),"pid":claim["childPid"],"creation":claim["childCreation"],"childTokenIdentitySha256":claim["childTokenIdentitySha256"],"noCandidateMapped":True}
+    require(type(r) is dict and set(r)==set(expected)|{"modules"} and type(r["schema"]) is int and type(r["pid"]) is int and r["noCandidateMapped"] is True and all(r[k]==v for k,v in expected.items()),"actual baseline child receipt identity")
+    pins={(x["base"],x["relative"]):x for x in claim["modulePins"]}
+    rows=r["modules"];require(type(rows) is list and 0<len(rows)<=len(pins),"baseline actual mapped rows")
+    keys=[]
+    for x in rows:
+        require(type(x) is dict and x.get("mappedBackingVerified") is True,"baseline actual backing")
+        key=x["base"],x["relative"];require(key in pins and key not in keys and canonical_json(x)==canonical_json({**pins[key],"mappedBackingVerified":True}),"baseline actual mapped held row")
+        keys.append(key)
+    require(keys==sorted(keys) and ("python","python.exe") in keys,"baseline exact ordered interpreter census")
+    return {"schema":1,"status":"RESTRICTED_BASELINE_PENDING_OWNER_COMPLETION","child":r,"job":job,"stdoutSha256":sha(raw),"stdoutBytes":len(raw),"stderrSha256":sha(stderr),"stderrBytes":len(stderr),"candidateLoaded":False,"releaseAuthorized":False}
+BASELINE_STAGES=("owner-preflight","fresh-scratch","static-tool-probes","held-inputs","fresh-module-trust","restricted-child-launch","restricted-child-capture","candidate-collision-verdict","owned-context-drain")
+class BaselineNonpass(ValueError):
+    def __init__(self,stage):
+        require(stage in BASELINE_STAGES,"baseline finite stage")
+        self.stage=stage
+        super().__init__("RESTRICTED_BASELINE_NONPASS_"+stage)
+def run_pre_cargo_baseline(work,identity,policy):
+    # No mutable failure text leaves the boundary; exact finite stage only.
+    progress={"stage":"owner-preflight"}
+    try:return _run_pre_cargo_baseline(work,identity,policy,progress)
+    except Exception:raise BaselineNonpass(progress["stage"]) from None
+def _run_pre_cargo_baseline(work,identity,policy,progress):
+    """Prospective separate owned baseline. No Cargo, fixture or candidate DLL.
+    Caller must persist the returned sanitized receipt AFTER all contexts drain.
+    """
+    proposal_raw,proposal=require_baseline_admission()
+    owner_sha,actual_policy=require_admission()
+    require(policy==actual_policy and identity["recipeHeadSha"]==os.environ["GITHUB_SHA"]==os.environ["RF_EXPECTED_RECIPE_SHA"] and identity["recipeTree"]==os.environ["RF_EXPECTED_RECIPE_TREE"] and str(identity["runId"])==os.environ["GITHUB_RUN_ID"] and identity["runAttempt"]==1,"baseline actual owner/recipe identity")
+    progress["stage"]="fresh-scratch"
+    root=canonical(work)
+    ns=runpy.run_path(str(HERE/"windows-0111-restricted-access-observation.py"));a=ns["APIs"]()
+    nmod=runpy.run_path(str(HERE/"windows-0111-same-run-native.py"))
+    stage=nmod["make_baseline_stage"](root,a);profile=stage/"profile";temp=stage/"temp"
+    nonce=secrets.token_hex(16)
+    source=policy["restrictedSourcePins"]
+    require(type(source) is dict and set(source)==SOURCE_NAMES and all(digest(v) for v in source.values()),"baseline exact helper source pins")
+    intent=canonical_json({"schema":1,"mode":"pre-cargo-baseline","nonce":nonce,"proposalSha256":sha(proposal_raw),"ownerAdmissionSha256":owner_sha,"recipeHead":identity["recipeHeadSha"],"recipeTree":identity["recipeTree"],"runId":identity["runId"]})
+    intent_path=stage/"intent.json"
+    with intent_path.open("xb") as f:f.write(intent)
+    hmod=runpy.run_path(str(HERE/"windows-0111-native-host-preflight.py"))
+    pmod=runpy.run_path(str(HERE/"windows-0111-native-host-policy-candidate.py"))
+    require(pmod["validate_proposal"](proposal_raw)==proposal,"baseline immutable policy projection")
+    progress["stage"]="static-tool-probes"
+    probe=root/"restricted-helper-tool-probes";probe.mkdir(exist_ok=False)
+    tool_paths,toolchain=hmod["TOOL"]["discover"](probe,dict(os.environ))
+    require(hmod["stable_toolchain_projection"](toolchain)==proposal["stableToolchain"],"fresh stable build toolchain differs")
+    for name,row in toolchain["tools"].items():
+        b=proposal["bannerObservation"]["tools"][name]
+        require(row["bannerSha256"] in (b["priorSha256"],b["observedSha256"]),"unreviewed fresh compiler banner drift")
+    trust=runpy.run_path(str(HERE/"windows-0111-held-signature-observation.py"))["APIs"]()
+    exe=canonical(Path(sys.executable));system=a.system_root()
+    require(exe.name.casefold()=="python.exe","baseline interpreter")
+    cargo=canonical(Path(shutil.which("cargo",path=os.environ["PATH"])))
+    rustc=canonical(Path(os.environ["RUSTC"]))
+    buildtools={**tool_paths,"cargoProxy":cargo,"cargoActual":canonical(rustc.parent/"cargo.exe"),"rustc":rustc,"python":exe}
+    require(set(buildtools)==set(proposal["tools"]),"fresh exact tool role inventory")
+    import _winapi
+    k=C.WinDLL("kernel32.dll",winmode=0x800,use_last_error=True)
+    stamps=[W.FILETIME() for _ in range(4)]
+    require(api_fn(k,"GetProcessTimes",W.BOOL,[W.HANDLE,*([C.POINTER(W.FILETIME)]*4)])(a.process(),*[C.byref(x) for x in stamps]),"baseline manager creation")
+    parent_creation=str(stamps[0].dwHighDateTime<<32|stamps[0].dwLowDateTime)
+    handles=set();scope=None
+    def pipe():
+        pair=_winapi.CreatePipe(None,65536);handles.update(pair);return pair
+    def dup(h):
+        proc=_winapi.GetCurrentProcess();v=_winapi.DuplicateHandle(proc,h,proc,0,True,_winapi.DUPLICATE_SAME_ACCESS);handles.add(v);return v
+    def close(h):
+        require(h in handles,"baseline not owned pipe");handles.remove(h);_winapi.CloseHandle(h)
+    try:
+        cr,cw=pipe();orr,ow=pipe();er,ew=pipe()
+        stdio=tuple(dup(h) for h in (cr,ow,ew))
+        for h in (cr,ow,ew):close(h)
+        paths={"system32":system,"python":exe.parent}
+        progress["stage"]="held-inputs"
+        with ExitStack() as stack:
+            toolrows={}
+            for n,p in sorted(buildtools.items()):
+                h=stack.enter_context(a.held(canonical(p),False));t=proposal["tools"][n]
+                require(h[2]==t["sha256"] and a.file_identity(h[0],False)[3]==t["size"],"fresh held exact build/helper tool bytes")
+                toolrows[n]={"sha256":h[2],"size":t["size"],"identitySha256":h[1],"scope":t["scope"]}
+            primary,imp,state,impstate=stack.enter_context(a.create_candidate_tokens())
+            check_child_token(state,impstate,state,ns)
+            for d in (stage,profile,temp):stack.enter_context(hold_writable_owned_directory(a,canonical(d),imp))
+            # Exact held source/proposal/owner and private intent; no ambient
+            # path or executable lookup in the restricted child.
+            for path,expected in [(HERE/n,v) for n,v in source.items()]+[(HERE/"windows-0111-native-owner-policy-proposal.json",sha(proposal_raw)),(HERE/"windows-0111-native-owner-policy.json",owner_sha),(intent_path,sha(intent))]:
+                h=stack.enter_context(a.held(canonical(path),False));require(h[2]==expected,"baseline immutable held input")
+                if path!=intent_path:
+                    access=a.effective_access(h[0],imp)
+                    require(access["accessCheckApiSuccess"] is True and access["accessStatus"] is True and access["readOnlyCandidate"] is True,"baseline helper source not readonly")
+            module_paths=[canonical(paths[r["base"]]/Path(r["relative"])) for r in proposal["staticModulePins"]]
+            # Retain ordinary canonical parent directories while modules are
+            # held. File handles deny write/delete and all contexts rehash.
+            ancestors={q for p in module_paths for q in p.parents}
+            for d in sorted(ancestors,key=lambda x:(len(x.parts),str(x).casefold())):
+                stack.enter_context(a.held(canonical(d),True))
+            progress["stage"]="fresh-module-trust"
+            pins=[];deadline=time.monotonic()+180
+            for pin,path in zip(proposal["staticModulePins"],module_paths):
+                require(time.monotonic()<deadline,"baseline fresh trust deadline")
+                held=stack.enter_context(a.held(path,False))
+                obs=hmod["held_observe"](path,a,trust,imp,system=pin["base"]=="system32")
+                require(held[1]==obs["identitySha256"] and held[2]==obs["sha256"] and obs["sha256"]==pin["sha256"] and obs["size"]==pin["size"] and hmod["coherent_signature"](obs["signature"]) and sha(canonical_json(obs["signature"]))==pin["signatureSha256"] and obs["restrictedAccess"]["readOnlyCandidate"] is True and obs["restrictedAccess"]["maximumAllowedMappedAccess"]==pin["accessMask"],"fresh held baseline signature/access/pin differs")
+                pins.append({**{n:pin[n] for n in ("base","relative","sha256","size","signatureSha256","accessMask")},"identitySha256":held[1]})
+            baseline_pin_match(proposal,pins)
+            py=[r for r in pins if (r["base"],r["relative"])==("python","python.exe")];require(len(py)==1 and py[0]["sha256"]==proposal["tools"]["python"]["sha256"],"baseline exact interpreter image")
+            py=py[0]
+            env={**{n:os.environ[n] for n in HOSTED_KEYS},"SystemRoot":str(system.parent),"WINDIR":str(system.parent),"PATH":str(system),"USERPROFILE":str(profile),"TEMP":str(temp),"TMP":str(temp),"PYTHONNOUSERSITE":"1"}
+            binding={"proposalSha256":sha(proposal_raw),"modulePinsSha256":sha(canonical_json(pins))}
+            argv=[str(exe),"-I","-S","-B",str(canonical(HERE/"windows-0111-restricted-native-candidate.py")),"--baseline-child",nonce]
+            progress["stage"]="restricted-child-launch"
+            with launch_suspended(primary,argv,env,stage,stdio,exe,state,impstate,a,ns,profile,temp,py["sha256"],py["identitySha256"],nonce,(cw,orr,er),mode="baseline",baseline_binding=binding) as scope:
+                with _SCOPE_LOCK:
+                    row=_registered_scope(scope)
+                    child={n:row[n] for n in ("pid","creation","childTokenIdentitySha256","childEffectiveStateSha256")}
+                for h in stdio:close(h)
+                claim={"schema":1,"mode":"pre-cargo-baseline","nonce":nonce,"recipeHead":identity["recipeHeadSha"],"recipeTree":identity["recipeTree"],"runId":identity["runId"],"childPid":child["pid"],"childCreation":child["creation"],"childTokenIdentitySha256":child["childTokenIdentitySha256"],"childEffectiveStateSha256":child["childEffectiveStateSha256"],"parentPid":os.getpid(),"parentCreation":parent_creation,"parentImageSha256":py["sha256"],"ownerAdmissionSha256":owner_sha,**binding,"modulePins":pins,"sourcePins":source}
+                validate_baseline_claim(canonical_json(claim),nonce)
+                progress["stage"]="restricted-child-capture"
+                raw,err,job,verified=_capture_scoped_raw(scope,claim,timeout=60,baseline=True)
+                receipt=verify_baseline_capture(raw,err,job,verified)
+                require(_writer_transferred(scope),"baseline writer not transferred")
+            progress["stage"]="candidate-collision-verdict"
+            verdict=pmod["baseline_verdict"](proposal,receipt["child"]["modules"])
+            progress["stage"]="owned-context-drain"
+        # Only after all token/held file/Job contexts successfully closed.
+        result={"schema":1,"mode":"pre-cargo-restricted-helper-baseline","status":"OWNED_BASELINE_COLLISION" if verdict["collisions"] else "OWNED_BASELINE_COMPATIBLE_PENDING_EXTERNAL_CALLER","recipeHead":identity["recipeHeadSha"],"recipeTree":identity["recipeTree"],"runId":identity["runId"],"runAttempt":1,"proposalSha256":sha(proposal_raw),"ownerAdmissionSha256":owner_sha,"claim":verified,"capture":receipt,"collisionVerdict":verdict,"toolchainObservation":toolchain,"heldToolRows":toolrows,"actualRestrictedChildCaptured":True,"cargoInvokedBeforeBaseline":False,"nativeLoadAuthorized":False,"candidateLoaded":False,"releaseAuthorized":False,"retentionAuthorized":False}
+    finally:
+        if _writer_transferred(scope):handles.discard(cw)
+        cleanup_ok=True
+        for h in list(handles):
+            try:close(h)
+            except OSError:cleanup_ok=False
+        require(cleanup_ok,"baseline owned pipe cleanup")
+    return result
 if __name__=="__main__":
     try:
         require_admission()
-        require(len(sys.argv)==3 and sys.argv[1]=="--child","exact dedicated child invocation")
-        result=child_bootstrap(sys.argv[2])
+        require(len(sys.argv)==3 and sys.argv[1] in ("--child","--baseline-child"),"exact dedicated child invocation")
+        result=(baseline_child_bootstrap if sys.argv[1]=="--baseline-child" else child_bootstrap)(sys.argv[2])
         sys.stdout.buffer.write(canonical_json(result));sys.stdout.buffer.flush()
     except Exception:
         # Never emit control data, raw paths or untrusted exception messages.

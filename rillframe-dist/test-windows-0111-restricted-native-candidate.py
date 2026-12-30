@@ -44,6 +44,15 @@ class CandidateSource(unittest.TestCase):
         M["check_environment"](env,root,profile,tmp)
         for bad in (dict(env,PATH="C:\\ambient"),dict(env,SECRET_TOKEN="x"),dict(env,TEMP=str(profile))):
             with self.assertRaises(ValueError):M["check_environment"](bad,root,profile,tmp)
+    def test_exact_hosted_context_is_not_ambient_environment(self):
+        root=PureWindowsPath(r"C:\Windows");profile=PureWindowsPath(r"C:\scratch\profile");tmp=PureWindowsPath(r"C:\scratch\tmp")
+        paths={"SystemRoot":str(root),"WINDIR":str(root),"PATH":str(root/"System32"),"USERPROFILE":str(profile),"TEMP":str(tmp),"TMP":str(tmp),"PYTHONNOUSERSITE":"1"}
+        owner={k:"owner-"+k for k in M["HOSTED_KEYS"]};env={**paths,**owner}
+        M["check_environment"](env,root,profile,tmp,hosted_identity=owner)
+        for bad in (dict(env,GITHUB_RUN_ID="other"),dict(env,GH_TOKEN="secret"),dict(env,github_sha=owner["GITHUB_SHA"]),{k:v for k,v in env.items() if k!="GITHUB_REF"}):
+            with self.assertRaises(ValueError):M["check_environment"](bad,root,profile,tmp,hosted_identity=owner)
+        with self.assertRaises(ValueError):M["check_environment"](env,root,profile,tmp)
+        with self.assertRaises(ValueError):M["check_environment"](env,root,profile,tmp,hosted_identity={**owner,"GH_TOKEN":"secret"})
     def test_hard_refusal_before_any_api_callback_or_import(self):
         mock=Mock(side_effect=AssertionError("must not invoke"));claim,obs=self.module()
         with self.assertRaisesRegex(ValueError,"NOT_ADMITTED"):
@@ -135,7 +144,7 @@ class CandidateSource(unittest.TestCase):
         scope=M["_LiveRestrictedChild"](M["_SCOPE_MINT"])
         foreign=M["_LiveRestrictedChild"](M["_SCOPE_MINT"])
         verify=Mock();resume=Mock(return_value=1)
-        row={"nonce":claim["nonce"],"pid":claim["childPid"],"creation":claim["childCreation"],
+        row={"mode":"foreign","nonce":claim["nonce"],"pid":claim["childPid"],"creation":claim["childCreation"],
              "childTokenIdentitySha256":claim["childTokenIdentitySha256"],"childEffectiveStateSha256":claim["childEffectiveStateSha256"],
              "candidateIdentitySha256":claim["candidateIdentitySha256"],"runtimeIdentitySha256":claim["runtimeIdentitySha256"],"runtimeSha256":claim["runtimeSha256"],
              "writer":None,"resumed":False,"captureActive":False,"closing":False,"ownerThread":threading.current_thread(),"recheck":verify,"resume":resume}
@@ -159,7 +168,7 @@ class CandidateSource(unittest.TestCase):
     def test_live_scope_recheck_failure_is_consumed_without_resume(self):
         claim=self.claim();scope=M["_LiveRestrictedChild"](M["_SCOPE_MINT"])
         verify=Mock(side_effect=ValueError("actual process/thread/Job changed"));resume=Mock(return_value=1)
-        row={"nonce":claim["nonce"],"pid":claim["childPid"],"creation":claim["childCreation"],
+        row={"mode":"foreign","nonce":claim["nonce"],"pid":claim["childPid"],"creation":claim["childCreation"],
              "childTokenIdentitySha256":claim["childTokenIdentitySha256"],"childEffectiveStateSha256":claim["childEffectiveStateSha256"],
              "candidateIdentitySha256":claim["candidateIdentitySha256"],"runtimeIdentitySha256":claim["runtimeIdentitySha256"],"runtimeSha256":claim["runtimeSha256"],
              "writer":None,"resumed":False,"captureActive":False,"closing":False,"ownerThread":threading.current_thread(),"recheck":verify,"resume":resume}
@@ -176,7 +185,7 @@ class CandidateSource(unittest.TestCase):
         claim=self.claim();raw=M["canonical_json"](claim);scope=M["_LiveRestrictedChild"](M["_SCOPE_MINT"])
         def recheck():claim["candidateSha256"]="0"*64
         resume=Mock(return_value=1)
-        row={"nonce":claim["nonce"],"pid":claim["childPid"],"creation":claim["childCreation"],
+        row={"mode":"foreign","nonce":claim["nonce"],"pid":claim["childPid"],"creation":claim["childCreation"],
              "childTokenIdentitySha256":claim["childTokenIdentitySha256"],"childEffectiveStateSha256":claim["childEffectiveStateSha256"],
              "candidateIdentitySha256":claim["candidateIdentitySha256"],"runtimeIdentitySha256":claim["runtimeIdentitySha256"],"runtimeSha256":claim["runtimeSha256"],
              "writer":None,"resumed":False,"captureActive":False,"closing":False,"ownerThread":threading.current_thread(),"recheck":recheck,"resume":resume}
@@ -188,7 +197,7 @@ class CandidateSource(unittest.TestCase):
     def test_concurrent_close_refused_before_unwind_and_failure_cleanup(self):
         claim=self.claim();scope=M["_LiveRestrictedChild"](M["_SCOPE_MINT"])
         verify=Mock();resume=Mock(return_value=1);cleanup=Mock()
-        row={"nonce":claim["nonce"],"pid":claim["childPid"],"creation":claim["childCreation"],
+        row={"mode":"foreign","nonce":claim["nonce"],"pid":claim["childPid"],"creation":claim["childCreation"],
              "childTokenIdentitySha256":claim["childTokenIdentitySha256"],"childEffectiveStateSha256":claim["childEffectiveStateSha256"],
              "candidateIdentitySha256":claim["candidateIdentitySha256"],"runtimeIdentitySha256":claim["runtimeIdentitySha256"],"runtimeSha256":claim["runtimeSha256"],
              "writer":None,"resumed":False,"captureActive":False,"closing":False,"ownerThread":threading.current_thread(),"recheck":verify,"resume":resume}
@@ -236,7 +245,7 @@ class CandidateSource(unittest.TestCase):
     def _run_reentrant_close_callbacks(self):
         claim=self.claim();scope=M["_LiveRestrictedChild"](M["_SCOPE_MINT"])
         inner_cleanup=Mock();outer_cleanup=Mock();events=[]
-        row={"nonce":claim["nonce"],"pid":claim["childPid"],"creation":claim["childCreation"],
+        row={"mode":"foreign","nonce":claim["nonce"],"pid":claim["childPid"],"creation":claim["childCreation"],
              "childTokenIdentitySha256":claim["childTokenIdentitySha256"],"childEffectiveStateSha256":claim["childEffectiveStateSha256"],
              "candidateIdentitySha256":claim["candidateIdentitySha256"],"runtimeIdentitySha256":claim["runtimeIdentitySha256"],"runtimeSha256":claim["runtimeSha256"],
              "writer":None,"resumed":False,"captureActive":False,"closing":False,"ownerThread":threading.current_thread()}

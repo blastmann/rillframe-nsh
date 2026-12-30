@@ -245,7 +245,16 @@ def make_foreign_stage(work,case,api):
     """Create only fresh owned data dirs with protected DACL. No host ACL edit."""
     need(NATIVE_POLICY_SHA256 is not None,"SAME_RUN_NATIVE_OWNER_POLICY_NOT_ADMITTED")
     need(case in FOREIGN,"foreign case scope")
-    stage=work/("restricted-abi-"+Path(case).stem)
+    return _make_owned_restricted_data_stage(work,"restricted-abi-"+Path(case).stem,api)
+
+def make_baseline_stage(work,api):
+    need(NATIVE_POLICY_SHA256 is not None,"SAME_RUN_NATIVE_OWNER_POLICY_NOT_ADMITTED")
+    RESTRICT["require_baseline_admission"]()
+    return _make_owned_restricted_data_stage(work,"restricted-helper-baseline",api)
+
+def _make_owned_restricted_data_stage(work,name,api):
+    need(name=="restricted-helper-baseline" or name in {"restricted-abi-"+Path(case).stem for case in FOREIGN},"exact owned restricted stage role")
+    stage=work/name
     class SA(C.Structure):_fields_=[("length",W.DWORD),("descriptor",C.c_void_p),("inherit",W.BOOL)]
     class TU(C.Structure):_fields_=[("sid",C.c_void_p),("attributes",W.DWORD)]
     k=C.WinDLL("kernel32.dll",winmode=0x800,use_last_error=True);a=C.WinDLL("advapi32.dll",winmode=0x800,use_last_error=True)
@@ -270,21 +279,34 @@ def make_foreign_stage(work,case,api):
     finally:need(free(desc) is None,"data descriptor free")
     return stage
 
-def module_policy_for_case(policy,plan,api,staged,python):
+def module_policy_for_case(policy,plan,api,staged,python,baseline):
     need(NATIVE_POLICY_SHA256 is not None,"SAME_RUN_NATIVE_OWNER_POLICY_NOT_ADMITTED")
     runtime=api.system_root()/"vcruntime140_1.dll";expected=policy["runtimeTrust"]["runtimeSha256"]
     paths={"system32":api.system_root(),"python":python.parent}
-    rows=[]
+    baseline_pins={(r["base"],r["relative"]):r for r in baseline["claim"]["modulePins"]}
+    expected_pins={k for k in baseline_pins if k!=("system32","vcruntime140_1.dll")}
+    need(len(expected_pins)==77 and {(r["base"],r["relative"]) for r in policy["modulePins"]}==expected_pins and len(policy["modulePins"])==77,"exact baseline-derived candidate module policy")
+    rows=[];access_pins=[]
     with ExitStack() as stack:
         for p,role,h in ((staged,"candidate",plan["dll"]["sha256"]),(runtime,"runtime",expected)):
             held=stack.enter_context(api.held(p,False));need(held[2]==h,"same-run candidate/runtime held bytes")
-            rows.append({"path":str(p),"sha256":h,"identitySha256":held[1],"role":role})
+            row={"path":str(p),"sha256":h,"identitySha256":held[1],"role":role}
+            if role=="runtime":
+                old=baseline_pins[("system32","vcruntime140_1.dll")]
+                need(held[1]==old["identitySha256"] and held[2]==old["sha256"] and api.file_identity(held[0],False)[3]==old["size"],"same-run runtime physical identity/bytes differs from baseline")
+                access_pins.append({**row,"accessMask":old["accessMask"]})
+            rows.append(row)
         for pin in policy["modulePins"]:
             need(set(pin)=={"base","relative","sha256","role"} and pin["base"] in paths and digest(pin["sha256"]) and pin["role"]==("approved-system-module" if pin["base"]=="system32" else "approved-host-module"),"exact module policy pin")
             rel=PureWindowsPath(pin["relative"]);need(not rel.is_absolute() and not rel.drive and ".." not in rel.parts,"unsafe module pin path")
-            p=recipe_file(paths[pin["base"]]/Path(pin["relative"]));held=stack.enter_context(api.held(p,False));need(held[2]==pin["sha256"],"reviewed module pin bytes differ")
-            rows.append({"path":str(p),"sha256":pin["sha256"],"identitySha256":held[1],"role":pin["role"]})
-    return rows
+            p=recipe_file(paths[pin["base"]]/Path(pin["relative"]));held=stack.enter_context(api.held(p,False));old=baseline_pins[(pin["base"],pin["relative"])]
+            need(held[2]==pin["sha256"]==old["sha256"] and held[1]==old["identitySha256"] and api.file_identity(held[0],False)[3]==old["size"],"same-run module pin bytes/identity differs from baseline")
+            row={"path":str(p),"sha256":pin["sha256"],"identitySha256":held[1],"role":pin["role"]}
+            rows.append(row);access_pins.append({**row,"accessMask":old["accessMask"]})
+    # Parent-only canonical immutable bytes, not a child-supplied claim.
+    raw=canonical(sorted(access_pins,key=lambda r:r["path"].casefold()))
+    RESTRICT["validate_parent_baseline_access"](rows,raw)
+    return rows,raw
 
 def hosted_d3d_capability_child(plan_path,policy_path):
     """Future isolated source-hosted WARP capability, not hardware proof."""
@@ -399,24 +421,38 @@ def _source_capture_commands(policy,plan,root,target,work,env,tool_paths,progres
         need(file_meta(testexe)==result["testExe"]==file_meta(exe),"source test executable bytes changed")
         return {"sourceCompile":compile_capture,"actualTestExe":result["testExe"],"sourceImports":imports,"listing":listing,"sourceCapture":tests,"sourceTests":source,"d3d":d3d,"nativeCandidateDllUsedBySourceTests":False}
 
-def run_same_run_native(receipt,graph_raw,policy,*,root,work,target,dll,staged,cli,bundles,env,tool_paths):
+def run_same_run_native(receipt,graph_raw,policy,*,root,work,target,dll,staged,cli,bundles,env,tool_paths,baseline=None):
     """Prospective exact insertion in same existing observer; no second DLL link."""
     need(NATIVE_POLICY_SHA256 is not None,"SAME_RUN_NATIVE_OWNER_POLICY_NOT_ADMITTED")
     need(OWNER["require_hosted"](os.environ)==policy,"exact immutable native owner policy")
     plan=build_same_run_plan(receipt,graph_raw);owner_sha=require_native_admission(policy,plan)
     validate_runtime_owner_policy(policy,receipt)
+    bm=runpy.run_path(str(HERE/"windows-0111-native-host-policy-candidate.py"))
+    proposal=bm["require_pre_cargo_baseline"](policy)
+    verdict=bm["verify_owned_receipt"](baseline,proposal,receipt,owner_sha,policy)
+    need(not verdict["collisions"] and baseline["status"]=="OWNED_BASELINE_COMPATIBLE_PENDING_EXTERNAL_CALLER" and read_canonical(Path(work)/"native-baseline-evidence"/"native-baseline-evidence.json")==baseline,"same-run actual owned pre-Cargo baseline absent")
+    bm["verify_current_toolchain"](receipt["toolchainPreflight"],proposal)
+    need(bm["H"]["stable_toolchain_projection"](baseline["toolchainObservation"])==bm["H"]["stable_toolchain_projection"](receipt["toolchainPreflight"]),"same-run stable baseline and build toolchain differ")
     need(policy["linkerSha256"]==receipt["toolchainPreflight"]["tools"]["link.exe"]["sha256"],"owner policy exact observed linker")
     api=runpy.run_path(str(HERE/"windows-0111-restricted-access-observation.py"))["APIs"]()
+    k=C.WinDLL("kernel32.dll",winmode=0x800,use_last_error=True)
+    stamps=[W.FILETIME() for _ in range(4)]
+    need(RESTRICT["api_fn"](k,"GetProcessTimes",W.BOOL,[W.HANDLE,*([C.POINTER(W.FILETIME)]*4)])(api.process(),*[C.byref(x) for x in stamps]),"same-run baseline owner creation unavailable")
+    need(baseline["claim"]["parentPid"]==os.getpid() and baseline["claim"]["parentCreation"]==str(stamps[0].dwHighDateTime<<32|stamps[0].dwLowDateTime),"same-run baseline owner identity differs")
     root=Path(root);work=Path(work);target=Path(target);dll=recipe_file(dll);staged=recipe_file(staged);cli=recipe_file(cli)
     need(target==work/"cargo" and dll==target/TARGET/"release/nsh_platform_windows.dll" and staged==work/"restricted-candidate/nsh_platform_windows.dll" and cli==target/TARGET/"release/nsh.exe" and set(bundles)=={"generic","d3d11"} and all(Path(bundles[n])==work/n/"bundle.nshc" for n in bundles),"single same-run candidate filesystem layout")
     python=recipe_file(Path(sys.executable))
     need(file_meta(python)["sha256"]==policy["pythonSha256"],"exact parent interpreter")
     with ExitStack() as stack:
+        baseline_path=recipe_file(work/"native-baseline-evidence"/"native-baseline-evidence.json")
+        bh=stack.enter_context(api.held(baseline_path,False))
+        need(bh[2]==sha(canonical(baseline)) and read_canonical(baseline_path)==baseline,"same-run held baseline receipt changed")
         # Hold both copies, CLI and fixture inputs across all source, D3D and
         # candidate ABI cases; the candidate DLL is never linked again.
         for p,m in [(dll,plan["dll"]),(staged,plan["dll"]),(cli,plan["cli"]),*((Path(bundles[n]),plan["fixtures"][n]) for n in bundles)]:
             held=stack.enter_context(api.held(recipe_file(p),False));need(held[2]==m["sha256"] and file_meta(p)==m,"same-run held candidate input differs")
         py=stack.enter_context(api.held(python,False))
+        need(py[1]==baseline["heldToolRows"]["python"]["identitySha256"] and py[2]==baseline["claim"]["parentImageSha256"],"same-run baseline parent image differs")
         try:source=source_capture_commands(policy,plan,root,target,work,env,tool_paths)
         except SourceStageFailure as failure:
             return {"schema":1,"status":"NONPASS_SOURCE_NATIVE_STAGE","planSha256":sha(canonical(plan)),"failedStage":failure.stage,"completed":failure.completed,"foreign":{case:{"status":"NOT_RUN_AFTER_PREVIOUS_GATE"} for case in FOREIGN},"actualCandidateDllSha256":plan["dll"]["sha256"],"hardwareAcceptance":False,"releaseAuthorized":False,"retentionAuthorized":False}
@@ -428,8 +464,8 @@ def run_same_run_native(receipt,graph_raw,policy,*,root,work,target,dll,staged,c
                 try:
                     data=make_foreign_stage(work,case,api)
                     profile,temp=data/"profile",data/"temp";system=api.system_root().parent
-                    child_env={**{k:os.environ[k] for k in ("RF_NATIVE_0111","GITHUB_ACTIONS","RUNNER_ENVIRONMENT","RUNNER_OS","GITHUB_REPOSITORY","GITHUB_EVENT_NAME","GITHUB_RUN_ATTEMPT","GITHUB_REF","GITHUB_WORKFLOW_REF","RF_EXPECTED_RECIPE_SHA","GITHUB_SHA","RF_EXPECTED_RECIPE_TREE","GITHUB_RUN_ID")},"SystemRoot":str(system),"WINDIR":str(system),"PATH":str(system/"System32"),"USERPROFILE":str(profile),"TEMP":str(temp),"TMP":str(temp),"PYTHONNOUSERSITE":"1"}
-                    rows=module_policy_for_case(policy,plan,api,staged,python)
+                    child_env={**{k:os.environ[k] for k in RESTRICT["HOSTED_KEYS"]},"SystemRoot":str(system),"WINDIR":str(system),"PATH":str(system/"System32"),"USERPROFILE":str(profile),"TEMP":str(temp),"TMP":str(temp),"PYTHONNOUSERSITE":"1"}
+                    rows,baseline_access_raw=module_policy_for_case(policy,plan,api,staged,python,baseline)
                     role_rows={r["role"]:r for r in rows if r["role"] in ("candidate","runtime")}
                     with api.held(Path(bundles["generic"]),False) as generic:
                         template={"schema":1,"recipeHead":plan["recipeHead"],"recipeTree":plan["recipeTree"],"runId":plan["runId"],"case":case,
@@ -438,7 +474,7 @@ def run_same_run_native(receipt,graph_raw,policy,*,root,work,target,dll,staged,c
                             "bundlePath":str(bundles["generic"]),"bundleSha256":plan["fixtures"]["generic"]["sha256"],"bundleIdentitySha256":generic[1],
                             "modulePolicy":rows,"modulePolicySha256":sha(canonical(rows)),"sourcePins":policy["restrictedSourcePins"],
                             "proofs":{**{k:plan["proofDigests"][k] for k in ("directLink","stageAccess","runtimeTrust")},"ownerAdmission":owner_sha}}
-                        results[case]=RESTRICT["run_one_candidate"](template,python,py[2],py[1],child_env,data,profile,temp)
+                        results[case]=RESTRICT["run_one_candidate"](template,python,py[2],py[1],child_env,data,profile,temp,baseline_effective=baseline["claim"]["childEffectiveStateSha256"],baseline_access_raw=baseline_access_raw)
                 except (OSError,ValueError,RuntimeError,KeyError,subprocess.SubprocessError):
                     results[case]={"status":"NONPASS_RESTRICTED_CANDIDATE"}
                     break

@@ -1,6 +1,8 @@
 import hashlib
 import pathlib
 import unittest
+from unittest.mock import MagicMock, patch
+import linux_0111_driver_discovery as d
 import linux_0111_crt_package_provenance as c
 
 class Provenance(unittest.TestCase):
@@ -55,6 +57,31 @@ class Provenance(unittest.TestCase):
         self.assertIn("reason=OS_ERROR errno=2",c.failure_label(FileNotFoundError(2,"/home/secret"),pr))
         with self.assertRaises(ValueError):pr.set("secret")
         with self.assertRaises(ValueError):pr.set("object-identity","/home/secret")
+    def test_owned_query_timeout_scope(self):
+        held=MagicMock();held.path=c.DPKG
+        def verify(fn,module,deadline,bound):
+            path=MagicMock();path.resolve.return_value=held.path
+            proc=MagicMock();proc.poll.return_value=None
+            sel=MagicMock();sel.get_map.return_value=True;sel.select.return_value=[]
+            with patch.object(c,"DPKG",path), patch.object(module.time,"monotonic",side_effect=[0,0,0,bound+1]), \
+                    patch.object(module.subprocess,"Popen") as popen, patch.object(module.selectors,"DefaultSelector") as selector:
+                popen.return_value.__enter__.return_value=proc
+                selector.return_value.__enter__.return_value=sel
+                with self.assertRaisesRegex(ValueError,"LINUX_DRIVER_TIMEOUT"):
+                    fn(path,deadline)
+                self.assertEqual(sel.select.call_args.args,(bound,))
+                proc.kill.assert_called_once_with()
+                proc.wait.assert_called_once_with(timeout=2)
+                self.assertTrue(popen.call_args.kwargs["start_new_session"])
+                self.assertFalse(popen.call_args.kwargs["shell"])
+        verify(lambda path,deadline:c.crt_query(["-S",next(iter(c.PINS))],held,deadline),c,90,15)
+        verify(lambda path,deadline:c.crt_query(["-S",next(iter(c.PINS))],held,deadline),c,5,5)
+        verify(lambda path,deadline:d.query(path,["-S",next(iter(c.PINS))],held,deadline),d,90,3)
+        with self.assertRaisesRegex(ValueError,"CRT_QUERY_ARGS"):
+            c.crt_query(["-S","/tmp/unapproved"],held,90)
+        with self.assertRaisesRegex(ValueError,"CRT_QUERY_ARGS"):
+            c.crt_query(["-W","-f=anything","libc6"],held,90)
+        self.assertEqual(c.CRT_WALL_SECONDS,90)
     def test_workflow_exclusive(self):
         root=pathlib.Path(__file__).resolve().parents[1]
         workflow=(root/".github/workflows/rillframe-promote.yml").read_bytes()

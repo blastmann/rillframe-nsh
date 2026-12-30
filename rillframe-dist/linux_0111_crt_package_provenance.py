@@ -6,13 +6,14 @@ import os
 from pathlib import Path
 import platform
 import re
+import selectors
 import stat
 import struct
 import subprocess
 import time
 
 from android_0111_root_link_witness import Held, need, pack, sha
-from linux_0111_driver_discovery import identity, query
+from linux_0111_driver_discovery import identity, CAP, ENV
 
 MATERIAL = "87291acfa42974ec8fdfe0d7341593100fa4f8972ee619767dd51c8e2baf0609"
 RUN = 52742764379
@@ -33,6 +34,9 @@ NAME = r"[a-z0-9][a-z0-9+.-]{0,127}"
 BINARY = NAME + r"(?::amd64)?"
 VERSION = r"[A-Za-z0-9.+:~_-]{1,128}"
 NOTICE_CAP = 2 << 20
+CRT_QUERY_SECONDS = 15
+CRT_WALL_SECONDS = 90
+PACKAGE_FORMAT = '-f=${binary:Package}\\t${Version}\\t${source:Package}\\t${source:Version}\\t${Architecture}\\t${Status}\\n'
 
 STAGES = frozenset(("gate","dpkg-identity","object-identity","object-alias","owner-query","owner-parse",
                     "package-query","package-parse","package-manifest","copyright","object-md5",
@@ -40,7 +44,7 @@ STAGES = frozenset(("gate","dpkg-identity","object-identity","object-alias","own
 OBJECT_TOKENS = {path:("gcc-" if "/gcc/" in path else "glibc-")+Path(path).name for path in PINS}
 REASONS = frozenset(("CRT_ADMISSION","CRT_RUN_IDENTITY","CRT_OWNER_QUERY","CRT_PACKAGE_QUERY",
     "CRT_PACKAGE_OWNER","CRT_PACKAGE_MANIFEST","CRT_PACKAGE_MD5","CRT_FILE_MODE","CRT_PATH",
-    "CRT_PRIOR_SIZE","CRT_PRIOR_HASH","CRT_ELF","CRT_DPKG_SIZE","CRT_DPKG_HASH","CRT_PHYSICAL_ALIAS","CRT_DIAGNOSTIC_STAGE",
+    "CRT_PRIOR_SIZE","CRT_PRIOR_HASH","CRT_ELF","CRT_DPKG_SIZE","CRT_DPKG_HASH","CRT_PHYSICAL_ALIAS","CRT_DIAGNOSTIC_STAGE","CRT_QUERY_ARGS",
     "CRT_MD5_PATH","CRT_NOTICE_PATH","CRT_NOTICE_CHANGED","CRT_DEADLINE","CRT_RECEIPT_CAP","CRT_OUTPUT_PARENT",
     "DRIVER_PIN","INPUT_CHANGED","INPUT_FILE","NONCANONICAL_PATH","LINUX_DRIVER_LEXICAL","LINUX_DRIVER_PATH_SCOPE",
     "LINUX_DRIVER_EXEC_MODE","LINUX_DRIVER_ELF","LINUX_DRIVER_CHANGED","LINUX_DRIVER_TIMEOUT",
@@ -117,11 +121,42 @@ def exact_object(stack, path):
     b=h.read();need(len(b)>=64 and b[:6]==bytes.fromhex("7f454c460201") and struct.unpack_from("<HH",b,16)==(1,62),"CRT_ELF")
     return h,b
 
+def crt_query(args, held, deadline):
+    # Exact CRT-only invocation vocabulary; retain the existing owned pipe
+    # bounds and timeout cleanup, but permit the observed slow dpkg query.
+    need((len(args)==2 and args[0]=="-S" and args[1] in PINS)
+         or (len(args)==3 and args[0]=="-W" and args[1]==PACKAGE_FORMAT
+             and re.fullmatch(BINARY,args[2]) is not None),"CRT_QUERY_ARGS")
+    path=DPKG
+    held.recheck();need(path.resolve(strict=True)==held.path,"LINUX_DRIVER_CHANGED")
+    limit=min(deadline,time.monotonic()+CRT_QUERY_SECONDS)
+    need(limit>time.monotonic(),"LINUX_DRIVER_TIMEOUT")
+    with subprocess.Popen([str(path),*args],stdin=subprocess.DEVNULL,stdout=subprocess.PIPE,stderr=subprocess.PIPE,
+                          cwd="/",env=ENV,shell=False,start_new_session=True) as proc:
+        result={"stdout":bytearray(),"stderr":bytearray()}
+        try:
+            with selectors.DefaultSelector() as s:
+                for key,stream in (("stdout",proc.stdout),("stderr",proc.stderr)):s.register(stream,selectors.EVENT_READ,key)
+                while s.get_map():
+                    remaining=limit-time.monotonic()
+                    need(remaining>0,"LINUX_DRIVER_TIMEOUT")
+                    for key,_ in s.select(remaining):
+                        b=os.read(key.fileobj.fileno(),4096)
+                        if not b:s.unregister(key.fileobj);continue
+                        result[key.data].extend(b)
+                        need(len(result[key.data])<=CAP,"LINUX_DRIVER_STREAM_CAP")
+            need(proc.wait(timeout=max(0.001,limit-time.monotonic()))==0,"LINUX_DRIVER_QUERY_EXIT")
+        finally:
+            if proc.poll() is None:proc.kill();proc.wait(timeout=2)
+    held.recheck();need(path.resolve(strict=True)==held.path and not result["stderr"],"LINUX_DRIVER_QUERY_STDERR")
+    out=bytes(result["stdout"]);need(0<len(out)<=CAP,"LINUX_DRIVER_QUERY_EMPTY")
+    return out,{"bytes":len(out),"sha256":sha(out)}
+
 def observe(env,progress=None):
     progress=progress or Progress()
     progress.set("gate")
     gate(env,platform.system(),platform.machine())
-    deadline=time.monotonic()+45
+    deadline=time.monotonic()+CRT_WALL_SECONDS
     rows=[];notices={}; all_held=[]; aliases=[]
     with contextlib.ExitStack() as stack:
         progress.set("dpkg-identity")
@@ -139,12 +174,11 @@ def observe(env,progress=None):
         packages={}
         for path,(h,b) in objects.items():
             progress.set("owner-query",path)
-            own,own_query=query(DPKG,["-S",path],dpkg,deadline)
+            own,own_query=crt_query(["-S",path],dpkg,deadline)
             progress.set("owner-parse",path);owner=owner_line(own,path)
             if owner not in packages:
                 progress.set("package-query",path)
-                fmt=r"-f=${binary:Package}\t${Version}\t${source:Package}\t${source:Version}\t${Architecture}\t${Status}\n"
-                raw,pq=query(DPKG,["-W",fmt,owner],dpkg,deadline)
+                raw,pq=crt_query(["-W",PACKAGE_FORMAT,owner],dpkg,deadline)
                 progress.set("package-parse",path);pkg=package_line(raw,owner)
                 progress.set("package-manifest",path)
                 mdpath=Path("/var/lib/dpkg/info")/(owner+".md5sums")

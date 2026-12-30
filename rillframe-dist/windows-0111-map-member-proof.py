@@ -33,16 +33,16 @@ def locate_critical(expanded,env,cwd,target,linker,canonical_path):
     names=(GUARD+".lib","vcruntime.lib");vc=linker.parents[3]/"lib/x64"
     dirs=[cwd];direct={n:[] for n in names}
     need(len(expanded)<=65536)
+    def critical_operand(value):
+        p=Path(value)
+        if p.name.casefold() not in direct:return
+        if p.is_absolute():direct[p.name.casefold()].append(p)
+        else:need(str(p)==p.name and value==p.name,"unsupported relative critical archive operand")
     for a in expanded:
         if a.upper().startswith(("/LIBPATH:","-LIBPATH:")):dirs.append(Path(a[9:]))
-        elif not a.startswith(("/", "-")) or Path(a).is_absolute():
-            p=Path(a)
-            if p.is_absolute() and p.name.casefold() in direct:direct[p.name.casefold()].append(p)
-        # Absolute explicit default/whole archive operands also create
-        # potential ambiguity, even if not selected by the linker.
-        if a.upper().startswith(("/DEFAULTLIB:","-DEFAULTLIB:","/WHOLEARCHIVE:","-WHOLEARCHIVE:")):
-            p=Path(a.split(":",1)[1])
-            if p.is_absolute() and p.name.casefold() in direct:direct[p.name.casefold()].append(p)
+        elif a.upper().startswith(("/DEFAULTLIB:","-DEFAULTLIB:","/WHOLEARCHIVE:","-WHOLEARCHIVE:","/NODEFAULTLIB:","-NODEFAULTLIB:")):
+            critical_operand(a.split(":",1)[1])
+        elif not a.startswith(("/", "-")) or Path(a).is_absolute():critical_operand(a)
     vals=[v for k,v in env.items() if k.casefold()=="lib"];need(len(vals)<=1)
     if vals:dirs.extend(Path(x) for x in vals[0].split(";") if x)
     need(len(dirs)<=256 and all(p.is_absolute() for p in dirs),"critical search root")
@@ -150,11 +150,11 @@ def pe_fh4(raw):
     for i in range(size//20):
         at,_=locate(rva+20*i,20);fields=read("<IIIII",at)
         if not any(fields):ended=True;break
-        original,_,_,name_rva,iat=fields
+        original,timestamp,_,name_rva,iat=fields
         if name(name_rva).lower()!=DLL.encode():continue
-        seen+=1;need(original and iat)
+        seen+=1;need(original and iat and timestamp==0,"exact unbound runtime import")
         for j in range(513):
-            t,_=locate(original+8*j,8);value=read("<Q",t)[0]
+            t,_=locate(original+8*j,8);value=read("<Q",t)[0];iat_t,_=locate(iat+8*j,8);need(read("<Q",iat_t)[0]==value,"PE unbound IAT differs from INT")
             if not value:break
             need(j<512 and value>>32==0)
             if name(value,2)==SYMBOL.encode():
@@ -169,7 +169,7 @@ def observe(raw,guard,vc,dll_raw,log,expanded_sha):
     # output is a separate, exact held origin/member proof limited to two
     # archives. All other origins remain unresolved in this lane.
     return {"schema":"windows-0111-current-map-member-v1","scope":"EXACT_HELD_GUARD_AND_FH4_MAP_MEMBERS","historicalFixtureSha256":TINY_SHA,**p,"guardArchive":meta(guard),"guardMember":g,"vcArchive":meta(vc),"fh4Member":fh,"rootDll":meta(dll_raw),"peInt":pe,"linkerDiagnostic":log,"expandedArgumentSha256":expanded_sha,"otherArchiveMemberOriginsUnresolved":p["uniqueArchiveMemberOrigins"]-2,"completeLinkedClosureVerified":False,"nativeLoadAuthorized":False,"rightsApproved":False}
-def bind(row,receipt,dump_raw,map_raw,dll_raw):
+def bind(row,receipt,dump_raw,map_raw,dll_raw,vc_raw):
     # Current raw MAP/held inputs must bind to the exact direct proxy,
     # same guard compiler object and actual PE INT+dumpbin module section.
     direct=receipt["directRootLink"];tool=receipt["toolchainObservation"];guard=tool["guard"]
@@ -182,7 +182,7 @@ def bind(row,receipt,dump_raw,map_raw,dll_raw):
         need((r["stem"]==GUARD and re.fullmatch(r"[0-9a-f]{16}-cxx_guard\.o",r["member"])) if key=="nsh_cxx_guard" else (r["stem"]=="vcruntime" and r["member"].casefold()==DLL))
     need(len({v["rowSha256"] for v in critical.values()})==3)
     pe=row["peInt"];need(type(pe) is dict and set(pe)=={"preferredBase","iatRva","module","symbol"} and pe["module"]==DLL and pe["symbol"]==SYMBOL and type(pe["preferredBase"]) is int and 0<pe["preferredBase"]<1<<64 and type(pe["iatRva"]) is int and 0<pe["iatRva"]<1<<32 and critical[IMPORT]["rvaPlusBase"]==pe["preferredBase"]+pe["iatRva"])
-    fh=row["fh4Member"];need(type(fh) is dict and set(fh)=={"sha256","bytes","memberOffset"} and type(fh["sha256"]) is str and HEX.fullmatch(fh["sha256"]) and type(fh["bytes"]) is int and 20<fh["bytes"]<=VC_SIZE and type(fh["memberOffset"]) is int and 8<=fh["memberOffset"]<=VC_SIZE-fh["bytes"]-60)
+    fh=row["fh4Member"];need(meta(vc_raw)=={"sha256":VC_SHA,"bytes":VC_SIZE} and fh==fh4_member(vc_raw),"exact held VC member replay differs");need(type(fh) is dict and set(fh)=={"sha256","bytes","memberOffset"} and type(fh["sha256"]) is str and HEX.fullmatch(fh["sha256"]) and type(fh["bytes"]) is int and 20<fh["bytes"]<=VC_SIZE and type(fh["memberOffset"]) is int and 8<=fh["memberOffset"]<=VC_SIZE-fh["bytes"]-60)
     need(row["map"]==direct["map"] and row["rootDll"]==direct["rootDll"] and row["linkerDiagnostic"]==direct["linkerDiagnostic"] and row["expandedArgumentSha256"]==direct["expandedArgumentSha256"])
     need(row["critical"]["nsh_cxx_guard"]["member"]==guard["archiveMemberName"] and row["guardArchive"]=={"sha256":guard["archive"]["sha256"],"bytes":guard["archive"]["size"]} and row["guardMember"]=={"sha256":guard["object"]["sha256"],"bytes":guard["object"]["size"]} and row["vcArchive"]=={"sha256":VC_SHA,"bytes":VC_SIZE})
     need(all(tool[k] is True for k in ("actualLinkerInvocationObserved","archiveMemberObserved","objectUndefinedFh4","archiveUndefinedFh4","finalDumpbinFh4","peIntFh4")))

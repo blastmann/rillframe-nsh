@@ -428,6 +428,8 @@ class Fixture(unittest.TestCase):
             g=target/(M["GUARD"]+".lib");g.write_bytes(b"x");v=libs/"vcruntime.lib";v.write_bytes(b"x")
             argv=["/LIBPATH:"+str(target),"/LIBPATH:"+str(libs)]
             self.assertEqual(M["locate_critical"](argv,{},root,target,bindir/"link.exe",lambda p:p.resolve(strict=True)),{g.name:g,v.name:v})
+            for token in (r"subdir\nsh_platform_windows_cxx_guard.lib",r"/DEFAULTLIB:subdir\vcruntime.lib",r"/WHOLEARCHIVE:subdir\vcruntime.lib",r"-NODEFAULTLIB:subdir\vcruntime.lib",r".\vcruntime.lib"):
+                with self.assertRaises(ValueError):M["locate_critical"](argv+[token],{},root,target,bindir/"link.exe",lambda p:p.resolve(strict=True))
             other=root/"vcruntime.lib";other.write_bytes(b"x")
             with self.assertRaises(ValueError):M["locate_critical"](argv,{},root,target,bindir/"link.exe",lambda p:p.resolve(strict=True))
             other.unlink();v.unlink()
@@ -453,8 +455,11 @@ class Fixture(unittest.TestCase):
         with self.assertRaises(ValueError):M["guard_member"](g+ar(b"/0",bytes(obj)),n.decode())
         pe=bytearray(1024);pe[:2]=b"MZ";struct.pack_into("<I",pe,60,64);pe[64:68]=b"PE\0\0";struct.pack_into("<HHIIIHH",pe,68,0x8664,1,0,0,0,240,0x2000)
         struct.pack_into("<H",pe,88,0x20b);struct.pack_into("<Q",pe,112,0x180000000);struct.pack_into("<III",pe,196,16,0,0);struct.pack_into("<II",pe,208,0x1000,40);struct.pack_into("<IIII",pe,336,512,0x1000,512,512)
-        struct.pack_into("<IIIII",pe,512,0x1040,0,0,0x1060,0x1080);struct.pack_into("<QQ",pe,576,0x10a0,0);pe[608:627]=b"vcruntime140_1.dll\0";pe[674:693]=b"__CxxFrameHandler4\0"
+        struct.pack_into("<IIIII",pe,512,0x1040,0,0,0x1060,0x1080);struct.pack_into("<QQ",pe,576,0x10a0,0);struct.pack_into("<QQ",pe,640,0x10a0,0);pe[608:627]=b"vcruntime140_1.dll\0";pe[674:693]=b"__CxxFrameHandler4\0"
         self.assertEqual(M["pe_fh4"](bytes(pe)),{"preferredBase":0x180000000,"iatRva":0x1080,"module":M["DLL"],"symbol":M["SYMBOL"]})
+        for slot,val in ((640,0),(640,0x10a1),(648,0x10a0)):
+            wrong=bytearray(pe);struct.pack_into("<Q",wrong,slot,val)
+            with self.assertRaises(ValueError):M["pe_fh4"](bytes(wrong))
         hdr=b" Address Publics by Value Rva+Base Lib:Object\n"
         mapped=hdr+b" 0001:00000010 nsh_cxx_guard 0000000180001010 f nsh_platform_windows_cxx_guard:0123456789abcdef-cxx_guard.o\n 0001:00000020 __CxxFrameHandler4 0000000180001020 f vcruntime:VCRUNTIME140_1.dll\n 0002:00000030 __imp___CxxFrameHandler4 0000000180001080 vcruntime:VCRUNTIME140_1.dll\n"
         with patch.dict(M["observe"].__globals__,{"VC_SHA":M["sha"](vc),"VC_SIZE":len(vc)}):
@@ -462,12 +467,16 @@ class Fixture(unittest.TestCase):
             with self.assertRaises(ValueError):M["observe"](mapped.replace(b"180001080",b"180001081"),g,vc,bytes(pe),M["meta"](b"log"),"a"*64)
             dump=b"    VCRUNTIME140_1.dll\r\n      12 __CxxFrameHandler4\r\n"
             receipt={"directRootLink":{"map":M["meta"](mapped),"rootDll":M["meta"](bytes(pe)),"linkerDiagnostic":M["meta"](b"log"),"expandedArgumentSha256":"a"*64},"dllSha256":M["sha"](bytes(pe)),"runtimeObservation":{"module":M["DLL"],"symbols":[M["SYMBOL"]]},"toolchainObservation":{"guard":{"archiveMemberName":n.decode(),"archive":{"sha256":M["sha"](g),"size":len(g)},"object":{"sha256":M["sha"](bytes(obj)),"size":len(obj)}},"dumpbinImportsSha256":M["sha"](dump),**dict.fromkeys(("actualLinkerInvocationObserved","archiveMemberObserved","objectUndefinedFh4","archiveUndefinedFh4","finalDumpbinFh4","peIntFh4"),True)}}
-            self.assertEqual(M["bind"](proof,receipt,dump,mapped,bytes(pe))["peIntSymbol"],M["SYMBOL"])
+            self.assertEqual(M["bind"](proof,receipt,dump,mapped,bytes(pe),vc)["peIntSymbol"],M["SYMBOL"])
             for field in ("map","rootDll","guardMember","peInt"):
                 bad=copy.deepcopy(proof);bad[field]={}
-                with self.assertRaises(ValueError):M["bind"](bad,receipt,dump,mapped,bytes(pe))
+                with self.assertRaises(ValueError):M["bind"](bad,receipt,dump,mapped,bytes(pe),vc)
+            for key,val in (("sha256","f"*64),("memberOffset",f["memberOffset"]+2)):
+                bad=copy.deepcopy(proof);bad["fh4Member"][key]=val
+                with self.assertRaises(ValueError):M["bind"](bad,receipt,dump,mapped,bytes(pe),vc)
+            with self.assertRaises(ValueError):M["bind"](proof,receipt,dump,mapped,bytes(pe),vc[:-1])
             wrong=dump.replace(b"VCRUNTIME140_1.dll",b"VCRUNTIME140_2.dll");bad=copy.deepcopy(receipt);bad["toolchainObservation"]["dumpbinImportsSha256"]=M["sha"](wrong)
-            with self.assertRaises(ValueError):M["bind"](proof,bad,wrong,mapped,bytes(pe))
+            with self.assertRaises(ValueError):M["bind"](proof,bad,wrong,mapped,bytes(pe),vc)
     def test_hardfalse_no_api_or_process(self):
         self.assertEqual(F["POLICY_SHA256"],F["sha"](F["canonical"](F["policy"]())))
         G=F["G"];env={**dict.fromkeys(F["MODES"],"false"),"RF_LINK_FORMAT_FIXTURE_0111":"true","GITHUB_ACTIONS":"true","RUNNER_ENVIRONMENT":"github-hosted","RUNNER_OS":"Windows","GITHUB_REPOSITORY":G["REPO"],"GITHUB_REF":G["REF"],"GITHUB_WORKFLOW_REF":G["WORKFLOW"],"GITHUB_EVENT_NAME":"workflow_dispatch","GITHUB_RUN_ATTEMPT":"1"}

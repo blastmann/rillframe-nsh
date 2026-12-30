@@ -4,6 +4,7 @@ import hashlib,json,os,re,stat,sys,urllib.request,urllib.error,urllib.parse,zipf
 BASE="https://api.github.com/repos/blastmann/rillframe-nsh"
 sys.path.insert(0,str(Path(__file__).resolve().parents[1]))
 import android_0111_cross_run_promotion as P
+import android_0111_frozen_pair_inputs as F
 PINS={"android":P.ANDROID_EXPECTED,"linux":P.LINUX}
 AAR_SHA=PINS["android"]["productSha256"]
 STDLIB_SHA="1bcc74e8ce84e2c25eaafde10f1248349cce3062b6e36978cbeec610db1e930a"
@@ -38,9 +39,9 @@ def bounded(url,out,length,digest):
    total+=len(chunk);need(total<=length,"download exceeded bound")
    h.update(chunk);f.write(chunk)
  need(total==length and h.hexdigest()==digest,"download bytes/hash mismatch")
-def artifact(kind,token,root):
- pin=PINS[kind];aid=pin["artifactId"];length=pin["zipBytes"];digest=pin["zipSha256"]
- P.online_identity(kind,pin,lambda q:metadata(BASE+"/"+q,token))
+def artifact(kind,token,root,pair=None):
+ pin=(PINS if pair is None else pair["producers"])[kind];aid=pin["artifactId"];length=pin["zipBytes"];digest=pin["zipSha256"]
+ (P.online_identity if pair is None else F.online_identity)(kind,pin,lambda q:metadata(BASE+"/"+q,token))
  try:
   with auth_read(f"{BASE}/actions/artifacts/{aid}/zip",token):raise ValueError("artifact redirect expected")
  except urllib.error.HTTPError as e:
@@ -82,18 +83,25 @@ def verify_lifecycle_receipt(info):
 def safe_error_label(e):
  return str(e) if isinstance(e,InputError) and re.fullmatch(r"[A-Za-z0-9 /_-]{1,96}",str(e)) else type(e).__name__
 def input_stage(label):print("INPUT_STAGE",label,flush=True)
-def validate_inputs(root,android,cli,kotlin,wheel):
+def validate_inputs(root,android,cli,kotlin,wheel,pair=None):
+ proofs=[]
  for kind,archive in (("android",android),("linux",cli)):
   input_stage(kind+"_cross_run")
-  pin=PINS[kind]
+  pin=(PINS if pair is None else pair["producers"])[kind]
   exact_file(archive,pin["zipBytes"],pin["zipSha256"],kind+" ZIP")
   proof=root/(kind+"-proof");proof.mkdir(mode=0o700)
-  result=P.artifact_bytes(kind,archive.read_bytes(),pin,proof)
-  for key in ("product","report"):
-   P.verify_attestation(result[key],pin,result["subjects"])
+  if pair is None:
+   result=P.artifact_bytes(kind,archive.read_bytes(),pin,proof)
+   for key in ("product","report"):
+    P.verify_attestation(result[key],pin,result["subjects"])
+  else:
+   result=F.verify_artifact(kind,archive.read_bytes(),pin,proof)
+   F.verify_attestations(result,pin)
+   proofs.append(result["lockSelection"])
   if kind=="android":
-   sdk=proof/"preinstalled-sdk.json";sdk.write_bytes(result["sdk"])
-   P.verify_attestation(sdk,pin,result["subjects"])
+   if pair is None:
+    sdk=proof/"preinstalled-sdk.json";sdk.write_bytes(result["sdk"])
+    P.verify_attestation(sdk,pin,result["subjects"])
    info=P.parse(result["receipt"])
    verify_lifecycle_receipt(info)
    with zipfile.ZipFile(result["product"]) as z:
@@ -102,8 +110,9 @@ def validate_inputs(root,android,cli,kotlin,wheel):
      extract(z,name,root/output,limit);need(sha(root/output)==info["membersSha256"][name],"AAR member hash")
   else:
    result["product"].rename(root/"nsh")
-   exact_file(root/"nsh",pin["productBytes"],CLI_SHA,"CLI retained bytes")
+   exact_file(root/"nsh",pin["productBytes"],pin["productSha256"],"CLI retained bytes")
    (root/"nsh").chmod(0o700)
+ if pair is not None:need(len(proofs)==2 and proofs[0]==proofs[1],"frozen pair lock evidence differs")
  input_stage("kotlin_stdlib")
  exact_file(kotlin,1724057,STDLIB_SHA,"Kotlin stdlib")
  if kotlin!=root/"kotlin.jar":
@@ -123,21 +132,25 @@ def validate_inputs(root,android,cli,kotlin,wheel):
  (root/"ffmpeg").chmod(0o700)
  print(json.dumps({p.name:sha(p) for p in (root/"nsh",root/"classes.jar",root/"libnsh.so",root/"kotlin.jar",root/"ffmpeg")},sort_keys=True),flush=True)
  print("EXACT_PUBLIC_INPUTS_PASS",flush=True)
- print("PAIR_INPUTS_OBSERVED "+P.pack(pair_marker()).decode("ascii").strip(),flush=True)
-def pair_marker():
+ print("PAIR_INPUTS_OBSERVED "+P.pack(pair_marker(pair)).decode("ascii").strip(),flush=True)
+def pair_marker(pair=None):
+ if pair is not None:return F.pair_marker(pair)
  pair={"upstream":P.UPSTREAM,"producers":PINS}
  return {"producerPairSha256":P.sha(P.pack(pair)),"androidAarSha256":AAR_SHA,"linuxCliSha256":CLI_SHA,"androidArtifactId":PINS["android"]["artifactId"],"linuxArtifactId":PINS["linux"]["artifactId"]}
-def main(root):
+def main(root,pair=None):
  need(os.environ.get("GITHUB_ACTIONS")=="true" and os.environ.get("RUNNER_ENVIRONMENT")=="github-hosted" and os.environ.get("GITHUB_REPOSITORY")=="blastmann/rillframe-nsh","public hosted only")
  token=os.environ["GH_TOKEN"]
  root.mkdir(mode=0o700,parents=False,exist_ok=False)
- input_stage("android_download");android=artifact("android",token,root)
- input_stage("linux_cli_download");cli=artifact("linux",token,root)
+ input_stage("android_download");android=artifact("android",token,root,pair)
+ input_stage("linux_cli_download");cli=artifact("linux",token,root,pair)
  input_stage("kotlin_download");kotlin=root/"kotlin.jar";bounded(STDLIB_URL,kotlin,1724057,STDLIB_SHA)
  input_stage("ffmpeg_download");wheel=root/"ffmpeg.whl";bounded(WHEEL_URL,wheel,29498237,WHEEL_SHA)
- validate_inputs(root,android,cli,kotlin,wheel)
+ validate_inputs(root,android,cli,kotlin,wheel,pair)
 if __name__=="__main__":
- try:main(Path(sys.argv[1]))
+ try:
+  need(len(sys.argv) in (2,3) and (len(sys.argv)==2 or sys.argv[2]=="--frozen-pair"),"unexpected pair mode")
+  pair=F.load_native_pair() if len(sys.argv)==3 else None
+  main(Path(sys.argv[1]),pair)
  except (OSError,ValueError,KeyError,zipfile.BadZipFile,urllib.error.URLError) as e:
   # Only our own validation labels and exception type names, never raw
   # urllib errors or signed redirect URL/auth data in the public log.

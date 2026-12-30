@@ -14,7 +14,7 @@ PE = runpy.run_path(str(HERE / "windows-0111-pe-review.py"))
 SOURCE_TESTS = runpy.run_path(str(HERE / "check-windows-0111-source.py"))
 SHA = "a" * 40
 TREE = "b" * 40
-REF = "refs/heads/dot/windows-0111-producer-evidence"
+REF = M["COMBINED_REF"]
 ENV = dict(GITHUB_ACTIONS="true", RUNNER_ENVIRONMENT="github-hosted", RUNNER_OS="Windows",
            GITHUB_REPOSITORY=M["REPO"], GITHUB_EVENT_NAME="workflow_dispatch", GITHUB_RUN_ATTEMPT="1",
            GITHUB_REF=REF, GITHUB_WORKFLOW_REF=f'{M["REPO"]}/{M["WORKFLOW"]}@{REF}', GITHUB_SHA=SHA,
@@ -205,12 +205,12 @@ class Producer(unittest.TestCase):
             with self.subTest(offset=offset,val=val), self.assertRaises(ValueError): inspect(bad)
 
     def fixture(self, root, status):
-        graph = {"sourceRevision": SHA, "sourceTree": TREE, "cargoLockSha256": M["LOCK"], "normalCount": 1,
+        graph = {"sourceRevision": SHA, "sourceTree": TREE, "cargoLockSha256": M["LEGACY_LOCK"], "normalCount": 1,
                  "normalAndBuildCount": 1, "packages": [{"name": "fixture", "status": "unmatched"}]}
         M["write_json"](root / "cargo-review.json", graph)
         M["write_json"](root / "workspace-asset-candidates.json", {"files": []})
         drift = status == "IMPORT_REVIEW_REQUIRED"
-        receipt = {"schema": "nsh-windows-0111-producer-observation-v1", **M["hosted_identity"](ENV, SHA, TREE),
+        receipt = {"schema": "nsh-windows-0111-producer-observation-v1", **{**M["hosted_identity"](ENV, SHA, TREE), "cargoLockSha256": M["LEGACY_LOCK"]},
                    **dict.fromkeys(M["NEGATIVE"], False), "status": status, "failedStage": None,
                    "normalCount": 1, "normalAndBuildCount": 1, "cHeaderChecks": "3/3 passed",
                    "cli": {"version": f"nsh 0.11.1 ({SHA[:7]})", "sha256": "d"*64, "size": 4096},
@@ -218,7 +218,7 @@ class Producer(unittest.TestCase):
                    "workspaceAssetsSha256": M["sha_file"](root / "workspace-asset-candidates.json"),
                    "dll": self.observation(set(PE["IMPORTS"]) | ({"new.dll"} if drift else set()), set()), "dllSha256": "c"*64,
                    "foreignAbi": {name: "NOT_RUN_UNREVIEWED_IMPORTS" if drift else "PASS" for name, _, _ in M["FOREIGN"]},
-                   "nativeRust": {name: "NOT_RUN_UNREVIEWED_IMPORTS" if drift else "PASS" for name in (*SOURCE_TESTS["TESTS"], SOURCE_TESTS["D3D_FIXTURE_TEST"])}}
+                   "nativeRust": {name: "NOT_RUN_UNREVIEWED_IMPORTS" if drift else "PASS" for name in (*SOURCE_TESTS["LEGACY_TESTS"], SOURCE_TESTS["D3D_FIXTURE_TEST"])}}
         return receipt
 
     def seal(self, root, receipt):
@@ -367,6 +367,75 @@ class Producer(unittest.TestCase):
                             and isinstance(item.func.value, ast.Name) and item.func.value.id == "pe"
                             and isinstance(item.func.slice, ast.Constant) and item.func.slice.value == "inspect"
                             for item in ast.walk(ast.Module(body=branch.orelse, type_ignores=[]))))
+
+    def test_combined_native_inventory_and_v4_never_executes(self):
+        self.assertEqual(len(SOURCE_TESTS["TESTS"])+1,28)
+        self.assertEqual(len(SOURCE_TESTS["LEGACY_TESTS"])+1,22)
+        source=(HERE/"observe-windows-0111-producer.py").read_text(encoding="utf-8")
+        self.assertNotIn('native["capture_native_proof"](',source)
+        self.assertIn('NOT_RUN_UNREVIEWED_PROVENANCE',source)
+        self.assertIn('link-arg=/VERBOSE:LIB',source)
+        self.assertIn('CARGO_TARGET_X86_64_PC_WINDOWS_MSVC_LINKER',source)
+        self.assertIn('toolchain-link-observation',source)
+
+    def combined_fixture(self):
+        raw=(HERE/"unified-windows-0111-resolver-actual-receipt.json").read_bytes().replace(b"\r\n",b"\n")
+        resolver=M["exact_json"](raw)
+        import tomllib
+        locked={(p["name"],p["version"]):p.get("source") for p in tomllib.loads((HERE.parent/"Cargo.lock").read_text(encoding="utf8"))["package"]}
+        packages=[{"name":n,"version":v,"scope":s,"source":locked[(n,v)]} for n,v,s in M["expected_selected"]()]
+        indexed={(x["name"],x["version"]):x for x in packages}
+        for row in resolver["addedSelectedNoticeCandidates"]+resolver["retainedPatchNoticeCandidates"]:
+            indexed[(row["name"],row["version"])].update({"sourceArchiveVerified":True,"sourceArchiveSha256":row["archiveSha256"],"declaredLicense":row["license"],"notices":{n:{"sha256":v["sha256"],"size":v["bytes"]} for n,v in row["notices"].items()}})
+        graph={"sourceRevision":SHA,"sourceTree":TREE,"cargoLockSha256":M["LOCK"],"target":M["TARGET"],"features":M["FEATURES"].split(","),"normalCount":418,"normalAndBuildCount":441,"packages":packages}
+        return graph,resolver
+
+    def test_combined_graph_exact_archive_notice_candidates(self):
+        graph,resolver=self.combined_fixture()
+        self.assertEqual(M["combined_graph"](graph,resolver),{"archiveCandidates":15,"rootNoticeCandidates":28,"selectedRowsSha256":M["SELECTED_ROWS"],"approval":False})
+        target=next(i for i,row in enumerate(graph["packages"]) if "sourceArchiveVerified" in row)
+        for key,val in (("sourceArchiveVerified",False),("sourceArchiveSha256","a"*64),("declaredLicense","unknown"),("name","mac")):
+            broken=copy.deepcopy(graph);broken["packages"][target][key]=val
+            with self.subTest(key=key),self.assertRaises((ValueError,KeyError)):M["combined_graph"](broken,resolver)
+        broken=copy.deepcopy(graph);next(iter(broken["packages"][target]["notices"].values()))["sha256"]="a"*64
+        with self.assertRaises(ValueError):M["combined_graph"](broken,resolver)
+
+    def test_combined_selected_scope_and_identity_gate(self):
+        graph,resolver=self.combined_fixture()
+        common=[i for i,x in enumerate(graph["packages"]) if "sourceArchiveVerified" not in x]
+        normal=next(i for i in common if graph["packages"][i]["scope"]=="normal")
+        build=next(i for i in common if graph["packages"][i]["scope"]=="build-only")
+        for change in (lambda x:x["packages"][normal].update(version="0.0.0"), lambda x:x["packages"][normal].update(scope="unknown"),lambda x:(x["packages"][normal].update(scope="build-only"),x["packages"][build].update(scope="normal")),lambda x:x["packages"].__setitem__(normal,copy.deepcopy(x["packages"][build])),lambda x:x.update(target="wrong-target"),lambda x:x.update(features=[]),lambda x:x["packages"][normal].update(source="unknown")):
+            bad=copy.deepcopy(graph);change(bad)
+            with self.assertRaises((ValueError,KeyError)):M["combined_graph"](bad,resolver)
+    def test_v4_failure_stage_exact_no_invocation(self):
+        v={"status":"PRODUCER_OBSERVATION_FAILED","failedStage":"runtime-system-preflight","foreignAbi":{"x":"NOT_RUN"},"nativeRust":{"y":"NOT_RUN"},"runtimePowerShellPreflight":None,"toolchainPreflight":None,"toolchainObservation":None,"cli":None,"dll":None,"runtimeObservationPartial":None,"runtimeObservation":None,"fixtureBundles":{},"cHeaderChecks":"NOT_RUN"}
+        M["verify_v4_execution"](v)
+        for key,value in (("nativeRust",{"y":"FAILED"}),("foreignAbi",{"x":"arbitrary"}),("cli",{}),("dll",{}),("toolchainPreflight",{}),("toolchainObservation",{}),("cHeaderChecks","3/3 passed"),("failedStage","unknown")):
+            with self.subTest(field=key),self.assertRaises(ValueError):M["verify_v4_execution"]({**v,key:value})
+        pre={"signature":{"status":"Valid"}};bundles=dict.fromkeys(("generic","d3d11"),{"sha256":"a"*64,"size":1})
+        link={**v,"failedStage":"toolchain-link-observation","runtimePowerShellPreflight":pre,"toolchainPreflight":{},"cli":{},"dll":None,"fixtureBundles":bundles}
+        with self.assertRaises(ValueError):M["verify_v4_execution"](link)
+        # Old import list, so no extra runtime observation required for this synthetic link-stage failure.
+        link["dll"]=self.observation(set(PE["IMPORTS"]),set());M["verify_v4_execution"](link)
+        for key,value in (("toolchainObservation",{}),("cHeaderChecks","3/3 passed"),("runtimeObservation",{}),("fixtureBundles",{})):
+            with self.subTest(field=key),self.assertRaises(ValueError):M["verify_v4_execution"]({**link,key:value})
+    def test_v4_receipt_requires_native_hold_and_fh4_consistency(self):
+        graph,resolver=self.combined_fixture();paths={"require_no_private_paths":lambda raw:None}
+        system={"observationOnly":True,"canonicalSystem32Handle":True,"sha256":"a"*64,"size":4096,
+                "machine":"AMD64","observedMatchingExports":[],"signature":{"status":"Valid","signatureType":"Authenticode","subject":"Synthetic","issuer":"Synthetic","thumbprint":"x"},"microsoftSignerObservation":False,"fileVersion":"1","productName":"Fixture","acl":[{"owner":"S-1-5-18","areAccessRulesCanonical":True,"rules":[]}] * 3,"nonTrustedDangerousAllow":[False]*3,"effectiveAccessVerified":False}
+        preflight={"observationOnly":True,"toolsetVersion":"14.52.37029","locatorSha256":"a"*64,"toolsetConfigSha256":"b"*64,"tools":{n:{"sha256":"c"*64,"size":100,"version":"14.52.37029","bannerSha256":"d"*64} for n in ("cl.exe","link.exe","dumpbin.exe")}}
+        identity={"sha256":"a"*64,"size":100};final={"observationOnly":True,"nativeLoadAuthorized":False,"guard":{"commandSha256":"a"*64,"buildOutputSha256":"a"*64,"effectiveExceptionFlags":["/EHs","/EHc-","/Gy"],"explicitFh4OverrideObserved":False,"object":identity,"archive":identity},"dumpbinObjectSymbolsSha256":"a"*64,"dumpbinArchiveSymbolsSha256":"a"*64,"dumpbinImportsSha256":"a"*64,"linkLogSha256":"a"*64,"linkLogSize":100,"peIntFh4":False,"objectUndefinedFh4":True,"archiveUndefinedFh4":True,"archiveMemberObserved":True,"finalDumpbinFh4":False,"actualLinkerInvocationObserved":False,"verboseCausalRows":0,"completeProvenanceVerified":False}
+        with tempfile.TemporaryDirectory() as scratch:
+            root=pathlib.Path(scratch);receipt=self.fixture(root,"ABI_TESTS_PASSED_GRAPH_UNAPPROVED")
+            (root/"cargo-review.json").unlink();M["write_json"](root/"cargo-review.json",graph)
+            receipt.update(M["hosted_identity"](ENV,SHA,TREE));receipt.update(schema=M["COMBINED_SCHEMA"],status="PROVENANCE_REVIEW_REQUIRED",normalCount=418,normalAndBuildCount=441,cargoReviewSha256=M["sha_file"](root/"cargo-review.json"),combinedGraphCandidates=M["combined_graph"](graph,resolver),fixtureBundles=dict.fromkeys(("generic","d3d11"),{"sha256":"a"*64,"size":1}),runtimePowerShellPreflight=system,runtimeObservationPartial=None,runtimeObservation=None,toolchainPreflight=preflight,toolchainObservation=final,foreignAbi=dict.fromkeys(receipt["foreignAbi"],"NOT_RUN_UNREVIEWED_PROVENANCE"),nativeRust=dict.fromkeys((*SOURCE_TESTS["TESTS"], SOURCE_TESTS["D3D_FIXTURE_TEST"]),"NOT_RUN_UNREVIEWED_PROVENANCE"))
+            self.seal(root,receipt);self.assertEqual(M["verify_evidence"](root,paths)["status"],"PROVENANCE_REVIEW_REQUIRED")
+            for field in ("peIntFh4","nativeLoadAuthorized","completeProvenanceVerified"):
+                bad=copy.deepcopy(receipt);bad["toolchainObservation"][field]=True;self.seal(root,bad)
+                with self.subTest(field=field),self.assertRaises(ValueError):M["verify_evidence"](root,paths)
+            bad=copy.deepcopy(receipt);bad["nativeRust"][next(iter(bad["nativeRust"]))]="PASS";self.seal(root,bad)
+            with self.assertRaises(ValueError):M["verify_evidence"](root,paths)
 
     def test_workflow_uploads_only_named_evidence(self):
         workflow = (HERE.parent / M["WORKFLOW"]).read_text(encoding="utf-8")

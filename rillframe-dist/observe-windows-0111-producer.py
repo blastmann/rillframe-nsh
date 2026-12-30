@@ -14,7 +14,17 @@ HERE = Path(__file__).resolve().parent
 ROOT = HERE.parent
 SOURCE = "2216608bb9ffe4df3b27f1dce71cb1196ec05aab"
 SOURCE_TREE = "a8134a857dc4188b8406cdd9de3ff29a8748ede1"
-LOCK = "aeb71cf9a224e27cbeefed5c1c8782996916a4b5c858f0b925011596fcf95187"
+LEGACY_LOCK = "aeb71cf9a224e27cbeefed5c1c8782996916a4b5c858f0b925011596fcf95187"
+LOCK = "4417a2b850fec4fea659715cbe6a492040fde86a2d882fb7d459cb4b383f9a9f"
+COMBINED = "fdb1e991146ce5cd8cdb0c43b82997183abb104a"
+COMBINED_TREE = "0ac582c5ae91db5cd29ac6fc92043eeb9ca89f7c"
+COMBINED_RESOLVER = "607078cd8b5ba2cbedfe30d7175ca630d510e0185664f36d47055a4ccd42fb31"
+COMBINED_REF = "refs/heads/dot/windows-0111-notice-candidate-intake"
+COMBINED_SCHEMA = "nsh-windows-0111-producer-observation-v4"
+SELECTED_DOCUMENT = "ad1825dbcd50138767881cdd79dbec63706ee8e2e14b4f7f40c9b0fae76ba84d"
+SELECTED_ROWS = "2134899a5a050deffa328404b0880d3ce9fc92e43b2d6147616ba164ce026aca"
+COMBINED_PATHS = {".github/workflows/rillframe-windows-desktop-release-r2.yml", "rillframe-dist/observe-windows-0111-producer.py", "rillframe-dist/test-windows-0111-producer-observation.py", "rillframe-dist/check-windows-0111-source.py", "rillframe-dist/windows-0111-toolchain-observation.py", "rillframe-dist/test-windows-0111-toolchain-observation.py", "rillframe-dist/WINDOWS-0111-PRODUCER-OBSERVATION.md", "rillframe-dist/test-windows-0111-dom038.py", "rillframe-dist/combined-selected-graph.json"}
+COMBINED_SOURCE_FILES = {'Cargo.toml': '4b16d2259faf371bc93c13b2312d7be85efc8d8e812ae0bb03282a66f88beed6', 'Cargo.lock': '4417a2b850fec4fea659715cbe6a492040fde86a2d882fb7d459cb4b383f9a9f', 'crates/nsh-base/src/rich_editor/formats/html/tests.rs': '58da067b1bd6e0ba51b6e316216e88b3f88053a04138b9579afc3ff2787510eb', 'crates/nsh-base/src/text_view/html/tests.rs': '5b0afb98c67d77c5e2772c49df88e496323b68eceb873ff9f66c983c366bfb5e', 'crates/nsh-platform-windows/src/window.rs': '9ec9c397fb44acb7becae8455a160ef86b6bde8a8847cfa85a2b652762d4bba0', 'crates/nsh-platform-windows/src/keyboard.rs': 'bb2a4f3003d84b15ffa453fc14ade4bd2a38e2164231acddd6aa0f0c75e8404f', 'crates/nsh-platform-windows/build.rs': '32d44c5a0cb50f68951beefdc98130e73297dc83f02787ff3b405b161e5b6858', 'crates/nsh-platform-windows/src/cxx_guard.cpp': '80ef189f8abea60b17d2bcea028ce9a49a7e23584466f26555d89061a214c666', 'crates/nsh-platform-windows/src/cxx_guard.rs': '19fda5a1eacae7d5fc470ff4154be0647e86cf0fd5c0fa611c6e3020c745859f', 'rillframe-dist/unified-windows-0111-resolver-actual-receipt.json': '607078cd8b5ba2cbedfe30d7175ca630d510e0185664f36d47055a4ccd42fb31'}
 WINDOWS_MANIFEST = "75b743d503f4785cdeceea85daf82242b6f2f957abc4881f4c42f38e44e21ac5"
 CLI_MANIFEST = "3c04abd85e34bb7a546896879922016e4dca0a151e039d91001b93b08326f85d"
 R4_RECIPE = "490c58c3fc9d7147eb9223cd81ac7964358b586c"
@@ -82,7 +92,7 @@ def hosted_identity(env, head, tree):
     need(env.get("GITHUB_ACTIONS") == "true" and env.get("RUNNER_ENVIRONMENT") == "github-hosted"
          and env.get("RUNNER_OS") == "Windows" and env.get("GITHUB_REPOSITORY") == REPO
          and env.get("GITHUB_EVENT_NAME") == "workflow_dispatch" and env.get("GITHUB_RUN_ATTEMPT") == "1"
-         and ref.startswith("refs/heads/") and ref != "refs/heads/main"
+         and ref == COMBINED_REF
          and env.get("GITHUB_WORKFLOW_REF") == f"{REPO}/{WORKFLOW}@{ref}"
          and COMMIT.fullmatch(head) and COMMIT.fullmatch(tree)
          and head == env.get("GITHUB_SHA") == env.get("RF_EXPECTED_RECIPE_SHA")
@@ -92,7 +102,8 @@ def hosted_identity(env, head, tree):
     return {"repository": REPO, "workflowPath": WORKFLOW, "recipeRef": ref, "recipeHeadSha": head,
             "recipeTree": tree, "validatedSourceRevision": SOURCE, "validatedSourceTree": SOURCE_TREE,
             "sourceRunId": 52571014046, "sourceRunAttempt": 1,
-            "runId": int(env["GITHUB_RUN_ID"]), "runAttempt": 1, "cargoLockSha256": LOCK}
+            "runId": int(env["GITHUB_RUN_ID"]), "runAttempt": 1, "cargoLockSha256": LOCK,
+            "combinedSourceRevision": COMBINED, "combinedSourceTree": COMBINED_TREE, "combinedResolverReceiptSha256": COMBINED_RESOLVER}
 
 
 def ordinary(path, limit):
@@ -138,8 +149,13 @@ def validate_fixture_compiler_version(version, head):
 def attest_source_paths():
     need(run(["git", "rev-parse", SOURCE + "^{tree}"]) == SOURCE_TREE, "Previously validated source tree differs")
     subprocess.run(["git", "merge-base", "--is-ancestor", SOURCE, "HEAD"], cwd=ROOT, check=True, timeout=30)
-    need(set(run(["git", "diff", "--name-only", SOURCE, "HEAD"]).splitlines()) == RECIPE_PATHS,
-         "Recipe candidate changes are not exact source-only allowlist")
+    need(run(["git", "rev-parse", "HEAD^"]) == COMBINED and run(["git", "rev-parse", COMBINED+"^{tree}"]) == COMBINED_TREE,
+         "Exact combined source parent/tree differs")
+    need(set(run(["git", "diff", "--name-only", COMBINED, "HEAD"]).splitlines()) == COMBINED_PATHS,
+         "Combined recipe candidate changes are not exact evidence-only allowlist")
+    for path, expected in COMBINED_SOURCE_FILES.items():
+        raw = subprocess.check_output(["git", "show", "HEAD:"+path], cwd=ROOT, timeout=30)
+        need(digest(raw)==expected and digest((ROOT/path).read_bytes().replace(b"\r\n",b"\n")) == digest(raw.replace(b"\r\n",b"\n")), "Combined tracked source bytes differ")
     need(not run(["git", "status", "--porcelain", "--untracked-files=all"]), "Candidate checkout not clean")
     for path, expected in ((ROOT / "Cargo.lock", LOCK), (ROOT / "crates/nsh-platform-windows/Cargo.toml", WINDOWS_MANIFEST),
                            (ROOT / "crates/nsh-cli/Cargo.toml", CLI_MANIFEST),
@@ -148,6 +164,38 @@ def attest_source_paths():
         need(sha_file(path) == expected, "Reviewed lock/header/fixture changed")
     need(tomllib.loads((ROOT / "Cargo.toml").read_text(encoding="utf-8"))["workspace"]["package"]["version"] == "0.11.1",
          "CLI and engine source version differs")
+
+
+def expected_selected():
+    raw=(HERE/"combined-selected-graph.json").read_bytes().replace(b"\r\n",b"\n")
+    need(digest(raw)==SELECTED_DOCUMENT,"Combined selected identity document differs")
+    document=exact_json(raw);rows=document["rows"]
+    need(document["sourceGraphSha256"]=="0a1b2786adf96c2815872e2ccf500d90fc2bf73777d500077f3fb4814a0d9da5" and document["combinedResolverSha256"]==COMBINED_RESOLVER and document["canonicalRowsSha256"]==SELECTED_ROWS and document["normalCount"]==418 and document["normalAndBuildCount"]==441,"Selected identity provenance differs")
+    need(len(rows)==441 and rows==sorted(rows) and len({(n,v) for n,v,s in rows})==441 and sum(s=="normal" for n,v,s in rows)==418 and all(s in ("normal","build-only") for n,v,s in rows),"Expected identity inventory differs")
+    need(digest(json.dumps(rows,separators=(",",":"),ensure_ascii=True).encode())==SELECTED_ROWS,"Expected canonical rows digest differs")
+    return rows
+
+
+def combined_graph(graph, resolver):
+    need(graph["normalCount"]==418 and graph["normalAndBuildCount"]==441 and len(graph["packages"])==441, "Combined selected graph count differs")
+    need(resolver["candidateLockSha256"]==LOCK and resolver["result"]=="CANDIDATE_REVIEW_REQUIRED", "Combined actual resolver receipt differs")
+    need(graph["target"]==TARGET and graph["features"]==FEATURES.split(","), "Combined target/features differs")
+    rows=sorted([[row["name"],row["version"],row["scope"]] for row in graph["packages"]])
+    need(rows==expected_selected() and digest(json.dumps(rows,separators=(",",":"),ensure_ascii=True).encode())==SELECTED_ROWS,"Combined canonical selected name/version/scope differs")
+    lock_raw=(ROOT/"Cargo.lock").read_bytes().replace(b"\r\n",b"\n");need(digest(lock_raw)==LOCK,"Combined selected lock bytes differ")
+    lock_source={(p["name"],p["version"]):p.get("source") for p in tomllib.loads(lock_raw.decode())["package"]}
+    need(all((row["name"],row["version"]) in lock_source and row["source"]==lock_source[(row["name"],row["version"])] for row in graph["packages"]),"Combined selected source identity differs")
+    by={(row["name"],row["version"]):row for row in graph["packages"]}
+    need(len(by)==441 and not any(n in ("mac","futf") for n,v in by), "Combined selected identity differs")
+    rows=resolver["addedSelectedNoticeCandidates"]+resolver["retainedPatchNoticeCandidates"]
+    need(len(rows)==15, "Combined archive candidate inventory differs")
+    for item in rows:
+        current=by[(item["name"],item["version"])]
+        need(current["sourceArchiveVerified"] is True and current["sourceArchiveSha256"]==item["archiveSha256"] and current["declaredLicense"]==item["license"], "Combined current source archive differs")
+        for name,notice in item["notices"].items():
+            actual=current["notices"][name]
+            need(actual["sha256"]==notice["sha256"] and actual["size"]==notice["bytes"], "Combined current root notice differs")
+    return {"archiveCandidates":15,"rootNoticeCandidates":sum(len(x["notices"]) for x in rows),"selectedRowsSha256":SELECTED_ROWS,"approval":False}
 
 
 def asset_candidates(graph):
@@ -207,6 +255,35 @@ def native_decision(observation):
     return not expected["required"]
 
 
+def verify_v4_execution(receipt):
+    # The evidence-only producer never invokes a foreign or Rust native test.
+    status=receipt["status"];stage=receipt["failedStage"]
+    verdicts=[*receipt["foreignAbi"].values(),*receipt["nativeRust"].values()]
+    pre=receipt["runtimePowerShellPreflight"];tools=receipt["toolchainPreflight"];final=receipt["toolchainObservation"]
+    cli=receipt["cli"];dll=receipt["dll"];partial=receipt["runtimeObservationPartial"];runtime=receipt["runtimeObservation"]
+    bundles=receipt["fixtureBundles"];headers=receipt["cHeaderChecks"]
+    need(type(bundles) is dict and set(bundles)<= {"generic","d3d11"},"Invalid combined fixture bundle inventory")
+    for row in bundles.values():
+        need(type(row) is dict and set(row)=={"sha256","size"} and type(row["sha256"]) is str and HEX.fullmatch(row["sha256"]) and type(row["size"]) is int and 0<row["size"]<=16<<20,"Invalid combined fixture bundle identity")
+    if status in ("IMPORT_REVIEW_REQUIRED","PROVENANCE_REVIEW_REQUIRED"):
+        want="NOT_RUN_UNREVIEWED_IMPORTS" if status=="IMPORT_REVIEW_REQUIRED" else "NOT_RUN_UNREVIEWED_PROVENANCE"
+        need(stage is None and all(x==want for x in verdicts) and all(x is not None for x in (pre,tools,cli,dll,final)) and set(bundles)=={"generic","d3d11"} and headers=="3/3 passed", "Successful producer hold fields differ")
+        return
+    need(status=="PRODUCER_OBSERVATION_FAILED" and all(x=="NOT_RUN" for x in verdicts),"Failed evidence cannot claim native/foreign invocation")
+    stages=("runtime-system-preflight","toolchain-preflight","same-source-cli","same-version-fixtures","locked-dll","static-pe","runtime-import-observation","toolchain-link-observation","c-header-layouts","post-observation-integrity")
+    need(stage in stages,"Unknown combined failed stage")
+    n=stages.index(stage)
+    if n>0:need(pre is not None and pre["signature"]["status"]=="Valid","Earlier runtime preflight absent")
+    need((tools is not None)==(n>=2) and (cli is not None)==(n>=3) and (dll is not None)==(n>=6) and (final is not None)==(n>=8),"Combined failed stage field coherence differs")
+    need((not bundles if n<3 else set(bundles)=={"generic","d3d11"} if n>=4 else True),"Combined failed fixture stage differs")
+    need(headers==("3/3 passed" if n==9 else "NOT_RUN"),"Combined failed header stage differs")
+    if n<6:need(partial is None and runtime is None,"Runtime observation before PE")
+    if n==6:need(runtime is None,"Failed detailed runtime observation cannot be complete")
+    if n>=7:
+        required=runpy.run_path(str(HERE/"windows-0111-runtime-observation.py"))["runtime_delta"](dll)
+        need((partial is not None)==required and (runtime is not None)==required,"Earlier detailed runtime observation differs")
+
+
 def verify_evidence(directory, paths):
     need(directory.is_dir() and not directory.is_symlink(), "Expected evidence directory")
     need({p.name for p in directory.iterdir()} == EVIDENCE_NAMES | {"SHA256SUMS"}, "Unexpected evidence members")
@@ -214,16 +291,26 @@ def verify_evidence(directory, paths):
     sums = "".join(f"{digest(raws[name])}  {name}\n" for name in sorted(raws)).encode("ascii")
     need(ordinary(directory / "SHA256SUMS", 1024) == sums, "Evidence digest differs")
     receipt = exact_json(raws["producer-evidence.json"])
-    need(receipt["schema"] in ("nsh-windows-0111-producer-observation-v1", "nsh-windows-0111-producer-observation-v2", "nsh-windows-0111-producer-observation-v3")
+    need(receipt["schema"] in ("nsh-windows-0111-producer-observation-v1", "nsh-windows-0111-producer-observation-v2", "nsh-windows-0111-producer-observation-v3", COMBINED_SCHEMA)
          and all(receipt[key] is False for key in NEGATIVE)
          and receipt["cargoReviewSha256"] == digest(raws["cargo-review.json"])
          and receipt["workspaceAssetsSha256"] == digest(raws["workspace-asset-candidates.json"]), "Evidence authority/hash differs")
     graph = exact_json(raws["cargo-review.json"])
+    v4 = receipt["schema"] == COMBINED_SCHEMA
+    expected_lock = LOCK if v4 else LEGACY_LOCK
+    if v4:
+        need(receipt["combinedSourceRevision"]==COMBINED and receipt["combinedSourceTree"]==COMBINED_TREE and receipt["combinedResolverReceiptSha256"]==COMBINED_RESOLVER and receipt["recipeRef"]==COMBINED_REF, "Combined receipt source differs")
+        resolver_raw=(HERE/"unified-windows-0111-resolver-actual-receipt.json").read_bytes().replace(b"\r\n",b"\n")
+        need(digest(resolver_raw)==COMBINED_RESOLVER, "Combined resolver receipt digest differs")
+        need(receipt["combinedGraphCandidates"]==combined_graph(graph,exact_json(resolver_raw)), "Combined current graph candidate receipt differs")
+        toolchain=runpy.run_path(str(HERE/"windows-0111-toolchain-observation.py"))
+        toolchain["validate"](receipt["toolchainPreflight"], receipt["toolchainObservation"])
     need(graph["sourceRevision"] == receipt["recipeHeadSha"] and graph["sourceTree"] == receipt["recipeTree"]
-         and graph["cargoLockSha256"] == receipt["cargoLockSha256"] == LOCK
+         and graph["cargoLockSha256"] == receipt["cargoLockSha256"] == expected_lock
          and graph["normalAndBuildCount"] == receipt["normalAndBuildCount"] == len(graph["packages"])
          and graph["normalCount"] == receipt["normalCount"], "Evidence graph identity differs")
-    test_names = set(runpy.run_path(str(HERE / "check-windows-0111-source.py"))["TESTS"])
+    source_inventory = runpy.run_path(str(HERE / "check-windows-0111-source.py"))
+    test_names = set(source_inventory["TESTS" if v4 else "LEGACY_TESTS"])
     test_names.add("desktop_embed::d3d11::tests::d3d_owner_lease")
     need(set(receipt["foreignAbi"]) == {name for name, _, _ in FOREIGN}
          and set(receipt["nativeRust"]) == test_names, "Incomplete native verdict inventory")
@@ -235,7 +322,7 @@ def verify_evidence(directory, paths):
              and type(cli["size"]) is int and 0 < cli["size"] <= MAX_CLI,
              "Incomplete fixture compiler observation")
         validate_fixture_compiler_version(cli["version"], receipt["recipeHeadSha"])
-    if status in ("IMPORT_REVIEW_REQUIRED", "ABI_TESTS_PASSED_GRAPH_UNAPPROVED"):
+    if status in ("IMPORT_REVIEW_REQUIRED", "ABI_TESTS_PASSED_GRAPH_UNAPPROVED", "PROVENANCE_REVIEW_REQUIRED"):
         need(cli is not None, "Missing fixture compiler observation")
     dll = receipt.get("dll")
     admitted = False
@@ -244,11 +331,11 @@ def verify_evidence(directory, paths):
         need(receipt.get("dllSha256") == dll["sha256"], "Inconsistent DLL digest observation")
     else:
         need(receipt.get("dllSha256") is None, "DLL digest without PE observation")
-    if status in ("IMPORT_REVIEW_REQUIRED", "ABI_TESTS_PASSED_GRAPH_UNAPPROVED"):
+    if status in ("IMPORT_REVIEW_REQUIRED", "ABI_TESTS_PASSED_GRAPH_UNAPPROVED", "PROVENANCE_REVIEW_REQUIRED"):
         need(dll is not None and receipt["cHeaderChecks"] == "3/3 passed", "Incomplete DLL/C header observation")
     runtime = runpy.run_path(str(HERE / "windows-0111-runtime-observation.py"))
     info = receipt.get("runtimeObservation")
-    v3 = receipt["schema"].endswith("-v3")
+    v3 = receipt["schema"].endswith("-v3") or v4
     preflight = receipt.get("runtimePowerShellPreflight")
     partial = receipt.get("runtimeObservationPartial")
     if v3:
@@ -285,7 +372,18 @@ def verify_evidence(directory, paths):
         if v3:need(partial is not None, "Missing earlier partial runtime observation")
     if (v3 or receipt["schema"].endswith("-v2")) and dll is not None and runtime["runtime_delta"](dll) and status == "IMPORT_REVIEW_REQUIRED":
         need(info is not None, "Missing exact runtime delta observation")
-    if status == "IMPORT_REVIEW_REQUIRED":
+    if v4:
+        verify_v4_execution(receipt)
+        final_tool=receipt["toolchainObservation"]
+        if final_tool is not None:
+            need(dll is not None and final_tool["peIntFh4"] == (info is not None and "__CxxFrameHandler4" in info["symbols"]), "FH4 toolchain observation contradicts actual PE INT")
+        need(status in ("IMPORT_REVIEW_REQUIRED", "PROVENANCE_REVIEW_REQUIRED", "PRODUCER_OBSERVATION_FAILED"), "Combined evidence may not admit native execution")
+        need(all(x!="PASS" for x in [*receipt["foreignAbi"].values(),*receipt["nativeRust"].values()]), "Combined evidence may not claim native execution")
+        if status in ("IMPORT_REVIEW_REQUIRED","PROVENANCE_REVIEW_REQUIRED"):
+            need(receipt["toolchainPreflight"] is not None and receipt["toolchainObservation"] is not None, "Combined provenance observation absent")
+    if status == "PROVENANCE_REVIEW_REQUIRED":
+        need(v4 and admitted and receipt["failedStage"] is None and set(receipt["foreignAbi"].values())==set(receipt["nativeRust"].values())=={"NOT_RUN_UNREVIEWED_PROVENANCE"}, "Combined provenance hold differs")
+    elif status == "IMPORT_REVIEW_REQUIRED":
         need(receipt["failedStage"] is None and not admitted
              and set(receipt["foreignAbi"].values()) == set(receipt["nativeRust"].values()) == {"NOT_RUN_UNREVIEWED_IMPORTS"},
              "Import review cannot claim native execution")
@@ -334,7 +432,7 @@ def main():
     need(rust.startswith(f"rustc {RUST} "), "Wrong producer Rust version")
     profile = tomllib.loads((ROOT / "Cargo.toml").read_text(encoding="utf-8"))["profile"]["release"]
     need(profile["lto"] == "fat" and profile["codegen-units"] == 1, "Producer release profile differs")
-    receipt = {"schema": "nsh-windows-0111-producer-observation-v3", "runtimeObservation": None,
+    receipt = {"schema": COMBINED_SCHEMA, "runtimeObservation": None, "toolchainPreflight": None, "toolchainObservation": None,
                "runtimePowerShellPreflight": None, "runtimeObservationPartial": None, **identity, **dict.fromkeys(NEGATIVE, False),
                "r4RecipeReference": R4_RECIPE, "target": TARGET, "features": FEATURES.split(","), "rustc": rust,
                "expectedExports": list(EXPORTS), "headerSha256": HEADERS, "fixtureSourceSha256": FIXTURES,
@@ -349,6 +447,9 @@ def main():
     need(graph["sourceRevision"] == head and graph["sourceTree"] == tree and graph["cargoLockSha256"] == LOCK
          and graph["target"] == TARGET and graph["features"] == FEATURES.split(",")
          and graph["normalAndBuildCount"] == len(graph["packages"]) > 0, "Wrong actual graph observation")
+    resolver_raw=(HERE/"unified-windows-0111-resolver-actual-receipt.json").read_bytes().replace(b"\r\n",b"\n")
+    need(digest(resolver_raw)==COMBINED_RESOLVER,"Combined resolver receipt digest differs")
+    receipt["combinedGraphCandidates"]=combined_graph(graph,exact_json(resolver_raw))
     workspace = evidence / "workspace-asset-candidates.json"
     write_json(workspace, asset_candidates(graph))
     receipt["cargoReviewSha256"] = sha_file(audit)
@@ -363,6 +464,10 @@ def main():
         runtime["validate_system_runtime"](system_preflight, [])
         receipt["runtimePowerShellPreflight"] = system_preflight
         need(system_preflight["signature"]["status"] == "Valid", "System runtime preflight signature not valid")
+        stage = "toolchain-preflight"
+        toolchain = runpy.run_path(str(HERE/"windows-0111-toolchain-observation.py"))
+        tool_paths, receipt["toolchainPreflight"] = toolchain["discover"](work, env)
+        env["CARGO_TARGET_X86_64_PC_WINDOWS_MSVC_LINKER"] = str(tool_paths["link.exe"])
         stage = "same-source-cli"
         subprocess.run(["cargo", "build", "--locked", "--release", "--target", TARGET, "-p", "nsh-cli", "--bin", "nsh"],
                        cwd=ROOT, env=env, check=True, timeout=2400)
@@ -384,8 +489,9 @@ def main():
         stage = "locked-dll"
         switches = ["--locked", "--release", "--target", TARGET, "-p", "nsh-platform-windows", "--lib", "--no-default-features", "--features", FEATURES]
         link_map = work / "desktop-link.map"
-        subprocess.run(["cargo", "rustc", *switches, "--crate-type", "cdylib", "--", "-C", f"link-arg=/MAP:{link_map}"],
-                       cwd=ROOT, env=env, check=True, timeout=2400)
+        link_log=work/"desktop-link-output.txt"
+        link_env=dict(env, RUSTC_LOG="rustc_codegen_ssa::back::link=info", CARGO_TERM_COLOR="never")
+        toolchain["bounded_command"](["cargo", "rustc", *switches, "--crate-type", "cdylib", "--", "-C", f"link-arg=/MAP:{link_map}", "-C", "link-arg=/VERBOSE:LIB"], ROOT, link_env, link_log, toolchain["MAX_LOG"], 2400)
         dll = target / TARGET / "release/nsh_platform_windows.dll"
         initial = ordinary(dll, MAX_DLL)
         paths["require_no_private_paths"](initial, env)
@@ -395,6 +501,7 @@ def main():
         receipt["dllSha256"] = digest(initial)
         need(receipt["dllSha256"] == receipt["dll"]["sha256"], "Static PE digest differs")
         runtime = runpy.run_path(str(HERE / "windows-0111-runtime-observation.py"))
+        symbols=[]
         if runtime["runtime_delta"](receipt["dll"]):
             stage = "runtime-import-observation"
             detailed = pe["inspect"](initial, expected_exports=EXPORTS, observe_imports=True, observe_runtime_symbols=True)
@@ -402,6 +509,8 @@ def main():
             need(detailed == receipt["dll"], "Detailed PE identity differs")
             receipt["runtimeObservationPartial"] = runtime["partial_observation"](dll, detailed, symbols, link_map, target / TARGET, ROOT)
             receipt["runtimeObservation"] = runtime["complete_observation"](receipt["runtimeObservationPartial"], detailed)
+        stage = "toolchain-link-observation"
+        receipt["toolchainObservation"] = toolchain["capture"](tool_paths, receipt["toolchainPreflight"], target/TARGET, work, env, dll, link_log, symbols)
         stage = "c-header-layouts"
         clang = Path(os.environ["LIBCLANG_PATH"]) / "clang.exe"
         need(clang.is_file(), "Hosted Clang unavailable")
@@ -414,31 +523,19 @@ def main():
             receipt["foreignAbi"] = {name: "NOT_RUN_UNREVIEWED_IMPORTS" for name, _, _ in FOREIGN}
             receipt["nativeRust"] = {name: "NOT_RUN_UNREVIEWED_IMPORTS" for name in (*source_tests["TESTS"], source_tests["D3D_FIXTURE_TEST"])}
         else:
-            # Re-run the unmodified strict old import contract before any load.
+            # Recompute the original strict import contract, but v4 is evidence-only even when it matches.
             pe["inspect"](initial, expected_exports=EXPORTS)
-            stage = "foreign-abi"
-            for name, marker, flags in FOREIGN:
-                proof = native["capture_native_proof"]([sys.executable, str(HERE / name), str(dll), str(bundles["generic"]), *flags], work, env, timeout=120)
-                need(proof.strip() == marker, "Unexpected actual native foreign proof")
-                receipt["foreignAbi"][name] = "PASS"
-            stage = "d3d-owner-and-native-release-tests"
-            test_data = work / "d3d-test-data"; test_data.mkdir()
-            testenv = dict(env, NSH_D3D11_FIXTURE_BUNDLE=str(bundles["d3d11"]), NSH_D3D11_FIXTURE_DATA=str(test_data))
-            tests = (*source_tests["TESTS"], source_tests["D3D_FIXTURE_TEST"])
-            for name in tests:
-                command = ["cargo", "test", *switches, name, "--", "--exact", "--test-threads=1"]
-                if name == source_tests["D3D_FIXTURE_TEST"]:
-                    command.append("--ignored")
-                proof = native["capture_native_proof"](command, ROOT, testenv, timeout=900)
-                source_tests["verify_test"](proof, name)
-                receipt["nativeRust"][name] = "PASS"
-            receipt["status"] = "ABI_TESTS_PASSED_GRAPH_UNAPPROVED"
+            receipt["status"] = "PROVENANCE_REVIEW_REQUIRED"
+            receipt["foreignAbi"] = {name: "NOT_RUN_UNREVIEWED_PROVENANCE" for name, _, _ in FOREIGN}
+            receipt["nativeRust"] = {name: "NOT_RUN_UNREVIEWED_PROVENANCE" for name in (*source_tests["TESTS"], source_tests["D3D_FIXTURE_TEST"])}
+        stage = "post-observation-integrity"
         need(sha_file(dll) == receipt["dllSha256"], "Observed DLL changed")
         attest_source_paths()
     except (OSError, ValueError, subprocess.SubprocessError, KeyError) as problem:
         failure = problem
         receipt["failedStage"] = stage
         receipt["status"] = "PRODUCER_OBSERVATION_FAILED"
+        receipt["foreignAbi"].clear(); receipt["nativeRust"].clear()
     for name, _, _ in FOREIGN:
         receipt["foreignAbi"].setdefault(name, "NOT_RUN")
     for name in (*source_tests["TESTS"], source_tests["D3D_FIXTURE_TEST"]):
@@ -456,7 +553,7 @@ def main():
                       "normalAndBuildCount": receipt["normalAndBuildCount"], "publishEligible": False,
                       "failedStage": receipt["failedStage"]}))
     if failure is not None:
-        raise failure
+        raise ValueError("Combined producer observation failed: " + receipt["failedStage"]) from None
 
 
 if __name__ == "__main__":

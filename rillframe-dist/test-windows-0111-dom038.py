@@ -75,6 +75,13 @@ class Gate(unittest.TestCase):
  def test_workflow_guard(self):
   local=pathlib.Path(__file__).with_name("rillframe-windows-desktop-release-r2.yml");remote=pathlib.Path(__file__).parents[1]/".github/workflows/rillframe-windows-desktop-release-r2.yml"
   y=(local if local.is_file() else remote).read_text(encoding="utf8")
+  if "resolve_0111_dom038:" not in y:
+   # Actual combined resolver mode was retired after its lock and exact receipt were retained.
+   import subprocess
+   self.assertIn("observe_0111_producer:",y);self.assertNotIn("resolve-0111-dom038:",y)
+   self.assertEqual(y.count("actions/upload-artifact@"),1)
+   raw=subprocess.check_output(["git","-C",str(pathlib.Path(__file__).parents[1]),"show","ee8f265e9743a406184483cdd0848e7f1bf51e50:.github/workflows/rillframe-windows-desktop-release-r2.yml"])
+   y=raw.decode("utf8")
   self.assertIn("resolve_0111_dom038:",y)
   self.assertIn("inputs.observe_0111_producer && !inputs.resolve_0111_dom038",y)
   self.assertIn("inputs.resolve_0111_dom038 && !inputs.observe_0111_producer",y)

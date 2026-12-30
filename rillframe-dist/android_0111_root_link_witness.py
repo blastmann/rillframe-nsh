@@ -220,6 +220,15 @@ def prepare(args,part,target,source,outdir,audit,mapfile,env):
     original=Path(__file__).resolve(strict=True)
     with proxy.open("xb") as f:f.write(original.read_bytes())
     proxy.chmod(0o700)
+    if target=="x86_64-unknown-linux-gnu" and env.get("NSH_LINUX_EFFECTIVE_AUDIT")=="1":
+        # Recipe-owned source and exact independently reviewed actual preflight;
+        # copy into this fresh proxy directory only, no ambient import path.
+        helper=original.parent/"linux_0111_actual_link_trace.py"
+        proof=original.parent/"candidates/android-cli-0111-four-patches/linux-trace-preflight.json"
+        raw=proof.read_bytes();need(len(raw)==6754 and sha(raw)=="558061caf11fe1afaf0f940bed9a0989743bdcbe86444d962c1d0bf49d9b9716","ACTUAL_TRACE_PREFLIGHT_SHA")
+        helper_bytes=helper.read_bytes();need(sha(helper_bytes)=="a5a97f9601446e52530a61b3431fc950b95af96b04a45246e3dafa6c56e7ac37","ACTUAL_TRACE_HELPER_SHA")
+        for name,data in (("android_0111_root_link_witness.py",original.read_bytes()),("linux_0111_actual_link_trace.py",helper_bytes),("linux-trace-preflight.json",raw)):
+            with (root/name).open("xb") as f:f.write(data)
     argv=list(args)
     i,prefix=loc[0];argv[i]=prefix+str(proxy)
     env=dict(env);env.update(NSH_WITNESS_TARGET=target,NSH_WITNESS_SOURCE=str(source),NSH_WITNESS_OUTDIR=str(outdir),NSH_WITNESS_AUDIT=str(audit),NSH_WITNESS_MAP=str(mapfile),NSH_WITNESS_DRIVER=str(driver),NSH_WITNESS_PROXY=str(proxy))
@@ -264,8 +273,19 @@ def main():
         with (audit/(target+".scope-preflight.json")).open("xb") as f:f.write(pack(receipt))
         print("ROOT_SCOPE_PREFLIGHT_SENTINEL_EXIT_86",file=sys.stderr,flush=True)
         return 86
-    rc,receipt=witness(sys.argv[1:],source,outdir,audit,target,m,driver,expected_driver_pin(os.environ,target),lambda argv:subprocess.run(argv,check=False).returncode)
+    effective={}
+    run=lambda argv:subprocess.run(argv,check=False).returncode
+    if target=="x86_64-unknown-linux-gnu" and os.environ.get("NSH_LINUX_EFFECTIVE_AUDIT")=="1":
+        from linux_0111_actual_link_trace import run_actual,validate_effective
+        def run(argv):
+            effective.update(run_actual(argv,audit,Path(sys.argv[0]).resolve(strict=True).parent/"linux-trace-preflight.json"))
+            return effective["tracerExit"]
+    rc,receipt=witness(sys.argv[1:],source,outdir,audit,target,m,driver,expected_driver_pin(os.environ,target),run)
     if rc:return rc
+    if target=="x86_64-unknown-linux-gnu" and os.environ.get("NSH_LINUX_EFFECTIVE_AUDIT")=="1":
+        effective.update(rootWitnessSha256=sha(pack(receipt)),linkedOutput=receipt["linkedOutput"])
+        validate_effective(effective,receipt,Path(sys.argv[0]).resolve(strict=True).parent/"linux-trace-preflight.json")
+        with (audit/(target+".effective-linker.json")).open("xb") as f:f.write(pack(effective))
     with (audit/(target+".root-link.json")).open("xb") as f:f.write(pack(receipt))
     return 0
 if __name__=="__main__":

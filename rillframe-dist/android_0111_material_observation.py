@@ -374,6 +374,7 @@ def bind_binary(part,target,receipt,source,product):
 def verify_map_receipt(receipt,target,part,mapfile,root_witness=False):
     fields={"target","package","version","mapSha256","mapBytes","rootExit","linkedOutput","linkedBytes","linkedSha256"}
     if root_witness:fields.update(("rootCodegenWitnessSha256","rootDriverPin"))
+    if part=="linux-cli" and os.environ.get("NSH_LINUX_EFFECTIVE_AUDIT")=="1":fields.add("effectiveLinkerAuditSha256")
     need(target in TARGETS[part] and set(receipt)==fields and receipt["target"]==target and receipt["package"]==ROOT_PACKAGES[part] and receipt["version"]=="0.11.1" and type(receipt["rootExit"]) is int and receipt["rootExit"]==0 and receipt["mapSha256"]==sha(mapfile,256<<20) and receipt["mapBytes"]==mapfile.stat().st_size,"actual map receipt mismatch")
 
 
@@ -449,6 +450,13 @@ def main():
         binary=binaries[target]
         result["targets"][target]={"actualMap":receipt,"binaryBinding":binary,"retainedPublicMap":retained,"rootScopedCargoTreeSha256":hashlib.sha256(tree_bytes).hexdigest(),"rootScopedCargoTreeLines":len(tree_bytes.splitlines()),"declaredNormalBuildGraph":rows,"linkedMaterialObservations":linked,"bomStatus":"CANDIDATES_NOT_REVIEWED", "sourceUnresolved":sum(r["sourceStatus"]=="UNRESOLVED" for r in rows)}
         if root_witness:result["targets"][target]["rootCodegenWitness"]=verify_root_observation(receipt,target,src,maps,linked)
+        if args.part=="linux-cli" and os.environ.get("NSH_LINUX_EFFECTIVE_AUDIT")=="1":
+            from linux_0111_actual_link_trace import validate_effective
+            direct=json.loads((maps/(target+".root-link.json")).read_bytes())
+            ep=maps/(target+".effective-linker.json")
+            need(ep.is_file() and not ep.is_symlink() and 0<ep.stat().st_size<=1<<20,"effective linker receipt absent")
+            er=ep.read_bytes();need(hashlib.sha256(er).hexdigest()==receipt["effectiveLinkerAuditSha256"],"effective linker receipt digest")
+            result["targets"][target]["rootEffectiveLinkerAudit"]=validate_effective(json.loads(er),direct,Path(__file__).resolve().parent/"candidates/android-cli-0111-four-patches/linux-trace-preflight.json")
     args.out.parent.mkdir(parents=True,exist_ok=True)
     with args.out.open("x",encoding="utf8") as f:json.dump(result,f,sort_keys=True,separators=(",",":"));f.write("\n")
     need(args.out.stat().st_size<=48<<20 and sum(p.stat().st_size for p in notice_dir.iterdir())<=24<<20 and sum(p.stat().st_size for p in args.out.parent.glob("*.map.gz"))<=48<<20,"evidence byte cap")

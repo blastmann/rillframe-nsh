@@ -28,7 +28,7 @@ class DriverGateTests(unittest.TestCase):
         self.assertEqual(spec["pin"]["sha256"],"1b99826121ae6682a634e5efe09bd3e3df58ce58e0b28f849114ab5b89139c26")
         self.assertFalse(row["linkerDiscovery"]["effectiveLinkerProven"])
         self.assertEqual(row["rustcObservation"],{"status":"NOT_OBSERVED"})
-        self.assertIsNone(linux.REVIEWED_EFFECTIVE_LINKER_AUDIT)
+        self.assertEqual(linux.REVIEWED_EFFECTIVE_LINKER_AUDIT,"558061caf11fe1afaf0f940bed9a0989743bdcbe86444d962c1d0bf49d9b9716")
         env={"NSH_AUDIT_ROOT_WITNESS":"1","NSH_AUDIT_ROOT_DRIVER_PINS":json.dumps({linux.TARGET:spec["pin"]}),"ImageOS":row["image"],"ImageVersion":row["imageVersion"]}
         with patch.object(linux.sys,"platform","linux"),patch.object(linux.platform,"machine",return_value="x86_64"),patch.object(linux,"hosted_stage_gate"),patch.object(linux,"Held") as held:
             with self.assertRaisesRegex(ValueError,"LINUX_EFFECTIVE_LINKER_AUDIT_NOT_ADMITTED"):
@@ -45,8 +45,8 @@ class DriverGateTests(unittest.TestCase):
                 with self.assertRaisesRegex(ValueError,"LINUX_DRIVER_OBSERVATION_BYTES"):
                     linux.reviewed_observation(spec,path)
         with patch.object(linux,"REVIEWED_EFFECTIVE_LINKER_AUDIT",{"approved":True}):
-            with self.assertRaisesRegex(ValueError,"LINUX_EFFECTIVE_LINKER_AUDIT_UNIMPLEMENTED"):
-                linux.require_effective_linker_audit()
+            with self.assertRaisesRegex(ValueError,"LINUX_EFFECTIVE_LINKER_AUDIT_NOT_ADMITTED"):
+                linux.require_effective_linker_audit({})
     def test_fixture_pin_canonical_source(self):
         spec=fixture()
         with patch.object(linux,"REVIEWED_LINUX_DRIVER",spec):

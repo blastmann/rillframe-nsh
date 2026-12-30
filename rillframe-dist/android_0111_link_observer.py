@@ -85,6 +85,12 @@ def main():
             validate_root_receipt(data,target,source,receipt,driver_pin)
             receipt["rootDriverPin"]=driver_pin
             receipt["rootCodegenWitnessSha256"]=hashlib.sha256(direct.read_bytes()).hexdigest()
+            if part=="linux-cli" and os.environ.get("NSH_LINUX_EFFECTIVE_AUDIT")=="1":
+                from linux_0111_actual_link_trace import validate_effective
+                effective=root/(target+".effective-linker.json")
+                if not effective.is_file() or effective.is_symlink() or not 0<effective.stat().st_size<=1<<20:raise RuntimeError("missing effective linker receipt")
+                raw=effective.read_bytes();validate_effective(json.loads(raw),data,Path(__file__).resolve().parent/"candidates/android-cli-0111-four-patches/linux-trace-preflight.json")
+                receipt["effectiveLinkerAuditSha256"]=hashlib.sha256(raw).hexdigest()
         with (root/(target+".json")).open("x",encoding="utf8") as f:json.dump(receipt,f,sort_keys=True)
     # Capture no raw compiler args, environment, or paths.
     return 0

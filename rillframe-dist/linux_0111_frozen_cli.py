@@ -1,9 +1,9 @@
-"""Frozen Linux CLI candidate gate. Driver observed; effective linker blocked.
+"""Frozen Linux CLI candidate gate. Exact driver and harmless trace preflight.
 
 Historical Linux proof used an implicit driver. The separate actual hosted
 discovery now identifies the exact explicit cc driver; never use PATH/which
-or substitute an ambient driver. Effective subprocess linker audit remains
-separately unimplemented and this file intentionally blocks the frozen build.
+or substitute an ambient driver. Effective subprocess linker must be proved by the sole actual Linux root callback,
+not inferred from read-only discovery or the harmless trace preflight.
 """
 import contextlib
 import hashlib
@@ -22,12 +22,12 @@ from android_0111_root_link_witness import (
 
 TARGET="x86_64-unknown-linux-gnu"
 # Exact actual hosted read-only driver discovery, run52739664297/job163229424847.
-# This pin identifies the driver only; GCC returned bare ld and Rust1.99.1
-# was not observed. The effective subprocess linker remains independently
-# blocked, not inferred from these identities.
+# This pin identifies the driver only; GCC returned bare ld. Exact subsequent
+# Rust/strace harmless preflight is separately pinned; actual effective
+# subprocess linker remains unproven until the root callback succeeds.
 REVIEWED_LINUX_DRIVER={'path': '/usr/bin/cc', 'pin': {'bytes': 1023032, 'name': 'cc', 'pathTokenSha256': 'cb4aa367d4edfbc27b77eba9c551fb7aa7a4ac28c1cce753a8cf1a394db32e0f', 'resolvedPathTokenSha256': 'fb1a3790b7c50ccd050931ec0b071a38094000f715758cabbaa28142e37fed73', 'sha256': '1b99826121ae6682a634e5efe09bd3e3df58ce58e0b28f849114ab5b89139c26'}, 'observationReceiptSha256': '5ce636be7ffe6a4a89175efa88e37aa4f6db3829896f9b20b97fcd15be32ed38'}
 OBSERVATION=Path(__file__).resolve().parent/"candidates/android-cli-0111-four-patches/linux-driver-observation.json"
-REVIEWED_EFFECTIVE_LINKER_AUDIT=None
+REVIEWED_EFFECTIVE_LINKER_AUDIT="558061caf11fe1afaf0f940bed9a0989743bdcbe86444d962c1d0bf49d9b9716"
 
 def reviewed_spec():
     row=REVIEWED_LINUX_DRIVER
@@ -73,12 +73,17 @@ def reviewed_observation(spec, path=OBSERVATION):
                          "LINUX_DRIVER_OBSERVATION_PATH_TOKEN")
     return row
 
-def require_effective_linker_audit():
-    # No caller can mint an audit by setting an environment variable. A future
-    # separately reviewed implementation must prove actual successful exec
-    # identity during the final root invocation (see evidence plan).
-    resolver.require(REVIEWED_EFFECTIVE_LINKER_AUDIT is None,"LINUX_EFFECTIVE_LINKER_AUDIT_UNIMPLEMENTED")
-    raise ValueError("LINUX_EFFECTIVE_LINKER_AUDIT_NOT_ADMITTED")
+def require_effective_linker_audit(env):
+    from linux_0111_actual_link_trace import fixture_receipt,held_tools,PREFLIGHT_SHA
+    resolver.require(REVIEWED_EFFECTIVE_LINKER_AUDIT==PREFLIGHT_SHA and env.get("NSH_LINUX_EFFECTIVE_AUDIT")=="1" and env.get("LINUX_FROZEN_CLI_ONLY")=="true" and env.get("NSH_AUDIT_PART")=="linux-cli",
+                     "LINUX_EFFECTIVE_LINKER_AUDIT_NOT_ADMITTED")
+    path=OBSERVATION.parent/"linux-trace-preflight.json"
+    proof=fixture_receipt(path)
+    with contextlib.ExitStack() as stack:
+        pins,mh=held_tools(stack,proof)
+        for p,h,item in pins.values():h.recheck()
+        mh.recheck()
+    return proof
 
 def require_reviewed_linux_driver(root,env):
     # Source/recipe/run identity and exact opt-in, like Android. No actual
@@ -96,9 +101,8 @@ def require_reviewed_linux_driver(root,env):
     observation=reviewed_observation(spec)
     resolver.require(env.get("ImageOS")==observation["image"] and env.get("ImageVersion")==observation["imageVersion"],
                      "LINUX_DRIVER_IMAGE_DRIFT")
-    require_effective_linker_audit()
-    # Deliberately unreachable until a separately reviewed actual effective-linker
-    # audit replaces the hard-stop. The complete discovered tool set must match.
+    require_effective_linker_audit(env)
+    # Current complete discovered tool set must match before/after product.
     with contextlib.ExitStack() as stack:
         for name in ("driver","gcc","collect2","ld","ldAlias","packageQuery"):
             row=observation[name];path=lexical_driver(row["path"]);resolved=path.resolve(strict=True)

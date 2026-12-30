@@ -33,6 +33,10 @@ HOST_BASE="23dea9c7edb30527b36bf6d898820d920561ff77"
 HOST_BASE_TREE="d2285d2eca49b54e918f25aa84b54c8acf619d4a"
 HOST_MATERIAL_FILES={'.github/workflows/rillframe-windows-desktop-release-r2.yml': '1f0d369fb9eaa0a4577f24ff4c73e7e80308e476333539c3df44207c1da049c9', 'rillframe-dist/test-windows-0111-producer-observation.py': '4e2ab275fb6b86b17a1edaf6b3f64d49a5e2455c788427bc746037c702812c31', 'rillframe-dist/windows-0111-native-host-preflight.py': '9bed37ba123f724b57c7311e7bf2bcc8ea133c06bcc3feeeae135922a02730f6', 'rillframe-dist/test-windows-0111-native-host-preflight.py': '57362233eecb5a848045a322db53c7d7ec6583df62968e956d875beb32091a5e', 'rillframe-dist/windows-0111-native-host-preflight.md': '3437bc96d5089906c593213ad34c2116d5acd351a859079316d15e076f18aa94'}
 HOST_PATHS=set(HOST_MATERIAL_FILES)|{"rillframe-dist/observe-windows-0111-producer.py"}
+HOST_FIX_BASE="ffed655bf51f0c4187d3727678b1e552485bb5b6"
+HOST_FIX_BASE_TREE="7b690458c1fb0b26ec20173600e85b992bcb0ede"
+HOST_FIX_MATERIAL_FILES={'rillframe-dist/windows-0111-native-host-preflight.py': '0f80a65686acb9928d3ed255f490db98fc22827e6ddc9ab2b925fc2d21fc659b', 'rillframe-dist/test-windows-0111-native-host-preflight.py': '7f645f27af4eb7d16d4de333f00bb16596b7663da265e6d526578e32dadf9745', 'rillframe-dist/windows-0111-native-host-preflight.md': 'cbe597144418a19c9746c8bbc7e46f55d5be83e24ffdf3d20e53b5f41bc2cf95'}
+HOST_FIX_PATHS=set(HOST_FIX_MATERIAL_FILES)|{"rillframe-dist/observe-windows-0111-producer.py"}
 NATIVE_BASE="07568d71014e3fb762fe3631897e46b4b29b2b39"
 NATIVE_BASE_TREE="f1868ea9ea9cc322a7852909f15b87e959c36d11"
 NATIVE_V6_BASE="1136e3b663c667f6d435c6e45f96b9700baf1c7c"
@@ -180,6 +184,13 @@ def validate_fixture_compiler_version(version, head):
 
 def attest_commit_paths(head):
     need(type(head) is str and COMMIT.fullmatch(head),"Invalid receipt commit identity")
+    if run(["git","rev-parse",head+"^"])==HOST_FIX_BASE:
+        attest_commit_paths(HOST_FIX_BASE)
+        need(run(["git","rev-parse",HOST_FIX_BASE+"^{tree}"])==HOST_FIX_BASE_TREE,"Exact strict host discovery predecessor")
+        need(set(run(["git","diff","--name-only",HOST_FIX_BASE,head]).splitlines())==HOST_FIX_PATHS,"Exact strict host discovery paths")
+        for path,expected in HOST_FIX_MATERIAL_FILES.items():
+            need(digest(subprocess.check_output(["git","show",head+":"+path],cwd=ROOT,timeout=30))==expected,"Exact strict host discovery material")
+        return
     if run(["git","rev-parse",head+"^"])==HOST_BASE:
         attest_commit_paths(HOST_BASE)
         need(run(["git","rev-parse",HOST_BASE+"^{tree}"])==HOST_BASE_TREE,"Exact host discovery predecessor")
@@ -219,10 +230,11 @@ def attest_commit_paths(head):
 def attest_source_paths():
     head=run(["git","rev-parse","HEAD"])
     attest_commit_paths(head)
-    host=(run(["git","rev-parse",head+"^"])==HOST_BASE)
+    host_fix=(run(["git","rev-parse",head+"^"])==HOST_FIX_BASE)
+    host=host_fix or (run(["git","rev-parse",head+"^"])==HOST_BASE)
     native=host or (run(["git","rev-parse",head+"^"])==NATIVE_BASE)
     v6=native or (head!=V6_PARENT and run(["git","rev-parse",head+"^"])==V6_RECIPE_PARENT)
-    for path in set(COMBINED_SOURCE_FILES)|set(WIRE_MATERIAL_FILES)|({*V6_PATHS} if v6 else set())|({*NATIVE_PATHS} if native else set())|({*HOST_PATHS} if host else set())|{"rillframe-dist/observe-windows-0111-producer.py","rillframe-dist/test-windows-0111-producer-observation.py"}:
+    for path in set(COMBINED_SOURCE_FILES)|set(WIRE_MATERIAL_FILES)|({*V6_PATHS} if v6 else set())|({*NATIVE_PATHS} if native else set())|({*HOST_PATHS} if host else set())|({*HOST_FIX_PATHS} if host_fix else set())|{"rillframe-dist/observe-windows-0111-producer.py","rillframe-dist/test-windows-0111-producer-observation.py"}:
         raw=subprocess.check_output(["git","show",head+":"+path],cwd=ROOT,timeout=30)
         need(digest((ROOT/path).read_bytes().replace(b"\r\n",b"\n"))==digest(raw.replace(b"\r\n",b"\n")),"Combined tracked working source differs")
     need(not run(["git", "status", "--porcelain", "--untracked-files=all"]), "Candidate checkout not clean")

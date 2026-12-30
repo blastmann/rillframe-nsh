@@ -4,9 +4,35 @@ from unittest.mock import patch
 HERE=Path(__file__).resolve().parent
 M=runpy.run_path(str(HERE/"windows-0111-native-host-preflight.py"));P=M["baseline"]();H="a"*64
 def receipt():
-    return {"schema":"windows-0111-native-host-preflight-v1","recipeHead":"a"*40,"recipeTree":"b"*40,"runId":1,"runAttempt":1,"priorReceiptSha256":M["PRIOR_SHA"],"status":"REVIEW_REQUIRED","stage":"NONPASS_toolchain","tools":{},"modules":[],"unknownMapped":0,"unknownMappedRows":[],"virtualImports":[n for n in P["directImports"] if n.startswith("api-ms-")],"comparison":{},"nativeCandidateLoaded":False,"cargoInvoked":False,"hardwareAcceptance":False,"nativeLoadAuthorized":False,"releaseAuthorized":False,"retentionAuthorized":False,"moduleInventoryComplete":False,"d3dCapability":"NOT_RUN_STATIC_FILE_ONLY"}
+    return {"schema":"windows-0111-native-host-preflight-v2","recipeHead":"a"*40,"recipeTree":"b"*40,"runId":1,"runAttempt":1,"priorReceiptSha256":M["PRIOR_SHA"],"status":"REVIEW_REQUIRED","stage":"NONPASS_toolchain","toolchainObservation":None,"toolchainObservationSha256":None,"tools":{},"modules":[],"ownMappedCount":None,"unknownMapped":0,"unknownMappedRows":[],"virtualImports":[n for n in P["directImports"] if n.startswith("api-ms-")],"comparison":dict.fromkeys(M["COMPARISON_NAMES"],False),"nativeCandidateLoaded":False,"cargoInvoked":False,"hardwareAcceptance":False,"nativeLoadAuthorized":False,"releaseAuthorized":False,"retentionAuthorized":False,"moduleInventoryComplete":False,"d3dCapability":"NOT_RUN_STATIC_FILE_ONLY"}
 def observed():
     return {"sha256":H,"identitySha256":H,"size":10,"machine":"AMD64","restrictedAccess":{"securityDescriptorSha256":H,"accessCheckApiSuccess":True,"accessStatus":True,"maximumAllowedMappedAccess":1,"readOnlyCandidate":False},"signature":{"status":"NOT_RUN"},"mappedBackingVerified":False}
+def seal(r):
+    # A forged receipt may recompute hashes; this makes each test exercise
+    # semantic validation rather than merely a stale hash rejection.
+    return M["OBS"]["exact_json"](M["canonical"](r))
+def project(r):
+    tc=copy.deepcopy(P["toolchain"])
+    r.update(toolchainObservation=tc,toolchainObservationSha256=M["sha"](M["canonical"](tc)),stage="NONPASS_held-host-identity")
+    return r
+def compare(r):
+    r["comparison"]=M["derive_comparison"](r,P)
+    return seal(r)
+def complete():
+    r=project(receipt());r.update(stage="complete",ownMappedCount=1)
+    a=observed();a["restrictedAccess"].update(maximumAllowedMappedAccess=0x1200a9,readOnlyCandidate=True)
+    a["signature"]=copy.deepcopy(P["runtime"]["signature"])
+    for n in M["HELD_TOOL_NAMES"]:
+        z=copy.deepcopy(a)
+        if n in M["TOOL_NAMES"]:z.update({k:P["toolchain"]["tools"][n][k] for k in ("sha256","size")})
+        r["tools"][n]=z
+    for name in P["directImports"]:
+        if name.startswith("api-ms-"):continue
+        z=copy.deepcopy(a)
+        if name=="vcruntime140_1.dll":z.update(P["runtime"])
+        if name=="d3d11.dll":z["mappedBackingVerified"]=True
+        r["modules"].append({"base":"system32","relative":name,"status":"OBSERVED","directImport":True,"ownMapped":name=="d3d11.dll","observation":z})
+    return compare(r)
 class Tests(unittest.TestCase):
     def test_actual_prior(self):
         self.assertEqual(P["priorRun"],52686722349)
@@ -30,8 +56,8 @@ class Tests(unittest.TestCase):
         with self.assertRaises(ValueError):M["validate"](dict(r,stage="complete"),P)
         with self.assertRaises(ValueError):M["validate"](dict(r,unknownMapped=1,unknownMappedRows=[{"basename":"c:/private.dll","pathSha256":H,"mappedNtPathSha256":H}]),P)
     def test_rows_no_path_or_false_backing(self):
-        r=receipt();z=observed();row={"base":"system32","relative":"d3d11.dll","status":"OBSERVED","directImport":True,"ownMapped":False,"observation":z};r["modules"]=[row]
-        self.assertEqual(M["validate"](r,P),r)
+        r=project(receipt());r.update(stage="NONPASS_held-module-baseline",ownMappedCount=1);z=observed();row={"base":"system32","relative":"d3d11.dll","status":"OBSERVED","directImport":True,"ownMapped":False,"observation":z};r["modules"]=[row]
+        r=compare(r);self.assertEqual(M["validate"](r,P),r)
         for key,value in (("relative","c:/private.dll"),("relative","../other.dll"),("ownMapped",True),("status","MISSING"),("base","ambient")):
             b=copy.deepcopy(r);b["modules"][0][key]=value
             with self.assertRaises(ValueError):M["validate"](b,P)
@@ -41,9 +67,42 @@ class Tests(unittest.TestCase):
         with self.assertRaises(ValueError):M["validate"](b,P)
     def test_signature_projection_is_finite(self):
         sig=P["runtime"]["signature"]
-        z=observed();z["signature"]=sig;r=receipt();r["tools"]={"python":z}
-        self.assertEqual(M["validate"](r,P),r)
+        z=observed();z["signature"]=sig;r=project(receipt());r["tools"]={"python":z}
+        r=compare(r);self.assertEqual(M["validate"](r,P),r)
         for mutation in (dict(sig,subjectMode="anything"),dict(sig,noUI=False),dict(sig,catalog={"rawPath":"secret"})):
             b=copy.deepcopy(r);b["tools"]["python"]["signature"]=mutation
             with self.assertRaises(ValueError):M["validate"](b,P)
+    def test_complete_comparison_positive_and_resealed_missing_unknown(self):
+        r=complete();self.assertTrue(all(r["comparison"].values()));self.assertEqual(M["validate"](r,P),r)
+        b=copy.deepcopy(r);b["modules"]=[{k:v for k,v in x.items() if k!="observation"} for x in b["modules"]]
+        for x in b["modules"]:x.update(status="MISSING",ownMapped=False)
+        b["unknownMapped"]=1;b["unknownMappedRows"]=[{"basename":"foreign.dll","pathSha256":H,"mappedNtPathSha256":H}]
+        with self.assertRaisesRegex(ValueError,"comparisons do not derive"):M["validate"](seal(b),P)
+        actual=compare(b);self.assertFalse(actual["comparison"]["runtimeMatchesPrior"]);self.assertFalse(actual["comparison"]["exactDirectBaselineObserved"]);self.assertFalse(actual["comparison"]["ownMappedPathsRecognized"]);self.assertFalse(actual["comparison"]["directBaselineTrustCoherent"])
+        self.assertEqual(M["validate"](actual,P),actual)
+    def test_complete_resealed_individual_comparison_drift(self):
+        r=complete()
+        for flag,mut in (
+            ("toolchainMatchesPrior",lambda b:b["toolchainObservation"].update(locatorSha256="b"*64)),
+            ("linkerMatchesPrior",lambda b:b["tools"]["link.exe"].update(sha256="b"*64)),
+            ("runtimeMatchesPrior",lambda b:next(x for x in b["modules"] if x["relative"]=="vcruntime140_1.dll")["observation"].update(size=123)),
+            ("directBaselineTrustCoherent",lambda b:next(x for x in b["modules"] if x["relative"]=="d3d11.dll")["observation"].update(signature={"status":"NONPASS_UNAVAILABLE"})),
+        ):
+            b=copy.deepcopy(r);mut(b);b["toolchainObservationSha256"]=M["sha"](M["canonical"](b["toolchainObservation"]))
+            with self.subTest(flag=flag),self.assertRaisesRegex(ValueError,"comparisons do not derive"):M["validate"](seal(b),P)
+            honest=compare(b);self.assertFalse(honest["comparison"][flag]);self.assertEqual(M["validate"](honest,P),honest)
+    def test_complete_role_access_and_census_negative(self):
+        r=complete()
+        for change in (
+            lambda b:b["modules"][0].update(base="python"),
+            lambda b:b["modules"][0].update(directImport=False),
+            lambda b:b["modules"][0].update(relative="sub/"+b["modules"][0]["relative"]),
+            lambda b:b["modules"].append(copy.deepcopy(b["modules"][0])),
+            lambda b:b.update(ownMappedCount=2),
+            lambda b:b["modules"][0]["observation"]["restrictedAccess"].update(maximumAllowedMappedAccess=0x2),
+            lambda b:b["toolchainObservation"]["tools"]["cl.exe"].update(rawPath="C:/private"),
+            lambda b:b.update(toolchainObservationSha256="0"*64),
+        ):
+            b=copy.deepcopy(r);change(b)
+            with self.assertRaises(ValueError):M["validate"](seal(b),P)
 if __name__=="__main__":unittest.main()

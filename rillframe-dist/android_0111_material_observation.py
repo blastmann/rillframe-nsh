@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Collect actual map/material observations and declared locked graph; NOT a BOM approval."""
-import argparse,hashlib,json,os,re,subprocess,sys,tomllib,tempfile,zipfile,tarfile,gzip,selectors,time
+import argparse,hashlib,json,os,re,subprocess,sys,tomllib,tempfile,zipfile,tarfile,gzip,selectors,time,struct
 from pathlib import Path
 
 TARGETS={"android":("aarch64-linux-android","armv7-linux-androideabi","x86_64-linux-android"),"linux-cli":("x86_64-unknown-linux-gnu",)}
@@ -164,6 +164,91 @@ def inventory(meta,package,upstream,cargo_home,lock,notice_dir):
     return out
 
 ABI={"aarch64-linux-android":"arm64-v8a","armv7-linux-androideabi":"armeabi-v7a","x86_64-linux-android":"x86_64"}
+def gnu_note_ids(text):
+    # GNU readelf wide mode places the description on the same owner/type
+    # row; non-wide mode uses the immediately following line. Require the
+    # exact GNU note type and descriptor length, not arbitrary "Build ID:".
+    header=r"[ \t]*GNU[ \t]+0x([0-9a-fA-F]{1,8})[ \t]+NT_GNU_BUILD_ID \(unique build ID bitstring\)"
+    tail=r"[ \t]+Build ID:[ \t]+([0-9a-f]+)[ \t]*"
+    lines=text.splitlines();ids=[];bad=0;i=0
+    while i<len(lines):
+        line=lines[i];i+=1
+        if "NT_GNU_BUILD_ID" not in line and "Build ID:" not in line:continue
+        match=re.fullmatch(header+tail,line)
+        if not match:
+            head=re.fullmatch(header+r"[ \t]*",line)
+            if head and i<len(lines):
+                nxt=re.fullmatch(tail,lines[i])
+                if nxt:
+                    i+=1
+                    size,digest=head[1],nxt[1]
+                else:
+                    bad+=1;continue
+            else:
+                bad+=1;continue
+        else:size,digest=match[1],match[2]
+        if int(size,16)*2!=len(digest):
+            bad+=1;continue
+        ids.append(digest)
+    return ids,bad
+
+
+def raw_gnu_note(path,*,target):
+    # Independently read note headers from bounded physical ELF ranges. The
+    # same physical note is often described by PT_NOTE and SHT_NOTE; dedup
+    # ONLY identical record offsets, never independent duplicate IDs.
+    machine,elfclass={"aarch64-linux-android":(183,2),"armv7-linux-androideabi":(40,1),"x86_64-linux-android":(62,2)}[target]
+    size=path.stat().st_size
+    need(path.is_file() and 52<=size<=1<<30,"raw ELF size")
+    with path.open("rb") as f:
+        def read_at(off,count,limit):
+            need(0<=off<=size and 0<=count<=limit and count<=size-off,"raw ELF bounds")
+            f.seek(off);data=f.read(count);need(len(data)==count,"raw ELF short read")
+            return data
+        ident=read_at(0,16,16)
+        need(ident[:4]==b"\x7fELF" and ident[4:7]==bytes((elfclass,1,1)),"raw ELF class/endian")
+        fmt="<HHIQQQIHHHHHH" if elfclass==2 else "<HHIIIIIHHHHHH"
+        eh=struct.unpack(fmt,read_at(16,struct.calcsize(fmt),64))
+        et,em,ev,entry,phoff,shoff,flags,ehsize,phentsize,phnum,shentsize,shnum,shstrndx=eh
+        need(et==3 and em==machine and ev==1 and ehsize==16+struct.calcsize(fmt) and 0<phnum<=256 and 0<shnum<=4096,"raw ELF identity/header counts")
+        pf="<IIQQQQQQ" if elfclass==2 else "<IIIIIIII"
+        sf="<IIQQQQIIQQ" if elfclass==2 else "<IIIIIIIIII"
+        need(phentsize==struct.calcsize(pf) and shentsize==struct.calcsize(sf),"raw ELF table strides")
+        ranges=set()
+        for i in range(phnum):
+            row=struct.unpack(pf,read_at(phoff+i*phentsize,phentsize,64))
+            if row[0]==4:
+                off,count=(row[2],row[5]) if elfclass==2 else (row[1],row[4])
+                ranges.add((off,count))
+        for i in range(shnum):
+            row=struct.unpack(sf,read_at(shoff+i*shentsize,shentsize,64))
+            if row[1]==7:ranges.add((row[4],row[5]))
+        need(0<len(ranges)<=256 and sum(n for _,n in ranges)<=4<<20,"raw ELF note range budget")
+        notes={}
+        for off,count in sorted(ranges):
+            b=read_at(off,count,1<<20);cursor=0;rows=0
+            while cursor<len(b):
+                if len(b)-cursor<12:
+                    need(not any(b[cursor:]),"raw ELF trailing note bytes");break
+                namesz,descsz,typ=struct.unpack_from("<III",b,cursor);rows+=1
+                need(rows<=4096 and namesz>0 and namesz<=4096 and descsz<=1<<20,"raw ELF note header")
+                name_start=cursor+12
+                desc_start=name_start+((namesz+3)&~3)
+                end=desc_start+((descsz+3)&~3)
+                need(end<=len(b),"raw ELF note bounds")
+                name=b[name_start:name_start+namesz]
+                if typ==3 and name.startswith(b"GNU"):
+                    need(name==b"GNU\0" and descsz==20,"raw GNU build-id descriptor")
+                    item=(off+cursor,off+desc_start,b[desc_start:desc_start+descsz].hex())
+                    if item[0] in notes:need(notes[item[0]]==item,"raw GNU note alias mismatch")
+                    notes[item[0]]=item
+                cursor=end
+        need(bool(notes),"raw GNU build-id missing")
+        need(len(notes)==1,"raw GNU build-id duplicate")
+        offset,desc_offset,digest=next(iter(notes.values()))
+        return {"noteOffset":offset,"descriptorOffset":desc_offset,"buildId":digest}
+
+
 def readelf_identity(raw,*,target,phase):
     # GNU readelf -W -n -d. Keep exact actual raw bytes hash and only fixed
     # finite diagnostic fields; never echo raw output, paths, or arbitrary names.
@@ -173,7 +258,7 @@ def readelf_identity(raw,*,target,phase):
     try:
         need(type(raw) is bytes and 0<len(raw)<=4<<20,"ELF readelf size")
         text=raw.decode("utf8",errors="strict")
-        ids=re.findall(r"^\s*Build ID:\s*([0-9a-f]+)\s*$",text,re.M)
+        ids,bad=gnu_note_ids(text)
         markers=[line for line in text.splitlines() if "(NEEDED)" in line]
         needed=[]
         for line in markers:
@@ -188,10 +273,11 @@ def readelf_identity(raw,*,target,phase):
         # names. Anything else remains hashed (or counted malformed).
         safe=lambda x:re.fullmatch(r"(?:lib[A-Za-z0-9_.+-]{1,100}|ld-[A-Za-z0-9_.+-]{1,100})\.so(?:\.[0-9]+)*",x) is not None
         safe_names=sorted(set(x for x in needed if safe(x)))
-        diag.update(buildIdCount=len(ids),buildIdLengths=sorted(len(x) for x in ids)[:8],neededCount=len(markers),neededUniqueCount=len(set(needed)),
+        diag.update(buildIdMalformedCount=bad if target in ABI else 0,buildIdCount=len(ids),buildIdLengths=sorted(len(x) for x in ids)[:8],neededCount=len(markers),neededUniqueCount=len(set(needed)),
                     neededNames=safe_names[:64],otherNeededNameSha256=sorted({hashlib.sha256(x.encode()).hexdigest() for x in needed if not safe(x)})[:64],
                     neededMalformedCount=max(0,len(markers)-len(needed)))
-        if len(ids)!=1:diag["status"]="BUILD_ID_MISSING_OR_DUPLICATE"
+        if target in ABI and bad:diag["status"]="BUILD_ID_MALFORMED"
+        elif len(ids)!=1:diag["status"]="BUILD_ID_MISSING_OR_DUPLICATE"
         elif target in ABI and len(ids[0])!=40:diag["status"]="ANDROID_BUILD_ID_NOT_SHA1"
         elif not needed or len(set(needed))!=len(needed) or (target in ABI and (len(needed)!=len(markers) or len(needed)>64)):diag["status"]="NEEDED_MISSING_DUPLICATE_OR_MALFORMED"
         else:
@@ -209,7 +295,7 @@ def bounded_readelf(path,cwd):
     # Actual hosted Linux GNU readelf only; never execute the linked binary.
     # Read at most 4MiB plus one byte before terminating this owned process.
     p=subprocess.Popen(["readelf","-W","-n","-d",str(path)],cwd=cwd,stdin=subprocess.DEVNULL,
-                       stdout=subprocess.PIPE,stderr=subprocess.DEVNULL)
+                       stdout=subprocess.PIPE,stderr=subprocess.DEVNULL,env=dict(os.environ,LC_ALL="C"))
     cap=4<<20;out=bytearray();deadline=time.monotonic()+60
     try:
         with selectors.DefaultSelector() as sel:
@@ -234,7 +320,20 @@ def elf_identity(path,cwd,*,target,phase):
     except (ValueError,OSError,subprocess.SubprocessError):
         print("ELF_IDENTITY_OBSERVATION "+json.dumps({"target":target,"phase":phase,"status":"READELF_UNAVAILABLE"},sort_keys=True,separators=(",",":")),flush=True)
         raise ValueError("ELF readelf unavailable") from None
-    return readelf_identity(raw,target=target,phase=phase)
+    if target not in ABI:return readelf_identity(raw,target=target,phase=phase)
+    observed=None;note=None;note_status="MALFORMED_OR_UNAVAILABLE"
+    try:observed=readelf_identity(raw,target=target,phase=phase)
+    except ValueError:pass
+    try:
+        note=raw_gnu_note(path,target=target);note_status="PRESENT"
+    except ValueError as exc:
+        if str(exc)=="raw GNU build-id missing":note_status="ABSENT"
+        elif str(exc)=="raw GNU build-id duplicate":note_status="DUPLICATE"
+    except (OSError,struct.error):pass
+    status="CONCORDANT" if observed and note and observed["buildId"]==note["buildId"] else "RAW_NOTE_OR_READELF_NONPASS"
+    print("ELF_RAW_NOTE_OBSERVATION "+json.dumps({"target":target,"phase":phase,"status":status,"rawNoteStatus":note_status,"rawNote":note},sort_keys=True,separators=(",",":")),flush=True)
+    need(status=="CONCORDANT","ELF readelf and raw GNU build-id proof missing or mismatched")
+    return observed
 
 
 def bind_binary(part,target,receipt,source,product):

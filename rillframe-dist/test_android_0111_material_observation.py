@@ -1,4 +1,4 @@
-import gzip,hashlib,io,json,tarfile,tempfile,unittest,zipfile
+import gzip,hashlib,io,json,tarfile,tempfile,unittest,zipfile,struct,sys,os
 from pathlib import Path,PurePosixPath
 from unittest.mock import patch
 import android_0111_link_observer as O
@@ -30,14 +30,14 @@ class ObserverTests(unittest.TestCase):
         # Text below is a synthetic parser fixture, not raw hosted readelf output.
         needed=["liblog.so","libjnigraphics.so","libandroid.so","libdl.so","libm.so","libc.so"]
         rows="".join(f" 0x00000001 (NEEDED) Shared library: [{name}]\n" for name in needed)
-        marker="    Build ID: "+"a"*40+"\n"
+        marker="  GNU  0x00000014\tNT_GNU_BUILD_ID (unique build ID bitstring)\t Build ID: "+"a"*40+"\n"
         output=io.StringIO()
         with contextlib.redirect_stdout(output):
             for target in M.TARGETS["android"]:
                 with self.assertRaisesRegex(ValueError,"build-id"):M.readelf_identity(rows.encode(),target=target,phase="raw-linked")
                 result=M.readelf_identity((marker+rows).encode(),target=target,phase="raw-linked")
                 self.assertEqual(result["buildId"],"a"*40);self.assertEqual(result["needed"],needed)
-                for text in (marker+marker+rows,"Build ID: abc\n"+rows,marker+rows+rows,marker+" 0x1 (NEEDED) Shared library: [/private/path]\n"+rows):
+                for text in (marker+marker+rows," GNU  0x00000002\tNT_GNU_BUILD_ID (unique build ID bitstring)\t Build ID: abcd\n"+rows,marker+rows+rows,marker+" 0x1 (NEEDED) Shared library: [/private/path]\n"+rows):
                     with self.assertRaises(ValueError):M.readelf_identity(text.encode(),target=target,phase="packaged")
         self.assertNotIn("/private/path",output.getvalue())
         events=[json.loads(x.split(" ",1)[1]) for x in output.getvalue().splitlines()]
@@ -45,6 +45,63 @@ class ObserverTests(unittest.TestCase):
         self.assertEqual(events[1]["status"],"IDENTITY_OBSERVED")
         self.assertEqual(events[3]["status"],"ANDROID_BUILD_ID_NOT_SHA1")
         self.assertEqual(events[4]["status"],"NEEDED_MISSING_DUPLICATE_OR_MALFORMED")
+    def test_exact_wide_and_narrow_note_grammar_reject_forgery(self):
+        digest="a"*40
+        header=" GNU  0x00000014\tNT_GNU_BUILD_ID (unique build ID bitstring)"
+        wide=header+"\t Build ID: "+digest+"\n"
+        narrow=header+"\n    Build ID: "+digest+"\n"
+        for text in (wide,narrow):
+            self.assertEqual(M.gnu_note_ids(text),([digest],0))
+        for text in ("    Build ID: "+digest,wide.replace("GNU  ","OTHER  "),
+                     wide.replace("0x00000014","0x00000015"),wide.replace(digest,digest.upper()),
+                     wide+"Build ID: "+digest,wide.replace("Build ID:","Build ID: invalid")):
+            ids,bad=M.gnu_note_ids(text);self.assertGreater(bad,0)
+        self.assertEqual(M.gnu_note_ids(wide+wide),([digest,digest],0))
+
+    def test_raw_elf_note_physical_alias_and_distinct_duplicates(self):
+        def image(target,*,repeat=False,typ=3,name=b"GNU\0",desc=b"a"*20):
+            machine,cl={"aarch64-linux-android":(183,2),"armv7-linux-androideabi":(40,1),"x86_64-linux-android":(62,2)}[target]
+            ident=b"\x7fELF"+bytes((cl,1,1))+b"\0"*9
+            note=struct.pack("<III",len(name),len(desc),typ)+name+b"\0"*((-len(name))%4)+desc+b"\0"*((-len(desc))%4)
+            if repeat:note+=note
+            ehfmt="<HHIQQQIHHHHHH" if cl==2 else "<HHIIIIIHHHHHH"
+            phfmt="<IIQQQQQQ" if cl==2 else "<IIIIIIII"
+            shfmt="<IIQQQQIIQQ" if cl==2 else "<IIIIIIIIII"
+            ehsize=16+struct.calcsize(ehfmt);phsize=struct.calcsize(phfmt);shsize=struct.calcsize(shfmt)
+            shoff=ehsize+phsize;off=shoff+shsize
+            header=ident+struct.pack(ehfmt,3,machine,1,0,ehsize,shoff,0,ehsize,phsize,1,shsize,1,0)
+            ph=struct.pack(phfmt,*((4,0,off,0,0,len(note),len(note),4) if cl==2 else (4,off,0,0,len(note),len(note),0,4)))
+            sh=struct.pack(shfmt,0,7,0,0,off,len(note),0,0,4,0)
+            return header+ph+sh+note
+        with tempfile.TemporaryDirectory() as d:
+            path=Path(d)/"elf"
+            for target in M.TARGETS["android"]:
+                path.write_bytes(image(target))
+                result=M.raw_gnu_note(path,target=target)
+                self.assertEqual(result["buildId"],(b"a"*20).hex())
+                self.assertEqual(result["descriptorOffset"],result["noteOffset"]+16)
+                for bad in (image(target,repeat=True),image(target,typ=2),image(target,name=b"GNU"),image(target,desc=b"a"*16),image(target)[:-1]):
+                    path.write_bytes(bad)
+                    with self.assertRaises(ValueError):M.raw_gnu_note(path,target=target)
+            path.write_bytes(image("x86_64-linux-android"))
+            note=M.raw_gnu_note(path,target="x86_64-linux-android")
+            wide=(" GNU  0x00000014\tNT_GNU_BUILD_ID (unique build ID bitstring)\t Build ID: "+note["buildId"]+"\n 0x1 (NEEDED) Shared library: [libc.so]\n").encode()
+            with patch.object(M,"bounded_readelf",return_value=wide):
+                self.assertEqual(M.elf_identity(path,Path(d),target="x86_64-linux-android",phase="raw-linked")["buildId"],note["buildId"])
+            with patch.object(M,"bounded_readelf",return_value=wide.replace(note["buildId"].encode(),b"b"*40)):
+                with self.assertRaisesRegex(ValueError,"mismatched"):M.elf_identity(path,Path(d),target="x86_64-linux-android",phase="packaged")
+
+    @unittest.skipUnless(sys.platform=="linux" and os.environ.get("GITHUB_ACTIONS")=="true","actual GNU hosted fixture only")
+    def test_actual_gnu_wide_system_elf_preflight(self):
+        # Existing Ubuntu ELF, no compile/SDK/network. Fail early if actual GNU
+        # formatting or raw note parser does not agree before the costly build.
+        print("GNU_WIDE_SYSTEM_ELF_FIXTURE_ONLY_BEGIN",flush=True)
+        path=Path("/usr/bin/ls").resolve()
+        result=M.elf_identity(path,path.parent,target="x86_64-linux-android",phase="raw-linked")
+        self.assertEqual(len(result["buildId"]),40)
+        self.assertEqual(M.raw_gnu_note(path,target="x86_64-linux-android")["buildId"],result["buildId"])
+        print("GNU_WIDE_SYSTEM_ELF_FIXTURE_ONLY_PASS",flush=True)
+
     def test_all_abi_failures_still_observe_remaining(self):
         import contextlib
         with tempfile.TemporaryDirectory() as t:

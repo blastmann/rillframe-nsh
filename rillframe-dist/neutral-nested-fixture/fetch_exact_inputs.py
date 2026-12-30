@@ -41,7 +41,9 @@ def bounded(url,out,length,digest):
  need(total==length and h.hexdigest()==digest,"download bytes/hash mismatch")
 def artifact(kind,token,root,pair=None):
  pin=(PINS if pair is None else pair["producers"])[kind];aid=pin["artifactId"];length=pin["zipBytes"];digest=pin["zipSha256"]
- (P.online_identity if pair is None else F.online_identity)(kind,pin,lambda q:metadata(BASE+"/"+q,token))
+ if pair is None:P.online_identity(kind,pin,lambda q:metadata(BASE+"/"+q,token))
+ elif pair["scope"]=="frozen-quickjs-path-android-cli-pair-inputs-not-native-or-release":F.online_identity(kind,pin,lambda q:metadata(BASE+"/"+q,token),quickjs_path=True)
+ else:F.online_identity(kind,pin,lambda q:metadata(BASE+"/"+q,token))
  try:
   with auth_read(f"{BASE}/actions/artifacts/{aid}/zip",token):raise ValueError("artifact redirect expected")
  except urllib.error.HTTPError as e:
@@ -95,7 +97,7 @@ def validate_inputs(root,android,cli,kotlin,wheel,pair=None):
    for key in ("product","report"):
     P.verify_attestation(result[key],pin,result["subjects"])
   else:
-   result=F.verify_artifact(kind,archive.read_bytes(),pin,proof)
+   result=F.verify_artifact(kind,archive.read_bytes(),pin,proof,quickjs_path=True) if pair["scope"]=="frozen-quickjs-path-android-cli-pair-inputs-not-native-or-release" else F.verify_artifact(kind,archive.read_bytes(),pin,proof)
    F.verify_attestations(result,pin)
    proofs.append(result["lockSelection"])
   if kind=="android":

@@ -1,5 +1,5 @@
 """Frozen 0.11.1 Android/Linux candidate input verification; no release or native authority."""
-import io, json, re, struct, zipfile
+import io, json, os, re, struct, zipfile
 from pathlib import Path
 import android_0111_cross_run_promotion as P
 from android_aar import verify_aar
@@ -25,27 +25,48 @@ def names(kind):
     part="android" if kind=="android" else "linux"
     return f"out/{part}/"+("nsh.aar" if kind=="android" else "nsh"),f"out/{part}/"+("candidate.json" if kind=="android" else "receipt.json"),f"out/{part}/LICENSE-APACHE"
 
-def read_pair(raw,expected_sha):
+def validate_producer(kind,x,*,quickjs_path=False):
+    P.shape(x,"recipe tree run job artifactId artifactName zipBytes zipSha256 productBytes productSha256 receiptSha256 reportSha256 subjects"+(" sdkSha256" if kind=="android" else ""))
+    need(all(P.hex40(x[k]) for k in ("recipe","tree")) and all(P.positive(x[k]) for k in ("run","job","artifactId","zipBytes","productBytes")) and x["zipBytes"]<=512<<20 and x["productBytes"]<=256<<20 and all(P.hex64(x[k]) for k in ("zipSha256","productSha256","reportSha256","receiptSha256")),"frozen producer pin shape")
+    product,receipt,_=names(kind);report="evidence/material-observation.json";subs=x["subjects"]
+    core={product,receipt,report}|ADDITIONAL[kind]
+    if quickjs_path:
+        import android_0111_quickjs_native_pair_profile as Q
+        allowed_name=Q.ARTIFACT_NAMES[kind];allowed=core|ANDROID_RELINK_SIDECARS if kind=="android" else core
+    else:
+        allowed_name=ANDROID_RELINK_ARTIFACT_NAME if kind=="android" and x["artifactName"]==ANDROID_RELINK_ARTIFACT_NAME else ARTIFACT_NAMES[kind]
+        allowed=core|ANDROID_RELINK_SIDECARS if allowed_name==ANDROID_RELINK_ARTIFACT_NAME else core
+    need(x["artifactName"]==allowed_name and type(subs) is dict and set(subs)==allowed,"frozen artifact mode and exact attested subject set")
+    for n,row in subs.items():P.shape(row,"bytes sha256");need(P.positive(row["bytes"]) and row["bytes"]<=256<<20 and P.hex64(row["sha256"]),"frozen subject pin")
+    need(subs[product]=={"bytes":x["productBytes"],"sha256":x["productSha256"]} and subs[receipt]["sha256"]==x["receiptSha256"] and subs[report]["sha256"]==x["reportSha256"],"frozen subject manifest mismatch")
+    if kind=="android":need(subs["evidence/preinstalled-sdk.json"]["sha256"]==x["sdkSha256"],"frozen SDK pin")
+
+def read_pair(raw,expected_sha,*,quickjs_path=False):
+    need(type(quickjs_path) is bool,"exact frozen pair mode")
+    if quickjs_path:
+        import android_0111_quickjs_native_pair_profile as Q
+        scope,upstream=Q.SCOPE,Q.UPSTREAM
+    else:scope,upstream="frozen-four-patch-android-cli-pair-inputs-not-native-or-release",UPSTREAM
     need(P.hex64(expected_sha) and P.sha(raw)==expected_sha,"frozen pair exact reviewed digest")
     p=P.parse(raw);need(P.pack(p)==raw,"frozen pair canonical bytes")
     P.shape(p,"schema scope upstream producers nativeStatus rightsApproved releaseAuthorized consumerDefaultAuthorized")
-    need(type(p["schema"]) is int and p["schema"]==2 and p["scope"]=="frozen-four-patch-android-cli-pair-inputs-not-native-or-release" and p["upstream"]==UPSTREAM and p["nativeStatus"]=="NOT_RUN" and all(p[k] is False for k in ("rightsApproved","releaseAuthorized","consumerDefaultAuthorized")),"frozen pair scope")
+    need(type(p["schema"]) is int and p["schema"]==2 and p["scope"]==scope and p["upstream"]==upstream and p["nativeStatus"]=="NOT_RUN" and all(p[k] is False for k in ("rightsApproved","releaseAuthorized","consumerDefaultAuthorized")),"frozen pair scope")
     P.shape(p["producers"],"android linux")
-    for kind,x in p["producers"].items():
-        P.shape(x,"recipe tree run job artifactId artifactName zipBytes zipSha256 productBytes productSha256 receiptSha256 reportSha256 subjects"+(" sdkSha256" if kind=="android" else ""))
-        need(all(P.hex40(x[k]) for k in ("recipe","tree")) and all(P.positive(x[k]) for k in ("run","job","artifactId","zipBytes","productBytes")) and x["zipBytes"]<=512<<20 and x["productBytes"]<=256<<20 and all(P.hex64(x[k]) for k in ("zipSha256","productSha256","reportSha256","receiptSha256")),"frozen producer pin shape")
-        product,receipt,_=names(kind);report="evidence/material-observation.json";subs=x["subjects"]
-        core={product,receipt,report}|ADDITIONAL[kind]
-        allowed_name=ANDROID_RELINK_ARTIFACT_NAME if kind=="android" and x["artifactName"]==ANDROID_RELINK_ARTIFACT_NAME else ARTIFACT_NAMES[kind]
-        allowed=core|ANDROID_RELINK_SIDECARS if allowed_name==ANDROID_RELINK_ARTIFACT_NAME else core
-        need(x["artifactName"]==allowed_name and type(subs) is dict and set(subs)==allowed,"frozen artifact mode and exact attested subject set")
-        for n,row in subs.items():P.shape(row,"bytes sha256");need(P.positive(row["bytes"]) and row["bytes"]<=256<<20 and P.hex64(row["sha256"]),"frozen subject pin")
-        need(subs[product]=={"bytes":x["productBytes"],"sha256":x["productSha256"]} and subs[receipt]["sha256"]==x["receiptSha256"] and subs[report]["sha256"]==x["reportSha256"],"frozen subject manifest mismatch")
-        if kind=="android":need(subs["evidence/preinstalled-sdk.json"]["sha256"]==x["sdkSha256"],"frozen SDK pin")
-    a,l=(p["producers"][k] for k in ("android","linux"));need(all(a[k]!=l[k] for k in ("recipe","run","job","artifactId","zipSha256","productSha256")),"frozen producers alias")
+    for kind,x in p["producers"].items():validate_producer(kind,x,quickjs_path=quickjs_path)
+    a,l=(p["producers"][k] for k in ("android","linux"))
+    if quickjs_path:
+        need(a["recipe"]==l["recipe"] and a["tree"]==l["tree"] and all(a[k]!=l[k] for k in ("run","job","artifactId","zipSha256","productSha256")),"same recipe independent deterministic producers")
+    else:need(all(a[k]!=l[k] for k in ("recipe","run","job","artifactId","zipSha256","productSha256")),"frozen producers alias")
     return p
 
 def load_native_pair():
+    mode=os.environ.get("NSH_QUICKJS_NATIVE_PAIR","false");need(mode in ("true","false"),"exact native pair profile")
+    if mode=="true":
+        import android_0111_quickjs_native_pair_profile as Q
+        need(type(Q.NATIVE_PAIR_ADMITTED_SHA) is str and Q.NATIVE_PAIR_ADMITTED_SHA==Q.REVIEWED_PAIR_SHA and P.hex64(Q.REVIEWED_REPRODUCTION_SHA),"deterministic native pair/reproduction admission not reviewed")
+        pair=read_pair(P.G.read_file(Q.PAIR_FILE,65536,Q.NATIVE_PAIR_ADMITTED_SHA),Q.NATIVE_PAIR_ADMITTED_SHA,quickjs_path=True)
+        Q.compare_identity(pair,P.G.read_file(Q.REPRODUCTION_FILE,65536,Q.REVIEWED_REPRODUCTION_SHA),Q.REVIEWED_REPRODUCTION_SHA,validate_producer)
+        return pair
     # No environment override, historical fixture or present review candidate
     # can authorize a native run. Change this explicit source pin only after
     # exact final Android producer (which may contain new relink bytes) review.
@@ -56,13 +77,14 @@ def pair_marker(pair):
     a,l=(pair["producers"][k] for k in ("android","linux"))
     return {"producerPairSha256":P.sha(P.pack(P.pair_producers(pair))),"androidAarSha256":a["productSha256"],"linuxCliSha256":l["productSha256"],"androidArtifactId":a["artifactId"],"linuxArtifactId":l["artifactId"]}
 
-def online_identity(kind,p,api):
+def online_identity(kind,p,api,*,quickjs_path=False):
+    if quickjs_path:validate_producer(kind,p,quickjs_path=True)
     art=api(f'actions/artifacts/{p["artifactId"]}');run=api(f'actions/runs/{p["run"]}');job=api(f'actions/jobs/{p["job"]}');commit=api(f'commits/{p["recipe"]}')
     need((art.get("id"),art.get("name"),art.get("size_in_bytes"),art.get("digest"),art.get("expired"))==(p["artifactId"],p["artifactName"],p["zipBytes"],"sha256:"+p["zipSha256"],False) and art.get("workflow_run",{}).get("id")==p["run"] and art["workflow_run"].get("head_sha")==p["recipe"],"frozen actual artifact identity")
     need((run.get("id"),run.get("head_sha"),run.get("head_branch"),run.get("workflow_id"),run.get("path"),run.get("event"),run.get("run_attempt"),run.get("status"),run.get("conclusion"))==(p["run"],p["recipe"],P.REF.removeprefix("refs/heads/"),P.WORKFLOW_ID,P.WORKFLOW,"workflow_dispatch",1,"completed","success"),"frozen actual producer run identity")
     need(commit.get("sha")==p["recipe"] and commit.get("commit",{}).get("tree",{}).get("sha")==p["tree"],"frozen actual producer tree")
     need((job.get("id"),job.get("run_id"),job.get("name"),job.get("status"),job.get("conclusion"))==(p["job"],p["run"],JOB_NAMES[kind],"completed","success"),"frozen actual producer job")
-    if kind=="android" and p["artifactName"]==ANDROID_RELINK_ARTIFACT_NAME:
+    if kind=="android" and (quickjs_path or p["artifactName"]==ANDROID_RELINK_ARTIFACT_NAME):
         for step in STEPS[kind][:-1]+(ANDROID_RELINK_PREFLIGHT_STEP,ANDROID_RELINK_UPLOAD_STEP):P.job_step(job,step)
         old=[x for x in job["steps"] if x.get("name")==STEPS[kind][-1]]
         need(len(old)==1 and old[0].get("status")=="completed" and old[0].get("conclusion")=="skipped","old Android upload must not also run")
@@ -70,11 +92,17 @@ def online_identity(kind,p,api):
         for step in STEPS[kind]:P.job_step(job,step)
     return True
 
-def lock_binding(info,report,p):
-    u=UPSTREAM
+def lock_binding(info,report,p,*,quickjs_path=False):
+    if quickjs_path:
+        import android_0111_quickjs_native_pair_profile as Q
+        u=Q.UPSTREAM
+    else:u=UPSTREAM
     need((info.get("repository"),info.get("tag"),info.get("commit"),info.get("tree"),info.get("recipe"),info.get("run"),info.get("attempt"),info.get("candidateOnly"),info.get("licenseSha256"))==(u["repository"],"v"+u["version"],u["commit"],u["tree"],p["recipe"],str(p["run"]),"1",True,P.G.LICENSE),"frozen producer source/run")
     need(info["cargoLockSha256"]==report["cargoLockSha256"]==u["lockSha256"] and report["source"]==u["commit"] and report["tree"]==u["tree"] and report["candidateReceiptSha256"]==p["receiptSha256"] and report["productSha256"]==p["productSha256"],"frozen producer lock/report/product")
-    proof=info["lockSelection"];need(proof==report["lockSelection"] and proof["mode"]=="FROZEN_CANDIDATE_ONLY" and proof["lockSha256"]==u["lockSha256"] and proof["receiptSha256"]==u["resolverReceiptSha256"] and all(proof[k] is False for k in ("producerActivated","rightsApproved","releaseAuthorized")) and all(proof[k]=="NOT_RUN" for k in ("build","native","relink")),"frozen lock selection proof scope")
+    proof=info["lockSelection"]
+    if quickjs_path:
+        Q.proof_equal(proof);Q.proof_equal(report["lockSelection"]);Q.graph_material(report)
+    else:need(proof==report["lockSelection"] and proof["mode"]=="FROZEN_CANDIDATE_ONLY" and proof["lockSha256"]==u["lockSha256"] and proof["receiptSha256"]==u["resolverReceiptSha256"] and all(proof[k] is False for k in ("producerActivated","rightsApproved","releaseAuthorized")) and all(proof[k]=="NOT_RUN" for k in ("build","native","relink")),"frozen lock selection proof scope")
     return proof
 
 def android_relink_sidecars(z,report,expected,subjects):
@@ -93,8 +121,9 @@ def android_relink_sidecars(z,report,expected,subjects):
         else:need(j["productLinkerInvoked"] is False,"Android relink preflight scope")
         expected.add(n)
 
-def verify_artifact(kind,raw,p,temp):
+def verify_artifact(kind,raw,p,temp,*,quickjs_path=False):
     """Candidate-only exact inner validation. Caller owns a fresh proof directory."""
+    if quickjs_path:validate_producer(kind,p,quickjs_path=True)
     need(P.file_row(raw)=={"bytes":p["zipBytes"],"sha256":p["zipSha256"]},"frozen artifact wrapper digest")
     z,rows=P.zip_rows(raw);product_name,receipt_name,license_name=names(kind);report_name="evidence/material-observation.json"
     with z:
@@ -102,7 +131,7 @@ def verify_artifact(kind,raw,p,temp):
         for n,v in p["subjects"].items():
             b=z.read(n);need(P.file_row(b)==v,"frozen exact subject bytes");payload[n]=b
         product,receipt,report=(payload[n] for n in (product_name,receipt_name,report_name));lic=z.read(license_name);need(P.sha(lic)==P.G.LICENSE,"frozen license bytes")
-        info=P.parse(receipt);d=P.parse(report);proof=lock_binding(info,d,p)
+        info=P.parse(receipt);d=P.parse(report);proof=lock_binding(info,d,p,quickjs_path=True) if quickjs_path else lock_binding(info,d,p)
         need(d["scope"]=="ACTUAL_MAP_AND_DECLARED_GRAPH_OBSERVATION_NOT_LINKED_BOM" and d["part"]==("android" if kind=="android" else "linux-cli") and d["releaseAuthorized"] is False and d["rightsStatus"]=="NOT_REVIEWED" and set(d["targets"])==set(P.ARCHES[kind]),"frozen material scope")
         expected=set(subjects)|{license_name,"evidence/subject-checksums.txt"};target_product={}
         sums=z.read("evidence/subject-checksums.txt").decode("ascii").splitlines();need(len(sums)==len(subjects) and set(sums)=={h+"  "+n for n,h in subjects.items()},"frozen attested subject sums")

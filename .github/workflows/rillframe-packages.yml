@@ -10,6 +10,10 @@ on:
         description: Run candidate-only native fixture on exact reviewed frozen four-patch Android/Linux pair
         type: boolean
         default: false
+      quickjs_path_pair_candidate:
+        description: Use only independently reviewed deterministic QuickJS Android/Linux pair and separate Linux reproduction review
+        type: boolean
+        default: false
       adb_probe_only:
         description: Run only bounded isolated ADB A/B (no APK, no SDK, no license)
         type: boolean
@@ -52,10 +56,16 @@ jobs:
           EXPECTED_HEAD: ${{ inputs.expected_head }}
           EXPECTED_TREE: ${{ inputs.expected_tree }}
           NSH_FROZEN_PAIR: ${{ inputs.frozen_pair_candidate }}
+          NSH_QUICKJS_NATIVE_PAIR: ${{ inputs.quickjs_path_pair_candidate }}
           PROBE_ONLY: ${{ inputs.adb_probe_only }}
         run: |
           cd rillframe-dist/neutral-nested-fixture
           python3 -B workflow_gate.py
+          case "$NSH_QUICKJS_NATIVE_PAIR" in
+            false) ;;
+            true) test "$NSH_FROZEN_PAIR" = true && test "$PROBE_ONLY" = false || exit 2 ;;
+            *) exit 2 ;;
+          esac
           case "$NSH_FROZEN_PAIR" in
             false) ;;
             true) test "$PROBE_ONLY" = false || exit 2; PYTHONPATH=.. python3 -B -c 'from android_0111_frozen_pair_inputs import load_native_pair; load_native_pair()' || exit 2 ;;
@@ -67,7 +77,7 @@ jobs:
           python3 -B test_hosted_runner.py
           python3 -B test_fetch_inputs.py
           (cd .. && python3 -B -m unittest test_android_0111_cross_run_promotion test_android_0111_release_gate -q)
-          (cd .. && python3 -B -m unittest test_android_0111_frozen_pair_inputs -q)
+          (cd .. && python3 -B -m unittest test_android_0111_frozen_pair_inputs test_android_0111_frozen_pair_rebind_draft test_android_0111_quickjs_native_pair_profile -q)
           python3 -B test_preflight_hosted.py
           python3 -B test_prepare_sdk.py
           python3 -B test_verify_bundle_output.py
@@ -92,6 +102,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           NSH_FROZEN_PAIR: ${{ inputs.frozen_pair_candidate }}
+          NSH_QUICKJS_NATIVE_PAIR: ${{ inputs.quickjs_path_pair_candidate }}
         run: |
           test "$(df --output=avail -B1 "$RUNNER_TEMP" | tail -1)" -ge 12884901888
           mkdir "$RUNNER_TEMP/neutral-fixture"
@@ -113,6 +124,7 @@ jobs:
         shell: bash
         env:
           NSH_FROZEN_PAIR: ${{ inputs.frozen_pair_candidate }}
+          NSH_QUICKJS_NATIVE_PAIR: ${{ inputs.quickjs_path_pair_candidate }}
         run: |
           set -Eeuo pipefail
           source="$GITHUB_WORKSPACE/rillframe-dist/neutral-nested-fixture"

@@ -56,11 +56,23 @@ def map_observations(content,roots,max_files=20000):
     for row in rows.values():row["observedMembers"]=sorted(row["observedMembers"]);row["observedMemberCount"]=len(row["observedMembers"])
     return {"observedOccurrences":occurrences,"files":[rows[k] for k in sorted(rows)],"unresolvedTokenSha256":sorted(unresolved),"linkedClosure":"UNREVIEWED_NOT_COMPLETE"}
 
-def retain_public_map(path,destination):
+def map_path_allowed(token,roots):
+    value=token.rstrip(":,;]")
+    # Only actual reviewed public paths or narrow Rust virtual/temporary paths.
+    # Virtual path labels are not material identities.
+    if ".." in Path(value).parts:return False
+    if any(value==base.as_posix() or value.startswith(base.as_posix().rstrip("/")+"/") for _,base in roots):return True
+    return re.fullmatch(r"/tmp/rustc[A-Za-z0-9_]+(?:/[^\s]+)?",value) is not None or re.fullmatch(r"/rustc/[0-9a-f]{40}(?:/[^\s]+)?",value) is not None or any(value.startswith(p) for p in ("/src/","/rust/","/home/.cargo/","/home/.rustup/"))
+
+
+def retain_public_map(path,destination,roots):
     # Public hosted OSS build map only; no application source, user data,
     # raw compiler environment or credentials. Reject secret-shaped content.
     raw=path.read_bytes();need(0<len(raw)<=256<<20,"map byte bound")
-    need(not re.search(rb"(?:gh[pso]_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,}|[A-Za-z]:[\\/]Users[\\/]|/\.ssh/|/\.aws/|https?://[^\s/]+:[^\s/]+@)",raw),"unexpected sensitive map content")
+    need(not re.search(rb"(?:gh[psour]_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,}|(?i:Bearer)[ \t]+[A-Za-z0-9._~+/=-]{8,}|[A-Za-z]:[\\/]Users[\\/]|/\.ssh/|/\.aws/|/\.config/|https?://[^\s/]+:[^\s/]+@)",raw),"unexpected sensitive map content")
+    text=raw.decode("utf8",errors="strict")
+    for token in re.findall(r"(?<![A-Za-z0-9_./-])(/[^\s()<>\"']+)",text):
+        need(map_path_allowed(token,roots),"unreviewed absolute public map path")
     with destination.open("xb") as f:
         with gzip.GzipFile(filename="",mode="wb",fileobj=f,mtime=0) as gz:gz.write(raw)
     need(destination.stat().st_size<=24<<20,"compressed map cap")
@@ -160,14 +172,22 @@ def bind_binary(part,target,receipt,source,product):
         with tempfile.TemporaryDirectory(prefix="nsh-aar-elf-") as tmp:
             p=Path(tmp)/"libnsh.so"
             with zipfile.ZipFile(product) as z:
-                m=z.getinfo("jni/"+ABI[target]+"/libnsh.so")
-                need(0<m.file_size<=128<<20,"AAR linked member bound")
+                names=z.namelist();expected="jni/"+ABI[target]+"/libnsh.so"
+                need(len(names)==len(set(names))==len({n.casefold() for n in names}) and names.count(expected)==1,"duplicate or missing packaged member")
+                m=z.getinfo(expected)
+                need(not m.is_dir() and m.file_size==receipt["linkedBytes"] and 0<m.file_size<=128<<20,"AAR linked member bound")
                 with z.open(m) as stream,p.open("xb") as out:
                     while chunk:=stream.read(1<<20):out.write(chunk)
                 need(p.stat().st_size==m.file_size,"AAR member size")
             packaged=elf_identity(p,source);packaged_sha=sha(p)
+            # Upstream pack_aar copies symbols/<abi>/libnsh.so, not stripped lib/.
+            need(packaged_sha==receipt["linkedSha256"],"AAR member not byte-identical to observed final link")
     need(packaged["buildId"]==raw["buildId"] and packaged["needed"]==raw["needed"],"packaged ELF build-id/NEEDED mismatch")
-    return {"rawLinkedSha256":receipt["linkedSha256"],"packagedElfSha256":packaged_sha,"rawLinkElf":raw,"packagedElf":packaged,"relation":"CLI_BYTE_IDENTICAL" if part=="linux-cli" else "MATCHED_BUILD_ID_AND_NEEDED_NOT_BYTE_IDENTICAL_CLAIM"}
+    return {"rawLinkedSha256":receipt["linkedSha256"],"packagedElfSha256":packaged_sha,"rawLinkElf":raw,"packagedElf":packaged,"relation":"CLI_BYTE_IDENTICAL" if part=="linux-cli" else "AAR_MEMBER_BYTE_IDENTICAL"}
+
+
+def verify_map_receipt(receipt,target,part,mapfile):
+    need(target in TARGETS[part] and set(receipt)=={"target","package","version","mapSha256","mapBytes","rootExit","linkedOutput","linkedBytes","linkedSha256"} and receipt["target"]==target and receipt["package"]==ROOT_PACKAGES[part] and receipt["version"]=="0.11.1" and type(receipt["rootExit"]) is int and receipt["rootExit"]==0 and receipt["mapSha256"]==sha(mapfile,256<<20) and receipt["mapBytes"]==mapfile.stat().st_size,"actual map receipt mismatch")
 
 
 def main():
@@ -178,17 +198,18 @@ def main():
     need(not call(["git","diff","--exit-code","--quiet","HEAD"],src),"source changes after producer")
     roots=[("workspace",src),("cargo",cargo_home),("rust",Path(call(["rustc","--print","sysroot"],src).decode().strip()).resolve()),("system-usr-lib",Path("/usr/lib").resolve()),("system-lib",Path("/lib").resolve())]
     if args.part=="android":roots.append(("android-ndk",Path(os.environ["ANDROID_NDK_HOME"]).resolve()))
+    roots.append(("runner-temp",runner))
     notice_dir=args.out.parent/"notice-candidates";notice_dir.mkdir(parents=True,exist_ok=False)
     lock=tomllib.loads((src/"Cargo.lock").read_text(encoding="utf8"));result={"scope":"ACTUAL_MAP_AND_DECLARED_GRAPH_OBSERVATION_NOT_LINKED_BOM","part":args.part,"source":SOURCE,"tree":TREE,"cargoLockSha256":LOCK,"productSha256":sha(args.product),"releaseAuthorized":False,"rightsStatus":"NOT_REVIEWED","targets":{}}
     for target in TARGETS[args.part]:
         receipt=json.loads((maps/(target+".json")).read_text(encoding="utf8"));m=maps/(target+".map")
-        need(receipt["target"]==target and receipt["rootExit"]==0 and receipt["mapSha256"]==sha(m,256<<20) and receipt["mapBytes"]==m.stat().st_size,"actual map receipt mismatch")
+        verify_map_receipt(receipt,target,args.part,m)
         metadata=json.loads(call(["cargo","metadata","--locked","--offline","--format-version","1","--filter-platform",target],src))
         rows=inventory(metadata,ROOT_PACKAGES[args.part],src,cargo_home,lock,notice_dir)
         tree_bytes=call(["cargo","tree","--locked","--offline","-p",ROOT_PACKAGES[args.part],"--target",target,"-e","normal,build","--prefix","none","--format","{p}|{f}"],src,16<<20)
         need(tree_bytes.strip(),"missing root-scoped cargo tree")
         linked=map_observations(m.read_text(encoding="utf8",errors="strict"),roots)
-        retained=retain_public_map(m,args.out.parent/(target+".map.gz"))
+        retained=retain_public_map(m,args.out.parent/(target+".map.gz"),roots)
         need(retained["rawMapSha256"]==receipt["mapSha256"],"retained map digest mismatch")
         binary=bind_binary(args.part,target,receipt,src,args.product.resolve())
         result["targets"][target]={"actualMap":receipt,"binaryBinding":binary,"retainedPublicMap":retained,"rootScopedCargoTreeSha256":hashlib.sha256(tree_bytes).hexdigest(),"rootScopedCargoTreeLines":len(tree_bytes.splitlines()),"declaredNormalBuildGraph":rows,"linkedMaterialObservations":linked,"bomStatus":"CANDIDATES_NOT_REVIEWED","sourceUnresolved":sum(r["sourceStatus"]=="UNRESOLVED" for r in rows)}

@@ -128,6 +128,23 @@ jobs:
           echo "a118197b0de55ffab2bc8d5cd03a5e39033cfb53383d6931bc761dec0784891a  $RUNNER_TEMP/kotlin.zip" | sha256sum --check
           unzip -q "$RUNNER_TEMP/kotlin.zip" -d "$RUNNER_TEMP/kotlin"
           echo "KOTLIN_HOME=$RUNNER_TEMP/kotlin/kotlinc" >> "$GITHUB_ENV"
+      - name: Fetch only locked target graph inputs before observed build
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd upstream
+          echo 'b1654ecddebcfddec14f23cce0442e708479602df4f28f6cbdbdf417a68e9cb0  Cargo.lock' | sha256sum -c -
+          if [[ "$NSH_AUDIT_PART" == android ]]; then
+            targets=(aarch64-linux-android armv7-linux-androideabi x86_64-linux-android)
+          else
+            targets=(x86_64-unknown-linux-gnu)
+          fi
+          for target in "${targets[@]}"; do
+            cargo fetch --locked --target "$target"
+            cargo metadata --locked --offline --format-version 1 --filter-platform "$target" >/dev/null
+          done
+          echo 'b1654ecddebcfddec14f23cce0442e708479602df4f28f6cbdbdf417a68e9cb0  Cargo.lock' | sha256sum -c -
+          git diff --exit-code --quiet HEAD
       - name: Build existing exact producer with actual root-link observation
         shell: bash
         run: |

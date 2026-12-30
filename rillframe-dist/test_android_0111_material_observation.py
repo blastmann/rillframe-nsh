@@ -1,5 +1,5 @@
-import gzip,hashlib,io,json,tarfile,tempfile,unittest
-from pathlib import Path
+import gzip,hashlib,io,json,tarfile,tempfile,unittest,zipfile
+from pathlib import Path,PurePosixPath
 from unittest.mock import patch
 import android_0111_link_observer as O
 import android_0111_material_observation as M
@@ -34,9 +34,12 @@ class ObserverTests(unittest.TestCase):
     def test_public_map_retention_exact_and_sensitive_refusal(self):
         with tempfile.TemporaryDirectory() as d:
             root=Path(d);p=root/"link.map";out=root/"link.map.gz";p.write_bytes(b"LOAD /home/runner/project/target/libnsh.rlib\n")
-            r=M.retain_public_map(p,out);self.assertEqual(gzip.decompress(out.read_bytes()),p.read_bytes());self.assertEqual(r["rawMapSha256"],M.sha(p))
+            roots=[("workspace",PurePosixPath("/home/runner/project"))];r=M.retain_public_map(p,out,roots);self.assertEqual(gzip.decompress(out.read_bytes()),p.read_bytes());self.assertEqual(r["rawMapSha256"],M.sha(p))
             p.write_bytes(b"LOAD /home/runner/.ssh/key\n")
-            with self.assertRaises(ValueError):M.retain_public_map(p,root/"forbidden.gz")
+            with self.assertRaises(ValueError):M.retain_public_map(p,root/"forbidden.gz",roots)
+            for raw in (b"LOAD /unreviewed/media/file.a\n",b"ghu_"+b"a"*30,b"ghr_"+b"b"*30,b"Bearer secretTOKEN1234"):
+                p.write_bytes(raw)
+                with self.assertRaises(ValueError):M.retain_public_map(p,root/"forbidden.gz",roots)
     def test_graph_reachability_retains_build_not_dev(self):
         packages=[{"id":i,"name":i,"source":None if i=="app" else "registry+https://example.invalid"} for i in ("app","normal","build","dev")]
         nodes=[{"id":"app","deps":[{"pkg":"normal","dep_kinds":[{"kind":None}]},{"pkg":"build","dep_kinds":[{"kind":"build"}]},{"pkg":"dev","dep_kinds":[{"kind":"dev"}]}]}]+[{"id":i,"deps":[]} for i in ("normal","build","dev")]
@@ -60,5 +63,25 @@ class ObserverTests(unittest.TestCase):
                 self.assertEqual(M.bind_binary("linux-cli",O.LINUX,receipt,root,product)["relation"],"CLI_BYTE_IDENTICAL")
                 product.write_bytes(b"new artifact")
                 with self.assertRaises(ValueError):M.bind_binary("linux-cli",O.LINUX,receipt,root,product)
+
+    def test_android_packaged_requires_exact_bytes_even_same_id_needed(self):
+        with tempfile.TemporaryDirectory() as d:
+            root=Path(d);folder=root/"target";folder.mkdir();linked=folder/"libnsh.so";linked.write_bytes(b"linked");product=root/"candidate.aar"
+            receipt={"linkedOutput":"target/libnsh.so","linkedBytes":6,"linkedSha256":M.sha(linked)};obs={"buildId":"abcd","needed":["libc.so"],"readelfSha256":"a"*64}
+            target="aarch64-linux-android";name="jni/arm64-v8a/libnsh.so"
+            with patch.object(M,"elf_identity",return_value=obs):
+                with zipfile.ZipFile(product,"w") as z:z.writestr(name,b"linked")
+                self.assertEqual(M.bind_binary("android",target,receipt,root,product)["relation"],"AAR_MEMBER_BYTE_IDENTICAL")
+                # Same size and mocked same build-id/NEEDED are not a byte witness.
+                with zipfile.ZipFile(product,"w") as z:z.writestr(name,b"differ")
+                with self.assertRaisesRegex(ValueError,"not byte-identical"):M.bind_binary("android",target,receipt,root,product)
+                with zipfile.ZipFile(product,"w") as z:z.writestr(name,b"linked");z.writestr(name.upper(),b"linked")
+                with self.assertRaisesRegex(ValueError,"duplicate"):M.bind_binary("android",target,receipt,root,product)
+    def test_exact_map_receipt_root_package_version_target(self):
+        with tempfile.TemporaryDirectory() as d:
+            m=Path(d)/"actual.map";m.write_bytes(b"map");t="aarch64-linux-android";r=dict(target=t,package="nsh-platform-android",version="0.11.1",mapSha256=M.sha(m),mapBytes=3,rootExit=0,linkedOutput="target/libnsh.so",linkedBytes=6,linkedSha256="a"*64)
+            M.verify_map_receipt(r,t,"android",m)
+            for k,v in (("package","nsh-cli"),("version","0.9.0"),("target","x86_64-linux-android"),("rootExit",True)):
+                with self.assertRaises(ValueError):M.verify_map_receipt({**r,k:v},t,"android",m)
 
 if __name__=="__main__":unittest.main()

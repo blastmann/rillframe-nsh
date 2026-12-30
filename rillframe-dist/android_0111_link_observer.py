@@ -43,6 +43,7 @@ def main():
     if part not in ("android","linux-cli"):raise RuntimeError("unexpected part")
     compiler,*args=sys.argv[1:];package=os.environ.get("CARGO_PKG_NAME","");version=os.environ.get("CARGO_PKG_VERSION","");target=final_target(part,package,args)
     if target:
+        if version!="0.11.1":raise RuntimeError("unexpected observed root package version")
         # Exclusive reservation prevents ambiguous duplicate final links. Map
         # is an observation side-effect, not a claim of byte equivalence.
         with (root/(target+".intent")).open("x",encoding="utf8") as f:f.write(package+"\n")

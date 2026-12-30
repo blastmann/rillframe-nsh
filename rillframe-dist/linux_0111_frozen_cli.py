@@ -1,9 +1,9 @@
-"""Frozen Linux CLI candidate gate. No reviewed effective driver yet.
+"""Frozen Linux CLI candidate gate. Driver observed; effective linker blocked.
 
-Historical Linux proof used an implicit driver. Never infer an exact current
-driver from it, never use PATH/which("cc"), and never substitute an ambient
-driver. Future actual hosted source-only pin observation requires separate
-review; this file intentionally blocks the frozen CLI build until then.
+Historical Linux proof used an implicit driver. The separate actual hosted
+discovery now identifies the exact explicit cc driver; never use PATH/which
+or substitute an ambient driver. Effective subprocess linker audit remains
+separately unimplemented and this file intentionally blocks the frozen build.
 """
 import contextlib
 import hashlib
@@ -21,9 +21,13 @@ from android_0111_root_link_witness import (
 )
 
 TARGET="x86_64-unknown-linux-gnu"
-# Do not populate from an assumed compiler, package version or historic implicit
-# link. Replace only through independently reviewed actual same-scope evidence.
-REVIEWED_LINUX_DRIVER=None
+# Exact actual hosted read-only driver discovery, run52739664297/job163229424847.
+# This pin identifies the driver only; GCC returned bare ld and Rust1.99.1
+# was not observed. The effective subprocess linker remains independently
+# blocked, not inferred from these identities.
+REVIEWED_LINUX_DRIVER={'path': '/usr/bin/cc', 'pin': {'bytes': 1023032, 'name': 'cc', 'pathTokenSha256': 'cb4aa367d4edfbc27b77eba9c551fb7aa7a4ac28c1cce753a8cf1a394db32e0f', 'resolvedPathTokenSha256': 'fb1a3790b7c50ccd050931ec0b071a38094000f715758cabbaa28142e37fed73', 'sha256': '1b99826121ae6682a634e5efe09bd3e3df58ce58e0b28f849114ab5b89139c26'}, 'observationReceiptSha256': '5ce636be7ffe6a4a89175efa88e37aa4f6db3829896f9b20b97fcd15be32ed38'}
+OBSERVATION=Path(__file__).resolve().parent/"candidates/android-cli-0111-four-patches/linux-driver-observation.json"
+REVIEWED_EFFECTIVE_LINKER_AUDIT=None
 
 def reviewed_spec():
     row=REVIEWED_LINUX_DRIVER
@@ -42,6 +46,40 @@ def reviewed_spec():
                      "LINUX_DRIVER_SPEC_PIN")
     return row
 
+def reviewed_observation(spec, path=OBSERVATION):
+    raw=resolver.bounded(path,32<<10)
+    resolver.require(len(raw)==5304 and resolver.sha(raw)==spec["observationReceiptSha256"]
+                     =="5ce636be7ffe6a4a89175efa88e37aa4f6db3829896f9b20b97fcd15be32ed38",
+                     "LINUX_DRIVER_OBSERVATION_BYTES")
+    row=json.loads(raw,object_pairs_hook=resolver.unique)
+    resolver.require(row["scope"]=="FROZEN_LINUX_EXPLICIT_DRIVER_DISCOVERY_ONLY" and row["candidateOnly"] is True
+                     and row["run"]=="52739664297" and row["attempt"]==1 and row["recipe"]=="35b540fde5931ebce556512793e3ecb4749d896d"
+                     and row["tree"]=="a7f6dc24e83ceff7c1d9c24a40fba415ed23569b" and row["target"]==TARGET
+                     and row["driver"]["path"]==spec["path"] and row["driver"]["pin"]==spec["pin"]
+                     and row["driver"]["resolved"]==row["gcc"]["resolved"]=="/usr/bin/x86_64-linux-gnu-gcc-13"
+                     and row["driver"]["fullVersion"]==row["gcc"]["fullVersion"]=="13.3.0"
+                     and row["driver"]["pin"]["sha256"]==row["gcc"]["pin"]["sha256"]
+                     and row["collect2"]["path"]==row["collect2"]["resolved"]=="/usr/libexec/gcc/x86_64-linux-gnu/13/collect2"
+                     and row["ld"]["resolved"]==row["ldAlias"]["resolved"]=="/usr/bin/x86_64-linux-gnu-ld.bfd"
+                     and row["linkerDiscovery"]["reported"]=="ld" and row["linkerDiscovery"]["effectiveLinkerProven"] is False
+                     and row["rustcObservation"]=={"status":"NOT_OBSERVED"}
+                     and all(row[k] is False for k in ("compilerBuildInvoked","linkerInvoked","productBuilt","native","relink","rightsApproved","releaseAuthorized","defaultAuthorized")),
+                     "LINUX_DRIVER_OBSERVATION_SCOPE")
+    for name in ("driver","gcc","collect2","ld","ldAlias","packageQuery"):
+        item=row[name];pin=validate_driver_pin(item["pin"])
+        resolver.require(pin["name"]==PurePosixPath(item["path"]).name
+                         and pin["pathTokenSha256"]==hashlib.sha256(item["path"].encode()).hexdigest()
+                         and pin["resolvedPathTokenSha256"]==hashlib.sha256(item["resolved"].encode()).hexdigest(),
+                         "LINUX_DRIVER_OBSERVATION_PATH_TOKEN")
+    return row
+
+def require_effective_linker_audit():
+    # No caller can mint an audit by setting an environment variable. A future
+    # separately reviewed implementation must prove actual successful exec
+    # identity during the final root invocation (see evidence plan).
+    resolver.require(REVIEWED_EFFECTIVE_LINKER_AUDIT is None,"LINUX_EFFECTIVE_LINKER_AUDIT_UNIMPLEMENTED")
+    raise ValueError("LINUX_EFFECTIVE_LINKER_AUDIT_NOT_ADMITTED")
+
 def require_reviewed_linux_driver(root,env):
     # Source/recipe/run identity and exact opt-in, like Android. No actual
     # compiler invocation here. The missing reviewed pin fails before probing
@@ -55,11 +93,19 @@ def require_reviewed_linux_driver(root,env):
                      and type(pins) is dict and set(pins)=={TARGET}
                      and expected_driver_pin(env,TARGET)==spec["pin"],
                      "LINUX_CANDIDATE_ROOT_WITNESS_REQUIRED")
-    path=lexical_driver(spec["path"])
+    observation=reviewed_observation(spec)
+    resolver.require(env.get("ImageOS")==observation["image"] and env.get("ImageVersion")==observation["imageVersion"],
+                     "LINUX_DRIVER_IMAGE_DRIFT")
+    require_effective_linker_audit()
+    # Deliberately unreachable until a separately reviewed actual effective-linker
+    # audit replaces the hard-stop. The complete discovered tool set must match.
     with contextlib.ExitStack() as stack:
-        held=Held(stack,path.resolve(strict=True),256<<20)
-        resolver.require(actual_driver_pin(path,held)==spec["pin"],"LINUX_DRIVER_CURRENT_IDENTITY")
-        held.recheck()
+        for name in ("driver","gcc","collect2","ld","ldAlias","packageQuery"):
+            row=observation[name];path=lexical_driver(row["path"]);resolved=path.resolve(strict=True)
+            resolver.require(str(resolved)==row["resolved"],"LINUX_DRIVER_CURRENT_IDENTITY")
+            held=Held(stack,resolved,256<<20)
+            resolver.require(actual_driver_pin(path,held)==row["pin"],"LINUX_DRIVER_CURRENT_IDENTITY")
+            held.recheck()
     # The real final-root witness holds actual bytes through the real driver.
     # The source gate above is only a preflight; no native/relink authority.
     return spec

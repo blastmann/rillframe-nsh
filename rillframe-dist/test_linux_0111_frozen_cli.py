@@ -17,12 +17,36 @@ def fixture():
             "resolvedPathTokenSha256":"b"*64},"observationReceiptSha256":"c"*64}
 
 class DriverGateTests(unittest.TestCase):
-    def test_current_driver_absent_blocks_before_probe_or_build(self):
-        self.assertIsNone(linux.REVIEWED_LINUX_DRIVER)
-        with patch.object(linux,"hosted_stage_gate") as hosted,patch.object(linux,"Held") as held:
+    def test_missing_driver_blocks_before_probe_or_build(self):
+        with patch.object(linux,"REVIEWED_LINUX_DRIVER",None),patch.object(linux,"hosted_stage_gate") as hosted,patch.object(linux,"Held") as held:
             with self.assertRaisesRegex(ValueError,"LINUX_DRIVER_PIN_NOT_REVIEWED"):
                 linux.require_reviewed_linux_driver(Path("."),{"NSH_AUDIT_ROOT_WITNESS":"1"})
             hosted.assert_not_called();held.assert_not_called()
+    def test_actual_driver_observation_exact_but_effective_linker_blocked(self):
+        spec=linux.reviewed_spec();row=linux.reviewed_observation(spec)
+        self.assertEqual(spec["path"],"/usr/bin/cc")
+        self.assertEqual(spec["pin"]["sha256"],"1b99826121ae6682a634e5efe09bd3e3df58ce58e0b28f849114ab5b89139c26")
+        self.assertFalse(row["linkerDiscovery"]["effectiveLinkerProven"])
+        self.assertEqual(row["rustcObservation"],{"status":"NOT_OBSERVED"})
+        self.assertIsNone(linux.REVIEWED_EFFECTIVE_LINKER_AUDIT)
+        env={"NSH_AUDIT_ROOT_WITNESS":"1","NSH_AUDIT_ROOT_DRIVER_PINS":json.dumps({linux.TARGET:spec["pin"]}),"ImageOS":row["image"],"ImageVersion":row["imageVersion"]}
+        with patch.object(linux.sys,"platform","linux"),patch.object(linux.platform,"machine",return_value="x86_64"),patch.object(linux,"hosted_stage_gate"),patch.object(linux,"Held") as held:
+            with self.assertRaisesRegex(ValueError,"LINUX_EFFECTIVE_LINKER_AUDIT_NOT_ADMITTED"):
+                linux.require_reviewed_linux_driver(Path("."),env)
+            held.assert_not_called()
+            with self.assertRaisesRegex(ValueError,"LINUX_DRIVER_IMAGE_DRIFT"):
+                linux.require_reviewed_linux_driver(Path("."),{**env,"ImageVersion":"20270101.1.1"})
+    def test_observation_digest_and_scope_cannot_be_relabelled(self):
+        spec=linux.reviewed_spec();row=linux.reviewed_observation(spec)
+        with tempfile.TemporaryDirectory() as tmp:
+            path=Path(tmp)/"forged.json"
+            for key,value in (("effectiveLinkerProven",True),("rustcObservation",{"status":"OBSERVED"}),("productBuilt",True)):
+                path.write_text(json.dumps({**row,key:value}))
+                with self.assertRaisesRegex(ValueError,"LINUX_DRIVER_OBSERVATION_BYTES"):
+                    linux.reviewed_observation(spec,path)
+        with patch.object(linux,"REVIEWED_EFFECTIVE_LINKER_AUDIT",{"approved":True}):
+            with self.assertRaisesRegex(ValueError,"LINUX_EFFECTIVE_LINKER_AUDIT_UNIMPLEMENTED"):
+                linux.require_effective_linker_audit()
     def test_fixture_pin_canonical_source(self):
         spec=fixture()
         with patch.object(linux,"REVIEWED_LINUX_DRIVER",spec):

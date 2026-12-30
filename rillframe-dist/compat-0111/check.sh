@@ -23,3 +23,7 @@ java -classpath "$work/test:$android:$KOTLIN_HOME/lib/kotlin-stdlib.jar" com.lon
 
 python3 -B "$here/wire_roundtrip.py" upstream
 python3 -B "$here/source_test.py" upstream
+
+python3 -B "$here/lifecycle_source.py" upstream
+javac --release 17 -encoding UTF-8 -classpath "$cp" -d "$work/test" "$here/LifecycleTest.java"
+java -classpath "$work/test:$cp" com.longbridge.nsh.LifecycleTest

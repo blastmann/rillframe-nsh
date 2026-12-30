@@ -1,0 +1,5 @@
+# Linux frozen CLI driver observation: first actual nonpass
+
+Existing registered workflow454414093, manual attempt1 run52737968765, job163223754426, candidate recipe c916cabec2e7ca6c78832b62f7994d25550d8163/tree4ffeec5c7f86fc2709097a8e8b4ea73e84ca9640. Checkout/guard/source tests 9/9 succeeded. Actual readonly driver observation failed with generic LINUX_DRIVER_DISCOVERY_NONPASS exit1. Public raw job log19049 bytes SHA256 80ed98e34b9ea94dbaf3b2553ccf245a6d4031843d020566407f46aed1fcd49a; artifact upload skipped, count0. Product observe, resolver and synthetic root-scope jobs all skipped. Exact failed predicate is unknown. No effective linker, compiler build, root-link witness, toolchain install, source/rights/native/relink or release proof.
+
+The next source-only correction reports strictly enumerated lifecycle stage and validation reason, numeric bounded OS errno or unknown; it must never emit arbitrary exception strings or raw paths/env. All existing validation and observation scope remain unchanged. A new separately reviewed hosted diagnostic is needed; no blind retry, scope widening or candidate driver pin from this failure.

@@ -47,4 +47,28 @@ class TestDiscovery(unittest.TestCase):
         self.assertEqual(D.version(b"cc (Ubuntu 13.3.0-6ubuntu2~24.04) 13.3.0\nCopyright\n",r"[A-Za-z0-9_+.-]+ \([A-Za-z0-9 .+~:()-]+\) [0-9.]+"),"cc (Ubuntu 13.3.0-6ubuntu2~24.04) 13.3.0")
         with self.assertRaises(ValueError):D.version(b"unexpected\n",r"GNU ld .*")
 
+    def test_finite_diagnostic_labels(self):
+        self.assertEqual(D.failure_label(ValueError("LINUX_DRIVER_ALIAS_MISMATCH"),"cc-gcc-alias"),
+                         "LINUX_DRIVER_DISCOVERY_NONPASS stage=cc-gcc-alias reason=LINUX_DRIVER_ALIAS_MISMATCH")
+        self.assertEqual(D.failure_label(ValueError("/home/private/token"),"gate"),
+                         "LINUX_DRIVER_DISCOVERY_NONPASS stage=gate reason=UNCLASSIFIED")
+        self.assertEqual(D.failure_label(ValueError("LINUX_DRIVER_ALIAS_MISMATCH","secret"),"gate"),
+                         "LINUX_DRIVER_DISCOVERY_NONPASS stage=gate reason=UNCLASSIFIED")
+        with self.assertRaises(ValueError):D.failure_label(ValueError("bad"),"/etc/private")
+    def test_errno_is_numeric_only(self):
+        self.assertEqual(D.failure_label(OSError(13,"private","/secret/path"),"cc-identity"),
+                         "LINUX_DRIVER_DISCOVERY_NONPASS stage=cc-identity reason=OS_ERROR errno=13")
+        self.assertEqual(D.failure_label(OSError("secret"),"cc-identity"),
+                         "LINUX_DRIVER_DISCOVERY_NONPASS stage=cc-identity reason=OS_ERROR errno=UNKNOWN")
+    def test_gate_progress(self):
+        progress={}
+        with self.assertRaises(ValueError):D.observe({},progress)
+        self.assertEqual(progress,{"stage":"gate"})
+    def test_query_progress(self):
+        progress={}
+        with patch.object(D,"gate"), patch.object(D,"identity",side_effect=ValueError("INPUT_FILE")):
+            with self.assertRaises(ValueError) as ctx:D.observe(env(),progress)
+        self.assertEqual(D.failure_label(ctx.exception,progress["stage"]),
+                         "LINUX_DRIVER_DISCOVERY_NONPASS stage=cc-identity reason=INPUT_FILE")
+
 if __name__=="__main__":unittest.main()

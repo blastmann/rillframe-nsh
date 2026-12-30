@@ -19,6 +19,22 @@ CAP = 8192
 RUST = Path("/home/runner/.rustup/toolchains/1.99.1-x86_64-unknown-linux-gnu/bin/rustc")
 FLAGS = ("CANDIDATE", "ANDROID_ONLY", "ROOT_CODEGEN", "RESOLVER_ONLY", "FROZEN_LOCK", "ROOT_SCOPE", "LINUX_DRIVER_ONLY")
 
+
+# Explicit finite diagnostics; never print arbitrary exception messages, paths or env.
+STAGES = frozenset(('gate', 'cc-identity', 'gcc-identity', 'cc-gcc-alias', 'ld-identity', 'ld-alias', 'dpkg-identity', 'cc-version', 'cc-target', 'cc-full-version', 'gcc-version', 'gcc-target', 'gcc-full-version', 'cc-package', 'collect2-query', 'collect2-identity', 'collect2-package', 'ld-query', 'ld-resolution', 'ld-version', 'ld-package', 'rustc-presence', 'rustc-version', 'final-identities', 'receipt'))
+REASONS = frozenset(('DRIVER_PIN', 'INPUT_CHANGED', 'INPUT_FILE', 'LINUX_DRIVER_ADMISSION', 'LINUX_DRIVER_ALIAS_MISMATCH', 'LINUX_DRIVER_CHANGED', 'LINUX_DRIVER_DISCOVERY_NONPASS', 'LINUX_DRIVER_ELF', 'LINUX_DRIVER_EXEC_MODE', 'LINUX_DRIVER_FINAL_IDENTITY', 'LINUX_DRIVER_FULL_VERSION', 'LINUX_DRIVER_LD_ALIAS', 'LINUX_DRIVER_LD_REPORT', 'LINUX_DRIVER_LEXICAL', 'LINUX_DRIVER_LINKER_MISMATCH', 'LINUX_DRIVER_ONLY', 'LINUX_DRIVER_PACKAGE_ID', 'LINUX_DRIVER_PACKAGE_OWNER', 'LINUX_DRIVER_PACKAGE_PATH', 'LINUX_DRIVER_PACKAGE_VERSION', 'LINUX_DRIVER_PATH_SCOPE', 'LINUX_DRIVER_QUERY_EMPTY', 'LINUX_DRIVER_QUERY_EXIT', 'LINUX_DRIVER_QUERY_STDERR', 'LINUX_DRIVER_RECEIPT_CAP', 'LINUX_DRIVER_RUN_IDENTITY', 'LINUX_DRIVER_RUSTC_ID', 'LINUX_DRIVER_STREAM_CAP', 'LINUX_DRIVER_TARGET', 'LINUX_DRIVER_TIMEOUT', 'LINUX_DRIVER_VERSION', 'LINUX_DRIVER_VERSION_MISMATCH', 'NONCANONICAL_PATH'))
+def failure_label(exc,stage):
+    need(stage in STAGES,"LINUX_DRIVER_DIAGNOSTIC_STAGE")
+    if isinstance(exc,OSError):
+        n=exc.errno
+        return "LINUX_DRIVER_DISCOVERY_NONPASS stage="+stage+" reason=OS_ERROR errno="+(str(n) if type(n) is int and 0<=n<=4095 else "UNKNOWN")
+    if isinstance(exc,UnicodeError):reason="DECODE_ERROR"
+    elif isinstance(exc,subprocess.TimeoutExpired):reason="SUBPROCESS_TIMEOUT"
+    elif isinstance(exc,subprocess.SubprocessError):reason="SUBPROCESS_ERROR"
+    elif isinstance(exc,ValueError) and len(exc.args)==1 and type(exc.args[0]) is str and exc.args[0] in REASONS:reason=exc.args[0]
+    else:reason="UNCLASSIFIED"
+    return "LINUX_DRIVER_DISCOVERY_NONPASS stage="+stage+" reason="+reason
+
 def gate(env, machine, sysname):
     need(sysname == "Linux" and machine == "x86_64" and all(env.get(k)==v for k,v in {
         "GITHUB_ACTIONS":"true", "RUNNER_ENVIRONMENT":"github-hosted",
@@ -100,51 +116,55 @@ def linker_resolution(raw,ld):
     need(raw.startswith("/") and Path(raw).resolve(strict=True)==ld,"LINUX_DRIVER_LINKER_MISMATCH")
     return "GNU_REPORTED_LINKER_CANDIDATE_ONLY"
 
-def observe(env):
-    gate(env,platform.machine(),platform.system())
+def observe(env, progress=None):
+    if progress is None:progress={}
+    def stage(value):
+        need(value in STAGES,"LINUX_DRIVER_DIAGNOSTIC_STAGE");progress["stage"]=value
+    stage("gate");gate(env,platform.machine(),platform.system())
     deadline=time.monotonic()+30
     allowed=(Path("/usr/bin"),Path("/usr/lib/gcc/x86_64-linux-gnu"))
     with contextlib.ExitStack() as stack:
-        cc,ch=identity(stack,Path("/usr/bin/cc"),allowed)
-        gcc,gh=identity(stack,Path("/usr/bin/gcc"),allowed)
-        need(cc["resolved"]==gcc["resolved"] and ch.key==gh.key and ch.digest==gh.digest,"LINUX_DRIVER_ALIAS_MISMATCH")
-        ld,lh=identity(stack,Path("/usr/bin/ld"),allowed)
-        targetld,tlh=identity(stack,Path("/usr/bin/x86_64-linux-gnu-ld"),allowed)
+        stage("cc-identity");cc,ch=identity(stack,Path("/usr/bin/cc"),allowed)
+        stage("gcc-identity");gcc,gh=identity(stack,Path("/usr/bin/gcc"),allowed)
+        stage("cc-gcc-alias");need(cc["resolved"]==gcc["resolved"] and ch.key==gh.key and ch.digest==gh.digest,"LINUX_DRIVER_ALIAS_MISMATCH")
+        stage("ld-identity");ld,lh=identity(stack,Path("/usr/bin/ld"),allowed)
+        stage("ld-alias");targetld,tlh=identity(stack,Path("/usr/bin/x86_64-linux-gnu-ld"),allowed)
         need(ld["resolved"]==targetld["resolved"] and lh.key==tlh.key,"LINUX_DRIVER_LD_ALIAS")
-        dpkg,dh=identity(stack,Path("/usr/bin/dpkg-query"),allowed)
+        stage("dpkg-identity");dpkg,dh=identity(stack,Path("/usr/bin/dpkg-query"),allowed)
         def dq(args):return query(Path(dpkg["path"]),args,dh,deadline)
         rows={}
         for tool,held in ((cc,ch),(gcc,gh)):
-            p=Path(tool["path"]);raw,r=query(p,["--version"],held,deadline)
+            p=Path(tool["path"]);prefix="cc" if tool is cc else "gcc";stage(prefix+"-version");raw,r=query(p,["--version"],held,deadline)
             tool["version"]=version(raw,r"[A-Za-z0-9_+.-]+ \([A-Za-z0-9 .+~:()-]+\) [0-9.]+")
             tool["versionQuery"]=r
-            raw,r=query(p,["-dumpmachine"],held,deadline)
+            stage(prefix+"-target");raw,r=query(p,["-dumpmachine"],held,deadline)
             tool["target"]=single(raw,r"x86_64-linux-gnu","LINUX_DRIVER_TARGET");tool["targetQuery"]=r
-            raw,r=query(p,["-dumpfullversion"],held,deadline)
+            stage(prefix+"-full-version");raw,r=query(p,["-dumpfullversion"],held,deadline)
             tool["fullVersion"]=single(raw,r"[0-9]+\.[0-9]+(?:\.[0-9]+)?","LINUX_DRIVER_FULL_VERSION");tool["fullVersionQuery"]=r
             rows[tool["path"]]=tool
         need(cc["fullVersion"]==gcc["fullVersion"],"LINUX_DRIVER_VERSION_MISMATCH")
-        cc["package"]=gcc["package"]=source_package(dq,cc["resolved"])
-        raw,r=query(Path(cc["path"]),["-print-prog-name=collect2"],ch,deadline)
+        stage("cc-package");cc["package"]=gcc["package"]=source_package(dq,cc["resolved"])
+        stage("collect2-query");raw,r=query(Path(cc["path"]),["-print-prog-name=collect2"],ch,deadline)
         collect=single(raw,r"/usr/lib/gcc/x86_64-linux-gnu/[0-9]+/collect2","LINUX_DRIVER_COLLECT2")
-        collector,coh=identity(stack,Path(collect),allowed);collector["query"]=r;collector["package"]=source_package(dq,collector["resolved"])
-        raw,r=query(Path(cc["path"]),["-print-prog-name=ld"],ch,deadline)
+        stage("collect2-identity");collector,coh=identity(stack,Path(collect),allowed);collector["query"]=r;stage("collect2-package");collector["package"]=source_package(dq,collector["resolved"])
+        stage("ld-query");raw,r=query(Path(cc["path"]),["-print-prog-name=ld"],ch,deadline)
         value=single(raw,r"(?:ld|/usr/[A-Za-z0-9_./+-]+)","LINUX_DRIVER_LD_REPORT")
-        mode=linker_resolution(value,lh.path)
-        raw,lr=query(Path(ld["path"]),["--version"],lh,deadline)
+        stage("ld-resolution");mode=linker_resolution(value,lh.path)
+        stage("ld-version");raw,lr=query(Path(ld["path"]),["--version"],lh,deadline)
         ld["version"]=version(raw,r"GNU ld \([A-Za-z0-9 .+~:()-]+\) [0-9.]+")
-        ld["versionQuery"]=lr;ld["package"]=source_package(dq,ld["resolved"])
-        rust={"status":"NOT_OBSERVED"}
+        ld["versionQuery"]=lr;stage("ld-package");ld["package"]=source_package(dq,ld["resolved"])
+        stage("rustc-presence");rust={"status":"NOT_OBSERVED"}
         if RUST.exists():
             rust,rh=identity(stack,RUST,(RUST.parent,))
-            raw,rr=query(RUST,["-Vv"],rh,deadline)
+            stage("rustc-version");raw,rr=query(RUST,["-Vv"],rh,deadline)
             s=raw.decode("ascii","strict")
             need(s.startswith("rustc 1.99.1 ") and "\nrelease: 1.99.1\n" in s and "\nhost: "+TARGET+"\n" in s,"LINUX_DRIVER_RUSTC_ID")
             rust.update(status="EXACT_PREINSTALLED_VERSION_OBSERVED_ONLY",versionQuery=rr)
             rh.recheck()
+        stage("final-identities")
         for tool,held in ((cc,ch),(gcc,gh),(ld,lh),(targetld,tlh),(dpkg,dh),(collector,coh)):
             held.recheck();need(Path(tool["path"]).resolve(strict=True)==held.path,"LINUX_DRIVER_FINAL_IDENTITY")
-    return {"schema":1,"scope":"FROZEN_LINUX_EXPLICIT_DRIVER_DISCOVERY_ONLY","candidateOnly":True,
+    stage("receipt");return {"schema":1,"scope":"FROZEN_LINUX_EXPLICIT_DRIVER_DISCOVERY_ONLY","candidateOnly":True,
             "recipe":env["EXPECTED_HEAD"],"tree":env["EXPECTED_TREE"],"run":env["GITHUB_RUN_ID"],"attempt":1,
             "image":env["ImageOS"],"imageVersion":env["ImageVersion"],"target":TARGET,
             "driver":cc,"gcc":gcc,"collect2":collector,"ld":ld,"ldAlias":targetld,
@@ -154,8 +174,9 @@ def observe(env):
             "rightsApproved":False,"releaseAuthorized":False,"defaultAuthorized":False}
 
 if __name__=="__main__":
+    progress={"stage":"gate"}
     try:
-        data=pack(observe(os.environ));need(len(data)<=32768,"LINUX_DRIVER_RECEIPT_CAP")
-    except (OSError,ValueError,UnicodeError,subprocess.SubprocessError):
-        raise SystemExit("LINUX_DRIVER_DISCOVERY_NONPASS") from None
+        data=pack(observe(os.environ,progress));need(len(data)<=32768,"LINUX_DRIVER_RECEIPT_CAP")
+    except (OSError,ValueError,UnicodeError,subprocess.SubprocessError) as exc:
+        raise SystemExit(failure_label(exc,progress["stage"])) from None
     print(data.decode("ascii"),end="")

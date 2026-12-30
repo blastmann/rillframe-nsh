@@ -15,7 +15,14 @@ are retained. No signing, release, promotion or linked host is involved.
 | --- | --- | --- |
 | Linux and Windows CLI | None | Locked release build, exact version and revision, help and binary hash |
 | Android embedding | Apply mixed.patch (API 28 and Kotlin) and video.patch, then reverse both | Before/after hashes, no-dev AAR, exact manifest, baseline and keep rules, Java 17 classes, ELF ABI and 16 KiB LOAD alignment, Java/Kotlin consumer compilation |
-| Windows backend | Apply windows-keyup.patch only in this test checkout | Enter/Space on release, auto-repeat, focus loss, modal, alert and popup unit tests |
+| Windows backend | Apply windows-keyup.patch and windows-window-data.patch only in this test checkout | Enter/Space on release, auto-repeat, focus loss, modal, alert and popup unit tests |
+
+The second Windows patch carries [upstream #8974](https://github.com/longbridge/nsh/commit/19ffae1995e43ec5635334ba41bc0ed54a8ef6f7)
+on the pinned 0.11.1 source. The Windows test checks the resulting window.rs
+blob and requires the window initialization, failure cleanup, dispatch and
+key release regressions to run. It reverses both patches after the tests.
+The isolated review branch runs just this job. Neither CLI nor the AAR
+incorporates this test overlay. It does not change a shipped desktop host.
 
 Use the upstream Popover and Sheet. Do not reapply the former backdrop
 or exit extensions. Opcode 71 belongs to MediaSession. A later exit

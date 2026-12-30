@@ -266,8 +266,15 @@ def verify_evidence(directory, paths):
                      "Partial runtime evidence cannot claim native execution")
             else:
                 need({**info, "systemRuntime": None} == partial, "Complete runtime evidence differs from partial")
+        if receipt["failedStage"] == "runtime-import-observation":
+            need(status == "PRODUCER_OBSERVATION_FAILED" and dll is not None and runtime["runtime_delta"](dll)
+                 and info is None and receipt["cHeaderChecks"] == "NOT_RUN"
+                 and set(receipt["foreignAbi"].values()) == set(receipt["nativeRust"].values()) == {"NOT_RUN"},
+                 "Runtime import observation failed before header/native execution")
         if receipt["failedStage"] == "runtime-system-preflight":
             need(status == "PRODUCER_OBSERVATION_FAILED" and cli is None and dll is None and partial is None and info is None
+                 and receipt["cHeaderChecks"] == "NOT_RUN"
+                 and (preflight is None or preflight["signature"]["status"] != "Valid")
                  and set(receipt["foreignAbi"].values()) == set(receipt["nativeRust"].values()) == {"NOT_RUN"},
                  "Runtime PowerShell preflight failure cannot claim build or native execution")
     else:

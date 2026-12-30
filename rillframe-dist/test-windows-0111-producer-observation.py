@@ -127,6 +127,19 @@ class Producer(unittest.TestCase):
                               ("runtimePowerShellPreflight",None),("nativeRust",{**receipt["nativeRust"],next(iter(receipt["nativeRust"])):"PASS"})):
                 bad={**receipt,key:value};self.seal(root,bad)
                 with self.subTest(key=key),self.assertRaises(ValueError):M["verify_evidence"](root,paths)
+            # Partial may be absent if static symbol/link observation failed first.
+            no_partial={**receipt,"runtimeObservationPartial":None}
+            self.seal(root,no_partial);self.assertEqual(M["verify_evidence"](root,paths)["failedStage"],"runtime-import-observation")
+            for base in (receipt,no_partial):
+                for key,value in (("foreignAbi",{**receipt["foreignAbi"],next(iter(receipt["foreignAbi"])):"PASS"}),
+                                  ("nativeRust",{**receipt["nativeRust"],next(iter(receipt["nativeRust"])):"PASS"}),
+                                  ("cHeaderChecks","3/3 passed"),("runtimeObservation",doc)):
+                    self.seal(root,{**base,key:value})
+                    with self.subTest(partial=base["runtimeObservationPartial"] is not None,key=key),self.assertRaises(ValueError):
+                        M["verify_evidence"](root,paths)
+            wrong_dll=self.observation(set(PE["IMPORTS"])|{"another.dll"},set())
+            self.seal(root,{**no_partial,"dll":wrong_dll,"dllSha256":wrong_dll["sha256"]})
+            with self.assertRaises(ValueError):M["verify_evidence"](root,paths)
             # A complete v3 observation is still NOT_RUN until new independent import policy.
             good={**receipt,"runtimeObservation":doc,"status":"IMPORT_REVIEW_REQUIRED","failedStage":None,
                   "cHeaderChecks":"3/3 passed","foreignAbi":dict.fromkeys(receipt["foreignAbi"],"NOT_RUN_UNREVIEWED_IMPORTS"),
@@ -136,8 +149,9 @@ class Producer(unittest.TestCase):
             early={**receipt,"runtimePowerShellPreflight":None,"runtimeObservationPartial":None,
                    "failedStage":"runtime-system-preflight","cli":None,"dll":None,"dllSha256":None}
             self.seal(root,early);self.assertEqual(M["verify_evidence"](root,paths)["failedStage"],"runtime-system-preflight")
-            self.seal(root,{**early,"cli":receipt["cli"]})
-            with self.assertRaises(ValueError):M["verify_evidence"](root,paths)
+            for field,value in (("cli",receipt["cli"]),("cHeaderChecks","3/3 passed"),("runtimePowerShellPreflight",preflight)):
+                self.seal(root,{**early,field:value})
+                with self.subTest(field=field),self.assertRaises(ValueError):M["verify_evidence"](root,paths)
 
     def test_canonical_windows_powershell_child_has_no_ambient_module_search(self):
         R=runpy.run_path(str(HERE/"windows-0111-runtime-observation.py"))

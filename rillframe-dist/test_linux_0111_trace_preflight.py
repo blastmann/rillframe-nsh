@@ -60,14 +60,14 @@ class TraceFixtureTests(unittest.TestCase):
         self.assertIn("build_linux_frozen_cli_only:\n        description:",wf)
         self.assertIn("type: boolean\n        default: false",wf.split("build_linux_frozen_cli_only:",1)[1].split("expected_head:",1)[0])
         guards=dict(re.findall(r"^  ([a-z_]+):\n    if: (github\.repository[^\n]+)$",wf,re.M))
-        self.assertEqual(len(guards),6)
+        self.assertEqual(len(guards),7)
         # Resolve only the exact boolean guard grammar, with every actual
         # input combination; do not flatten an OR into contradictory flags.
         suffixes={name:guard.split(" && inputs.",1)[1] for name,guard in guards.items()}
         suffixes={name:"inputs."+tail for name,tail in suffixes.items()}
         names=sorted(set().union(*(set(re.findall(r"inputs\.([a-z_]+)",s)) for s in suffixes.values())))
-        self.assertEqual(len(names),11)
-        admitted=[];android_relink=[]
+        self.assertEqual(len(names),12)
+        admitted=[];android_relink=[];crt=[]
         for combination in itertools.product(("true","false"),repeat=len(names)):
             values=dict(zip(names,combination));matched=[]
             for name,s in suffixes.items():
@@ -82,10 +82,16 @@ class TraceFixtureTests(unittest.TestCase):
             if values["observe_android_relink"]=="true":
                 self.assertTrue(not matched or matched==["observe"])
                 if matched:android_relink.append(values)
+            if values["observe_linux_crt_only"]=="true":
+                self.assertTrue(not matched or matched==["linux_crt_package_provenance"])
+                if matched:crt.append(values)
+            else:self.assertNotIn("linux_crt_package_provenance",matched)
+        self.assertEqual(len(crt),1)
+        self.assertEqual({k for k,v in crt[0].items() if v=="true"},{"candidate","observe_linux_crt_only"})
         self.assertEqual(len(admitted),2) # only optional pinned Rust setup differs
         self.assertEqual(len(android_relink),1)
         self.assertEqual({k for k,v in android_relink[0].items() if v=="true"},{"candidate","android_only","root_codegen_witness","use_frozen_four_patch_lock","observe_android_relink"})
-        section=wf.split("\n  linux_frozen_cli:\n",1)[1]
+        section=wf.split("\n  linux_frozen_cli:\n",1)[1].split("\n  linux_crt_package_provenance:\n",1)[0]
         self.assertEqual(section.count("python3 -B candidate/cli.py upstream out/linux --frozen-four-patch-lock"),1)
         self.assertNotIn("candidate/android.py",section);self.assertNotIn("sdkmanager",section);self.assertNotIn("--licenses",section)
         self.assertLess(section.index("require_reviewed_linux_driver(Path.cwd()"),section.index("timeout 600s cargo fetch --locked"))

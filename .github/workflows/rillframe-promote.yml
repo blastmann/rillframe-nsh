@@ -34,6 +34,14 @@ on:
         description: Publish immutable verified assets (default dry run)
         type: boolean
         default: false
+      frozen_candidate:
+        description: Assemble exact reviewed schema2 Android/Linux candidate only
+        type: boolean
+        default: false
+      frozen_publish:
+        description: Publish exact reviewed schema2 candidate (main only)
+        type: boolean
+        default: false
 permissions:
   actions: read
   contents: read
@@ -48,8 +56,18 @@ env:
   RELEASE_TREE: ${{ inputs.tree }}
   RELEASE_TAG: ${{ inputs.tag }}
   RELEASE_ANDROID_EMBED: ${{ inputs.android_embed }}
+  FROZEN_CANDIDATE: ${{ inputs.frozen_candidate }}
+  FROZEN_PUBLISH: ${{ inputs.frozen_publish }}
+  LEGACY_PUBLISH: ${{ inputs.publish }}
 jobs:
+  invalid-frozen-mode:
+    if: (inputs.frozen_candidate || inputs.frozen_publish) && (inputs.publish || inputs.android_embed || (inputs.frozen_candidate && inputs.frozen_publish) || (inputs.frozen_candidate && github.ref_name != 'codex/nsh-0.11.1-clean-candidate') || (inputs.frozen_publish && github.ref_name != 'main'))
+    runs-on: ubuntu-24.04
+    timeout-minutes: 1
+    steps:
+      - run: exit 1
   validate:
+    if: ${{ !inputs.frozen_candidate && !inputs.frozen_publish }}
     runs-on: ubuntu-24.04
     timeout-minutes: 80
     steps:
@@ -65,7 +83,7 @@ jobs:
           if [[ "$RELEASE_ANDROID_EMBED" == "true" ]]; then args+=(--android-embed); fi
           python3 -B rillframe-dist/promote.py --run "$RELEASE_RUN" --attempt "$RELEASE_ATTEMPT" --recipe "$RELEASE_RECIPE" --source "$RELEASE_SOURCE" --tree "$RELEASE_TREE" --tag "$RELEASE_TAG" "${args[@]}"
   publish:
-    if: inputs.publish && github.ref_name == 'main'
+    if: inputs.publish && !inputs.frozen_candidate && !inputs.frozen_publish && github.ref_name == 'main'
     needs: validate
     runs-on: ubuntu-24.04
     timeout-minutes: 80
@@ -84,3 +102,51 @@ jobs:
           args=()
           if [[ "$RELEASE_ANDROID_EMBED" == "true" ]]; then args+=(--android-embed); fi
           python3 -B rillframe-dist/promote.py --publish --run "$RELEASE_RUN" --attempt "$RELEASE_ATTEMPT" --recipe "$RELEASE_RECIPE" --source "$RELEASE_SOURCE" --tree "$RELEASE_TREE" --tag "$RELEASE_TAG" "${args[@]}"
+  frozen-candidate:
+    if: inputs.frozen_candidate && !inputs.frozen_publish && !inputs.publish && !inputs.android_embed && github.ref_name == 'codex/nsh-0.11.1-clean-candidate'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 80
+    permissions:
+      actions: read
+      contents: read
+      id-token: write
+      attestations: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - name: Assemble exact reviewed frozen candidate
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          python3 -B rillframe-dist/android_0111_frozen_hosted_promotion.py candidate --output frozen-candidate
+          (cd frozen-candidate && sha256sum -- * > ../frozen-subjects.txt)
+      - name: Attest five candidate assets
+        uses: actions/attest-build-provenance@977bb373ede98d70efdf65b84cb5f73e068dcc2a
+        with:
+          subject-checksums: frozen-subjects.txt
+      - name: Retain exact five candidate assets
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+        with:
+          name: frozen-schema2-android-cli-candidate
+          path: frozen-candidate/
+          if-no-files-found: error
+          retention-days: 7
+  frozen-publication:
+    if: inputs.frozen_publish && !inputs.frozen_candidate && !inputs.publish && !inputs.android_embed && github.ref_name == 'main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 80
+    permissions:
+      actions: read
+      contents: write
+      attestations: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - name: Verify exact candidate run and publish immutable version
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: python3 -B rillframe-dist/android_0111_frozen_hosted_promotion.py publication

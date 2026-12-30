@@ -1,13 +1,15 @@
 """Exact hosted frozen candidate assembly and separate one-shot no-overwrite versioned publication."""
 import argparse, io, os, re, stat, subprocess, tempfile, zipfile, urllib.request, urllib.error, urllib.parse, time
 from pathlib import Path
+from urllib.parse import quote
 import android_0111_frozen_promotion as FP
 P=FP.P
 need=P.need
 REF="refs/heads/codex/nsh-0.11.1-clean-candidate"
 ARTIFACT="frozen-schema2-android-cli-candidate"
 ADMITTED_STAGING={"releaseId":504291937,"assetId":973087945,"stagingTag":"nsh-0111-source-intake-c87a864d2e1934c9","name":"review-source-only.zip","bytes":228487839,"sha256":"c87a864d2e1934c99436b8c51ec7dd094aef8df817f743952748bf838dd21fce","members":5380,"claimSha256":"cdf5f92f16cb8cf744d207d1440b6350bbeef7792c57c3d9c96dcfd5cecadd02"}
-ADMITTED_PUBLICATION=None
+ADMITTED_PUBLICATION=None # Historical hosted mutation gate; no supported CLI/workflow entry.
+ADMITTED_OWNER_PUBLICATION=None
 CAP=512<<20
 
 class NoArtifactRedirect(urllib.request.HTTPRedirectHandler):
@@ -252,6 +254,72 @@ def require_platform_immutable(api):
 def verify_published_scope(final):
     need(final.get("draft") is False and final.get("prerelease") is False and final.get("immutable") is True,"official release must be non-draft non-prerelease and platform immutable")
 
+def release_id_row(row,tag,release_id,draft):
+    need(type(row) is dict and P.positive(release_id) and type(row.get("id")) is int and row["id"]==release_id and row.get("tag_name")==tag and row.get("draft") is draft and row.get("prerelease") is False,"exact created release ID/tag/state")
+    need(row.get("url")==f"https://api.github.com/repos/{P.REPO}/releases/{release_id}" and row.get("assets_url")==f"https://api.github.com/repos/{P.REPO}/releases/{release_id}/assets" and row.get("upload_url")==f"https://uploads.github.com/repos/{P.REPO}/releases/{release_id}/assets{{?name,label}}","exact release ID API/upload routes")
+    return row
+
+
+def release_browser_slug(row,tag,draft):
+    prefix=f"https://github.com/{P.REPO}/releases/tag/"
+    url=row.get("html_url")
+    need(type(url) is str and url.startswith(prefix),"exact release browser route")
+    slug=url[len(prefix):]
+    # GitHub draft releases may expose an internal untagged slug until publication.
+    # Bind the creation response and every later direct-ID read to the same slug.
+    need(slug==tag or (draft and re.fullmatch(r"untagged-[0-9a-f]{20}",slug) is not None),"exact release browser slug")
+    return slug
+
+
+def release_asset_row(row,slug,name,expected):
+    need(type(row) is dict and row.get("name")==name and P.positive(row.get("id")) and row.get("state")=="uploaded" and type(row.get("size")) is int and row["size"]==expected["bytes"] and row.get("digest")=="sha256:"+expected["sha256"],"exact uploaded asset identity/digest")
+    need(row.get("url")==f"https://api.github.com/repos/{P.REPO}/releases/assets/{row['id']}" and row.get("browser_download_url")==f"https://github.com/{P.REPO}/releases/download/{slug}/{name}","exact uploaded asset routes")
+    return row["id"]
+
+
+def release_asset_ids(row,slug,expected):
+    assets=row.get("assets");need(type(assets) is list and len(assets)==len(expected) and all(type(a) is dict for a in assets),"exact release asset inventory")
+    need(set(a.get("name") for a in assets)==set(expected),"exact release asset names")
+    ids={a["name"]:release_asset_row(a,slug,a["name"],expected[a["name"]]) for a in assets}
+    need(len(set(ids.values()))==len(expected),"unique exact release asset IDs")
+    return ids
+
+
+def publish_exact_draft(tag,pin,root,extracted,api,mutate):
+    # The preapproved immutable/tag/absent-release gates precede creation.
+    # Every draft operation uses the ID returned by the actual creation API.
+    need(set(extracted)==set(pin["assets"]) and len(extracted)==5,"exact five release assets")
+    def verify_tag():
+        ref=api("git/ref/tags/"+tag);need(ref["object"]["type"]=="commit" and ref["object"]["sha"]==pin["recipe"],"exact version tag commit")
+    verify_tag()
+    created=P.parse(mutate(["api","--method","POST",f"repos/{P.REPO}/releases","-f","tag_name="+tag,"-f","target_commitish="+pin["recipe"],"-F","draft=true","-F","prerelease=false","-f","make_latest=false","-f","name="+tag,"-f","body=Exact independently verified NSH Android/Linux candidate assets. Windows remains separate."]))
+    need(type(created) is dict,"exact created draft response")
+    release_id=created.get("id");release_id_row(created,tag,release_id,True);draft_slug=release_browser_slug(created,tag,True);need(release_asset_ids(created,draft_slug,{})=={},"fresh empty created draft")
+    route=f"releases/{release_id}"
+    def inspect_draft(expected):
+        draft=release_id_row(api(route),tag,release_id,True);need(release_browser_slug(draft,tag,True)==draft_slug,"unchanged draft browser slug");need(release_asset_ids(draft,draft_slug,{n:pin["assets"][n] for n in expected})==expected,"exact draft asset IDs");verify_tag()
+    inspect_draft({});ids={}
+    upload=created["upload_url"].removesuffix("{?name,label}")
+    for name in sorted(extracted):
+        file=root/name;expected=pin["assets"][name]
+        need(file.is_file() and not file.is_symlink() and file.stat().st_size==expected["bytes"] and P.sha_file(file)==expected["sha256"],"exact asset bytes before upload")
+        # Full fixed HTTPS upload URL; gh reads the raw input from the owned file.
+        response=P.parse(mutate(["api","--method","POST",upload+"?name="+quote(name,safe=""),"-H","Content-Type: application/octet-stream","--input",str(file)]))
+        asset_id=release_asset_row(response,draft_slug,name,expected);need(asset_id not in ids.values(),"unique uploaded asset ID");ids[name]=asset_id
+        inspect_draft(ids)
+    require_platform_immutable(api)
+    inspect_draft(ids)
+    changed=P.parse(mutate(["api","--method","PATCH",f"repos/{P.REPO}/{route}","-F","draft=false","-F","prerelease=false","-f","make_latest=false"]))
+    def check_final(row):
+        release_id_row(row,tag,release_id,False);verify_published_scope(row);need(release_browser_slug(row,tag,False)==tag,"exact published browser slug")
+        need(type(row.get("published_at")) is str and bool(row["published_at"]),"actual published release timestamp")
+        need(release_asset_ids(row,tag,pin["assets"])==ids,"exact published asset IDs")
+    check_final(changed)
+    final=api(route);check_final(final)
+    by_tag=api("releases/tags/"+tag);check_final(by_tag);verify_tag()
+    return final
+
+
 def publish(env,api=gh,mutate=mutation,output=None):
     need(type(ADMITTED_PUBLICATION) is dict and type(ADMITTED_STAGING) is dict,"publication not admitted")
     scope("publication",env);pin=ADMITTED_PUBLICATION
@@ -276,24 +344,87 @@ def publish(env,api=gh,mutate=mutation,output=None):
         else:raise ValueError("version releases not fully enumerable")
         require_platform_immutable(api)
         mutate(["api","--method","POST",f"repos/{P.REPO}/git/refs","-f","ref=refs/tags/"+tag,"-f","sha="+pin["recipe"]])
-        mutate(["release","create",tag,"--repo",P.REPO,"--verify-tag","--draft","--prerelease=false","--title",tag,"--notes","Exact independently verified NSH Android/Linux candidate assets. Windows remains separate."])
-        mutate(["release","upload",tag,*[str(root/n) for n in sorted(extracted)],"--repo",P.REPO])
-        release=api("releases/tags/"+tag);ref=api("git/ref/tags/"+tag)
-        need(release["draft"] is True and release["tag_name"]==tag and ref["object"]["type"]=="commit" and ref["object"]["sha"]==pin["recipe"],"exact draft release and tag")
-        def assets(r):
-            need(len(r["assets"])==5,"exact five release assets")
-            return {a["name"]:{"bytes":a["size"],"sha256":a["digest"].removeprefix("sha256:")} for a in r["assets"] if a["state"]=="uploaded" and a["digest"].startswith("sha256:")}
-        need(assets(release)==pin["assets"],"exact draft asset digests")
-        require_platform_immutable(api)
-        mutate(["release","edit",tag,"--repo",P.REPO,"--draft=false","--latest=false"])
-        final=api("releases/tags/"+tag);ref=api("git/ref/tags/"+tag);verify_published_scope(final);need(final["id"]==release["id"] and assets(final)==pin["assets"] and {a["id"] for a in final["assets"]}=={a["id"] for a in release["assets"]} and ref["object"]["type"]=="commit" and ref["object"]["sha"]==pin["recipe"],"exact official release identity")
+        final=publish_exact_draft(tag,pin,root,extracted,api,mutate)
         receipt=official_publication_receipt(final,pin,manifest,publication)
         with output.open("xb") as f:f.write(P.pack(receipt))
         print(P.pack(receipt).decode("ascii"),end="")
     return 0
 
+def owner_scope(head,tree,env):
+    need(P.hex40(head) and P.hex40(tree) and not env.get("GITHUB_ACTIONS") and not any(env.get(k) for k in ("GH_TOKEN","GITHUB_TOKEN","GH_ENTERPRISE_TOKEN","GITHUB_ENTERPRISE_TOKEN")),"owner local existing authenticated CLI only")
+    # No credential inspection/export or setting change. Reviewed exact source
+    # and clean checkout are external one-shot launch prerequisites.
+    cwd=Path(__file__).resolve().parent.parent
+    def git(*args):
+        return subprocess.check_output(["git",*args],cwd=cwd,text=True,timeout=30).strip()
+    need(git("rev-parse","HEAD")==head and git("rev-parse","HEAD^{tree}")==tree and not git("status","--porcelain","--untracked-files=all"),"exact clean reviewed owner transaction source")
+
+
+def owner_cached_wrapper(path,pin):
+    # No owner credential/token transport. Reuse the independently retained
+    # original artifact ZIP, validate exact bytes within the same opened file.
+    need(isinstance(path,Path) and path.is_absolute() and path.resolve(strict=True)==path and P.positive(pin["zipBytes"]) and pin["zipBytes"]<=CAP and P.hex64(pin["zipSha256"]),"exact absolute cached candidate wrapper")
+    def identity(st):
+        need(stat.S_ISREG(st.st_mode) and st.st_nlink==1 and not getattr(st,"st_file_attributes",0)&0x400,"ordinary single-link candidate wrapper")
+        return (st.st_dev,st.st_ino,st.st_mode,st.st_nlink,st.st_size,st.st_mtime_ns)
+    for ancestor in path.parents:
+        st=ancestor.lstat()
+        need(stat.S_ISDIR(st.st_mode) and not getattr(st,"st_file_attributes",0)&0x400,"ordinary cached wrapper ancestor")
+    path_before=path.lstat();before=identity(path_before)
+    need(before[4]==pin["zipBytes"],"exact cached wrapper size")
+    with path.open("rb") as f:
+        handle_before=os.fstat(f.fileno());need(identity(handle_before)==before,"cached wrapper open identity")
+        raw=f.read(pin["zipBytes"]+1)
+        handle_after=os.fstat(f.fileno());path_after=path.lstat()
+        # Windows Python stat path and fstat can report different ctime
+        # semantics. Compare creation/change timestamps within each API only.
+        need(len(raw)==pin["zipBytes"] and P.sha(raw)==pin["zipSha256"] and identity(handle_after)==identity(path_after)==before and handle_before.st_ctime_ns==handle_after.st_ctime_ns and path_before.st_ctime_ns==path_after.st_ctime_ns,"cached original wrapper exact bytes and identity")
+    # Only the immutable, digest-verified byte buffer is subsequently used.
+    return raw
+
+
+def owner_publish(head,tree,env,output,wrapper=None,api=gh,mutate=mutation,verify=verify_crypto):
+    # Future reviewed source pin; current hardfalse before any I/O.
+    pin=ADMITTED_OWNER_PUBLICATION
+    need(type(pin) is dict and type(ADMITTED_STAGING) is dict,"owner publication not admitted")
+    P.shape(pin,"run job artifactId recipe tree zipBytes zipSha256 claimSha256 releaseIdentity assets")
+    need(pin["claimSha256"]==FP.APPROVED_FINAL_CLAIM_SHA==ADMITTED_STAGING["claimSha256"] and P.hex64(pin["claimSha256"]) and all(P.positive(pin[k]) for k in ("run","job","artifactId")),"exact separately reviewed owner candidate identity")
+    owner_scope(head,tree,env)
+    need(isinstance(output,Path) and not output.exists() and not output.is_symlink() and output.parent.is_dir(),"fresh owner receipt path required")
+    policies=[]
+    def tracked_get(route,**kwargs):
+        row=api(route,**kwargs)
+        if route=="immutable-releases":
+            need(type(row) is dict and row.get("enabled") is True and type(row.get("enforced_by_owner")) is bool,"exact owner-admin immutable policy enabled")
+            policies.append({k:row[k] for k in ("enabled","enforced_by_owner")})
+        return row
+    require_platform_immutable(tracked_get)
+    candidate_online(pin,api)
+    with tempfile.TemporaryDirectory(prefix="nsh-owner-publish-exact-") as td:
+        root=Path(td);fp=FP.promotion_identity(pin["releaseIdentity"]);names=fp["assets"]
+        extracted=unpack(owner_cached_wrapper(wrapper,pin),root,lambda n:pin["assets"].get(n,{}).get("bytes",0) if n in names.values() else 0,count=5,total_cap=CAP)
+        need(extracted==set(names.values()) and verify_files(root,fp,pin["claimSha256"])==pin["assets"],"exact reviewed five CI candidate bytes")
+        for n in sorted(extracted):verify(root/n,pin)
+        need(verify_files(root,fp,pin["claimSha256"])==pin["assets"],"exact held candidate bytes through crypto")
+        tag=fp["tagProposal"];need(tag!=ADMITTED_STAGING["stagingTag"],"never publish source intake")
+        need(api(f"git/matching-refs/tags/{tag}")==[],"version tag already exists")
+        for page in range(1,11):
+            releases=api(f"releases?per_page=100&page={page}");need(type(releases) is list and len(releases)<=100 and all(x["tag_name"]!=tag for x in releases),"version release already exists")
+            if len(releases)<100:break
+        else:raise ValueError("version releases not fully enumerable")
+        require_platform_immutable(tracked_get)
+        need(len(policies)==2,"exact pre-create policy observations")
+        mutate(["api","--method","POST",f"repos/{P.REPO}/git/refs","-f","ref=refs/tags/"+tag,"-f","sha="+pin["recipe"]])
+        final=publish_exact_draft(tag,pin,root,extracted,tracked_get,mutate)
+        need(len(policies)==3,"exact pre-publish policy observation")
+        observed=platform_immutability_observation(final,tag,pin["recipe"],pin["assets"])
+        need(observed["platformImmutable"]=="ENFORCED","actual owner immutable release")
+        receipt={"schema":1,"scope":"owner-admin-exact-ci-asset-transport-observation-not-hosted","repository":P.REPO,"candidateSha256":P.sha(P.pack(pin)),"tag":tag,"tagCommit":pin["recipe"],"release":{"id":observed["releaseId"],"assets":observed["assets"]},"preCreatePolicy":policies[1],"prePublishPolicy":policies[2],"immutable":True,"draft":False,"prerelease":False,"overwritePerformed":False}
+        with output.open("xb") as f:f.write(P.pack(receipt))
+    return 0
+
+
 if __name__=="__main__":
-    parser=argparse.ArgumentParser();parser.add_argument("mode",choices=("candidate","publication","bridge-preflight"));parser.add_argument("--output",type=Path);parser.add_argument("--bridge-input",type=Path);a=parser.parse_args()
+    parser=argparse.ArgumentParser();parser.add_argument("mode",choices=("candidate","bridge-preflight"));parser.add_argument("--output",type=Path);parser.add_argument("--bridge-input",type=Path);a=parser.parse_args()
     if a.mode=="candidate":need(a.output is not None and a.bridge_input is not None,"candidate output and exact bridge input required");candidate(a.output,os.environ,bridge_input=a.bridge_input)
     elif a.mode=="bridge-preflight":need(a.output is not None and a.bridge_input is None,"bridge preflight destination required");bridge_preflight(a.output,os.environ)
-    else:need(a.output is not None and a.bridge_input is None,"publication receipt output required");publish(os.environ,output=a.output)

@@ -39,7 +39,7 @@ on:
         type: boolean
         default: false
       frozen_publish:
-        description: Publish exact reviewed schema2 candidate (main only)
+        description: Observe exact owner-published immutable schema2 Release (GET only, main only)
         type: boolean
         default: false
 permissions:
@@ -234,19 +234,19 @@ jobs:
     timeout-minutes: 80
     permissions:
       actions: read
-      contents: write
+      contents: read
       attestations: write
       id-token: write
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           persist-credentials: false
-      - name: Verify exact candidate run and publish version without overwrite
+      - name: Verify exact official immutable release and CI candidate without mutation
         env:
           GH_TOKEN: ${{ github.token }}
         shell: bash
         run: |
-          python3 -B rillframe-dist/android_0111_frozen_hosted_promotion.py publication --output frozen-publication-observation.json
+          python3 -B rillframe-dist/owner_publication_observation.py --output frozen-publication-observation.json
           sha256sum frozen-publication-observation.json > frozen-publication-subject.txt
       - name: Attest exact official publication observation
         uses: actions/attest-build-provenance@977bb373ede98d70efdf65b84cb5f73e068dcc2a

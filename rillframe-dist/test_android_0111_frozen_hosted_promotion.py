@@ -150,9 +150,102 @@ class TestHosted(unittest.TestCase):
         a=raw.split("  frozen-candidate:\n",1)[1].split("  frozen-publication:",1)[0]
         b=raw.split("  frozen-publication:",1)[1]
         self.assertIn("contents: read",a);self.assertNotIn("contents: write",a)
-        self.assertIn("contents: write",b)
+        self.assertIn("contents: read",b)
+        self.assertNotIn("contents: write",b)
+        self.assertIn("Verify exact official immutable release and CI candidate without mutation",b)
+        self.assertIn("owner_publication_observation.py --output",b)
+        self.assertNotIn("frozen_hosted_promotion.py publication",b)
         self.assertIn("!inputs.frozen_publish && !inputs.publish && !inputs.android_embed",a)
         self.assertIn("needs: frozen-source-intake",a)
+        self.assertIn("!inputs.frozen_candidate && !inputs.publish && !inputs.android_embed",b)
+        self.assertIn("invalid-frozen-mode",raw)
+
+    def draft_id_fixture(self,root,fail=None):
+        tag="nsh-android-v0.11.1-r1";rid=17;recipe="a"*40;names={f"asset-{i}.zip" for i in range(5)}
+        assets={}
+        for n in names:
+            raw=n.encode();(root/n).write_bytes(raw);assets[n]={"bytes":len(raw),"sha256":P.sha(raw)}
+        pin={"recipe":recipe,"assets":assets};upload=f"https://uploads.github.com/repos/{P.REPO}/releases/{rid}/assets"
+        state={"draft":True,"assets":[],"calls":[]};prefix=f"repos/{P.REPO}/";slug="untagged-86a71774dfc6217c756e"
+        def row():
+            return {"id":rid,"tag_name":tag,"draft":state["draft"],"prerelease":False,"immutable":not state["draft"],"published_at":None if state["draft"] else "2026-12-31T00:00:00Z","html_url":f"https://github.com/{P.REPO}/releases/tag/{slug if state['draft'] else tag}","url":f"https://api.github.com/repos/{P.REPO}/releases/{rid}","assets_url":f"https://api.github.com/repos/{P.REPO}/releases/{rid}/assets","upload_url":upload+"{?name,label}","assets":[{**a,"browser_download_url":a["browser_download_url"].replace("/"+slug+"/","/"+tag+"/") if not state["draft"] else a["browser_download_url"]} for a in state["assets"]]}
+        def api(route):
+            state["calls"].append(("get",route))
+            if route==f"releases/{rid}":
+                if fail=="draft_read" and state["draft"]:raise ValueError("draft read failed")
+                r=row()
+                if fail=="draft_asset" and len(r["assets"])==1:r["assets"][0]["id"]=999
+                if fail=="changed_slug" and len(r["assets"])==1:r["html_url"]=r["html_url"].replace(slug,"untagged-"+"a"*20)
+                if fail=="changed_asset_slug" and len(r["assets"])==1:r["assets"][0]["browser_download_url"]=r["assets"][0]["browser_download_url"].replace(slug,"untagged-"+"a"*20)
+                return r
+            if route=="releases/tags/"+tag:
+                if state["draft"]:raise AssertionError("published tag read before publish")
+                r=row()
+                if fail=="final_tag":r["id"]=999
+                if fail=="final_slug":r["html_url"]=r["html_url"].replace(tag,slug)
+                if fail=="final_asset_slug":r["assets"][0]["browser_download_url"]=r["assets"][0]["browser_download_url"].replace(tag,slug)
+                return r
+            if route=="git/ref/tags/"+tag:return {"object":{"type":"commit","sha":"b"*40 if fail=="tag" else recipe}}
+            if route=="immutable-releases":return {"enabled":fail!="immutable","enforced_by_owner":False}
+            raise AssertionError(route)
+        def mutate(args):
+            state["calls"].append(("mutate",args));method,route=args[2:4]
+            if (method,route)==("POST",prefix+"releases"):
+                self.assertIn("draft=true",args);self.assertIn("make_latest=false",args);r=row()
+                if fail=="bad_id":r["id"]=True
+                if fail=="bad_url":r["upload_url"]="https://example.invalid/assets{?name,label}"
+                if fail=="foreign_slug":r["html_url"]=r["html_url"].replace("github.com","example.invalid")
+                if fail=="invalid_slug":r["html_url"]=r["html_url"].replace(slug,"untagged-"+"a"*19)
+                return P.pack(r)
+            if method=="POST" and route.startswith(upload+"?name="):
+                n=route.split("?name=")[1];self.assertEqual(args[-2:],["--input",str(root/n)]);self.assertIn("Content-Type: application/octet-stream",args)
+                a={"name":n,"id":100+len(state["assets"]),"state":"uploaded","size":assets[n]["bytes"],"digest":"sha256:"+assets[n]["sha256"],"url":f"https://api.github.com/repos/{P.REPO}/releases/assets/{100+len(state['assets'])}","browser_download_url":f"https://github.com/{P.REPO}/releases/download/{slug}/{n}"};state["assets"].append(a)
+                if fail=="upload_digest":a={**a,"digest":"sha256:"+"0"*64}
+                if fail=="upload_slug":a={**a,"browser_download_url":a["browser_download_url"].replace(slug,"untagged-"+"a"*20)}
+                if fail=="foreign_asset":a={**a,"browser_download_url":a["browser_download_url"].replace("github.com","example.invalid")}
+                return P.pack(a)
+            if (method,route)==("PATCH",prefix+f"releases/{rid}"):
+                self.assertIn("draft=false",args);self.assertIn("make_latest=false",args);self.assertEqual(len(state["assets"]),5);state["draft"]=False;return P.pack(row())
+            raise AssertionError(args)
+        return tag,pin,names,api,mutate,state
+    def test_exact_draft_id_lifecycle(self):
+        with tempfile.TemporaryDirectory() as td:
+            root=Path(td);tag,pin,names,api,mutate,state=self.draft_id_fixture(root)
+            final=H.publish_exact_draft(tag,pin,root,names,api,mutate)
+            self.assertTrue(final["immutable"]);self.assertFalse(final["draft"])
+            mut=[a for k,a in state["calls"] if k=="mutate"];self.assertEqual(len(mut),7);self.assertEqual([a[2] for a in mut],["POST"]*6+["PATCH"])
+            pub=state["calls"].index(("mutate",mut[-1]));self.assertTrue(all(not (k=="get" and a.startswith("releases/tags/")) for k,a in state["calls"][:pub]));self.assertIn(("get","releases/tags/"+tag),state["calls"][pub:])
+    def test_exact_draft_id_lifecycle_fail_closed(self):
+        for fail,mutation_count in (("tag",0),("bad_id",1),("bad_url",1),("foreign_slug",1),("invalid_slug",1),("draft_read",1),("upload_digest",2),("upload_slug",2),("foreign_asset",2),("draft_asset",2),("changed_slug",2),("changed_asset_slug",2),("immutable",6),("final_tag",7),("final_slug",7),("final_asset_slug",7)):
+            with self.subTest(fail=fail),tempfile.TemporaryDirectory() as td:
+                root=Path(td);tag,pin,names,api,mutate,state=self.draft_id_fixture(root,fail)
+                with self.assertRaises(ValueError):H.publish_exact_draft(tag,pin,root,names,api,mutate)
+                self.assertEqual(sum(k=="mutate" for k,_ in state["calls"]),mutation_count)
+                self.assertEqual(state["draft"],not fail.startswith("final_"))
+    def test_actual_draft_browser_metadata_shape(self):
+        # Exact selected public fields retained from release 504291937 and
+        # asset 973087945 (official raw local receipts, no network).
+        tag="nsh-0111-source-intake-c87a864d2e1934c9";slug="untagged-86a71774dfc6217c756e"
+        name="review-source-only.zip";rid=504291937;aid=973087945
+        sha="c87a864d2e1934c99436b8c51ec7dd094aef8df817f743952748bf838dd21fce"
+        expect={name:{"bytes":228487839,"sha256":sha}}
+        a={"id":aid,"name":name,"state":"uploaded","size":228487839,"digest":"sha256:"+sha,"url":f"https://api.github.com/repos/{P.REPO}/releases/assets/{aid}","browser_download_url":f"https://github.com/{P.REPO}/releases/download/{slug}/{name}"}
+        d={"id":rid,"tag_name":tag,"draft":True,"prerelease":False,"html_url":f"https://github.com/{P.REPO}/releases/tag/{slug}","url":f"https://api.github.com/repos/{P.REPO}/releases/{rid}","assets_url":f"https://api.github.com/repos/{P.REPO}/releases/{rid}/assets","upload_url":f"https://uploads.github.com/repos/{P.REPO}/releases/{rid}/assets{{?name,label}}","assets":[a]}
+        self.assertEqual(H.release_browser_slug(H.release_id_row(d,tag,rid,True),tag,True),slug)
+        self.assertEqual(H.release_asset_ids(d,slug,expect),{name:aid})
+        with self.assertRaises(ValueError):H.release_browser_slug(d,tag,False)
+        with self.assertRaises(ValueError):H.release_asset_ids(d,tag,expect)
+    def test_workflow_permissions_and_exclusion(self):
+        path=Path(H.__file__).parents[1]/".github/workflows/rillframe-promote.yml";raw=path.read_text()
+        a=raw.split("  frozen-candidate:\n",1)[1].split("  frozen-publication:",1)[0]
+        b=raw.split("  frozen-publication:",1)[1]
+        self.assertIn("contents: read",a);self.assertNotIn("contents: write",a)
+        self.assertIn("contents: read",b)
+        self.assertNotIn("contents: write",b)
+        self.assertIn("Verify exact official immutable release and CI candidate without mutation",b)
+        self.assertIn("owner_publication_observation.py --output",b)
+        self.assertNotIn("frozen_hosted_promotion.py publication",b)
+        self.assertIn("!inputs.frozen_publish && !inputs.publish && !inputs.android_embed",a)
         self.assertIn("!inputs.frozen_candidate && !inputs.publish && !inputs.android_embed",b)
         self.assertIn("invalid-frozen-mode",raw)
 

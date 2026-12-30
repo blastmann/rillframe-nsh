@@ -1,5 +1,5 @@
 """Exact hosted frozen candidate assembly and separate one-shot no-overwrite versioned publication."""
-import argparse, io, os, re, stat, subprocess, tempfile, zipfile
+import argparse, io, os, re, stat, subprocess, tempfile, zipfile, urllib.request, urllib.error, urllib.parse, time
 from pathlib import Path
 import android_0111_frozen_promotion as FP
 P=FP.P
@@ -10,7 +10,43 @@ ADMITTED_STAGING={"releaseId":504291937,"assetId":973087945,"stagingTag":"nsh-01
 ADMITTED_PUBLICATION=None
 CAP=512<<20
 
+class NoArtifactRedirect(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self,*args,**kwargs):return None
+
+def artifact_raw(path,limit,token,opener=None):
+    # Same exact two-hop official GitHub API/storage route used by the actual
+    # neutral fixture. Never forward a GitHub bearer token to storage.
+    need(re.fullmatch(r"actions/artifacts/[1-9][0-9]{0,19}/zip",path) is not None and P.positive(limit) and limit<=CAP and type(token) is str and bool(token),"exact bounded artifact route")
+    opener=opener or urllib.request.build_opener(NoArtifactRedirect()).open
+    req=urllib.request.Request(f"https://api.github.com/repos/{P.REPO}/{path}",headers={"Authorization":"Bearer "+token,"Accept":"application/vnd.github+json","X-GitHub-Api-Version":"2022-11-28"})
+    try:
+        with opener(req,timeout=45):raise ValueError("artifact redirect expected")
+    except urllib.error.HTTPError as e:
+        if e.code!=302:
+            e.close();raise ValueError(f"artifact API HTTP status {e.code}") from None
+        loc=e.headers.get("Location");e.close()
+    except (urllib.error.URLError,TimeoutError,OSError):
+        raise ValueError("artifact API transport failed") from None
+    need(type(loc) is str and 0<len(loc)<=16384 and all(ord(x)>=32 and ord(x)!=127 for x in loc),"artifact redirect absent")
+    try:
+        u=urllib.parse.urlsplit(loc);host=u.hostname or ""
+        need(u.scheme=="https" and u.port in (None,443) and not u.username and not u.password and not u.fragment and (host.endswith(".blob.core.windows.net") or host.endswith(".actions.githubusercontent.com")),"unexpected artifact storage origin")
+    except ValueError:raise ValueError("unexpected artifact storage origin") from None
+    try:
+        start=time.monotonic();out=io.BytesIO()
+        with opener(urllib.request.Request(loc),timeout=90) as response:
+            need(response.status==200,"exact artifact storage HTTP 200")
+            while chunk:=response.read(min(1<<20,limit+1-out.tell())):
+                out.write(chunk);need(out.tell()<=limit and time.monotonic()-start<=240,"artifact download size/time bound")
+        need(out.tell()==limit,"artifact download exact expected bytes")
+        return out.getvalue()
+    except urllib.error.HTTPError as e:
+        code=e.code;e.close();raise ValueError(f"artifact storage HTTP status {code}") from None
+    except (urllib.error.URLError,TimeoutError,OSError):
+        raise ValueError("artifact storage transport failed") from None
+
 def gh(path,raw=False,limit=2<<20):
+    if raw and re.fullmatch(r"actions/artifacts/[1-9][0-9]{0,19}/zip",path):return artifact_raw(path,limit,os.environ.get("GH_TOKEN",""))
     b=P.bounded_output(["gh","api",*(["-H","Accept: application/octet-stream"] if raw else []),f"repos/{P.REPO}"+("/"+path if path else "")],limit=limit,timeout=180)
     return b if raw else P.parse(b)
 
@@ -80,7 +116,7 @@ def bridge_job(jobs,run):
     for step in BRIDGE_STEPS:P.job_step(j,step)
     return j
 
-def bridge_staging(root,env,pin,api=gh):
+def bridge_identity(env,api=gh):
     ident=env["SOURCE_BRIDGE_ARTIFACT_ID"];run=env["GITHUB_RUN_ID"]
     need(re.fullmatch("[1-9][0-9]{0,19}",ident) is not None and re.fullmatch("[1-9][0-9]{0,19}",run) is not None,"exact same-workflow bridge identifiers")
     ident=int(ident);run=int(run);head=env["GITHUB_SHA"]
@@ -93,12 +129,22 @@ def bridge_staging(root,env,pin,api=gh):
     need(len(candidates)==1 and candidates[0]["run_id"]==run and candidates[0]["status"]=="in_progress" and all(j["id"] in (bridge["id"],candidates[0]["id"]) or (j["name"] in {"invalid-frozen-mode","validate","publish","frozen-publication"} and j["status"]=="completed" and j["conclusion"]=="skipped") for j in jobs["jobs"]),"exact candidate/bridge exclusive job scope")
     a=api(f"actions/artifacts/{ident}")
     need((a["id"],a["name"],a["expired"],a["workflow_run"]["id"],a["workflow_run"]["head_sha"])==(ident,BRIDGE_ARTIFACT,False,run,head) and P.positive(a["size_in_bytes"]) and a["size_in_bytes"]<=CAP and type(a["digest"]) is str and a["digest"].startswith("sha256:") and P.hex64(a["digest"][7:]),"exact same-run source bridge wrapper")
-    # The source ZIP itself remains the independently reviewed immutable digest;
-    # the new Actions wrapper metadata identifies only its actual transport.
-    bridge=root/"bridge";bridge.mkdir()
-    wrapper=blob(f"actions/artifacts/{ident}/zip",{"bytes":a["size_in_bytes"],"sha256":a["digest"][7:]},api)
-    names=unpack(wrapper,bridge,lambda n:{"source-intake-observation.json":65536,"review-source-only.zip":pin["bytes"]}.get(n,0),count=2)
-    need(names=={"source-intake-observation.json","review-source-only.zip"},"exact bridge source-only members")
+    return a,run,head
+
+def bridge_preflight(output,env,api=gh):
+    need(type(ADMITTED_STAGING) is dict and P.hex64(FP.APPROVED_FINAL_CLAIM_SHA),"candidate not admitted")
+    scope("candidate",env)
+    need(not output.exists() and not output.is_symlink(),"fresh same-run bridge destination")
+    bridge_identity(env,api)
+
+def bridge_staging(root,env,pin,api=gh,*,bridge):
+    a,run,head=bridge_identity(env,api)
+    # Pinned same-run download action extracts only the exact artifact ID.
+    # The official wrapper digest is metadata, not a raw wrapper rehash.
+    # Verify every extracted input, especially the independently reviewed ZIP.
+    need(bridge.is_dir() and not bridge.is_symlink() and {x.name for x in bridge.iterdir()}=={BRIDGE_ARTIFACT},"exact one extracted bridge artifact directory")
+    bridge=bridge/BRIDGE_ARTIFACT
+    need(bridge.is_dir() and not bridge.is_symlink() and {x.name for x in bridge.iterdir()}=={"source-intake-observation.json","review-source-only.zip"} and all(x.is_file() and not x.is_symlink() for x in bridge.iterdir()),"exact bridge source-only members")
     raw=P.G.read_file(bridge/"source-intake-observation.json",65536);r=P.parse(raw)
     P.shape(r,"schema scope run recipe requestedTree release asset repositoryMutationPerformed releaseAuthorized")
     need(P.pack(r)==raw and type(r["schema"]) is int and r["schema"]==1 and r["scope"]=="OWNED_FIXED_GET_ONLY_DRAFT_SOURCE_BRIDGE_NOT_RELEASE" and type(r["run"]) is int and r["run"]==run and r["recipe"]==head and r["requestedTree"]==env["RELEASE_TREE"] and r["repositoryMutationPerformed"] is False and r["releaseAuthorized"] is False,"exact actual bridge receipt scope")
@@ -116,19 +162,22 @@ def bridge_staging(root,env,pin,api=gh):
         raise ValueError("unapproved bridge source route")
     stage=root/"stage";stage.mkdir()
     c,p=staging(stage,pin,local)
+    print(P.pack({"scope":"ACTUAL_SAME_RUN_EXTRACTED_SOURCE_BRIDGE","artifactId":a["id"],"officialWrapperSha256":a["digest"][7:],"officialWrapperBytes":a["size_in_bytes"],"wrapperRawRehashed":False,"reviewedSourceZipSha256":pin["sha256"],"reviewedSourceZipBytes":pin["bytes"],"reviewedSourceZipRehashed":True,"releaseAuthorized":False}).decode("ascii"),end="")
     return c,p,stage
 
-def candidate(output,env,api=gh):
+def candidate(output,env,api=gh,*,bridge_input=None):
     need(type(ADMITTED_STAGING) is dict and P.hex64(FP.APPROVED_FINAL_CLAIM_SHA),"candidate not admitted")
     scope("candidate",env)
     with tempfile.TemporaryDirectory(prefix="nsh-source-intake-") as td:
-        root=Path(td);c,p,root=bridge_staging(root,env,ADMITTED_STAGING,api)
+        root=Path(td);need(isinstance(bridge_input,Path),"exact same-run bridge input required");c,p,root=bridge_staging(root,env,ADMITTED_STAGING,api,bridge=bridge_input)
         need(p["upstream"]==FP.F.QUICKJS_UPSTREAM and set(c["rebuildProducers"])=={"linux"},"exact deterministic three producer wrapper scope")
         need(env["RELEASE_RUN"]==str(ADMITTED_STAGING["assetId"]) and env["RELEASE_SOURCE"]==p["upstream"]["commit"] and env["RELEASE_TAG"]==c["releaseIdentity"]["tagProposal"],"exact candidate dispatch identity")
         args=["--claim",str(root/"claim.json"),"--pair",str(root/"pair-inputs.json"),"--native-receipt",str(root/"native-fixture.json"),"--native-log",str(root/"native.log"),"--review-directory",str(root/"review"),"--candidate-output",str(output)]
         for role,kind,producer in [("android","android",p["producers"]["android"]),("linux","linux",p["producers"]["linux"])]+[(k+"-rebuild",k,v) for k,v in c["rebuildProducers"].items()]:
             FP.F.online_identity(kind,producer,api)
+            print("EXACT_PRODUCER_WRAPPER_GET",role,producer["artifactId"],flush=True)
             path=root/(role+".zip");path.write_bytes(blob(f'actions/artifacts/{producer["artifactId"]}/zip',{"bytes":producer["zipBytes"],"sha256":producer["zipSha256"]},api))
+            print("EXACT_PRODUCER_WRAPPER_HASH_MATCH",role,producer["zipBytes"],producer["zipSha256"],flush=True)
             args+=["--"+role+"-artifact",str(path)]
         FP.main(args)
         verify_files(output,c["releaseIdentity"],FP.APPROVED_FINAL_CLAIM_SHA)
@@ -152,7 +201,7 @@ def candidate_online(pin,api=gh):
     jobs=api(f'actions/runs/{pin["run"]}/attempts/1/jobs?per_page=100');others={"invalid-frozen-mode","validate","publish","frozen-publication"}
     bridge=bridge_job(jobs["jobs"],pin["run"])
     need(jobs["total_count"]==len(jobs["jobs"]) and 2<=jobs["total_count"]<=6 and len({j["name"] for j in jobs["jobs"]})==jobs["total_count"] and sum(j["id"]==pin["job"] and j["name"]=="frozen-candidate" for j in jobs["jobs"])==1 and bridge["id"]!=pin["job"] and all(j["id"] in (pin["job"],bridge["id"]) or (j["name"] in others and j["status"]=="completed" and j["conclusion"]=="skipped") for j in jobs["jobs"]),"candidate plus fixed bridge only exact actual job scope")
-    for n in ("Assemble exact reviewed frozen candidate","Attest five candidate assets","Retain exact five candidate assets"):P.job_step(job,n)
+    for n in ("Preflight exact same-run bridge artifact identity","Download only exact same-run source bridge artifact","Assemble exact reviewed frozen candidate","Attest five candidate assets","Retain exact five candidate assets"):P.job_step(job,n)
     need((art["id"],art["name"],art["size_in_bytes"],art["digest"],art["expired"],art["workflow_run"]["id"],art["workflow_run"]["head_sha"])==(pin["artifactId"],ARTIFACT,pin["zipBytes"],"sha256:"+pin["zipSha256"],False,pin["run"],pin["recipe"]),"exact candidate wrapper")
     need(commit["sha"]==pin["recipe"] and commit["commit"]["tree"]["sha"]==pin["tree"],"exact candidate tree")
 
@@ -244,6 +293,7 @@ def publish(env,api=gh,mutate=mutation,output=None):
     return 0
 
 if __name__=="__main__":
-    parser=argparse.ArgumentParser();parser.add_argument("mode",choices=("candidate","publication"));parser.add_argument("--output",type=Path);a=parser.parse_args()
-    if a.mode=="candidate":need(a.output is not None,"candidate output required");candidate(a.output,os.environ)
-    else:need(a.output is not None,"publication receipt output required");publish(os.environ,output=a.output)
+    parser=argparse.ArgumentParser();parser.add_argument("mode",choices=("candidate","publication","bridge-preflight"));parser.add_argument("--output",type=Path);parser.add_argument("--bridge-input",type=Path);a=parser.parse_args()
+    if a.mode=="candidate":need(a.output is not None and a.bridge_input is not None,"candidate output and exact bridge input required");candidate(a.output,os.environ,bridge_input=a.bridge_input)
+    elif a.mode=="bridge-preflight":need(a.output is not None and a.bridge_input is None,"bridge preflight destination required");bridge_preflight(a.output,os.environ)
+    else:need(a.output is not None and a.bridge_input is None,"publication receipt output required");publish(os.environ,output=a.output)

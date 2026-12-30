@@ -41,7 +41,7 @@ def admit_claim(path):
 
 def bind_pair(c,raw):
     p=F.read_pair(raw,c["pairInputSha256"]);a,l=(p["producers"][k] for k in ("android","linux"));f=c["fixture"]
-    need(a["artifactName"]==F.FINAL_ANDROID_ARTIFACT_NAME and len(a["subjects"])==8 and len(l["subjects"])==5,"final 8+5 actual producer subjects required, not historical Android pair")
+    need(F.final_android_profile(a) and len(a["subjects"])==8 and len(l["subjects"])==5,"final 8+5 actual producer subjects required, not historical Android pair")
     need(F.pair_marker(p)["producerPairSha256"]==c["producerPairSha256"],"frozen fixture pair digest")
     need(f["run"]>max(a["run"],l["run"]) and f["job"] not in (a["job"],l["job"]) and f["recipe"] not in (a["recipe"],l["recipe"]),"new exact same-pair native run after final producers")
     # Reuse the unchanged strict legacy material/native validators with this
@@ -64,6 +64,18 @@ def verify_producer(kind,pin,path,temp,api=online_api):
 
 def producer_identity(pin):return {k:pin[k] for k in ("recipe","tree","run","job","artifactId")}
 
+def checked_effective_probes(row,quick):
+    if not quick and "effectiveAliasBindings" not in row:
+        return all(P.hex64(x) for x in row.values())
+    P.shape(row,"effectiveAliasBindings environmentSha256 firstEffectiveArgvSha256 firstSha256 secondEffectiveArgvSha256 secondSha256")
+    need(all(P.hex64(v) for k,v in row.items() if k!="effectiveAliasBindings"),"exact effective probe digests")
+    aliases=row["effectiveAliasBindings"];need(type(aliases) is list and len(aliases)==5,"exact NDK alias witness count")
+    for a in aliases:
+        P.shape(a,"canonicalPathTokenSha256 lexicalPathTokenSha256 role")
+        need(P.hex64(a["canonicalPathTokenSha256"]) and P.hex64(a["lexicalPathTokenSha256"]) and a["canonicalPathTokenSha256"]!=a["lexicalPathTokenSha256"] and a["role"] in ("search-directory","direct-input"),"actual NDK alias identity")
+    need(sum(a["role"]=="search-directory" for a in aliases)==3 and len({a["lexicalPathTokenSha256"] for a in aliases})==5 and len({a["canonicalPathTokenSha256"] for a in aliases})==5,"exact NDK alias role/identity inventory")
+    return True
+
 def checked_same_root(artifact,target,pin,original,proof_digest):
     # The source-approved producer's strict reader validated the attested
     # sidecar. Rebind exactly here. After-first discovery remains explicitly
@@ -74,7 +86,7 @@ def checked_same_root(artifact,target,pin,original,proof_digest):
     P.shape(row,"schema scope target preflightSha256 rootWitnessSha256 originalOutput plan firstTrace rightsApproved linkedClosureApproved releaseAuthorized actualRelink status effectiveProbes firstDependencySha256 dependencyCount heldDependencyInventory newlyDiscoveredAfterFirstPathTokens firstDepfileObservedOpenPathTokens librarySelectionCandidates preFirstDependencyHoldComplete firstMapDependencyMatchedPathTokens secondTrace secondExit secondDepfileObservedOpenPathTokens dependencyComparison secondMapDependencyMatchedPathTokens mapComparison secondOutput secondMapSha256 secondObservedDependencySha256")
     pre_name="evidence/android-relink-preflight.json";pre=P.G.read_file(artifact["subjectFiles"][pre_name],65536,pin["subjects"][pre_name]["sha256"]);pf=P.parse(pre);pref=artifact["reportJson"]["relinkPreflight"]
     need(type(row["schema"]) is int and row["schema"]==1 and P.pack(pf)==pre and P.sha(pre)==row["preflightSha256"]==pref["sha256"] and P.file_row(pre)=={"bytes":pref["bytes"],"sha256":pref["sha256"]} and pf["recipe"]==pin["recipe"] and pf["tree"]==pin["tree"] and pf["run"]==str(pin["run"]) and pf["attempt"]=="1" and pf["productLinkerInvoked"] is False and pf["releaseAuthorized"] is False,"actual same-run relink preflight binding")
-    plan=row["plan"];bp=plan["basePlan"];need(plan["target"]==bp["target"]==target and bp["originalArgvSha256"]==direct["argvSha256"] and bp["originalArgumentCount"]==direct["argumentCount"] and plan["releaseAuthorized"] is False and bp["releaseAuthorized"] is False and all(P.hex64(x) for x in row["effectiveProbes"].values()),"actual relink exact driver argument plan")
+    plan=row["plan"];bp=plan["basePlan"];need(plan["target"]==bp["target"]==target and bp["originalArgvSha256"]==direct["argvSha256"] and bp["originalArgumentCount"]==direct["argumentCount"] and plan["releaseAuthorized"] is False and bp["releaseAuthorized"] is False and checked_effective_probes(row["effectiveProbes"],F.quickjs_profile("android",pin)),"actual relink exact driver argument plan")
     need(P.pack(row)==raw and P.sha(raw)==proof_digest==ref["sha256"] and P.file_row(raw)=={"bytes":ref["bytes"],"sha256":ref["sha256"]} and row["scope"]=="ACTUAL_ANDROID_FIRST_ROOT_RELINK_OBSERVATION_NOT_RELEASE" and row["target"]==target and row["rootWitnessSha256"]==P.sha(P.pack(direct))==t["actualMap"]["rootCodegenWitnessSha256"] and row["originalOutput"]==direct["linkedOutput"] and row["originalOutput"]["sha256"]==original,"exact same-root reproduction source binding")
     need(row["actualRelink"] in ("BYTE_MATCH_CANDIDATE","BYTE_MATCH_AFTER_FIRST_DISCOVERY_CANDIDATE") and row["status"]=="OBSERVED_NOT_INDEPENDENT_REVIEW" and type(row["preFirstDependencyHoldComplete"]) is bool and row["preFirstDependencyHoldComplete"] is (row["actualRelink"]=="BYTE_MATCH_CANDIDATE") and type(row["newlyDiscoveredAfterFirstPathTokens"]) is list and row["preFirstDependencyHoldComplete"]==(not row["newlyDiscoveredAfterFirstPathTokens"]) and row["secondOutput"]=={"bytes":direct["linkedOutput"]["bytes"],"sha256":original} and type(row["secondExit"]) is int and row["secondExit"]==0 and all(row[k] is False for k in ("linkedClosureApproved","rightsApproved","releaseAuthorized")),"actual exact-byte relink candidate required")
     for x in (row["firstTrace"],row["secondTrace"]):

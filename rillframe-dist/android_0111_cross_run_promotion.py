@@ -141,8 +141,23 @@ def bounded_output(cmd,*,limit,timeout):
 def verify_attestation(path,p,subjects,runner=bounded_output):
     cmd=['gh','attestation','verify',str(path),'--repo',REPO,'--signer-workflow',REPO+'/'+WORKFLOW,'--signer-digest',p['recipe'],'--source-digest',p['recipe'],'--source-ref',REF,'--deny-self-hosted-runners','--predicate-type','https://slsa.dev/provenance/v1','--format','json']
     result=runner(cmd,limit=2<<20,timeout=60);need(0<len(result)<=2<<20,'actual producer attestation missing');v=parse(result)
-    need(type(v) is list and len(v)==1,'exact producer attestation count');statement=v[0]['verificationResult']['statement'];actual=statement['subject'];need(type(actual) is list and len(actual)==len(subjects) and {x['name']:x['digest']['sha256'] for x in actual}==subjects and all(set(x['digest'])=={'sha256'} for x in actual),'actual attestation subject set differs')
+    from android_0111_frozen_pair_inputs import QUICKJS_ARTIFACT_NAMES,quickjs_profile
+    quick=p.get('artifactName') in QUICKJS_ARTIFACT_NAMES.values()
+    if quick:
+        kind=next(k for k,n in QUICKJS_ARTIFACT_NAMES.items() if n==p['artifactName']);need(quickjs_profile(kind,p),'exact deterministic attestation profile')
+        # Two actual independent byte-identical Linux builds can sign the
+        # same CLI. Select exactly the reviewed invocation among cryptographically
+        # verified gh results, never accept an unrelated or duplicate statement.
+        need(type(v) is list and 0<len(v)<=16,'bounded deterministic attestation results')
+        expected_invocation=f'https://github.com/{REPO}/actions/runs/{p["run"]}/attempts/1'
+        matches=[x for x in v if x['verificationResult']['statement']['predicate']['runDetails']['metadata']['invocationId']==expected_invocation]
+        need(len(matches)==1,'exact deterministic producer invocation attestation count');v=matches
+    else:need(type(v) is list and len(v)==1,'exact producer attestation count')
+    statement=v[0]['verificationResult']['statement'];actual=statement['subject'];need(type(actual) is list and len(actual)==len(subjects) and {x['name']:x['digest']['sha256'] for x in actual}==subjects and all(set(x['digest'])=={'sha256'} for x in actual),'actual attestation subject set differs')
     predicate=statement['predicate'];need(statement.get('predicateType')=='https://slsa.dev/provenance/v1' and predicate['runDetails']['metadata']['invocationId']==f'https://github.com/{REPO}/actions/runs/{p["run"]}/attempts/1' and predicate['buildDefinition']['externalParameters']['workflow']=={'path':WORKFLOW,'ref':REF,'repository':'https://github.com/'+REPO},'attestation actual invocation differs')
+    if quick:
+        definition=predicate['buildDefinition'];need(definition['resolvedDependencies']==[{'uri':'git+https://github.com/'+REPO+'@'+REF,'digest':{'gitCommit':p['recipe']}}] and definition['internalParameters']['github']['runner_environment']=='github-hosted','exact deterministic attested source and hosted runner')
+        return pack(v)
     return result
 
 
@@ -260,12 +275,32 @@ def verify_fixture(pair,receipt_raw,log,api,fetch_job_logs):
     return receipt
 
 
+def declared_material_key(row,quickjs):
+    if row.get("sourceStatus")=="PATCHED_REGISTRY_ARCHIVE":
+        need(quickjs,"patched registry material cannot alias old frozen scope")
+        from android_0111_frozen_pair_inputs import validate_patched_macro
+        validate_patched_macro(row)
+        return f'{row["package"]}@{row["version"]}:patched-registry'
+    if quickjs and (row["package"],row["version"])==("quickjs-jit-macro","0.15.3"):
+        raise ValueError("exact deterministic macro cannot be ordinary registry or workspace")
+    return f'{row["package"]}@{row["version"]}:{row["source"] or "workspace"}'
+
+def patched_source_objects(row,src,graph,disposition):
+    # Include actual original source archive plus exact patch/root/projection
+    # objects; do not call the original archive the modified workspace tree.
+    from android_0111_frozen_pair_inputs import validate_patched_macro, QUICKJS_UPSTREAM
+    q=validate_patched_macro(row)
+    need(disposition["disposition"] in ("SELECTED_MATERIAL","BUILD_ONLY_MATERIAL") and disposition["materialId"] in graph and src[disposition["materialId"]]["sourceSha256"]==row["archiveSha256"],"patched macro source/archive and attribution required")
+    return {q["sourceProjectionSha256"],q["productionPatch"]["sha256"],q["rootManifest"]["patch"]["sha256"],QUICKJS_UPSTREAM["resolverReceiptSha256"],QUICKJS_UPSTREAM["lockSha256"]}
+
 def material_review(raw,expected,pair,artifacts,files,verify_objects):
     need(hex64(expected) and sha(raw)==expected and set(files)==REVIEW_FILES,'exact independent release material review required');review=parse(raw);shape(review,'schema scope pairSha256 evidenceSha256 independentReview rightsReview linkedClosureReview correspondingSourceReview relinkReview')
     need(type(review['schema']) is int and review['schema']==1 and review['scope']=='android-cli-cross-run-candidate-material-review' and review['pairSha256']==sha(pack(pair)) and review['evidenceSha256']=={k:sha(v) for k,v in files.items()} and all(review[k]=='GO' for k in ('independentReview','rightsReview','linkedClosureReview','correspondingSourceReview','relinkReview')),'independent reviewed actual material claims incomplete')
     src=G.material_map(parse(files['source-inventory.json']));graph=parse(files['graph.json']);bom=G.material_map(parse(files['bom.json']));notices=G.material_map(parse(files['notice-manifest.json']));rights=G.material_map(parse(files['redistribution-review.json']));link=parse(files['link-reconciliation.json']);relink=parse(files['relink-receipt.json'])
     need(set(graph)==set(link)==set(relink)==G.TARGETS and all(type(v) is list and v and len(v)==len(set(v)) and set(v)<=set(src) for v in graph.values()),'exact target graph missing')
     used=set().union(*map(set,graph.values()));need(used==set(src)==set(bom)==set(notices)==set(rights),'source/graph/BOM/notice/rights coverage differs')
+    from android_0111_frozen_pair_inputs import QUICKJS_UPSTREAM
+    quickjs=pair['upstream']==QUICKJS_UPSTREAM
     objects=set()
     for k in used:
         shape(src[k],'id sourceSha256');shape(bom[k],'id sourceSha256 licenseId');shape(notices[k],'id noticeSha256');shape(rights[k],'id licenseId redistributionAllowed proofSha256')
@@ -276,12 +311,13 @@ def material_review(raw,expected,pair,artifacts,files,verify_objects):
             t=artifact['reportJson']['targets'][old];obs=t['linkedMaterialObservations'];m=t['retainedPublicMap'];x=link[new];shape(x,'reportSha256 rawMapSha256 declaredPackages linkedFiles unresolvedTokens redactedLines additionalMaterials')
             need(x['reportSha256']==pair['producers'][kind]['reportSha256'] and x['rawMapSha256']==m['rawMapSha256'],'exact actual material report/map reconciliation missing')
             rows=obs['files'];need(len({v['identity'] for v in rows})==len(rows),'duplicate observed linked file');need(set(x['linkedFiles'])=={v['identity'] for v in rows} and set(x['unresolvedTokens'])==set(obs['unresolvedTokenSha256']) and set(x['redactedLines'])==set(m['redactedLineSha256']),'unreconciled actual linked files/tokens/redactions')
-            ids=set();declared={f'{d["package"]}@{d["version"]}:{d["source"] or "workspace"}':d for d in t['declaredNormalBuildGraph']}
+            ids=set();declared={declared_material_key(d,quickjs):d for d in t['declaredNormalBuildGraph']}
             need(len(declared)==len(t['declaredNormalBuildGraph']) and set(x['declaredPackages'])==set(declared),'actual declared package observations incomplete')
             for key,d in declared.items():
                 q=x['declaredPackages'][key];shape(q,'disposition materialId proofSha256 observedNoticeSha256')
                 h=sorted({n['sha256'] for n in d['noticeCandidates'] if n['status']=='SOURCE_BYTES_MATCH'})
                 need(q['observedNoticeSha256']==h and all(hex64(v) for v in h) and hex64(q['proofSha256']) and q['disposition'] in ('SELECTED_MATERIAL','BUILD_ONLY_MATERIAL','INDEPENDENTLY_REVIEWED_NOT_LINKED'),'actual declared package disposition incomplete');objects.update(h);objects.add(q['proofSha256'])
+                if d.get('sourceStatus')=='PATCHED_REGISTRY_ARCHIVE':objects.update(patched_source_objects(d,src,graph[new],q))
                 if q['disposition']=='INDEPENDENTLY_REVIEWED_NOT_LINKED':need(q['materialId'] is None,'nonlinked package carries material identity')
                 else:
                     mid=q['materialId'];need(mid in graph[new],'declared package source missing')

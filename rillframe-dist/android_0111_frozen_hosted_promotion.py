@@ -16,7 +16,7 @@ def gh(path,raw=False,limit=2<<20):
 
 def scope(mode,env):
     need(env["GITHUB_REPOSITORY"]==P.REPO and env["GITHUB_EVENT_NAME"]=="workflow_dispatch" and env["GITHUB_RUN_ATTEMPT"]=="1" and env["GITHUB_WORKFLOW_REF"]==P.REPO+"/"+P.WORKFLOW+"@"+env["GITHUB_REF"],"exact hosted workflow")
-    need(env["GITHUB_REF"]==(REF if mode=="candidate" else "refs/heads/main") and env["RUNNER_ENVIRONMENT"]=="github-hosted","exact hosted role/ref")
+    need(env["GITHUB_REF"]==(REF if mode=="candidate" else "refs/heads/main") and env["RUNNER_ENVIRONMENT"]=="github-hosted" and env["GITHUB_JOB"]==("frozen-candidate" if mode=="candidate" else "frozen-publication"),"exact hosted role/ref")
     need(tuple(env[k] for k in ("FROZEN_CANDIDATE","FROZEN_PUBLISH","LEGACY_PUBLISH","RELEASE_ANDROID_EMBED"))==(("true","false","false","false") if mode=="candidate" else ("false","true","false","false")),"exclusive dispatch role")
     head=subprocess.check_output(["git","rev-parse","HEAD"],text=True).strip();tree=subprocess.check_output(["git","rev-parse","HEAD^{tree}"],text=True).strip()
     need(P.hex40(head) and P.hex40(tree) and head==env["GITHUB_SHA"]==env["RELEASE_RECIPE"] and tree==env["RELEASE_TREE"] and env["RELEASE_ATTEMPT"]=="1","exact checkout head/tree")
@@ -68,11 +68,61 @@ def staging(root,pin,api=gh):
     pair,_=FP.bind_pair(c,pair_raw)
     return c,pair
 
+BRIDGE_ARTIFACT="frozen-schema2-source-intake-973087945"
+BRIDGE_STEPS=("Read exact reviewed source-only draft with isolated token","Retain exact reviewed source-only bridge artifact")
+
+def bridge_job(jobs,run):
+    need(type(jobs) is list and len(jobs)<=6 and len({j["name"] for j in jobs})==len(jobs),"exact hosted bridge job inventory")
+    matches=[j for j in jobs if j["name"]=="frozen-source-intake"]
+    need(len(matches)==1,"exact unique bridge job")
+    j=matches[0]
+    need(P.positive(j["id"]) and j["run_id"]==run and j["status"]=="completed" and j["conclusion"]=="success","exact actual source bridge job")
+    for step in BRIDGE_STEPS:P.job_step(j,step)
+    return j
+
+def bridge_staging(root,env,pin,api=gh):
+    ident=env["SOURCE_BRIDGE_ARTIFACT_ID"];run=env["GITHUB_RUN_ID"]
+    need(re.fullmatch("[1-9][0-9]{0,19}",ident) is not None and re.fullmatch("[1-9][0-9]{0,19}",run) is not None,"exact same-workflow bridge identifiers")
+    ident=int(ident);run=int(run);head=env["GITHUB_SHA"]
+    actual=api(f"actions/runs/{run}")
+    need((actual["id"],actual["head_sha"],actual["head_branch"],actual["workflow_id"],actual["path"],actual["event"],actual["run_attempt"],actual["status"])==(run,head,REF.removeprefix("refs/heads/"),P.WORKFLOW_ID,P.WORKFLOW,"workflow_dispatch",1,"in_progress"),"exact same-run bridge origin")
+    jobs=api(f"actions/runs/{run}/attempts/1/jobs?per_page=100")
+    need(jobs["total_count"]==len(jobs["jobs"]),"exact complete bridge job inventory")
+    bridge=bridge_job(jobs["jobs"],run)
+    candidates=[j for j in jobs["jobs"] if j["name"]=="frozen-candidate"]
+    need(len(candidates)==1 and candidates[0]["run_id"]==run and candidates[0]["status"]=="in_progress" and all(j["id"] in (bridge["id"],candidates[0]["id"]) or (j["name"] in {"invalid-frozen-mode","validate","publish","frozen-publication"} and j["status"]=="completed" and j["conclusion"]=="skipped") for j in jobs["jobs"]),"exact candidate/bridge exclusive job scope")
+    a=api(f"actions/artifacts/{ident}")
+    need((a["id"],a["name"],a["expired"],a["workflow_run"]["id"],a["workflow_run"]["head_sha"])==(ident,BRIDGE_ARTIFACT,False,run,head) and P.positive(a["size_in_bytes"]) and a["size_in_bytes"]<=CAP and type(a["digest"]) is str and a["digest"].startswith("sha256:") and P.hex64(a["digest"][7:]),"exact same-run source bridge wrapper")
+    # The source ZIP itself remains the independently reviewed immutable digest;
+    # the new Actions wrapper metadata identifies only its actual transport.
+    bridge=root/"bridge";bridge.mkdir()
+    wrapper=blob(f"actions/artifacts/{ident}/zip",{"bytes":a["size_in_bytes"],"sha256":a["digest"][7:]},api)
+    names=unpack(wrapper,bridge,lambda n:{"source-intake-observation.json":65536,"review-source-only.zip":pin["bytes"]}.get(n,0),count=2)
+    need(names=={"source-intake-observation.json","review-source-only.zip"},"exact bridge source-only members")
+    raw=P.G.read_file(bridge/"source-intake-observation.json",65536);r=P.parse(raw)
+    P.shape(r,"schema scope run recipe requestedTree release asset repositoryMutationPerformed releaseAuthorized")
+    need(P.pack(r)==raw and type(r["schema"]) is int and r["schema"]==1 and r["scope"]=="OWNED_FIXED_GET_ONLY_DRAFT_SOURCE_BRIDGE_NOT_RELEASE" and type(r["run"]) is int and r["run"]==run and r["recipe"]==head and r["requestedTree"]==env["RELEASE_TREE"] and r["repositoryMutationPerformed"] is False and r["releaseAuthorized"] is False,"exact actual bridge receipt scope")
+    rel=r["release"];asset=r["asset"]
+    P.shape(rel,"id tag_name target_commitish draft published_at assets")
+    P.shape(asset,"id name state size digest")
+    need(rel["target_commitish"]=="490c58c3fc9d7147eb9223cd81ac7964358b586c" and rel["published_at"] is None,"isolated source-only draft target")
+    # Only the exact reviewed draft fields/underlying bytes are supplied from
+    # the same-run bridge; repository and producer API calls remain read-only.
+    def local(route,raw=False,limit=2<<20):
+        if route=="":return api(route)
+        if route==f'releases/{pin["releaseId"]}' and not raw:return rel
+        if route==f'releases/assets/{pin["assetId"]}':
+            return P.G.read_file(bridge/"review-source-only.zip",pin["bytes"],pin["sha256"]) if raw else asset
+        raise ValueError("unapproved bridge source route")
+    stage=root/"stage";stage.mkdir()
+    c,p=staging(stage,pin,local)
+    return c,p,stage
+
 def candidate(output,env,api=gh):
     need(type(ADMITTED_STAGING) is dict and P.hex64(FP.APPROVED_FINAL_CLAIM_SHA),"candidate not admitted")
     scope("candidate",env)
     with tempfile.TemporaryDirectory(prefix="nsh-source-intake-") as td:
-        root=Path(td);c,p=staging(root,ADMITTED_STAGING,api)
+        root=Path(td);c,p,root=bridge_staging(root,env,ADMITTED_STAGING,api)
         need(p["upstream"]==FP.F.QUICKJS_UPSTREAM and set(c["rebuildProducers"])=={"linux"},"exact deterministic three producer wrapper scope")
         need(env["RELEASE_RUN"]==str(ADMITTED_STAGING["assetId"]) and env["RELEASE_SOURCE"]==p["upstream"]["commit"] and env["RELEASE_TAG"]==c["releaseIdentity"]["tagProposal"],"exact candidate dispatch identity")
         args=["--claim",str(root/"claim.json"),"--pair",str(root/"pair-inputs.json"),"--native-receipt",str(root/"native-fixture.json"),"--native-log",str(root/"native.log"),"--review-directory",str(root/"review"),"--candidate-output",str(output)]
@@ -100,7 +150,8 @@ def candidate_online(pin,api=gh):
     need((run["id"],run["head_sha"],run["head_branch"],run["workflow_id"],run["path"],run["event"],run["run_attempt"],run["status"],run["conclusion"])==(pin["run"],pin["recipe"],REF.removeprefix("refs/heads/"),P.WORKFLOW_ID,P.WORKFLOW,"workflow_dispatch",1,"completed","success"),"exact completed candidate run")
     need((job["id"],job["run_id"],job["name"],job["status"],job["conclusion"])==(pin["job"],pin["run"],"frozen-candidate","completed","success"),"exact candidate job")
     jobs=api(f'actions/runs/{pin["run"]}/attempts/1/jobs?per_page=100');others={"invalid-frozen-mode","validate","publish","frozen-publication"}
-    need(jobs["total_count"]==len(jobs["jobs"]) and 1<=jobs["total_count"]<=5 and len({j["name"] for j in jobs["jobs"]})==jobs["total_count"] and sum(j["id"]==pin["job"] and j["name"]=="frozen-candidate" for j in jobs["jobs"])==1 and all(j["id"]==pin["job"] or (j["name"] in others and j["status"]=="completed" and j["conclusion"]=="skipped") for j in jobs["jobs"]),"candidate only exact actual job scope")
+    bridge=bridge_job(jobs["jobs"],pin["run"])
+    need(jobs["total_count"]==len(jobs["jobs"]) and 2<=jobs["total_count"]<=6 and len({j["name"] for j in jobs["jobs"]})==jobs["total_count"] and sum(j["id"]==pin["job"] and j["name"]=="frozen-candidate" for j in jobs["jobs"])==1 and bridge["id"]!=pin["job"] and all(j["id"] in (pin["job"],bridge["id"]) or (j["name"] in others and j["status"]=="completed" and j["conclusion"]=="skipped") for j in jobs["jobs"]),"candidate plus fixed bridge only exact actual job scope")
     for n in ("Assemble exact reviewed frozen candidate","Attest five candidate assets","Retain exact five candidate assets"):P.job_step(job,n)
     need((art["id"],art["name"],art["size_in_bytes"],art["digest"],art["expired"],art["workflow_run"]["id"],art["workflow_run"]["head_sha"])==(pin["artifactId"],ARTIFACT,pin["zipBytes"],"sha256:"+pin["zipSha256"],False,pin["run"],pin["recipe"]),"exact candidate wrapper")
     need(commit["sha"]==pin["recipe"] and commit["commit"]["tree"]["sha"]==pin["tree"],"exact candidate tree")
@@ -130,7 +181,7 @@ def publication_self(env,api):
     run=api(f"actions/runs/{run_id}")
     need((run["id"],run["head_sha"],run["head_branch"],run["workflow_id"],run["path"],run["event"],run["run_attempt"],run["status"])==(run_id,env["GITHUB_SHA"],"main",P.WORKFLOW_ID,P.WORKFLOW,"workflow_dispatch",1,"in_progress"),"exact actual main publication run")
     rows=api(f"actions/runs/{run_id}/attempts/1/jobs?per_page=100");jobs=rows["jobs"];matches=[j for j in jobs if j["name"]=="frozen-publication"]
-    need(rows["total_count"]==len(jobs) and 1<=len(jobs)<=5 and len({j["name"] for j in jobs})==len(jobs) and len(matches)==1 and P.positive(matches[0]["id"]) and matches[0]["run_id"]==run_id and matches[0]["status"]=="in_progress" and all(j["name"]=="frozen-publication" or (j["name"] in {"invalid-frozen-mode","validate","publish","frozen-candidate"} and j["status"]=="completed" and j["conclusion"]=="skipped") for j in jobs),"exact actual main publication job scope")
+    need(rows["total_count"]==len(jobs) and 1<=len(jobs)<=6 and len({j["name"] for j in jobs})==len(jobs) and len(matches)==1 and P.positive(matches[0]["id"]) and matches[0]["run_id"]==run_id and matches[0]["status"]=="in_progress" and all(j["name"]=="frozen-publication" or (j["name"] in {"invalid-frozen-mode","validate","publish","frozen-candidate","frozen-source-intake"} and j["status"]=="completed" and j["conclusion"]=="skipped") for j in jobs),"exact actual main publication job scope")
     return {"recipe":env["GITHUB_SHA"],"tree":env["RELEASE_TREE"],"run":run_id,"job":matches[0]["id"],"workflowId":P.WORKFLOW_ID,"ref":"refs/heads/main","attempt":1}
 
 def official_publication_receipt(final,pin,manifest,publication):

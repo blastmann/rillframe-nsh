@@ -102,8 +102,90 @@ jobs:
           args=()
           if [[ "$RELEASE_ANDROID_EMBED" == "true" ]]; then args+=(--android-embed); fi
           python3 -B rillframe-dist/promote.py --publish --run "$RELEASE_RUN" --attempt "$RELEASE_ATTEMPT" --recipe "$RELEASE_RECIPE" --source "$RELEASE_SOURCE" --tree "$RELEASE_TREE" --tag "$RELEASE_TAG" "${args[@]}"
+  frozen-source-intake:
+    # Dedicated fixed GET-only draft bridge. GitHub draft visibility requires
+    # push capability, so ONLY this job receives the ephemeral write-capable
+    # Contents token. No checkout or repository mutation command is permitted.
+    if: inputs.frozen_candidate && !inputs.frozen_publish && !inputs.publish && !inputs.android_embed && github.ref_name == 'codex/nsh-0.11.1-clean-candidate'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    permissions:
+      contents: write
+    outputs:
+      artifact-id: ${{ steps.retain-source.outputs.artifact-id }}
+    steps:
+      - name: Read exact reviewed source-only draft with isolated token
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          python3 -B - <<'PY'
+          import hashlib, json, os, re, subprocess, threading
+          from pathlib import Path
+          repo="blastmann/rillframe-nsh"
+          release_id=504291937
+          asset_id=973087945
+          tag="nsh-0111-source-intake-c87a864d2e1934c9"
+          size=228487839
+          digest="c87a864d2e1934c99436b8c51ec7dd094aef8df817f743952748bf838dd21fce"
+          def need(test):
+              if not test:raise ValueError("exact source intake GET-only bridge failed")
+          def unique(pairs):
+              out={}
+              for k,v in pairs:
+                  need(k not in out)
+                  out[k]=v
+              return out
+          e=os.environ
+          need(e["GITHUB_REPOSITORY"]==repo and e["GITHUB_EVENT_NAME"]=="workflow_dispatch" and e["GITHUB_RUN_ATTEMPT"]=="1" and e["GITHUB_JOB"]=="frozen-source-intake" and e["RUNNER_ENVIRONMENT"]=="github-hosted")
+          need(e["GITHUB_REF"]=="refs/heads/codex/nsh-0.11.1-clean-candidate" and e["GITHUB_WORKFLOW_REF"]==repo+"/.github/workflows/rillframe-promote.yml@"+e["GITHUB_REF"])
+          need(e["GITHUB_SHA"]==e["RELEASE_RECIPE"] and re.fullmatch("[a-f0-9]{40}",e["GITHUB_SHA"]) and re.fullmatch("[a-f0-9]{40}",e["RELEASE_TREE"]) and re.fullmatch("[1-9][0-9]{0,19}",e["GITHUB_RUN_ID"]))
+          need((e["FROZEN_CANDIDATE"],e["FROZEN_PUBLISH"],e["LEGACY_PUBLISH"],e["RELEASE_ANDROID_EMBED"])==("true","false","false","false") and e["RELEASE_RUN"]==str(asset_id) and e["RELEASE_ATTEMPT"]=="1" and e["RELEASE_TAG"]=="nsh-android-v0.11.1-r1" and e["RELEASE_SOURCE"]=="9b9260cd8ce04e797729e424c6188f79715bce85")
+          root=Path("bridge-source-input")
+          need(not root.exists())
+          root.mkdir(mode=0o700)
+          def get(route,limit,raw=False):
+              need(route in (f"releases/{release_id}",f"releases/assets/{asset_id}"))
+              cmd=["gh","api","--method","GET",*(["-H","Accept: application/octet-stream"] if raw else []),f"repos/{repo}/{route}"]
+              with subprocess.Popen(cmd,stdout=subprocess.PIPE,stderr=subprocess.DEVNULL) as proc:
+                  result=[]
+                  def read():
+                      try:result.append(proc.stdout.read(limit+1))
+                      except OSError:result.append(None)
+                  t=threading.Thread(target=read,daemon=True);t.start();t.join(240 if raw else 30)
+                  if t.is_alive() or not result or result[0] is None or len(result[0])>limit:
+                      proc.kill();proc.wait(timeout=5);t.join(5);raise ValueError("bounded source intake GET failed")
+                  try:code=proc.wait(timeout=5)
+                  except subprocess.TimeoutExpired:
+                      proc.kill();proc.wait(timeout=5);raise ValueError("bounded source intake GET failed")
+                  need(code==0)
+                  return result[0] if raw else json.loads(result[0],object_pairs_hook=unique)
+          release=get(f"releases/{release_id}",2<<20)
+          need(release["id"]==release_id and release["tag_name"]==tag and release["target_commitish"]=="490c58c3fc9d7147eb9223cd81ac7964358b586c" and release["draft"] is True and release["published_at"] is None and type(release["assets"]) is list and len(release["assets"])==1 and release["assets"][0]["id"]==asset_id)
+          asset=get(f"releases/assets/{asset_id}",2<<20)
+          need((asset["id"],asset["name"],asset["state"],asset["size"],asset["digest"])==(asset_id,"review-source-only.zip","uploaded",size,"sha256:"+digest))
+          raw=get(f"releases/assets/{asset_id}",size,True)
+          need(len(raw)==size and hashlib.sha256(raw).hexdigest()==digest)
+          with (root/"review-source-only.zip").open("xb") as f:f.write(raw)
+          receipt={"schema":1,"scope":"OWNED_FIXED_GET_ONLY_DRAFT_SOURCE_BRIDGE_NOT_RELEASE","run":int(e["GITHUB_RUN_ID"]),"recipe":e["GITHUB_SHA"],"requestedTree":e["RELEASE_TREE"],"release":{k:release[k] for k in ("id","tag_name","target_commitish","draft","published_at")},"asset":{k:asset[k] for k in ("id","name","state","size","digest")},"repositoryMutationPerformed":False,"releaseAuthorized":False}
+          receipt["release"]["assets"]=[{"id":asset_id}]
+          with (root/"source-intake-observation.json").open("xb") as f:f.write(json.dumps(receipt,sort_keys=True,separators=(",",":"),ensure_ascii=True,allow_nan=False).encode()+b"\n")
+          print("EXACT_SOURCE_INTAKE_GET_ONLY_BRIDGE_COMPLETE")
+          PY
+      - name: Retain exact reviewed source-only bridge artifact
+        id: retain-source
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+        with:
+          name: frozen-schema2-source-intake-973087945
+          path: |
+            bridge-source-input/review-source-only.zip
+            bridge-source-input/source-intake-observation.json
+          compression-level: 0
+          if-no-files-found: error
+          retention-days: 7
   frozen-candidate:
     if: inputs.frozen_candidate && !inputs.frozen_publish && !inputs.publish && !inputs.android_embed && github.ref_name == 'codex/nsh-0.11.1-clean-candidate'
+    needs: frozen-source-intake
     runs-on: ubuntu-24.04
     timeout-minutes: 80
     permissions:
@@ -118,6 +200,7 @@ jobs:
       - name: Assemble exact reviewed frozen candidate
         env:
           GH_TOKEN: ${{ github.token }}
+          SOURCE_BRIDGE_ARTIFACT_ID: ${{ needs.frozen-source-intake.outputs.artifact-id }}
         shell: bash
         run: |
           python3 -B rillframe-dist/android_0111_frozen_hosted_promotion.py candidate --output frozen-candidate

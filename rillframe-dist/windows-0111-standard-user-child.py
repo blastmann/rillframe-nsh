@@ -11,7 +11,8 @@ def collect_proof(raw,nonce,verify_profile=False,diagnostic=None,*,native_layout
     mark=diagnostic if diagnostic is not None else lambda phase:None
     mark("claim")
     G["require_preflight_admission"](os.environ)
-    G["need"](type(verify_profile) is bool and verify_profile==(os.environ.get("RF_STANDARD_USER_CPWL_0111")=="true") and G["nonce"](nonce),"exact harmless child invocation")
+    G["validate_child_profile_mode"](os.environ,verify_profile,native_layout)
+    G["need"](G["nonce"](nonce),"exact harmless child invocation")
     G["need"](0<len(raw)<=4096,"bounded private child claim")
     claim=json.loads(raw)
     G["need"](raw==G["canonical"](claim) and G["exact"](claim,"nonce token privilegeNames profileIdentitySha256 stationIdentitySha256 desktopIdentitySha256 stationDescriptorSha256 desktopDescriptorSha256 runtimeManifestSha256") and claim["nonce"]==nonce and type(claim["privilegeNames"]) is list,"exact private child claim")

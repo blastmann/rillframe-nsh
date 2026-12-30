@@ -20,7 +20,7 @@ class Tests(unittest.TestCase):
         with self.assertRaises(J["JobError"]):J["validate_proof"](G["canonical"](q),self.claim)
         with self.assertRaises(J["JobError"]):J["validate_proof"](G["canonical"](self.proof)+b"\n",self.claim)
     def test_actual_apis_hardfalse(self):
-        with patch.dict(os.environ,{"RF_STANDARD_USER_PREFLIGHT_0111":"false","RF_STANDARD_USER_CPWL_0111":"false"}),patch.object(C,"WinDLL",side_effect=AssertionError("no actual APIs"),create=True) as w:
+        with patch.dict(os.environ,{"RF_STANDARD_USER_PREFLIGHT_0111":"false","RF_STANDARD_USER_CPWL_0111":"false","RF_STANDARD_USER_NATIVE_0111":"false"}),patch.object(C,"WinDLL",side_effect=AssertionError("no actual APIs"),create=True) as w:
             for f,args in [(J["run_harmless"],(None,)*12),(O["run_preflight"],(None,None))]:
                 with self.assertRaises(ValueError):f(*args)
             child=runpy.run_path(str(HERE/"windows-0111-standard-user-child.py"))

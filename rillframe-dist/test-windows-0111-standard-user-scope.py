@@ -46,7 +46,7 @@ class Api:
 def security(*args):yield M["SA"](),b"dacl"
 class Tests(unittest.TestCase):
     def test_no_api_before_gate(self):
-        with patch.dict(os.environ,{"RF_STANDARD_USER_PREFLIGHT_0111":"false","RF_STANDARD_USER_CPWL_0111":"false"}),patch.object(C,"WinDLL",side_effect=AssertionError("actual API"),create=True) as w:
+        with patch.dict(os.environ,{"RF_STANDARD_USER_PREFLIGHT_0111":"false","RF_STANDARD_USER_CPWL_0111":"false","RF_STANDARD_USER_NATIVE_0111":"false"}),patch.object(C,"WinDLL",side_effect=AssertionError("actual API"),create=True) as w:
             with self.assertRaises(ValueError):M["ScopeAPIs"](None)
             w.assert_not_called()
     def test_exact_noninteractive_masks(self):

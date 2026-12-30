@@ -398,3 +398,7 @@ The existing workflow now offers a separate default-false, mutually exclusive st
 ### Exact prospective admission pin
 
 The separate native runtime proposal canonical SHA-256 ea34b033d6f696b84141442cd260a1c9525fbc4f573aeeeb68c699509346aa67 is now pinned only for the exclusive standard-native workflow input. Default remains false, old CPAS/restricted full native remain retired, existing harmless CPWL is unchanged. The source tests exercise the actual nonexecuting policy gate and an explicitly test-only absent native pin without any Win32 or process spawn. This source activation is not an executed job, product acceptance or release; independent exact source review and one separately authorized actual hosted run are still required.
+
+### Exact active-mode compatibility audit before dispatch
+
+Source audit found three deterministic remaining CPWL-only checks on the new exclusive path: own-child profile mode and two reused helpers (held userenv observation and private Job completion-port observer). The successor requires exact native-layout versus harmless CPWL mode and profile truth table and routes only these shared CPWL-compatible helpers through their explicit independent native or CPWL admission; retired CPAS and no-mode remain denied. No token, file, Job, profile, ACL or privilege predicate changed. Active-hosted pure tests now explicitly set native=false for historical no-mode negatives, so an activated workflow cannot accidentally enter actual API code during a source test. No actual launch/run; previous source seals preserved.

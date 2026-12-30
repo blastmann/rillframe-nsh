@@ -42,7 +42,7 @@ def validate(row):
     else:need(row["stage"]!="complete")
     return row
 def observe(api,primary):
-    G["require_cpwl_admission"](os.environ)
+    G["require_cpwl_compatible_admission"](os.environ)
     row={"schema":1,"relative":"userenv.dll","status":"NONPASS","stage":"path","size":None,"sha256":None,"identitySha256":None,"mappedBackingVerified":False,"amd64":False,"signature":None,"signatureSha256":None,"signatureCoherent":False,"access":None,"authority":False}
     try:
         system=U["canonical"](api.system_root());p=U["canonical"](system/"userenv.dll");need(p.parent==system and p.name.casefold()=="userenv.dll")

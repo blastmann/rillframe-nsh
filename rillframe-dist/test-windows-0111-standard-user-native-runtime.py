@@ -81,6 +81,29 @@ class Tests(unittest.TestCase):
             api.assert_not_called();spawn.assert_not_called()
         for k in ("RF_NATIVE_0111","RF_NATIVE_BASELINE_0111","RF_NATIVE_HOST_0111","RF_STANDARD_USER_CPWL_0111","RF_STANDARD_USER_PREFLIGHT_0111"):
             with self.assertRaises(ValueError):G["require_context"]({**base,k:"true"})
+        # Actual mode-specific helper policy gate is pure; exact profile
+        # flag and native-layout selection must agree with the admitted mode.
+        old={**base,"RF_STANDARD_USER_NATIVE_0111":"false","RF_STANDARD_USER_CPWL_0111":"true"}
+        retired={**base,"RF_STANDARD_USER_NATIVE_0111":"false","RF_STANDARD_USER_PREFLIGHT_0111":"true"}
+        default={**base,"RF_STANDARD_USER_NATIVE_0111":"false"}
+        for env,profile,layout in ((base,True,True),(old,True,False),(retired,False,False)):
+            G["validate_child_profile_mode"](env,profile,layout)
+            for a,b in ((not profile,layout),(profile,not layout),(1,layout),(profile,1)):
+                with self.assertRaises(ValueError):G["validate_child_profile_mode"](env,a,b)
+        with self.assertRaises(ValueError):G["validate_child_profile_mode"](default,False,False)
+        with patch.object(ctypes,"WinDLL",side_effect=AssertionError("no actual API"),create=True) as api,patch.object(subprocess,"Popen",side_effect=AssertionError("no actual spawn")) as spawn:
+            self.assertEqual(G["require_cpwl_compatible_admission"](base),G["require_native_admission"](base))
+            self.assertEqual(G["require_cpwl_compatible_admission"](old),G["require_cpwl_admission"](old))
+            for env in (retired,default,{**base,"RF_STANDARD_USER_CPWL_0111":"true"}):
+                with self.assertRaises(ValueError):G["require_cpwl_compatible_admission"](env)
+            # Direct helper call sites fail before any Win32 call if no exact
+            # current helper admission is available; do not fake actual proof.
+            userenv=runpy.run_path(str(HERE/"windows-0111-standard-user-cpwl-userenv.py"));observer=runpy.run_path(str(HERE/"windows-0111-standard-user-cpwl-diagnostic.py"))
+            for env in (retired,default):
+                with patch.dict(os.environ,env,clear=True):
+                    with self.assertRaises(ValueError):userenv["observe"](None,None)
+                    with self.assertRaises(ValueError):observer["Observer"](*([None]*6))
+            api.assert_not_called();spawn.assert_not_called()
         with patch.dict(os.environ,base,clear=True),patch.dict(N["require_admission"].__globals__,{"POLICY_SHA256":None}),patch.object(runpy,"run_path",side_effect=unadmitted_run_path),patch.object(ctypes,"WinDLL",side_effect=AssertionError("no actual API"),create=True) as api,patch.object(subprocess,"Popen",side_effect=AssertionError("no actual spawn")) as spawn:
             caller=runpy.run_path(str(HERE/"windows-0111-standard-user-native-caller.py"));M=runpy.run_path(str(HERE/"windows-0111-same-run-native.py"))
             for fn,args in ((caller["baseline"],()),(caller["foreign_series"],()),(M["require_standard_source_policy"],(None,None)),(P["run_preflight"],(None,None))):

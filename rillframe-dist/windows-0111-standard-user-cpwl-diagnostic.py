@@ -60,7 +60,7 @@ class Associate(C.Structure):
     _fields_=[("key",P),("port",H)]
 class Observer:
     def __init__(self,k,job,api,exe,owner,birth):
-        G["require_cpwl_admission"](__import__("os").environ)
+        G["require_cpwl_compatible_admission"](__import__("os").environ)
         self.k=k;self.job=job;self.api=api;self.exe=exe;self.owner=owner;self.birth=birth;self.entries={};self.new=set();self.exits=set();self.reasons=set();self.port=None;self.root=None;self.count=0;self.stack=ExitStack()
         bind=A["bind"]
         self.close_handle=bind(k,"CloseHandle",B,[H]);create=bind(k,"CreateIoCompletionPort",H,[H,H,C.c_size_t,D]);self.pop=bind(k,"GetQueuedCompletionStatus",B,[H,C.POINTER(D),C.POINTER(C.c_size_t),C.POINTER(P),D])

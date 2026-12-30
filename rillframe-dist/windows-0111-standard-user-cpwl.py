@@ -22,8 +22,7 @@ def need(ok):G["need"](ok,"STANDARD_USER_CPWL_NONPASS")
 def require_admission():
     # Explicit separate shared helper admission, never old CPAS policy.
     need(CPWL_ADMISSION=="EXPLICIT_CPWL_POLICY_ONLY")
-    if os.environ.get("RF_STANDARD_USER_NATIVE_0111")=="true":return G["require_native_admission"](os.environ)
-    return G["require_cpwl_admission"](os.environ)
+    return G["require_cpwl_compatible_admission"](os.environ)
 def sha(raw):return hashlib.sha256(raw).hexdigest()
 def physical_digest(identity):return sha(G["canonical"](list(identity[:3])))
 def child_token(original,actual):

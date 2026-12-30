@@ -46,6 +46,18 @@ def require_cpwl_admission(env):
     require_context(env)
     import runpy
     return runpy.run_path(str(HERE/"windows-0111-standard-user-admission.py"))["require_cpwl_hosted"](env)
+def require_cpwl_compatible_admission(env):
+    # Only the two exact independent CPWL-compatible scopes. The old CPAS
+    # owner and default/no-mode are never admitted by a shared helper.
+    need(env.get("RF_STANDARD_USER_CPWL_0111")=="true" or env.get("RF_STANDARD_USER_NATIVE_0111")=="true","STANDARD_USER_CPWL_NOT_ADMITTED")
+    require_context(env)
+    if env.get("RF_STANDARD_USER_NATIVE_0111")=="true":return require_native_admission(env)
+    return require_cpwl_admission(env)
+def validate_child_profile_mode(env,verify_profile,native_layout):
+    require_context(env)
+    native=env.get("RF_STANDARD_USER_NATIVE_0111")=="true"
+    cpwl=env.get("RF_STANDARD_USER_CPWL_0111")=="true"
+    need(type(native_layout) is bool and native_layout is native and type(verify_profile) is bool and verify_profile is (cpwl or native),"exact child profile and runtime layout mode")
 def require_preflight_admission(env):
     # Shared material/account/profile/UI helpers only. The old entry and
     # old CPAS launcher independently demand retired CPAS admission.

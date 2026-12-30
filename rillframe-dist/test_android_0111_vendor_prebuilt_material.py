@@ -8,9 +8,13 @@ class VendorMaterialTests(unittest.TestCase):
         row={'id':mid,'sourceSha256':None,'vendorPrebuilt':pin}
         bom={'id':mid,'sourceSha256':None,'licenseId':'Apache-2.0 WITH LLVM-exception' if pin['category']=='VENDOR_PREBUILT_ANDROID_NDK_LIBUNWIND' else 'LicenseRef-NDK-r30-Sysroot-NOTICE-permissive-CRT'}
         pair={'producers':{'android':{'reportSha256':P.CURRENT_NDK_VENDOR_REPORT,'productSha256':P.CURRENT_NDK_VENDOR_PRODUCT,'run':52781874909,'artifactId':18256656147,'recipe':'cc4188154fd85b197c5d6bc0685c2fd7953710c6'}}}
-        artifacts={'android':{'reportJson':{'targets':{pin['target']:{'linkedMaterialObservations':{'files':[{'identity':pin['linkedIdentity'],'sha256':pin['linkedSha256'],'bytes':pin['memberBytes']}]}}}}}}
+        red=P.CURRENT_NDK_VENDOR_REDACTIONS[pin['target']]
+        artifacts={'android':{'reportJson':{'targets':{pin['target']:{'linkedMaterialObservations':{'files':[{'identity':pin['linkedIdentity'],'sha256':pin['linkedSha256'],'bytes':pin['memberBytes']}]},'retainedPublicMap':{'redactedLineSha256':red}}}}}}
         graph={a:[] for a in P.G.TARGETS};graph[arch]=[mid]
-        link={arch:{'linkedFiles':{pin['linkedIdentity']:{'materialId':mid,'observedSha256':pin['linkedSha256']}}}}
+        link={a:{'linkedFiles':{},'redactedLines':{},'unresolvedTokens':{},'declaredPackages':{},'additionalMaterials':{}} for a in P.G.TARGETS}
+        link[arch]['linkedFiles'][pin['linkedIdentity']]={'materialId':mid,'observedSha256':pin['linkedSha256']}
+        if pin['category']=='VENDOR_PREBUILT_ANDROID_NDK_BIONIC_CRT':
+            link[arch]['redactedLines']={k:{'materialId':mid,'disposition':'ATTRIBUTED_MATERIAL','count':1,'proofSha256':'a'*64} for k in red}
         return [mid,row,bom,True,pair,artifacts,graph,link]
 
     def check(self,args):return P.reviewed_vendor_prebuilt_source(*args)
@@ -59,6 +63,22 @@ class VendorMaterialTests(unittest.TestCase):
         a=self.fixture(mid);a[6]['linux-cli:x86_64']=[mid];self.reject(a)
         a=self.fixture(mid);a[7][arch]['linkedFiles']={};self.reject(a)
         a=self.fixture(mid);a[7][arch]['linkedFiles'][pin['linkedIdentity']]['materialId']='other';self.reject(a)
+
+    def test_vendor_reverse_alias_and_unrelated_dispositions_rejected(self):
+        crt=next(k for k,v in P.CURRENT_NDK_VENDOR_PINS.items() if v['category']=='VENDOR_PREBUILT_ANDROID_NDK_BIONIC_CRT')
+        pin=P.CURRENT_NDK_VENDOR_PINS[crt];arch=P.ARCHES['android'][pin['target']]
+        for category in ('linkedFiles','redactedLines','declaredPackages','unresolvedTokens','additionalMaterials'):
+            a=self.fixture(crt)
+            if category=='additionalMaterials':a[7][arch][category][crt]='a'*64
+            else:a[7][arch][category]['unrelated']={'materialId':crt}
+            self.reject(a)
+        a=self.fixture(crt);a[7]['linux-cli:x86_64']['linkedFiles']['unrelated']={'materialId':crt};self.reject(a)
+        a=self.fixture(crt);a[7][arch]['redactedLines'].pop(next(iter(a[7][arch]['redactedLines'])));self.reject(a)
+        a=self.fixture(crt);first=next(iter(a[7][arch]['redactedLines']));a[7][arch]['redactedLines'][first]['count']=2;self.reject(a)
+        a=self.fixture(crt);a[5]['android']['reportJson']['targets'][pin['target']]['retainedPublicMap']['redactedLineSha256']=[];self.reject(a)
+        unwind=next(k for k,v in P.CURRENT_NDK_VENDOR_PINS.items() if v['category']=='VENDOR_PREBUILT_ANDROID_NDK_LIBUNWIND')
+        pin=P.CURRENT_NDK_VENDOR_PINS[unwind];arch=P.ARCHES['android'][pin['target']]
+        a=self.fixture(unwind);a[7][arch]['redactedLines']['unrelated']={'materialId':unwind};self.reject(a)
 
     def test_declared_not_observed_only_exact_source_and_conservative(self):
         s={'k':{'sourceSha256':'a'*64},'vendor':{'sourceSha256':None}}

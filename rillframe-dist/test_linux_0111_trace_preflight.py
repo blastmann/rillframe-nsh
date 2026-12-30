@@ -1,4 +1,8 @@
 import unittest
+import os
+import sys
+import tempfile
+import subprocess
 from unittest.mock import patch
 import linux_0111_trace_preflight as T
 
@@ -40,7 +44,41 @@ class TraceFixtureTests(unittest.TestCase):
         self.assertEqual(old.count("inputs.observe_linux_effective_audit_only == false && inputs.prepare_linux_trace_rust == false"),4)
         self.assertIn("inputs.observe_linux_driver_only == false && inputs.observe_linux_effective_audit_only == true",new)
         self.assertIn("steps.trace_gate.outputs.rust_missing == 'true' && inputs.prepare_linux_trace_rust == true",new)
-        self.assertLess(new.index("TRACE_PREINSTALLED_TRACER_ABSENT"),new.index("setup-rust-toolchain"))
+        self.assertLess(new.index("TRACE_PREINSTALLED_TRACER_ABSENT_OR_MALFORMED"),new.index("setup-rust-toolchain"))
+        self.assertIn('[[ -f /usr/bin/strace && -x /usr/bin/strace ]]',new)
+        self.assertIn('if [[ -e "$rust_root" || -L "$rust_root" || -e "$rustc" || -L "$rustc" ]]; then',new)
+        self.assertIn('&& -f "$rustc" && -x "$rustc" && ! -L "$rustc"',new)
+        self.assertLess(new.index("TRACE_EXISTING_RUST_MALFORMED"),new.index("rust_missing=false"))
+        self.assertLess(new.index("TRACE_EXACT_RUST_ABSENT_NO_SETUP_AUTHORITY"),new.index("rust_missing=true"))
         self.assertNotIn("apt-get",new);self.assertNotIn("cargo build",new)
         self.assertIn("path: linux-trace-evidence/trace-preflight.json",new)
+    @unittest.skipUnless(sys.platform=="linux","requires POSIX executable/symlink semantics")
+    def test_setup_guard_real_harmless_synthetic_paths(self):
+        root=T.Path(T.__file__).resolve().parents[1]
+        wf=(root/".github/workflows/rillframe-promote.yml").read_text()
+        block=wf.split("          rust_root=",1)[1].split("      - if: steps.trace_gate.outputs.rust_missing",1)[0]
+        block="rust_root="+block
+        block="\n".join(line[10:] if line.startswith("          ") else line for line in block.splitlines())
+        with tempfile.TemporaryDirectory() as tmp:
+            temp=T.Path(tmp);parents=temp/"toolchains";parents.mkdir()
+            rust=parents/"exact";out=temp/"output"
+            block=block.replace("/home/runner/.rustup/toolchains/1.99.1-x86_64-unknown-linux-gnu",str(rust)).replace("/home/runner/.rustup/toolchains",str(parents)).replace("/home/runner/.rustup",str(temp))
+            def run(approved):
+                if out.exists():out.unlink()
+                result=subprocess.run(["/usr/bin/bash","-c","set -eu\n"+block],env={"TRACE_RUST_SETUP":approved,"GITHUB_OUTPUT":str(out)},capture_output=True,text=True)
+                return result.returncode,out.read_text() if out.exists() else "",result.stdout
+            self.assertEqual(run("true")[:2],(0,"rust_missing=true\n"))
+            self.assertNotEqual(run("false")[0],0)
+            rust.mkdir()
+            self.assertNotEqual(run("true")[0],0)  # incomplete existing root
+            (rust/"bin").mkdir();exe=rust/"bin/rustc";exe.mkdir()
+            self.assertNotEqual(run("true")[0],0)  # directory, not file
+            exe.rmdir();exe.write_text("fixture")
+            self.assertNotEqual(run("true")[0],0)  # regular but not executable
+            exe.chmod(0o700);self.assertEqual(run("false")[:2],(0,"rust_missing=false\n"))
+            exe.unlink();exe.symlink_to(temp/"missing")
+            self.assertNotEqual(run("true")[0],0)  # dangling leaf
+            exe.unlink();(rust/"bin").rmdir();rust.rmdir();rust.symlink_to(temp/"missing")
+            self.assertNotEqual(run("true")[0],0)  # dangling root
+
 if __name__=="__main__":unittest.main()

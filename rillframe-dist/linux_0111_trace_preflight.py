@@ -139,7 +139,7 @@ def observe(env):
     return {"schema":1,"scope":"HARMLESS_LINUX_EXEC_TRACE_PREFLIGHT_ONLY","recipe":env["EXPECTED_HEAD"],"tree":env["EXPECTED_TREE"],
             "run":env["GITHUB_RUN_ID"],"attempt":1,"toolIdentities":observed,"fixtureTrace":trace,"ownedTracer":outcome,
             "actualFixtureHeldPreAndPost":True,"effectiveProductLinkerProven":False,"compilerBuildInvoked":False,
-            "linkerInvoked":False,"productBuilt":False,"native":False,"relink":False,"releaseAuthorized":False,"defaultAuthorized":False}
+            "linkerInvoked":False,"productBuilt":False,"native":False,"relink":False,"rightsApproved":False,"releaseAuthorized":False,"defaultAuthorized":False}
 
 TRACE_REASONS=frozenset(('LINUX_TRACE_IMAGE_DRIFT', 'LINUX_TRACE_MODE', 'LINUX_TRACE_ONLY', 'TRACE_ACTUAL_WITNESS', 'TRACE_COMPLETE_PID_LINEAGE', 'TRACE_DRIVER_DRIFT', 'TRACE_DRIVER_RECEIPT', 'TRACE_EXIT_BOUNDARY', 'TRACE_FILE_COUNT', 'TRACE_FILE_SCOPE', 'TRACE_FILE_SIZE', 'TRACE_FRESH_SCOPE', 'TRACE_GROUP_NOT_DRAINED', 'TRACE_HELD_DRIFT', 'TRACE_LINE_BOUND', 'TRACE_ONE_EXEC', 'TRACE_OWNED_GROUP', 'TRACE_PID_SET', 'TRACE_RAW_BOUND', 'TRACE_RECEIPT_CAP', 'TRACE_ROLE_CHAIN', 'TRACE_RUSTC_SYSROOT', 'TRACE_RUSTC_VERSION', 'TRACE_RUST_LLD_ABSENT', 'TRACE_RUST_SETUP', 'TRACE_TIMEOUT', 'TRACE_TRACER_EXIT', 'TRACE_UNRECOGNIZED_LINE', 'TRACE_WAIT_PID'))
 

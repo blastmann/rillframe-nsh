@@ -553,8 +553,16 @@ jobs:
           (cd rillframe-dist && python3 -B -m unittest test_linux_0111_trace_preflight test_linux_0111_effective_linker_audit -q)
           [[ "$ImageOS" = ubuntu24 && "$ImageVersion" = 20261129.29.1 ]]
           [[ "$CANDIDATE" = true && "$ANDROID_ONLY" = false && "$ROOT_CODEGEN" = false && "$RESOLVER_ONLY" = false && "$FROZEN_LOCK" = false && "$ROOT_SCOPE" = false && "$LINUX_DRIVER_ONLY" = false && "$LINUX_TRACE_ONLY" = true ]]
-          [[ -x /usr/bin/strace ]] || { echo "TRACE_PREINSTALLED_TRACER_ABSENT"; exit 1; }
-          if [[ -x /home/runner/.rustup/toolchains/1.99.1-x86_64-unknown-linux-gnu/bin/rustc ]]; then
+          [[ -f /usr/bin/strace && -x /usr/bin/strace ]] || { echo "TRACE_PREINSTALLED_TRACER_ABSENT_OR_MALFORMED"; exit 1; }
+          rust_root=/home/runner/.rustup/toolchains/1.99.1-x86_64-unknown-linux-gnu
+          rustc="$rust_root/bin/rustc"
+          for ancestor in /home/runner/.rustup /home/runner/.rustup/toolchains; do
+            if [[ -e "$ancestor" || -L "$ancestor" ]]; then
+              [[ -d "$ancestor" && ! -L "$ancestor" ]] || { echo "TRACE_RUST_ANCESTOR_MALFORMED"; exit 1; }
+            fi
+          done
+          if [[ -e "$rust_root" || -L "$rust_root" || -e "$rustc" || -L "$rustc" ]]; then
+            [[ -d "$rust_root" && ! -L "$rust_root" && -d "$rust_root/bin" && ! -L "$rust_root/bin" && -f "$rustc" && -x "$rustc" && ! -L "$rustc" ]] || { echo "TRACE_EXISTING_RUST_MALFORMED"; exit 1; }
             echo "rust_missing=false" >> "$GITHUB_OUTPUT"
           else
             [[ "$TRACE_RUST_SETUP" = true ]] || { echo "TRACE_EXACT_RUST_ABSENT_NO_SETUP_AUTHORITY"; exit 1; }

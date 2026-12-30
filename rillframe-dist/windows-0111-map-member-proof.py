@@ -32,19 +32,23 @@ def locate_critical(expanded,env,cwd,target,linker,canonical_path):
     # must be unique and canonical; no search-order assumption.
     names=(GUARD+".lib","vcruntime.lib");vc=linker.parents[3]/"lib/x64"
     dirs=[cwd];direct={n:[] for n in names}
+    def literal_path(value):
+        need(not any(x in (".","..") for x in re.split(r"[/\\]",value)),"critical raw dot path alias")
+        return Path(value)
     need(len(expanded)<=65536)
     def critical_operand(value):
         p=Path(value)
         if p.name.casefold() not in direct:return
+        p=literal_path(value)
         if p.is_absolute():direct[p.name.casefold()].append(p)
         else:need(str(p)==p.name and value==p.name,"unsupported relative critical archive operand")
     for a in expanded:
-        if a.upper().startswith(("/LIBPATH:","-LIBPATH:")):dirs.append(Path(a[9:]))
+        if a.upper().startswith(("/LIBPATH:","-LIBPATH:")):dirs.append(literal_path(a[9:]))
         elif a.upper().startswith(("/DEFAULTLIB:","-DEFAULTLIB:","/WHOLEARCHIVE:","-WHOLEARCHIVE:","/NODEFAULTLIB:","-NODEFAULTLIB:")):
             critical_operand(a.split(":",1)[1])
         elif not a.startswith(("/", "-")) or Path(a).is_absolute():critical_operand(a)
     vals=[v for k,v in env.items() if k.casefold()=="lib"];need(len(vals)<=1)
-    if vals:dirs.extend(Path(x) for x in vals[0].split(";") if x)
+    if vals:dirs.extend(literal_path(x) for x in vals[0].split(";") if x)
     need(len(dirs)<=256 and all(p.is_absolute() for p in dirs),"critical search root")
     result={}
     for n in names:

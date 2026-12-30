@@ -430,6 +430,10 @@ class Fixture(unittest.TestCase):
             self.assertEqual(M["locate_critical"](argv,{},root,target,bindir/"link.exe",lambda p:p.resolve(strict=True)),{g.name:g,v.name:v})
             for token in (r"subdir\nsh_platform_windows_cxx_guard.lib",r"/DEFAULTLIB:subdir\vcruntime.lib",r"/WHOLEARCHIVE:subdir\vcruntime.lib",r"-NODEFAULTLIB:subdir\vcruntime.lib",r".\vcruntime.lib"):
                 with self.assertRaises(ValueError):M["locate_critical"](argv+[token],{},root,target,bindir/"link.exe",lambda p:p.resolve(strict=True))
+            dot=str(libs)+r"\.\vcruntime.lib"
+            for token in (dot,"/DEFAULTLIB:"+dot,"/WHOLEARCHIVE:"+dot,"/LIBPATH:"+str(libs)+r"\."):
+                with self.assertRaises(ValueError):M["locate_critical"](argv+[token],{},root,target,bindir/"link.exe",lambda p:p.resolve(strict=True))
+            with self.assertRaises(ValueError):M["locate_critical"](argv,{"LIB":str(libs)+r"\..\x64"},root,target,bindir/"link.exe",lambda p:p.resolve(strict=True))
             other=root/"vcruntime.lib";other.write_bytes(b"x")
             with self.assertRaises(ValueError):M["locate_critical"](argv,{},root,target,bindir/"link.exe",lambda p:p.resolve(strict=True))
             other.unlink();v.unlink()

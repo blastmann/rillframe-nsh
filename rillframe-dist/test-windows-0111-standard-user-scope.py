@@ -1,0 +1,91 @@
+import ctypes as C,runpy,tempfile,unittest
+from contextlib import contextmanager
+from pathlib import Path
+from unittest.mock import patch
+M=runpy.run_path(str(Path(__file__).with_name("windows-0111-standard-user-scope.py")));E=M["ScopeError"]
+N="a"*32;PS="S-1-5-21-1-2-3-4";LS="S-1-5-5-1-2";I=(PS,"a"*64)
+class Profile:
+    def __init__(self,root):self.root=root;self.path=root/"rfstd";self.events=[];self.drained=True
+    def profile_root(self):return self.root
+    def load(self,t,n):self.events.append("load");return 1
+    def profile_path(self,t):return self.path
+    def profile_identity(self,p):self.events.append("identity");return (1,2,3)
+    def require_dependents_closed(self):
+        self.events.append("drain")
+        if not self.drained:raise E("ui-drain")
+    def unload(self,t,p):self.events.append("unload")
+    def delete_exact(self,*args):self.events.append("delete")
+class UI:
+    def __init__(self):
+        self.st=1;self.de=2;self.events=[];self.fail=False;self.existing=False
+    def no_thread_token(self):pass
+    def tid(self):return 1
+    def station(self):return self.st
+    def desktop(self,_):return self.de
+    def ui_snapshot(self,r):return self.ui_handle_snapshot(r,self.st if r=="window-station" else self.de)
+    def ui_handle_snapshot(self,r,h):return (h,{1:"orig-st",2:"orig-de",3:M["ui_names"](N)[0],4:M["ui_names"](N)[1]}[h],r,1 if h==1 else 0)
+    def ui_dacl(self,h):return b"dacl"
+    def create_station(self,*args):
+        self.events.append("create-st");C.set_last_error(183 if self.existing else 0);return 3
+    def set_station(self,h):self.events.append(("set-st",h));self.st=h;return True
+    def create_desktop(self,*args):
+        self.events.append("create-de");C.set_last_error(0);return 0 if self.fail else 4
+    def set_desktop(self,h):self.events.append(("set-de",h));self.de=h;return True
+    def close_desktop(self,h):self.events.append(("close-de",h));return True
+    def close_station(self,h):self.events.append(("close-st",h));return True
+class Api:
+    def __init__(self):
+        self.ui=UI();self.drained=True;self.ns={"snapshot_binding":lambda p:{"st":p.st,"de":p.de}}
+    def require_dependents_closed(self):
+        self.ui.events.append("drain")
+        if not self.drained:raise E("ui-drain")
+@contextmanager
+def security(*args):yield M["SA"](),b"dacl"
+class Tests(unittest.TestCase):
+    def test_no_api_before_gate(self):
+        with patch.object(C,"WinDLL",side_effect=AssertionError("actual API"),create=True) as w:
+            with self.assertRaises(ValueError):M["ScopeAPIs"](None)
+            w.assert_not_called()
+    def test_exact_noninteractive_masks(self):
+        self.assertEqual(M["ui_sddl"](PS,LS,"window-station"),f"D:P(A;;0x2016f;;;{PS})(A;;0x2016f;;;{LS})")
+        self.assertEqual(M["ui_sddl"](PS,LS,"desktop"),f"D:P(A;;0x201ff;;;{PS})(A;;0x201ff;;;{LS})")
+        for p,l,r in [(PS,"S-1-5-32-545","desktop"),("S-1-5-32-544",LS,"desktop"),(PS,LS,"file")]:
+            with self.assertRaises(E):M["ui_sddl"](p,l,r)
+    def test_profile_exact_cleanup_only_after_drain(self):
+        with tempfile.TemporaryDirectory() as t:
+            api=Profile(Path(t))
+            with M["isolated_profile"](api,"rfstd",I,1):pass
+            self.assertEqual(api.events,["load","identity","drain","unload","delete"])
+            api=Profile(Path(t));api.drained=False
+            with self.assertRaises(E):
+                with M["isolated_profile"](api,"rfstd",I,1):pass
+            self.assertEqual(api.events,["load","identity","drain"])
+    def test_profile_existing_or_alias(self):
+        with tempfile.TemporaryDirectory() as t:
+            api=Profile(Path(t));api.path.mkdir()
+            with self.assertRaises(E):
+                with M["isolated_profile"](api,"rfstd",I,1):pass
+            self.assertEqual(api.events,[])
+            api=Profile(Path(t));api.path=Path(t)/"other"
+            with self.assertRaises(E):
+                with M["isolated_profile"](api,"rfstd2",I,1):pass
+            self.assertEqual(api.events,["load","unload"])
+    def ui(self,api):
+        with patch.dict(M["isolated_ui"].__wrapped__.__globals__,{"ui_security":security,"dacl_bytes":lambda *_:b"dacl"}):
+            with M["isolated_ui"](api,PS,LS,N) as (_,s):self.assertEqual(s,{"st":3,"de":4})
+    def test_ui_natural_restore_close(self):
+        api=Api();self.ui(api)
+        self.assertEqual((api.ui.st,api.ui.de),(1,2))
+        self.assertEqual(api.ui.events,["create-st",("set-st",3),"create-de",("set-de",4),("set-st",1),("set-de",2),"drain",("close-de",4),("close-st",3)])
+    def test_ui_unknown_drain_restore_but_no_close(self):
+        api=Api();api.drained=False
+        with self.assertRaises(E):self.ui(api)
+        self.assertEqual((api.ui.st,api.ui.de),(1,2));self.assertEqual(api.ui.events[-1],"drain")
+    def test_ui_partial_and_existing(self):
+        api=Api();api.ui.fail=True
+        with self.assertRaises(E):self.ui(api)
+        self.assertEqual((api.ui.st,api.ui.de),(1,2));self.assertEqual(api.ui.events[-1],("close-st",3));self.assertNotIn("drain",api.ui.events)
+        api=Api();api.ui.existing=True
+        with self.assertRaises(E):self.ui(api)
+        self.assertEqual(api.ui.events,["create-st",("close-st",3)])
+if __name__=="__main__":unittest.main()

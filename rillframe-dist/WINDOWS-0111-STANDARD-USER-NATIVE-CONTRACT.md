@@ -122,3 +122,25 @@ token, incorrect child identity, old-history relabel, unsafe closure, or
 wrong scope. It does not independently attest any OS API result. Actual
 backend, exact image/privilege inventories, owner policy, workflow/DAG and
 independent external witness are still required before activation.
+
+## Account/profile/UI backend source tranche
+
+The separately hard-blocked account module now contains prospective NetUserAdd /
+NetUserGetInfo23 / NetUserGetLocalGroups / LogonUserW and exact-SID cleanup,
+actual GetTokenInformation token queries, and a mutable native password buffer
+zeroed before the account token can leave its creation scope. No account
+membership or privilege is added; unexpected membership or actual privilege
+set stops. No secret value is added to the receipt or exception. The profile/UI
+module contains the prospective LoadUserProfileW (no privilege enable),
+exact expected new path/canonical identity, UnloadUserProfile/DeleteProfileW
+and dedicated parent-owned nonce station/desktop with exact two-ACE DACL
+(parent SID + new actual logon SID), finite noninteractive masks, restoration
+of original handles/descriptor and close-only-owned logic.
+
+Both actual API constructors remain guarded by the unconditional contract
+refusal. Dependent drain methods are intentionally hard-blocked as well;
+a caller Boolean/callback is not cleanup authority. The next implementation
+must connect the private actual owned Job ledger, held source/executable
+and exact profile and UI lifetimes. Current code cannot start or complete
+the harmless child and cannot be activated. Explicitly no workflow wiring,
+candidate load, source27, WARP, foreign fixture, build or dispatch yet.

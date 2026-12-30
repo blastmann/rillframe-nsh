@@ -120,6 +120,33 @@ class Test(unittest.TestCase):
         selected,obs=M["destination_intersection"](rows,c);self.assertIsNone(selected);self.assertEqual(obs['counts']['availableMissingArchRows'],1)
         rows=(f'Available destinations for the scheme:\n {{ platform:iOS Simulator, arch:arm64, id:{a}, name:iPhone }}\nIneligible destinations for the scheme:\n {{ platform:iOS Simulator, arch:x86_64, id:{a}, name:iPhone }}\n').encode()
         selected,obs=M["destination_intersection"](rows,c);self.assertIsNone(selected);self.assertEqual(obs['counts']['matchingIneligibleUUIDs'],1)
+    def test_requested_simulator_without_proven_candidate_is_nonpass(self):
+        from tempfile import TemporaryDirectory
+        from types import SimpleNamespace
+        glob=M["collect"].__globals__
+        for requested,failed,expected in ((True,False,"NO_ELIGIBLE_SHUTDOWN_IPHONES"),(True,True,"SIMULATOR_QUERY_NOT_PROVEN"),(False,False,None),(False,True,None)):
+            with self.subTest(requested=requested,query_failed=failed), TemporaryDirectory() as temp:
+                calls=[]
+                def query(*args,**kwargs):
+                    if failed:raise OSError("unproven")
+                    return raw({"runtimes":[]}) if "runtimes" in args[0] else raw({"devices":{}})
+                def command(*args):
+                    calls.append(args[4]);return {"exitCode":0,"guard":None}
+                with patch.dict(glob,{"platform":SimpleNamespace(system=lambda:"Darwin",machine=lambda:"arm64"),
+                        "shutil":SimpleNamespace(disk_usage=lambda p:SimpleNamespace(free=M["MIN_FREE"])),
+                        "git_source":lambda *a:{"exact":True},"historical_compile":lambda *a:{},
+                        "historical_diagnostic":lambda *a:{},"host":lambda *a:({},{"exact":True}),
+                        "query":query,"ordinary":lambda p,*a:p,"owned_command":command,
+                        "test_products":lambda *a:{"status":"OBSERVED"}}):
+                    row=M["collect"](Path(temp),Path(temp),{**env(),"IOS_SIMULATOR_TEST":"true" if requested else "false"})
+                self.assertEqual(calls,["build"]);self.assertEqual(row["build"]["exitCode"],0)
+                self.assertEqual(row["status"],"NONPASS" if requested else "COMPILE_ONLY_SIMULATOR_NOT_RUN")
+                self.assertEqual(row["phase"],"simulator-eligibility" if requested else "complete")
+                self.assertEqual(row["simulator"]["availableShutdownIPhones"],None if failed else 0)
+                self.assertEqual(row["simulator"].get("selectionReason"),expected)
+                for key in ("destinations","test","testDiagnostic","testResultObservation","testCases"):
+                    self.assertIsNone(row[key])
+                self.assertFalse(row["testPostflightVerified"])
     def test_exact_prior_destination_block(self):
         row=M["historical_diagnostic"](Path(__file__).resolve().parents[1]);self.assertEqual(row['compileExit'],0);self.assertEqual(row['simulatorTest'],'NOT_RUN');self.assertEqual(row['overall'],'NONPASS')
     def test_exact_prior_compile_nonpass(self):

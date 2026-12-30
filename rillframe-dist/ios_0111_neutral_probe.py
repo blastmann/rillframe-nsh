@@ -344,8 +344,12 @@ def collect(work,runner,env):
         need(host(work,base)[1]==tools and git_source(work,e,base)==sources)
         try:obs["testProducts"]=test_products(dest)
         except (ValueError,OSError,TypeError,plistlib.InvalidFileException):obs["testProducts"]={"status":"NOT_PROVEN","xctestrun":[]}
-        if not e["simulatorTestRequested"] or not candidates:
+        if not e["simulatorTestRequested"]:
             obs["phase"]="complete";obs["status"]="COMPILE_ONLY_SIMULATOR_NOT_RUN";return obs
+        if not candidates:
+            obs["phase"]="simulator-eligibility"
+            obs["simulator"]["selectionReason"]="NO_ELIGIBLE_SHUTDOWN_IPHONES" if obs["simulator"]["status"]=="OBSERVED" else "SIMULATOR_QUERY_NOT_PROVEN"
+            return obs
         # Read-only destination query in the same Xcode context before the
         # unchanged simulator test invocation. No new boot or install here.
         obs["phase"]="destination-check"

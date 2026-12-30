@@ -1,0 +1,749 @@
+"""Source-only prospective restricted candidate ABI gate. Not integrated or admitted.
+No caller-supplied Boolean, fixture success, ACL receipt or token is authority.
+"""
+import ctypes as C, ctypes.wintypes as W, hashlib, io, json, os, re, runpy, secrets, subprocess, sys, threading, time, weakref
+from contextlib import ExitStack,contextmanager,redirect_stdout,redirect_stderr
+from pathlib import Path,PureWindowsPath
+
+HERE=Path(__file__).resolve().parent
+HEX=re.compile(r"[0-9a-f]{64}\Z")
+DLL="nsh_platform_windows.dll"
+CASES={"test-desktop-embed.py":("--expect-d3d11",),"test-desktop-host-r2.py":(),"test-desktop-host-r3.py":()}
+def require(ok,message):
+    if not ok:raise ValueError(message)
+def digest(x):return type(x) is str and HEX.fullmatch(x) is not None
+def require_admission():
+    raise ValueError("WINDOWS_0111_RESTRICTED_NATIVE_CANDIDATE_NOT_ADMITTED")
+def canonical(path):
+    p=Path(path)
+    require(p.is_absolute() and p.resolve()==p and not any(getattr(x.lstat(),"st_file_attributes",0)&0x400 or x.is_symlink() for x in (p,*p.parents)),"noncanonical candidate path")
+    return p
+def check_held_rows(rows,expected_roles,token_identity,mapped_readonly):
+    require(digest(token_identity) and type(rows) is list and len(rows)==len(expected_roles),"access inventory")
+    by={}
+    for row in rows:
+        require(type(row) is dict and set(row)=={"role","heldIdentitySha256","impersonationIdentitySha256","securityDescriptorSha256","accessCheckApiSuccess","accessStatus","maximumAllowedMappedAccess","readOnlyCandidate"},"access row shape")
+        role=row["role"];mask=row["maximumAllowedMappedAccess"]
+        require(role in expected_roles and role not in by and row["impersonationIdentitySha256"]==token_identity and digest(row["heldIdentitySha256"]) and digest(row["securityDescriptorSha256"]),"access row identity")
+        require(row["accessCheckApiSuccess"] is True and row["accessStatus"] is True and row["readOnlyCandidate"] is True and mapped_readonly(mask),"candidate path not readonly")
+        by[role]=row
+    require(set(by)==set(expected_roles),"access inventory mismatch")
+    return by
+def check_child_token(parent,imp,child,api):
+    for row,kind in ((parent,1),(imp,2),(child,1)):
+        api["validate_token"](row,kind)
+        require(api["token_candidate"](row),"restricted token state refused")
+    require(parent["effectiveStateSha256"]==imp["effectiveStateSha256"]==child["effectiveStateSha256"],"actual child token differs")
+    # CreateProcessAsUser may clone a primary token object. Its actual child
+    # token identity is captured, not inferred from the parent token ID.
+    require(digest(child["identitySha256"]),"actual child token identity missing")
+    return child["identitySha256"]
+def check_module(claim,observed):
+    require(type(claim) is dict and set(claim)=={"candidatePath","candidateSha256","candidateIdentitySha256","runtimePath","runtimeSha256","runtimeIdentitySha256","childTokenIdentitySha256"},"module claim")
+    require(type(observed) is dict and set(observed)==set(claim)|{"moduleHandle","runtimeHandle","candidateDirectoryCollision","defaultSearchSystem32Only","activationContextUnredirected"},"module observation")
+    require(all(observed[k]==claim[k] for k in claim),"held module identity/path/token differs")
+    require(all(digest(claim[k]) for k in claim if k.endswith("Sha256")),"module digest")
+    cp=PureWindowsPath(claim["candidatePath"]);rp=PureWindowsPath(claim["runtimePath"])
+    require(cp.is_absolute() and cp.name==DLL and cp.parent.name=="restricted-candidate" and rp.is_absolute() and rp.name.casefold()=="vcruntime140_1.dll" and rp.parent.name.casefold()=="system32" and ".." not in cp.parts+rp.parts,"module canonical scope")
+    require(type(observed["moduleHandle"]) is int and observed["moduleHandle"]>0 and type(observed["runtimeHandle"]) is int and observed["runtimeHandle"]>0 and observed["moduleHandle"]!=observed["runtimeHandle"],"module handle invalid")
+    require(observed["candidateDirectoryCollision"] is False and observed["defaultSearchSystem32Only"] is True and observed["activationContextUnredirected"] is True,"unsafe loader context")
+    return observed["moduleHandle"]
+def check_environment(env,system_root,owned_profile,owned_temp):
+    require(type(env) is dict and set(env)=={"SystemRoot","WINDIR","PATH","USERPROFILE","TEMP","TMP","PYTHONNOUSERSITE"},"explicit child environment inventory")
+    require(all(type(v) is str and v and "\0" not in v for v in env.values()),"invalid child environment")
+    require(env=={"SystemRoot":str(system_root),"WINDIR":str(system_root),"PATH":str(system_root/"System32"),"USERPROFILE":str(owned_profile),"TEMP":str(owned_temp),"TMP":str(owned_temp),"PYTHONNOUSERSITE":"1"},"child environment path mismatch")
+    require(not owned_profile.is_relative_to(system_root) and not owned_temp.is_relative_to(system_root) and owned_profile!=owned_temp,"owned child environment isolation")
+
+def require_fixture_capability(case,observed):
+    require(case in CASES and type(observed) is dict and set(observed)=={"actualWindowsSession","actualNativeWindowCapability","actualD3dCapability","driverKind"},"native capability receipt")
+    require(observed["actualWindowsSession"] is True and observed["actualNativeWindowCapability"] is True and observed["actualD3dCapability"] is True and observed["driverKind"] in ("hardware","warp","unknown"),"native capability unavailable")
+    return {"nativeWindow":True,"actualD3d":True,"driverKind":observed["driverKind"],"physicalGpuAcceptance":False}
+@contextmanager
+def hold_fresh_access(candidate,expected_sha,api,ns):
+    # This function is called only AFTER distinct prospective authorization.
+    # Keep all roles/parents and restricted primary/impersonation alive through
+    # the actual child lifetime. Never reuse the closed v6 observation token.
+    require_admission()
+    candidate=canonical(candidate)
+    require(candidate.name==DLL and candidate.parent.name=="restricted-candidate" and digest(expected_sha),"candidate scope")
+    runtime=canonical(api.system_root()/"vcruntime140_1.dll")
+    roles=ns["role_plan"](runtime,candidate)
+    parents=list(candidate.parent.parents)
+    require(0<len(parents)<=16,"candidate parents bound")
+    allroles={**roles,**{"candidate-ancestor-"+str(i):p for i,p in enumerate(parents)}}
+    with ExitStack() as stack:
+        held={role:stack.enter_context(api.held(canonical(p),role not in ("candidate-file","runtime-file"))) for role,p in allroles.items()}
+        require(held["candidate-file"][2]==expected_sha and held["runtime-file"][2]==ns["RUNTIME_SHA"],"held candidate/runtime bytes differ")
+        primary,imp,state,impstate=stack.enter_context(api.create_candidate_tokens())
+        check_child_token(state,impstate,state,ns)
+        rows=[{"role":role,"heldIdentitySha256":h[1],"impersonationIdentitySha256":impstate["identitySha256"],**api.effective_access(h[0],imp)} for role,h in held.items()]
+        check_held_rows(rows,allroles,impstate["identitySha256"],ns["mapped_readonly"])
+        yield primary,imp,state,impstate,held
+        # Context exits revalidate physical identity/hash and close all handles.
+
+# Explicit Windows structures for a prospective restricted suspended launch.
+# No Windows API is called by import or source tests. No unrestricted fallback.
+class SI(C.Structure):
+    _fields_=[("cb",W.DWORD),("reserved",W.LPWSTR),("desktop",W.LPWSTR),("title",W.LPWSTR),
+              *[(n,W.DWORD) for n in ("x","y","xsize","ysize","xcount","ycount","fill","flags")],
+              ("show",W.WORD),("reserved2",W.WORD),("reserved3",C.c_void_p),("stdin",W.HANDLE),("stdout",W.HANDLE),("stderr",W.HANDLE)]
+class SIEX(C.Structure):
+    _fields_=[("startup",SI),("attributes",C.c_void_p)]
+class PI(C.Structure):
+    _fields_=[("process",W.HANDLE),("thread",W.HANDLE),("pid",W.DWORD),("tid",W.DWORD)]
+class BASIC_LIMITS(C.Structure):
+    _fields_=[("processTime",C.c_longlong),("jobTime",C.c_longlong),("flags",W.DWORD),("minWs",C.c_size_t),("maxWs",C.c_size_t),("activeLimit",W.DWORD),("affinity",C.c_size_t),("priority",W.DWORD),("scheduling",W.DWORD)]
+class IO(C.Structure):
+    _fields_=[(n,C.c_ulonglong) for n in ("readOps","writeOps","otherOps","readBytes","writeBytes","otherBytes")]
+class EXT_LIMITS(C.Structure):
+    _fields_=[("basic",BASIC_LIMITS),("io",IO),*((n,C.c_size_t) for n in ("processMemory","jobMemory","peakProcess","peakJob"))]
+def api_fn(lib,name,ret,args):
+    f=getattr(lib,name);f.restype=ret;f.argtypes=args;return f
+class JOB_ACCOUNTING(C.Structure):
+    _fields_=[(n,C.c_longlong) for n in ("userTime","kernelTime","periodUser","periodKernel")]+[(n,W.DWORD) for n in ("faults","total","active","terminated")]
+# Parent-local linear resume capability. Neither JSON nor a plain dict is a
+# scope; only launch_suspended registers an object after actual Win32 checks.
+# The lock serializes final recheck + single resume against context closure.
+_SCOPE_MINT=object()
+_SCOPE_LOCK=threading.Lock()
+_LIVE_SCOPES={}
+_WRITER_TRANSFERRED=weakref.WeakSet()
+class _LiveRestrictedChild:
+    __slots__=("_creatorThread","__weakref__")
+    def __init__(self,mint):
+        require(mint is _SCOPE_MINT,"restricted child scope not minted by launcher")
+        object.__setattr__(self,"_creatorThread",threading.current_thread())
+    def __setattr__(self,name,value):
+        raise ValueError("restricted scope identity immutable")
+def _require_scope_owner(scope):
+    # Reject foreign thread before taking the lock even if the owning thread
+    # is presently blocked inside its actual bounded recheck/resume call.
+    require(type(scope) is _LiveRestrictedChild and scope._creatorThread is threading.current_thread(),"foreign restricted child scope owner")
+
+def _registered_scope(scope):
+    require(type(scope) is _LiveRestrictedChild and scope in _LIVE_SCOPES,"foreign/closed restricted child scope")
+    return _LIVE_SCOPES[scope]
+def scope_identity(scope):
+    _require_scope_owner(scope)
+    with _SCOPE_LOCK:
+        row=_registered_scope(scope)
+        require(row["ownerThread"] is threading.current_thread() and not row["closing"],"foreign/closing scope identity")
+        return {k:row[k] for k in ("pid","creation","childTokenIdentitySha256","childEffectiveStateSha256","nonce","candidateIdentitySha256","runtimeIdentitySha256","runtimeSha256")}
+def _bind_scope_stage(scope,held):
+    _require_scope_owner(scope)
+    with _SCOPE_LOCK:
+        row=_registered_scope(scope)
+        require(row["ownerThread"] is threading.current_thread() and not row["closing"] and not row["captureActive"] and not row["resumed"] and "candidateIdentitySha256" not in row,"duplicate/foreign child stage binding")
+        row.update(candidateIdentitySha256=held["candidate-file"][1],runtimeIdentitySha256=held["runtime-file"][1],runtimeSha256=held["runtime-file"][2])
+@contextmanager
+def _capture_lease(scope,claim):
+    _require_scope_owner(scope)
+    with _SCOPE_LOCK:
+        row=_registered_scope(scope)
+        require(row["ownerThread"] is threading.current_thread() and not row["closing"] and not row["captureActive"] and not row["resumed"] and row["writer"] is None and type(claim) is dict and claim.get("nonce")==row["nonce"],"restricted child capture lease unavailable")
+        raw=canonical_json(claim);verified=validate_claim(raw,row["nonce"])
+        require(verified["childPid"]==row["pid"] and verified["childCreation"]==row["creation"] and verified["childTokenIdentitySha256"]==row["childTokenIdentitySha256"] and verified["childEffectiveStateSha256"]==row["childEffectiveStateSha256"] and all(verified[k]==row[k] for k in ("candidateIdentitySha256","runtimeIdentitySha256","runtimeSha256")),"restricted child claim differs")
+        # Consume the one-use right and publish the exclusive lease while
+        # locked. The owner-bound contexts cannot close while this is active,
+        # even on a same-thread callback. Do not hold a non-reentrant lock
+        # while calling Windows or any launcher-minted callback.
+        row["resumed"]=True;row["captureActive"]=True;row["claimRaw"]=raw
+    try:
+        row["recheck"]()
+        require(row["resume"]()==1,"owned restricted child resume refused")
+        yield row
+    finally:
+        # Last possible use of numeric pipe/Job/process handles happens before
+        # relinquishing this lease. Context exit is forbidden while active.
+        with _SCOPE_LOCK:
+            require(_LIVE_SCOPES.get(scope) is row and row["captureActive"],"active capture scope lost")
+            row["captureActive"]=False
+
+class _OwnerBoundContext:
+    """Dedicated parent-thread scope. Reject foreign/reentrant close BEFORE
+    advancing the generator, preserving all held executable/stage/token/Job
+    resources. No waiting, no abandoned numeric handles, no lock across I/O.
+    Both the inner suspended scope and outer held stage use this wrapper.
+    """
+    def __init__(self,inner):
+        self._inner=inner;self._owner=threading.current_thread();self._scope=None;self._closed=False
+    def __enter__(self):
+        require(threading.current_thread() is self._owner and self._scope is None and not self._closed,"restricted context owner/entry differs")
+        self._scope=self._inner.__enter__()
+        with _SCOPE_LOCK:
+            row=_registered_scope(self._scope);require(row["ownerThread"] is self._owner,"minted scope owner differs")
+        return self._scope
+    def __exit__(self,*exc):
+        # This check must occur before calling the wrapped generator's
+        # __exit__, otherwise a foreign thread could unwind held resources.
+        require(threading.current_thread() is self._owner and not self._closed and self._scope is not None,"foreign/closed restricted context")
+        with _SCOPE_LOCK:
+            row=_registered_scope(self._scope)
+            require(row["ownerThread"] is self._owner and not row["captureActive"],"capture lease active; close refused")
+            row["closing"]=True;self._closed=True
+        return self._inner.__exit__(*exc)
+def _owner_context(fn):
+    inner=contextmanager(fn)
+    def owned(*args,**kwargs):return _OwnerBoundContext(inner(*args,**kwargs))
+    return owned
+
+def _writer_transferred(scope):
+    with _SCOPE_LOCK:return type(scope) is _LiveRestrictedChild and scope in _WRITER_TRANSFERRED
+
+@_owner_context
+def launch_suspended(primary,argv,env,cwd,stdio,expected_exe,token_state,imp_state,held_api,token_namespace,owned_profile,owned_temp,exe_sha=None,exe_identity=None,nonce=None,parent_pipes=None):
+    """Prospective suspended child API. Hard refusal remains unconditional."""
+    require_admission()
+    require(os.name=="nt","Windows required")
+    exe=canonical(expected_exe)
+    require(type(argv) is list and argv and Path(argv[0])==exe and exe.suffix.lower()==".exe","exact executable")
+    require(digest(exe_sha) and digest(exe_identity),"exact executable identity required")
+    require(type(nonce) is str and NONCE_RE.fullmatch(nonce) and argv[-2:]==["--child",nonce],"exact reserved child nonce")
+    require(type(parent_pipes) is tuple and len(parent_pipes)==3 and len(set(parent_pipes+stdio))==6 and all(type(h) is int and h>0 for h in parent_pipes),"exact private control/output pipes")
+    require(type(stdio) is tuple and len(stdio)==3 and len(set(stdio))==3 and all(type(h) is int and h>0 for h in stdio),"explicit inherited handle inventory")
+    require(type(env) is dict and env and all(type(k) is str and type(v) is str and k and "=" not in k and "\0" not in k+v for k,v in env.items()),"explicit environment")
+    require(len({k.casefold() for k in env})==len(env),"environment alias")
+    cwd=canonical(cwd)
+    check_environment(env,held_api.system_root().parent,canonical(owned_profile),canonical(owned_temp))
+    k=C.WinDLL("kernel32.dll",winmode=0x800,use_last_error=True);a=C.WinDLL("advapi32.dll",winmode=0x800,use_last_error=True)
+    ptr=C.c_void_p;H=W.HANDLE;D=W.DWORD;B=W.BOOL
+    init=api_fn(k,"InitializeProcThreadAttributeList",B,[ptr,D,D,C.POINTER(C.c_size_t)])
+    update=api_fn(k,"UpdateProcThreadAttribute",B,[ptr,D,C.c_size_t,ptr,C.c_size_t,ptr,C.POINTER(C.c_size_t)])
+    delete=api_fn(k,"DeleteProcThreadAttributeList",None,[ptr])
+    create=api_fn(a,"CreateProcessAsUserW",B,[H,W.LPCWSTR,W.LPWSTR,ptr,ptr,B,D,ptr,W.LPCWSTR,C.POINTER(SI),C.POINTER(PI)])
+    createjob=api_fn(k,"CreateJobObjectW",H,[ptr,W.LPCWSTR])
+    setjob=api_fn(k,"SetInformationJobObject",B,[H,C.c_int,ptr,D])
+    assign=api_fn(k,"AssignProcessToJobObject",B,[H,H])
+    in_job=api_fn(k,"IsProcessInJob",B,[H,H,C.POINTER(B)])
+    handle_info=api_fn(k,"GetHandleInformation",B,[H,C.POINTER(D)])
+    file_type=api_fn(k,"GetFileType",D,[H])
+    query_job=api_fn(k,"QueryInformationJobObject",B,[H,C.c_int,ptr,D,C.POINTER(D)])
+    terminate=api_fn(k,"TerminateProcess",B,[H,W.UINT])
+    killjob=api_fn(k,"TerminateJobObject",B,[H,W.UINT])
+    close=api_fn(k,"CloseHandle",B,[H])
+    wait=api_fn(k,"WaitForSingleObject",D,[H,D])
+    child_image=api_fn(k,"QueryFullProcessImageNameW",B,[H,D,W.LPWSTR,C.POINTER(D)])
+    times=api_fn(k,"GetProcessTimes",B,[H,*([C.POINTER(W.FILETIME)]*4)])
+    thread_times=api_fn(k,"GetThreadTimes",B,[H,*([C.POINTER(W.FILETIME)]*4)])
+    get_pid=api_fn(k,"GetProcessId",D,[H]);get_tid=api_fn(k,"GetThreadId",D,[H])
+    owner_pid=api_fn(k,"GetProcessIdOfThread",D,[H]);resume=api_fn(k,"ResumeThread",D,[H])
+    job=proc=thread=None;attributes=None;assigned=False;initialized=False;scope=None;scoperow=None
+    with ExitStack() as stack:
+        # Parent holds exact executable while creating suspended child.
+        exe_held=stack.enter_context(held_api.held(exe,False))
+        require(exe_held[1]==exe_identity and exe_held[2]==exe_sha,"held launcher executable differs")
+        # These are ONLY the three handles created by the owning parent scope:
+        # one control pipe and two output pipes. Refuse other inherited types.
+        for h in stdio:
+            flags=D();require(handle_info(h,C.byref(flags)) and flags.value&1 and file_type(h)==3,"non-inherited/non-pipe stdio")
+        for h in parent_pipes:
+            flags=D();require(handle_info(h,C.byref(flags)) and not flags.value&1 and file_type(h)==3,"unsafe parent pipe inheritance")
+        try:
+            n=C.c_size_t();init(None,1,0,C.byref(n));require(0<n.value<=65536,"startup attribute size")
+            buf=C.create_string_buffer(n.value);attributes=C.cast(buf,ptr)
+            require(init(attributes,1,0,C.byref(n)),"startup attribute init");initialized=True
+            handles=(H*3)(*stdio)
+            require(update(attributes,0,0x00020002,C.cast(handles,ptr),C.sizeof(handles),None,None),"explicit handle list")
+            si=SIEX();si.startup.cb=C.sizeof(si);si.startup.flags=0x100
+            si.startup.stdin,si.startup.stdout,si.startup.stderr=stdio;si.attributes=attributes
+            job=createjob(None,None);require(bool(job),"owned job")
+            limits=EXT_LIMITS();limits.basic.flags=0x2000
+            require(setjob(job,9,C.byref(limits),C.sizeof(limits)),"job kill-on-close")
+            envbuf=C.create_unicode_buffer("\0".join(k+"="+env[k] for k in sorted(env,key=str.casefold))+"\0\0")
+            command=C.create_unicode_buffer(subprocess.list2cmdline(argv));pi=PI()
+            # CREATE_SUSPENDED|CREATE_NO_WINDOW|EXTENDED_STARTUPINFO_PRESENT|CREATE_UNICODE_ENVIRONMENT
+            require(create(primary,str(exe),command,None,None,True,0x4|0x08000000|0x00080000|0x400,C.cast(envbuf,ptr),str(cwd),C.byref(si.startup),C.byref(pi)),"restricted CreateProcessAsUserW refused")
+            proc,thread=pi.process,pi.thread
+            require(bool(proc) and bool(thread) and pi.pid>0 and pi.tid>0,"actual child process identity")
+            require(assign(job,proc),"restricted suspended child job assign");assigned=True
+            member=B();require(in_job(proc,job,C.byref(member)) and member.value,"actual restricted child not in owned Job")
+            path=C.create_unicode_buffer(32768);length=D(len(path))
+            require(child_image(proc,0,path,C.byref(length)) and Path(path.value)==exe,"actual child image differs")
+            created,exited,kern,user=(W.FILETIME() for _ in range(4))
+            require(times(proc,*[C.byref(x) for x in (created,exited,kern,user)]),"actual child birth unavailable")
+            birth=(created.dwHighDateTime<<32)|created.dwLowDateTime
+            actual=H();require(held_api.openToken(proc,0x0008,C.byref(actual)),"actual child token open")
+            try:
+                with held_api.known_sid("S-1-5-32-544") as admin,held_api.known_sid("S-1-5-32-545") as users:
+                    state=held_api.token_state(actual,held_api.sid_hash(admin),held_api.sid_hash(users),held_api.dangerous_ids())
+                child_token=check_child_token(token_state,imp_state,state,token_namespace)
+            finally:require(close(actual),"child token close")
+            def birth_of(fn,handle):
+                stamps=[W.FILETIME() for _ in range(4)]
+                require(fn(handle,*[C.byref(t) for t in stamps]),"actual suspended creation unavailable")
+                return (stamps[0].dwHighDateTime<<32)|stamps[0].dwLowDateTime
+            thread_birth=birth_of(thread_times,thread)
+            require(birth>0 and thread_birth>0 and get_pid(proc)==pi.pid and get_tid(thread)==pi.tid and owner_pid(thread)==pi.pid,"actual child/thread birth or owner invalid")
+            def recheck():
+                require(wait(proc,0)==258 and wait(thread,0)==258 and get_pid(proc)==pi.pid and get_tid(thread)==pi.tid and owner_pid(thread)==pi.pid
+                        and birth_of(times,proc)==birth and birth_of(thread_times,thread)==thread_birth,"actual suspended process/thread identity changed")
+                member=B();counts=JOB_ACCOUNTING()
+                require(in_job(proc,job,C.byref(member)) and member.value and query_job(job,1,C.byref(counts),C.sizeof(counts),None) and counts.total==1 and counts.active==1,"actual suspended owned Job membership changed")
+                path=C.create_unicode_buffer(32768);length=D(len(path))
+                require(child_image(proc,0,path,C.byref(length)) and Path(path.value)==exe,"actual suspended child image differs")
+                actual=H();require(held_api.openToken(proc,0x0008,C.byref(actual)),"actual suspended child token open")
+                try:
+                    with held_api.known_sid("S-1-5-32-544") as admin,held_api.known_sid("S-1-5-32-545") as users:
+                        newstate=held_api.token_state(actual,held_api.sid_hash(admin),held_api.sid_hash(users),held_api.dangerous_ids())
+                    require(check_child_token(token_state,imp_state,newstate,token_namespace)==child_token and newstate["effectiveStateSha256"]==state["effectiveStateSha256"],"actual suspended child token changed")
+                finally:require(close(actual),"suspended child token close")
+                for h in parent_pipes:
+                    flags=D();require(handle_info(h,C.byref(flags)) and not flags.value&1 and file_type(h)==3,"actual private parent pipe changed")
+            recheck()
+            scope=_LiveRestrictedChild(_SCOPE_MINT)
+            scoperow={"pid":int(pi.pid),"creation":str(birth),"childTokenIdentitySha256":child_token,"childEffectiveStateSha256":state["effectiveStateSha256"],
+                      "nonce":nonce,"job":job,"process":proc,"thread":thread,"threadId":int(pi.tid),"threadCreation":str(thread_birth),"controlWriter":parent_pipes[0],
+                      "readers":{"stdout":parent_pipes[1],"stderr":parent_pipes[2]},"writer":None,"resumed":False,"captureActive":False,"closing":False,"ownerThread":threading.current_thread(),"recheck":recheck,"resume":lambda:resume(thread)}
+            with _SCOPE_LOCK:_LIVE_SCOPES[scope]=scoperow
+            yield scope
+        finally:
+            # Only the exact owned child/Job. On a naturally drained successful
+            # capture no termination API is invoked. Failure remains nonpass.
+            cleanup_ok=True
+            if scope is not None:
+                with _SCOPE_LOCK:
+                    # Ordinary cleanup can only be reached by the owner-bound
+                    # wrapper after the exclusive capture lease is relinquished.
+                    require(not scoperow["captureActive"] and scoperow["closing"],"active capture cannot close actual handles")
+                    cleanup_ok=(_LIVE_SCOPES.pop(scope,None) is scoperow) and cleanup_ok
+            if proc:
+                if assigned:
+                    counts=JOB_ACCOUNTING()
+                    queried=bool(query_job(job,1,C.byref(counts),C.sizeof(counts),None))
+                    if not queried or counts.active!=0 or wait(proc,0)!=0:
+                        cleanup_ok=bool(killjob(job,1)) and cleanup_ok
+                elif wait(proc,0)!=0:cleanup_ok=bool(terminate(proc,1)) and cleanup_ok
+                cleanup_ok=(wait(proc,5000)==0) and cleanup_ok
+            for h in (thread,proc,job):
+                if h:cleanup_ok=bool(close(h)) and cleanup_ok
+            if initialized:delete(attributes)
+            if scoperow is not None and scoperow["writer"] is not None:
+                scoperow["writer"].join(timeout=5)
+                cleanup_ok=not scoperow["writer"].is_alive() and cleanup_ok
+            require(cleanup_ok,"restricted child cleanup failed")
+
+def run_foreign_with_verified_handle(case,candidate,bundle,module,claim,observed,capability):
+    # Hard-block before even fixture import or capability callbacks. Future
+    # child must supply real GetModuleFileName/held identity data; a synthetic
+    # dictionary is never authority by itself.
+    require_admission()
+    require_fixture_capability(case,capability)
+    handle=check_module(claim,observed)
+    candidate=canonical(candidate);bundle=canonical(bundle)
+    require(str(candidate)==claim["candidatePath"] and type(module._handle) is int and module._handle==handle and Path(module._name)==candidate,"candidate module mismatch")
+    entry=runpy.run_path(str(HERE/case))["main"]
+    entry(verified_module=module,argv=[str(candidate),str(bundle),*CASES[case]])
+
+def check_owned_scope(candidate,cwd,profile,temp,case):
+    require(case in CASES and cwd.parent==candidate.parent.parent and cwd.name=="restricted-abi-"+Path(case).stem and profile==cwd/"profile" and temp==cwd/"temp","exact owned ABI stage/profile/temp scope")
+    require(candidate.parent.name=="restricted-candidate" and not candidate.is_relative_to(cwd),"candidate/data scope collision")
+def check_data_access(row):
+    require(type(row) is dict and row.get("accessCheckApiSuccess") is True and row.get("accessStatus") is True and digest(row.get("securityDescriptorSha256")),"owned data access unverified")
+    mask=row.get("maximumAllowedMappedAccess")
+    require(type(mask) is int and 0<=mask<=0xffffffff and mask&0x27==0x27 and not mask&0xc0000,"owned data write/traverse or security control differs")
+@contextmanager
+def hold_writable_owned_directory(api,path,imp):
+    # Data contents may legitimately change; retain physical directory identity
+    # (volume/file ID) and deny delete-sharing. Do not require unchanged mtime
+    # on this owned writable directory as for read-only candidate ancestors.
+    path=canonical(path);require(path.is_dir(),"owned directory required")
+    h=api.open(str(path),0x20000,3,None,3,0x200000|0x2000000,None)
+    require(h not in (None,C.c_void_p(-1).value),"owned directory open")
+    try:
+        def identity():
+            buf=C.create_unicode_buffer(32768);n=api.final(h,buf,len(buf),0)
+            require(0<n<len(buf) and buf.value.casefold()==("\\\\?\\"+str(path)).casefold(),"owned directory canonical handle")
+            return api.file_identity(h,True)[:3]
+        before=identity();check_data_access(api.effective_access(h,imp))
+        yield before
+        require(identity()==before,"owned data directory identity changed")
+    finally:require(api.close(h),"owned directory handle close")
+
+@_owner_context
+def prospective_suspended_scope(candidate,candidate_sha,argv,env,cwd,stdio,exe,owned_profile,owned_temp,exe_sha=None,exe_identity=None,case=None,intent_sha=None,nonce=None,parent_pipes=None):
+    """Same fresh-token AccessCheck and suspended child scope; admission false."""
+    require_admission()
+    ns=runpy.run_path(str(HERE/"windows-0111-restricted-access-observation.py"))
+    a=ns["APIs"]()
+    candidate=canonical(candidate);cwd=canonical(cwd);profile=canonical(owned_profile);temp=canonical(owned_temp)
+    check_owned_scope(candidate,cwd,profile,temp,case)
+    require(digest(intent_sha) and {p.name for p in cwd.iterdir()}=={"profile","temp","intent.json"} and not any(profile.iterdir()) and not any(temp.iterdir()),"owned native data stage not fresh")
+    with hold_fresh_access(candidate,candidate_sha,a,ns) as (primary,imp,state,impstate,held),ExitStack() as stack:
+        # Parent-prepared owned writable dirs only. Candidate and ancestors
+        # stay readonly, with the same fresh restricted impersonation token.
+        for data in (cwd,profile,temp):stack.enter_context(hold_writable_owned_directory(a,data,imp))
+        intent=stack.enter_context(a.held(canonical(cwd/"intent.json"),False));require(intent[2]==intent_sha,"one-use owned intent mismatch")
+        with launch_suspended(primary,argv,env,cwd,stdio,exe,state,impstate,a,ns,profile,temp,exe_sha,exe_identity,nonce,parent_pipes) as scope:
+            _bind_scope_stage(scope,held)
+            yield scope
+# Prospective one-use restricted child bootstrap. All public entries remain
+# hard-blocked. This source is not part of the evidence-only v6 workflow.
+CLAIM_KEYS={"schema","nonce","recipeHead","recipeTree","runId","case","childPid","childCreation","childTokenIdentitySha256","childEffectiveStateSha256","parentPid","parentCreation","parentImageSha256",
+            "candidatePath","candidateSha256","candidateIdentitySha256","runtimePath","runtimeSha256","runtimeIdentitySha256","bundlePath","bundleSha256","bundleIdentitySha256","modulePolicy","modulePolicySha256","sourcePins","proofs"}
+REQUIRED_PROOFS={"directLink","stageAccess","runtimeTrust","ownerAdmission"}
+SOURCE_NAMES={"windows-0111-restricted-native-candidate.py","windows-0111-restricted-access-observation.py","windows-0111-pe-review.py",*CASES}
+MARKERS={"test-desktop-embed.py":"Generic desktop ABI: packaged JS roundtrip, event, bounds and owner/close gates passed",
+         "test-desktop-host-r2.py":"R2 desktop ABI: real JS wake/request/post, v2 window options, owner identity and native/ABI close passed",
+         "test-desktop-host-r3.py":"R3 desktop ABI: visible owner close, independent wake, hidden evaluation readback and old queries passed"}
+MAX_CONTROL=128<<10
+MAX_CAPTURE=64<<10
+NONCE_RE=re.compile(r"[0-9a-f]{32}\Z")
+USED_NONCES=set()
+EXPECTED_EXPORTS=tuple(sorted(("nsh_desktop_embed_query_v1","nsh_desktop_embed_query_v2","nsh_desktop_embed_query_v3","nsh_windows_d3d11_target_query_v1","nsh_windows_d3d11_target_query_v2","nsh_windows_desktop_host_query_v1")))
+
+def canonical_json(value):return json.dumps(value,sort_keys=True,separators=(",",":"),ensure_ascii=True,allow_nan=False).encode("ascii")+b"\n"
+def exact_json(raw):
+    def pairs(items):
+        out={}
+        for k,v in items:
+            require(k not in out,"duplicate JSON key");out[k]=v
+        return out
+    obj=json.loads(raw,object_pairs_hook=pairs,parse_constant=lambda _:(_ for _ in ()).throw(ValueError("nonfinite JSON")))
+    require(canonical_json(obj)==raw,"noncanonical JSON")
+    return obj
+def sha(raw):return hashlib.sha256(raw).hexdigest()
+def strict_path_text(value):
+    require(type(value) is str and 1<=len(value)<=1024 and not any(ord(c)<32 for c in value),"path text")
+    p=PureWindowsPath(value)
+    require(p.is_absolute() and ".." not in p.parts and not str(p).startswith("\\\\") and not any(":" in v for v in p.parts[1:]),"path not canonical")
+    return p
+def check_import_observation(row,expected_sha,old_imports):
+    expected=sorted(set(old_imports)|{"vcruntime140_1.dll"})
+    require(len(old_imports)==42 and len(expected)==43 and row["sha256"]==expected_sha and row["machine"]=="AMD64" and row["exports"]==list(EXPECTED_EXPORTS) and row["imports"]==expected and row["delayImports"]==[],"exact 43 PE import/export inventory")
+    require(row["runtimeImportedSymbols"]==["__CxxFrameHandler4"] and row["importObservation"]=={"required":True,"missingR4":[],"extraR4":["vcruntime140_1.dll"],"delayed":[]},"exact new FH4 only")
+def validate_module_policy(rows,claim):
+    require(type(rows) is list and 2<=len(rows)<=256 and sha(canonical_json(rows))==claim["modulePolicySha256"],"module policy digest/bound")
+    result={}
+    for row in rows:
+        require(type(row) is dict and set(row)=={"path","sha256","identitySha256","role"} and digest(row["sha256"]) and digest(row["identitySha256"]),"module policy row")
+        p=str(strict_path_text(row["path"]));key=p.casefold()
+        require(key not in result and row["role"] in ("candidate","runtime","approved-host-module","approved-system-module"),"module policy role/duplicate")
+        result[key]=row
+    for role in ("candidate","runtime"):
+        match=[r for r in rows if r["role"]==role]
+        require(len(match)==1 and match[0]=={"path":claim[role+"Path"],"sha256":claim[role+"Sha256"],"identitySha256":claim[role+"IdentitySha256"],"role":role},"exact policy candidate/runtime")
+    require(not any(r["role"] not in ("candidate","runtime") and PureWindowsPath(r["path"]).name.casefold() in (DLL,"vcruntime140_1.dll") for r in rows),"module basename collision")
+    return result
+def validate_claim(raw,nonce,*,consume=False):
+    require(type(raw) is bytes and 0<len(raw)<=MAX_CONTROL and type(nonce) is str and NONCE_RE.fullmatch(nonce),"bounded child claim/nonce")
+    j=exact_json(raw)
+    require(type(j) is dict and set(j)==CLAIM_KEYS and type(j["schema"]) is int and j["schema"]==1 and j["nonce"]==nonce and j["case"] in CASES,"child claim binding")
+    require(re.fullmatch(r"[0-9a-f]{40}",j["recipeHead"]) and re.fullmatch(r"[0-9a-f]{40}",j["recipeTree"]) and type(j["runId"]) is int and j["runId"]>0 and type(j["childPid"]) is int and j["childPid"]>0 and type(j["childCreation"]) is str and re.fullmatch(r"[1-9][0-9]{0,19}",j["childCreation"]) and type(j["parentPid"]) is int and j["parentPid"]>0 and j["parentPid"]!=j["childPid"] and type(j["parentCreation"]) is str and re.fullmatch(r"[1-9][0-9]{0,19}",j["parentCreation"]),"child process claim")
+    require(all(digest(v) for k,v in j.items() if k.endswith("Sha256")),"child digests")
+    for key in ("candidatePath","runtimePath","bundlePath"):strict_path_text(j[key])
+    require(type(j["proofs"]) is dict and set(j["proofs"])==REQUIRED_PROOFS and all(digest(v) for v in j["proofs"].values()),"independent native proof inputs")
+    require(type(j["sourcePins"]) is dict and set(j["sourcePins"])==SOURCE_NAMES and all(digest(v) for v in j["sourcePins"].values()),"exact helper/fixture source pins")
+    validate_module_policy(j["modulePolicy"],j)
+    require(nonce not in USED_NONCES,"child nonce already consumed")
+    if consume:USED_NONCES.add(nonce)
+    return j
+def verify_child_identity(claim,pid,creation,token):
+    require(type(pid) is int and pid==claim["childPid"] and creation==claim["childCreation"] and token["identitySha256"]==claim["childTokenIdentitySha256"] and token["effectiveStateSha256"]==claim["childEffectiveStateSha256"],"actual child identity/nonce token mismatch")
+
+# Documented Win32 ACTCTX_SECTION_KEYED_DATA layout; requested only absence/
+# presence, never dereference redirection data. No RETURN_HACTCTX flag.
+class ACTCTX_META(C.Structure):
+    _fields_=[("information",C.c_void_p),("sectionBase",C.c_void_p),("sectionLength",W.ULONG),("sectionGlobalDataBase",C.c_void_p),("sectionGlobalDataLength",W.ULONG)]
+class ACTCTX_DATA(C.Structure):
+    _fields_=[("cbSize",W.ULONG),("formatVersion",W.ULONG),("data",C.c_void_p),("length",W.ULONG),("globalData",C.c_void_p),("globalDataLength",W.ULONG),("sectionBase",C.c_void_p),("sectionTotalLength",W.ULONG),("actctx",W.HANDLE),("rosterIndex",W.ULONG),("flags",W.ULONG),("metadata",ACTCTX_META)]
+def check_actctx_absent(find,names):
+    for name in names:
+        info=ACTCTX_DATA();info.cbSize=C.sizeof(info)
+        C.set_last_error(0)
+        require(not find(0,None,2,name,C.byref(info)) and C.get_last_error() in (14000,14007),"activation-context DLL redirection or unknown state")
+
+def check_direct_import_paths(import_names,modules,policy,system32,*,complete):
+    # API-set contracts are virtual names and need not have their own mapped
+    # image. Every concrete direct import must use its exact System32 file.
+    direct={n for n in import_names if not n.startswith("api-ms-")}
+    expected={str(system32/n).casefold():n for n in direct}
+    for path in modules:
+        name=PureWindowsPath(path).name.casefold()
+        if name in direct:
+            require(path in expected and policy[path]["role"] in ("runtime","approved-system-module"),"direct import mapped outside trusted System32")
+    if complete:require(set(expected)<=set(modules),"direct mapped import missing")
+def actual_child_loader(claim,held_api,held,pe):
+    """Actual source only, hardblocked before any load or search mutation."""
+    require_admission()
+    k=C.WinDLL("kernel32.dll",winmode=0x800,use_last_error=True)
+    H=W.HANDLE;D=W.DWORD;B=W.BOOL;P=C.c_void_p
+    set_default=api_fn(k,"SetDefaultDllDirectories",B,[D])
+    find=api_fn(k,"FindActCtxSectionStringW",B,[D,P,W.ULONG,W.LPCWSTR,C.POINTER(ACTCTX_DATA)])
+    getmod=api_fn(k,"GetModuleHandleW",H,[W.LPCWSTR])
+    filename=api_fn(k,"GetModuleFileNameW",D,[H,W.LPWSTR,D])
+    load=api_fn(k,"LoadLibraryExW",H,[W.LPCWSTR,H,D])
+    enum=api_fn(k,"K32EnumProcessModules",B,[H,C.POINTER(H),D,C.POINTER(D)])
+    mapped_path=api_fn(k,"K32GetMappedFileNameW",D,[H,P,W.LPWSTR,D])
+    getproc=api_fn(k,"GetCurrentProcess",H,[])
+    def module_path(h):
+        b=C.create_unicode_buffer(32768);n=filename(h,b,len(b))
+        require(0<n<len(b)-1,"mapped module path unavailable/truncated")
+        return canonical(Path(b.value))
+    policy=validate_module_policy(claim["modulePolicy"],claim)
+    candidate=canonical(claim["candidatePath"]);runtime=canonical(claim["runtimePath"])
+    require(runtime==held_api.system_root()/"vcruntime140_1.dll","actual System32 runtime path")
+    require(set(x.name.casefold() for x in candidate.parent.iterdir())=={DLL},"candidate directory collision/extra file")
+    # Read and re-hash exact held DLL; held Api identity has no share-write/delete.
+    with candidate.open("rb") as source:raw=source.read((128<<20)+1)
+    require(256<=len(raw)<=128<<20,"candidate PE bound")
+    imports=pe["inspect"](raw,expected_exports=EXPECTED_EXPORTS,observe_imports=True,observe_runtime_symbols=True)
+    check_import_observation(imports,claim["candidateSha256"],pe["IMPORTS"])
+    require(set_default(0x800),"System32-only loader defaults refused")
+    check_actctx_absent(find,[DLL,*imports["imports"]])
+    require(not getmod(DLL),"candidate preloaded unexpectedly")
+    pre_runtime=getmod("vcruntime140_1.dll")
+    if pre_runtime:require(module_path(pre_runtime)==runtime,"preexisting runtime conflicts")
+    def observe_modules():
+        modules=(H*256)();n=D()
+        require(enum(getproc(),modules,C.sizeof(modules),C.byref(n)) and 0<n.value<=C.sizeof(modules) and n.value%C.sizeof(H)==0,"mapped module inventory unavailable/bounded")
+        result={}
+        for h in modules[:n.value//C.sizeof(H)]:
+            path=module_path(h);key=str(path).casefold()
+            require(key in policy and key not in result and key in held,"unreviewed mapped module")
+            row=policy[key];hh=held[key]
+            require(hh[1]==row["identitySha256"] and hh[2]==row["sha256"],"mapped module held identity differs")
+            # Actual image backing NT path must equal the held file handle's
+            # VOLUME_NAME_NT form, not merely a current DOS path string.
+            mapped=C.create_unicode_buffer(32768);final=C.create_unicode_buffer(32768)
+            mn=mapped_path(getproc(),P(h),mapped,len(mapped));fn=held_api.final(hh[0],final,len(final),2)
+            require(0<mn<len(mapped)-1 and 0<fn<len(final)-1 and mapped.value.casefold()==final.value.casefold(),"mapped module backing file differs")
+            result[key]=int(h)
+        return result
+    baseline=observe_modules()
+    check_direct_import_paths(imports["imports"],baseline,policy,held_api.system_root(),complete=False)
+    require(str(candidate).casefold() not in baseline,"candidate preloaded")
+    h=load(str(candidate),None,0x900)
+    require(bool(h),"controlled candidate LoadLibraryEx failed")
+    # Retain module until process exit; fixture does not unload/reload. No
+    # force-unload on failure while native objects may still hold references.
+    after=observe_modules();check_direct_import_paths(imports["imports"],after,policy,held_api.system_root(),complete=True)
+    rh=getmod("vcruntime140_1.dll")
+    require(bool(rh) and module_path(h)==candidate and module_path(rh)==runtime,"actual mapped candidate/runtime path mismatch")
+    require(after.get(str(candidate).casefold())==int(h) and after.get(str(runtime).casefold())==int(rh),"actual mapped handle inventory mismatch")
+    require(all(after.get(p)==handle for p,handle in baseline.items()),"preexisting module mapping changed")
+    module=C.CDLL(str(candidate),handle=h) # binds already loaded handle, not another load
+    observed={k:claim[k] for k in ("candidatePath","candidateSha256","candidateIdentitySha256","runtimePath","runtimeSha256","runtimeIdentitySha256","childTokenIdentitySha256")}
+    observed.update(moduleHandle=int(h),runtimeHandle=int(rh),candidateDirectoryCollision=False,defaultSearchSystem32Only=True,activationContextUnredirected=True)
+    check_module({k:claim[k] for k in ("candidatePath","candidateSha256","candidateIdentitySha256","runtimePath","runtimeSha256","runtimeIdentitySha256","childTokenIdentitySha256")},observed)
+    def recheck():
+        check_actctx_absent(find,[DLL,*imports["imports"]]);final=observe_modules()
+        check_direct_import_paths(imports["imports"],final,policy,held_api.system_root(),complete=True)
+        require(final.get(str(candidate).casefold())==int(h) and final.get(str(runtime).casefold())==int(rh) and all(final.get(p)==v for p,v in baseline.items()),"candidate/runtime module identity changed")
+        require(module_path(h)==candidate and module_path(rh)==runtime,"mapped module final path changed")
+        return sha(canonical_json(sorted((sha(p.encode("utf8")),policy[p]["sha256"],policy[p]["identitySha256"]) for p in final)))
+    return module,observed,recheck
+
+def verify_control_parent(claim,server_pid,client_pid,parent_creation,parent_image_sha):
+    require(server_pid==claim["parentPid"] and client_pid in (claim["parentPid"],claim["childPid"])
+            and parent_creation==claim["parentCreation"] and parent_image_sha==claim["parentImageSha256"],"inherited control parent identity mismatch")
+
+def actual_control_parent(claim,api,k):
+    # Query the actual inherited pipe endpoint, not a claimed parent PID.
+    # Anonymous-pipe implementation support is not assumed: API failure is
+    # NONPASS, not fallback to a raw user-supplied PID.
+    H=W.HANDLE;D=W.DWORD;B=W.BOOL
+    getstd=api_fn(k,"GetStdHandle",H,[D]);ft=api_fn(k,"GetFileType",D,[H])
+    server=api_fn(k,"GetNamedPipeServerProcessId",B,[H,C.POINTER(W.ULONG)])
+    client=api_fn(k,"GetNamedPipeClientProcessId",B,[H,C.POINTER(W.ULONG)])
+    openp=api_fn(k,"OpenProcess",H,[D,B,D])
+    qimage=api_fn(k,"QueryFullProcessImageNameW",B,[H,D,W.LPWSTR,C.POINTER(D)])
+    times=api_fn(k,"GetProcessTimes",B,[H,*([C.POINTER(W.FILETIME)]*4)])
+    pipe=getstd(0xfffffff6);require(bool(pipe) and ft(pipe)==3,"control stdin not pipe")
+    sp,cp=W.ULONG(),W.ULONG()
+    require(server(pipe,C.byref(sp)) and client(pipe,C.byref(cp)),"inherited pipe endpoint identity unavailable")
+    require(sp.value==claim["parentPid"] and cp.value in (claim["parentPid"],claim["childPid"]),"inherited pipe endpoints differ")
+    ph=openp(0x1000,False,sp.value);require(bool(ph),"actual parent process unavailable")
+    try:
+        t=[W.FILETIME() for _ in range(4)];require(times(ph,*[C.byref(x) for x in t]),"actual parent birth unavailable")
+        buf=C.create_unicode_buffer(32768);n=D(len(buf));require(qimage(ph,0,buf,C.byref(n)) and 0<n.value<len(buf),"actual parent image unavailable")
+        with api.held(canonical(Path(buf.value)),False) as row:
+            verify_control_parent(claim,sp.value,cp.value,str(t[0].dwHighDateTime<<32|t[0].dwLowDateTime),row[2])
+    finally:require(api.close(ph),"parent process handle close")
+
+class BoundedFixtureText(io.StringIO):
+    def write(self,value):
+        require(type(value) is str and len(value)<=4096 and len(self.getvalue().encode("utf8"))+len(value.encode("utf8"))<=4096,"fixture Python output cap")
+        return super().write(value)
+def child_bootstrap(nonce):
+    # Refuse BEFORE reading inherited control or opening API/module handles.
+    require_admission()
+    kernel=C.WinDLL("kernel32.dll",winmode=0x800,use_last_error=True)
+    getstd=api_fn(kernel,"GetStdHandle",W.HANDLE,[W.DWORD]);ft=api_fn(kernel,"GetFileType",W.DWORD,[W.HANDLE])
+    stdio=[getstd(n) for n in (0xfffffff6,0xfffffff5,0xfffffff4)]
+    require(len(set(stdio))==3 and all(h and ft(h)==3 for h in stdio),"child explicit stdin/stdout/stderr pipe scope")
+    claim=validate_claim(sys.stdin.buffer.read(MAX_CONTROL+1),nonce,consume=True)
+    ns=runpy.run_path(str(HERE/"windows-0111-restricted-access-observation.py"));api=ns["APIs"]()
+    pe=runpy.run_path(str(HERE/"windows-0111-pe-review.py"))
+    k=C.WinDLL("kernel32.dll",winmode=0x800,use_last_error=True)
+    get_times=api_fn(k,"GetProcessTimes",W.BOOL,[W.HANDLE,*([C.POINTER(W.FILETIME)]*4)])
+    actual_control_parent(claim,api,k)
+    times=[W.FILETIME() for _ in range(4)]
+    require(get_times(api.process(),*[C.byref(x) for x in times]),"actual child process times")
+    creation=str(times[0].dwHighDateTime<<32|times[0].dwLowDateTime)
+    with api.current_token(query_only=True) as token,api.known_sid("S-1-5-32-544") as admin,api.known_sid("S-1-5-32-545") as users:
+        tokenrow=api.token_state(token,api.sid_hash(admin),api.sid_hash(users),api.dangerous_ids())
+        ns["validate_token"](tokenrow,1);require(ns["token_candidate"](tokenrow),"actual child token not restricted")
+        verify_child_identity(claim,os.getpid(),creation,tokenrow)
+    with ExitStack() as stack:
+        for n,h in claim["sourcePins"].items():
+            item=stack.enter_context(api.held(canonical(HERE/n),False));require(item[2]==h,"held helper/fixture source mismatch")
+        bundle=canonical(claim["bundlePath"]);b=stack.enter_context(api.held(bundle,False))
+        require(b[1]==claim["bundleIdentitySha256"] and b[2]==claim["bundleSha256"],"held fixture bundle mismatch")
+        policy=validate_module_policy(claim["modulePolicy"],claim)
+        held={p:stack.enter_context(api.held(canonical(row["path"]),False)) for p,row in policy.items()}
+        require(all(held[p][1]==row["identitySha256"] and held[p][2]==row["sha256"] for p,row in policy.items()),"held reviewed module policy differs")
+        module,observed,recheck=actual_child_loader(claim,api,held,pe)
+        # Existing native fixture itself provides real capability witnesses;
+        # no predeclared WARP/hardware success. Failure/skip is never a marker.
+        out=BoundedFixtureText();err=BoundedFixtureText()
+        with redirect_stdout(out),redirect_stderr(err):
+            entry=runpy.run_path(str(HERE/claim["case"]))["main"]
+            require(module._handle==observed["moduleHandle"] and Path(module._name)==canonical(claim["candidatePath"]),"fixture module handle mismatch")
+            entry(verified_module=module,argv=[claim["candidatePath"],str(bundle),*CASES[claim["case"]]])
+        require(out.getvalue().strip()==MARKERS[claim["case"]] and not err.getvalue(),"actual foreign fixture marker mismatch")
+        mapped_sha=recheck()
+        return {"schema":1,"nonce":nonce,"case":claim["case"],"claimSha256":sha(canonical_json(claim)),"pid":os.getpid(),"creation":creation,"childTokenIdentitySha256":tokenrow["identitySha256"],"candidateSha256":claim["candidateSha256"],"runtimeSha256":claim["runtimeSha256"],"fixtureBundleSha256":claim["bundleSha256"],"actualMappedModulesSha256":mapped_sha,"marker":MARKERS[claim["case"]],"foreignAbiPass":True,"sourceRustTestsExecuted":False,"hardwareAcceptance":False,"driverKind":"unknown","actualHiddenD3dReadback":claim["case"]=="test-desktop-host-r3.py"}
+def verify_capture(raw,stderr,claim,job):
+    require(type(raw) is bytes and 0<len(raw)<=MAX_CAPTURE and type(stderr) is bytes and not stderr,"bounded exact native stdout/stderr")
+    require(type(job) is dict and set(job)=={"rootExitCode","jobTotalProcesses","jobActiveProcesses","stdoutEof","stderrEof","naturalDrain","forcedTermination"},"native Job capture shape")
+    require(type(job["rootExitCode"]) is int and job["rootExitCode"]==0 and type(job["jobTotalProcesses"]) is int and job["jobTotalProcesses"]==1 and type(job["jobActiveProcesses"]) is int and job["jobActiveProcesses"]==0 and all(job[k] is True for k in ("stdoutEof","stderrEof","naturalDrain")) and job["forcedTermination"] is False,"native child exit/drain or extra process")
+    r=exact_json(raw)
+    expected={"schema":1,"nonce":claim["nonce"],"case":claim["case"],"claimSha256":sha(canonical_json(claim)),"pid":claim["childPid"],"creation":claim["childCreation"],"childTokenIdentitySha256":claim["childTokenIdentitySha256"],"candidateSha256":claim["candidateSha256"],"runtimeSha256":claim["runtimeSha256"],"fixtureBundleSha256":claim["bundleSha256"],"marker":MARKERS[claim["case"]],"foreignAbiPass":True,"sourceRustTestsExecuted":False,"hardwareAcceptance":False,"driverKind":"unknown","actualHiddenD3dReadback":claim["case"]=="test-desktop-host-r3.py"}
+    require(type(r) is dict and set(r)==set(expected)|{"actualMappedModulesSha256"} and digest(r["actualMappedModulesSha256"]) and type(r["schema"]) is int and type(r["pid"]) is int and all(type(r[k]) is bool for k in ("foreignAbiPass","sourceRustTestsExecuted","hardwareAcceptance","actualHiddenD3dReadback")) and all(r[k]==v for k,v in expected.items()),"native actual child receipt identity/result")
+    # Do not expose module handles, raw paths, stdout/stderr or parent control
+    # data. Caller still has to witness the owning manager exit externally.
+    return {"status":"CANDIDATE_FOREIGN_RESULT_PENDING_CALLER","actualChildReceipt":r,"stdoutBytes":len(raw),"stdoutSha256":sha(raw),"stderrBytes":len(stderr),"stderrSha256":sha(stderr),"job":job,"releaseAuthorized":False}
+
+def capture_own_restricted_child(scope,claim,*,timeout=90):
+    require_admission()
+    require(type(timeout) is int and 0<timeout<=90,"owned bounded child capture")
+    with _capture_lease(scope,claim) as child:
+        control_writer=child["controlWriter"];readers=child["readers"]
+        import _winapi
+        k=C.WinDLL("kernel32.dll",winmode=0x800,use_last_error=True);H=W.HANDLE;D=W.DWORD;B=W.BOOL;P=C.c_void_p
+        query=api_fn(k,"QueryInformationJobObject",B,[H,C.c_int,P,D,C.POINTER(D)])
+        peek=api_fn(k,"PeekNamedPipe",B,[H,P,D,P,C.POINTER(D),P])
+        buffers={n:bytearray() for n in readers};eof={n:False for n in readers};write_ok=[];writer=None
+        deadline=time.monotonic()+timeout;root_exit_at=None
+        # Only the immutable canonical bytes bound before the atomic resume;
+        # never reread mutable caller-owned claim fields after execution starts.
+        control=child["claimRaw"];claim=exact_json(control)
+        def write_control():
+            try:
+                count,code=_winapi.WriteFile(control_writer,control)
+                write_ok.append(code==0 and count==len(control))
+            except OSError:write_ok.append(False)
+            finally:_winapi.CloseHandle(control_writer)
+        # The live minted scope exclusively owns the writer transition; parent
+        # closes control only if no thread started. Context closure joins writer.
+        with _SCOPE_LOCK:
+            require(_registered_scope(scope) is child and child["resumed"] and child["writer"] is None,"scope closed before control writer")
+            writer=threading.Thread(target=write_control,daemon=True);writer.start()
+            child["writer"]=writer;_WRITER_TRANSFERRED.add(scope)
+        while True:
+            now=time.monotonic();require(now<deadline,"restricted child capture deadline")
+            for key,h in readers.items():
+                if eof[key]:continue
+                n=D()
+                if not peek(h,None,0,None,C.byref(n),None):
+                    require(C.get_last_error() in (109,232),"restricted output pipe failed");eof[key]=True
+                elif n.value:
+                    chunk,code=_winapi.ReadFile(h,min(n.value,MAX_CAPTURE-len(buffers[key])+1,65536))
+                    require(code==0 and bool(chunk),"restricted output read failed")
+                    buffers[key].extend(chunk);require(len(buffers[key])<=MAX_CAPTURE,"restricted output cap")
+            info=JOB_ACCOUNTING();require(query(child["job"],1,C.byref(info),C.sizeof(info),None),"restricted Job accounting unavailable")
+            require(info.total==1,"unexpected extra process in restricted candidate Job")
+            if _winapi.WaitForSingleObject(child["process"],0)==_winapi.WAIT_OBJECT_0:
+                rc=_winapi.GetExitCodeProcess(child["process"]);require(rc==0,"restricted child nonzero exit")
+                if root_exit_at is None:root_exit_at=min(deadline,now+5)
+                if all(eof.values()) and info.active==0:
+                    writer.join(timeout=max(0,min(1,deadline-time.monotonic())))
+                    require(not writer.is_alive() and write_ok==[True],"control pipe write incomplete")
+                    return verify_capture(bytes(buffers["stdout"]),bytes(buffers["stderr"]),claim,{"rootExitCode":rc,"jobTotalProcesses":int(info.total),"jobActiveProcesses":int(info.active),"stdoutEof":True,"stderrEof":True,"naturalDrain":True,"forcedTermination":False})
+                require(now<root_exit_at,"restricted child exited without natural Job and pipe drain")
+            time.sleep(.01)
+
+def run_one_candidate(template,expected_exe,exe_sha,exe_identity,env,cwd,owned_profile,owned_temp):
+    """Candidate-only parent entry, source review scaffold; no actual execution."""
+    require_admission()
+    require(os.name=="nt" and os.environ.get("GITHUB_ACTIONS")=="true" and os.environ.get("GITHUB_REPOSITORY")=="blastmann/rillframe-nsh" and os.environ.get("RUNNER_ENVIRONMENT")=="github-hosted" and os.environ.get("GITHUB_RUN_ATTEMPT")=="1" and os.environ.get("GITHUB_EVENT_NAME")=="workflow_dispatch" and os.environ.get("GITHUB_REF")=="refs/heads/dot/windows-0111-notice-candidate-intake" and os.environ.get("RUNNER_OS")=="Windows" and os.environ.get("GITHUB_WORKFLOW_REF")=="blastmann/rillframe-nsh/.github/workflows/rillframe-windows-desktop-release-r2.yml@refs/heads/dot/windows-0111-notice-candidate-intake","exact hosted only")
+    require(template["recipeHead"]==os.environ.get("GITHUB_SHA")==os.environ.get("RF_EXPECTED_RECIPE_SHA") and template["recipeTree"]==os.environ.get("RF_EXPECTED_RECIPE_TREE") and str(template["runId"])==os.environ.get("GITHUB_RUN_ID"),"hosted recipe/run binding")
+    # Template has no child identity or nonce before this private parent
+    # reserves the one-use channel. Exact proof inputs are externally reviewed
+    # in a future version; no Boolean or hash itself self-authorizes.
+    dynamic={"nonce","childPid","childCreation","childTokenIdentitySha256","childEffectiveStateSha256","parentPid","parentCreation","parentImageSha256"}
+    require(type(template) is dict and set(template)==CLAIM_KEYS-dynamic,"exact parent claim template")
+    nonce=secrets.token_hex(16)
+    # Validate all immutable fields before even creating a suspended child;
+    # placeholder process state below is only structural, never evidence.
+    structural=dict(template,nonce=nonce,childPid=2,childCreation="1",childTokenIdentitySha256="0"*64,childEffectiveStateSha256="0"*64,parentPid=1,parentCreation="1",parentImageSha256="0"*64)
+    validate_claim(canonical_json(structural),nonce)
+    stage=canonical(cwd);profile=canonical(owned_profile);temp=canonical(owned_temp);candidate=canonical(template["candidatePath"])
+    check_owned_scope(candidate,stage,profile,temp,template["case"])
+    require({p.name for p in stage.iterdir()}=={"profile","temp"} and not any(profile.iterdir()) and not any(temp.iterdir()),"prior candidate attempt retained; no retry")
+    # Durable one-use intent. No overwrite or deletion, including NONPASS.
+    intent=canonical_json({"schema":1,"nonce":nonce,"case":template["case"],"candidateSha256":template["candidateSha256"],"templateSha256":sha(canonical_json(template))})
+    with (stage/"intent.json").open("xb") as f:f.write(intent)
+    intent_sha=sha(intent)
+    # A future exact independently reviewed owner must hold this parent
+    # bootstrap and API source at entry; hard admission remains refused.
+    ns=runpy.run_path(str(HERE/"windows-0111-restricted-access-observation.py"));a=ns["APIs"]()
+    import _winapi
+    require(canonical(sys.executable)==canonical(expected_exe),"actual manager interpreter differs")
+    k=C.WinDLL("kernel32.dll",winmode=0x800,use_last_error=True)
+    timestamps=[W.FILETIME() for _ in range(4)]
+    require(api_fn(k,"GetProcessTimes",W.BOOL,[W.HANDLE,*([C.POINTER(W.FILETIME)]*4)])(a.process(),*[C.byref(x) for x in timestamps]),"parent creation unavailable")
+    parent_creation=str(timestamps[0].dwHighDateTime<<32|timestamps[0].dwLowDateTime)
+    handles=set();child_scope=None
+    def pipe():
+        pair=_winapi.CreatePipe(None,65536);handles.update(pair);return pair
+    def inheritable(handle):
+        proc=_winapi.GetCurrentProcess();h=_winapi.DuplicateHandle(proc,handle,proc,0,True,_winapi.DUPLICATE_SAME_ACCESS);handles.add(h);return h
+    def close_owned(h):
+        require(h in handles,"not an owned pipe");handles.remove(h);_winapi.CloseHandle(h)
+    try:
+        control_r,control_w=pipe();stdout_r,stdout_w=pipe();stderr_r,stderr_w=pipe()
+        child_handles=tuple(inheritable(h) for h in (control_r,stdout_w,stderr_w))
+        for h in (control_r,stdout_w,stderr_w):close_owned(h)
+        argv=[str(canonical(expected_exe)),"-I","-S","-B",str(canonical(HERE/"windows-0111-restricted-native-candidate.py")),"--child",nonce]
+        with ExitStack() as stack:
+            parent_exe=stack.enter_context(a.held(canonical(expected_exe),False));require(parent_exe[2]==exe_sha and parent_exe[1]==exe_identity,"parent executable identity")
+            for n,h in template["sourcePins"].items():
+                require(n in SOURCE_NAMES,"unknown source pin")
+                src=stack.enter_context(a.held(canonical(HERE/n),False));require(src[2]==h,"parent held source pin mismatch")
+            b=stack.enter_context(a.held(canonical(template["bundlePath"]),False))
+            require(b[1]==template["bundleIdentitySha256"] and b[2]==template["bundleSha256"],"parent held fixture bundle mismatch")
+            for row in validate_module_policy(template["modulePolicy"],template).values():
+                h=stack.enter_context(a.held(canonical(row["path"]),False));require(h[1]==row["identitySha256"] and h[2]==row["sha256"],"parent held module policy mismatch")
+            with prospective_suspended_scope(template["candidatePath"],template["candidateSha256"],argv,env,cwd,child_handles,expected_exe,owned_profile,owned_temp,exe_sha,exe_identity,template["case"],intent_sha,nonce,(control_w,stdout_r,stderr_r)) as child_scope:
+                child=scope_identity(child_scope)
+                require(all(child[k]==template[k] for k in ("candidateIdentitySha256","runtimeIdentitySha256","runtimeSha256")),"same-token stage physical identity changed")
+                for h in child_handles:close_owned(h)
+                claim=dict(template,nonce=nonce,childPid=child["pid"],childCreation=child["creation"],childTokenIdentitySha256=child["childTokenIdentitySha256"],childEffectiveStateSha256=child["childEffectiveStateSha256"],parentPid=os.getpid(),parentCreation=parent_creation,parentImageSha256=exe_sha)
+                validate_claim(canonical_json(claim),nonce)
+                # The capture owns control writer after the child is resumed.
+                # On early refusal capture must still close its writer.
+                result=capture_own_restricted_child(child_scope,claim)
+                require(_writer_transferred(child_scope),"control writer not started")
+                return result
+    finally:
+        # Child scope has already drained or terminated ONLY its own Job.
+        # If writer started it owns and closes the control handle. Otherwise
+        # parent retains it (including pre-resume/early validation failure).
+        if _writer_transferred(child_scope):
+            handles.discard(control_w)
+        cleanup_ok=True
+        for h in list(handles):
+            try:close_owned(h)
+            except OSError:cleanup_ok=False
+        require(cleanup_ok,"owned control/output handles failed to close/drain")
+if __name__=="__main__":
+    try:
+        require_admission()
+        require(len(sys.argv)==3 and sys.argv[1]=="--child","exact dedicated child invocation")
+        result=child_bootstrap(sys.argv[2])
+        sys.stdout.buffer.write(canonical_json(result));sys.stdout.buffer.flush()
+    except Exception:
+        # Never emit control data, raw paths or untrusted exception messages.
+        print("WINDOWS_0111_RESTRICTED_CHILD_NONPASS",file=sys.stderr)
+        sys.exit(2)

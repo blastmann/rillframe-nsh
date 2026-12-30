@@ -34,8 +34,15 @@ class Fixture(unittest.TestCase):
         import inspect
         source=inspect.getsource(F["main"]);self.assertLess(source.index('finalize_success(result,O["attest_source_paths"])'),source.index('format_evidence_ready=true'))
     def test_hardfalse_no_api_or_process(self):
+        self.assertEqual(F["POLICY_SHA256"],F["sha"](F["canonical"](F["policy"]())))
+        G=F["G"];env={**dict.fromkeys(F["MODES"],"false"),"RF_LINK_FORMAT_FIXTURE_0111":"true","GITHUB_ACTIONS":"true","RUNNER_ENVIRONMENT":"github-hosted","RUNNER_OS":"Windows","GITHUB_REPOSITORY":G["REPO"],"GITHUB_REF":G["REF"],"GITHUB_WORKFLOW_REF":G["WORKFLOW"],"GITHUB_EVENT_NAME":"workflow_dispatch","GITHUB_RUN_ATTEMPT":"1"}
         with patch.object(ctypes,"WinDLL",side_effect=AssertionError("no API"),create=True) as api,patch.object(subprocess,"Popen",side_effect=AssertionError("no process")) as spawn:
-            with self.assertRaisesRegex(ValueError,"NOT_ADMITTED"):F["main"]()
+            self.assertEqual(F["require_admission"](env),F["policy"]())
+            for mode in F["MODES"]:
+                with self.assertRaises(ValueError):F["require_admission"]({**env,mode:"true"})
+            with self.assertRaises(ValueError):F["require_admission"]({**env,"RF_LINK_FORMAT_FIXTURE_0111":"false"})
+            with patch.dict(F["require_admission"].__globals__,{"POLICY_SHA256":None}):
+                with self.assertRaisesRegex(ValueError,"NOT_ADMITTED"):F["main"]()
             api.assert_not_called();spawn.assert_not_called()
-        self.assertIsNone(F["POLICY_SHA256"]);self.assertFalse(F["policy"]()["candidateLoaded"])
+        self.assertFalse(F["policy"]()["candidateLoaded"])
 if __name__=="__main__":unittest.main()

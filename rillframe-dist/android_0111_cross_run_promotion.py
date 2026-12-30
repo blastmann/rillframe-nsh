@@ -169,11 +169,59 @@ PRE_DRAIN='Native nested fixture exact markers observed (pre-drain): '+', '.join
 FINAL_DRAIN='Owned ADB/emulator groups and ports drained; native acceptance PASS'
 
 
+# Only the independently reviewed final deterministic pair can use the
+# extended teardown evidence grammar; historical receipts stay unchanged.
+V3_FIXTURE={"recipe":"716f63c26b1ccefb54a9614bad079537bea64f2d","tree":"7602290dd02df7d3fb428f758500580a89572e2b","run":52799706285,"job":163433760240}
+V3_PAIR_SHA="b782357462fdbce83af48637b21164eaeb6019710d3deba3404ad25d204a9763"
+
+def fixture_v3(pair):
+    f=pair.get("fixture",{})
+    if f.get("recipe")!=V3_FIXTURE["recipe"]:return False
+    need(all(f.get(k)==v and type(f.get(k)) is type(v) for k,v in V3_FIXTURE.items()) and pair.get("schema")==2 and sha(pack(pair_producers(pair)))==V3_PAIR_SHA,"exact reviewed V3 fixture identity")
+    return True
+
+def verify_v3_drain(drain,output_ok):
+    def fields(row,names):shape(row,"stage state "+names)
+    def child(q,role,state):
+        shape(q,"birth_ticks comm_role pgid pid ppid state")
+        need(q["comm_role"]==role and q["state"]==state and all(positive(q[k]) for k in ("birth_ticks","pgid","pid","ppid")),"exact natural child identity")
+        return q
+    def reap(row,role,pre,parent,group):
+        fields(row,"reaped_child");q=row["reaped_child"]
+        shape(q,"birth_ticks comm_role group_sigkill_sent group_sigterm_sent pgid pid ppid prestop previously_tracked returncode state wait_code wait_status")
+        basic=child({k:q[k] for k in ("birth_ticks","comm_role","pgid","pid","ppid","state")},role,"Z")
+        need(q["ppid"]==parent and q["pgid"]==group and q["group_sigkill_sent"] is False and q["group_sigterm_sent"] is False and q["prestop"]==pre and q["previously_tracked"] is (pre is not None) and type(q["returncode"]) is int and q["returncode"]==0 and type(q["wait_code"]) is int and q["wait_code"]==1 and type(q["wait_status"]) is int and q["wait_status"]==0,"natural owned reap differs")
+        return basic
+    fields(drain[1],"prestop_children");children=drain[1]["prestop_children"]
+    need(type(children) is list and len(children)==3,"exact three pre-stop children")
+    adb,qemu,netsimd=(child(x,r,"S") for x,r in zip(children,("adb","qemu","netsimd")))
+    parent=adb["ppid"];group=qemu["pid"]
+    need(adb["pgid"]==adb["pid"] and qemu["pgid"]==group and qemu["ppid"]==parent and netsimd["ppid"]==group and netsimd["pgid"]==group and len({parent,adb["pid"],qemu["pid"],netsimd["pid"]})==4 and adb["birth_ticks"]<qemu["birth_ticks"]<netsimd["birth_ticks"],"exact pre-stop owned groups")
+    fields(drain[2],"console_stop returncode stderr stdout")
+    need(drain[2]["console_stop"]=="sent" and type(drain[2]["returncode"]) is int and output_ok(drain[2]),"actual owned emulator stop differs")
+    need(pack(drain[3])==pack({"stage":"teardown","state":"OBSERVE","console_stop":"leader_exited","returncode":0}),"actual emulator leader exit differs")
+    old=reap(drain[4],"netsimd",netsimd,parent,group)
+    need(all(old[k]==netsimd[k] for k in ("pid","pgid","birth_ticks","comm_role")),"tracked descendant changed identity")
+    fields(drain[5],"natural_adopted_child");fresh=child(drain[5]["natural_adopted_child"],"emulator","S")
+    need(fresh["pgid"]==group and fresh["ppid"]==parent and fresh["birth_ticks"]>netsimd["birth_ticks"] and fresh["pid"] not in {parent,adb["pid"],qemu["pid"],netsimd["pid"]},"exact new adopted child in owned emulator group")
+    new=reap(drain[6],"emulator",None,parent,group)
+    need(all(new[k]==fresh[k] for k in ("pid","pgid","birth_ticks","comm_role","ppid")),"adopted child changed identity")
+    need(pack(drain[7])==pack({"stage":"teardown","state":"OBSERVE","emulator_grace_reason":"group_absent","emulator_natural_grace":"absent","reaped_exit_codes":[0,0]}),"natural grace or actual exit evidence differs")
+    for row,kind in zip(drain[8:10],("adb","emulator")):
+        fields(row,"log summary");shape(row["summary"],"bytes labels sample_sha256")
+        need(row["log"]==kind and type(row["summary"]["bytes"]) is int and row["summary"]["bytes"]>=0 and row["summary"]["labels"]==[] and hex64(row["summary"]["sample_sha256"]),"actual bounded teardown log differs")
+    crash=reap(drain[10],"crashpad",None,parent,drain[10]["reaped_child"]["pgid"])
+    need(crash["pgid"] not in {parent,group,adb["pgid"]} and crash["pid"] not in {parent,adb["pid"],qemu["pid"],netsimd["pid"],fresh["pid"]} and qemu["birth_ticks"]<crash["birth_ticks"]<fresh["birth_ticks"],"exact naturally reaped separate crashpad scope")
+    expected={"stage":"teardown","state":"OBSERVE","adopted_exit_codes":[0],"adopted_previously_tracked":0,"forced_kill_count":0,"group_kinds":[{},{}],"group_members":[{},{}],"own_children_absent":True,"owner_exit":[-15,0],"ports":{},"process_groups":["absent","absent"],"reaped_direct_adopted":1,"reaped_exit_codes":[0,0],"reaped_owned_descendants":2,"unscoped_adopted":{},"unscoped_kinds":{}}
+    need(pack(drain[11])==pack(expected),"exact V3 final absence and natural exit inventory differs")
+    need(pack(drain[12])==pack({"stage":"teardown","state":"PASS","forced_kill_count":0,"groups":2,"ports_empty":True,"owner_exit":[-15,0]}),"actual final owned drain differs")
+
 def verify_fixture_log(log,pair,receipt):
     # Real GitHub job logs carry job/step/timestamp. Exact stdout prefixes,
     # selected actual steps only: workflow shell script printout and unit-test
     # fake OWNER rows are not acceptance evidence. No substring PASS filtering.
     a=pair['producers']['android'];l=pair['producers']['linux'];pair_sha=sha(pack(pair_producers(pair)))
+    v3=fixture_v3(pair)
     events=[];native=[]
     for line in log.decode('utf8',errors='strict').splitlines():
         m=LOG_PREFIX.fullmatch(line)
@@ -191,12 +239,12 @@ def verify_fixture_log(log,pair,receipt):
             elif body.startswith('Native nested fixture exact markers observed') or body.startswith('Owned ADB/emulator groups and ports drained'):
                 need(body in (PRE_DRAIN,FINAL_DRAIN),'contradictory native terminal marker')
                 events.append(('pre' if body==PRE_DRAIN else 'final',None))
-    need([n for n,_ in events]==['pair','sdk']+['apk_installed_identity']*6+['instrumentation']*2+['pre','instrumentation']+['teardown']*7+['final'],'actual pair/SDK/native critical ordering or duplicate row differs')
+    need([n for n,_ in events]==['pair','sdk']+['apk_installed_identity']*6+['instrumentation']*2+['pre','instrumentation']+['teardown']*(13 if v3 else 7)+['final'],'actual pair/SDK/native critical ordering or duplicate row differs')
     need(events[0][1]=={'producerPairSha256':pair_sha,'androidAarSha256':a['productSha256'],'linuxCliSha256':l['productSha256'],'androidArtifactId':a['artifactId'],'linuxArtifactId':l['artifactId']},'actual new pair marker missing')
     apk=[x for n,x in native if n=='apk_installed_identity'];inst=[x for n,x in native if n=='instrumentation'];drain=[x for n,x in native if n=='teardown']
     def phases(rows,stage,count):
         need(rows[0]=={'stage':stage,'state':'START'} and [x.get('state') for x in rows]==['START']+['OBSERVE']*count+['PASS'],'actual critical stage states differ')
-    phases(apk,'apk_installed_identity',4);phases(inst,'instrumentation',1);phases(drain,'teardown',5)
+    phases(apk,'apk_installed_identity',4);phases(inst,'instrumentation',1);phases(drain,'teardown',11 if v3 else 5)
     def output_ok(row):
         return all(type(row.get(k)) is dict and set(row[k])=={'bytes','sample_sha256'} and type(row[k]['bytes']) is int and row[k]['bytes']>=0 and hex64(row[k]['sample_sha256']) for k in ('stdout','stderr')) and row['stderr']['bytes']==0 and row.get('returncode')==0
     for row,check in zip(apk[1:4],('package_uid','base_apk_path','guest_sha256')):
@@ -204,6 +252,8 @@ def verify_fixture_log(log,pair,receipt):
     need(apk[4]=={'stage':'apk_installed_identity','state':'OBSERVE','base_apk_only':True,'sha256':receipt['hostGuestApkSha256'],'package_exact':True,'user0_uid':True} and apk[5]=={'stage':'apk_installed_identity','state':'PASS'},'actual exact installed APK differs')
     q=inst[1];shape(q,'stage state fixture_kind known_observed_cases returncode instrumentation_codes unknown_case_count retired_a_stale_terms content_denial_terms failure_code instrumentation_code_count known_labels ordered_prefix raw_result_stream_count status_line_count stderr stdout')
     need(output_ok(q) and q['fixture_kind']=='PASS' and q['known_observed_cases']==CASES and q['instrumentation_codes']==[-1] and q['unknown_case_count']==0 and q['retired_a_stale_terms']==[] and q['content_denial_terms']=={} and q['failure_code']=='UNKNOWN_OR_ABSENT' and q['instrumentation_code_count']==1 and q['known_labels']==[] and q['ordered_prefix'] is True and q['raw_result_stream_count']==1 and q['status_line_count']==0 and inst[2]=={'stage':'instrumentation','state':'PASS'},'actual instrumentation evidence differs')
+    if v3:
+        verify_v3_drain(drain,output_ok);return
     shape(drain[1],'stage state console_stop returncode stderr stdout');need(drain[1]['console_stop']=='sent' and output_ok(drain[1]),'actual owned emulator stop differs')
     need(drain[2]=={'stage':'teardown','state':'OBSERVE','console_stop':'leader_exited','returncode':0},'actual emulator leader exit differs')
     for row,kind in zip(drain[3:5],('adb','emulator')):
@@ -222,7 +272,7 @@ def fixture_log_transport(run,job,runner=bounded_output):
     need(0<len(pref)<=8<<20 and 0<len(raw)<=8<<20,'exact fixture transport cap')
     return pref,raw
 
-def corroborate_raw_job(prefixed,raw,job):
+def corroborate_raw_job(prefixed,raw,job,*,v3=False):
     # GitHub's job endpoint returns timestamp-only stdout. The official CLI
     # attaches the actual job and step labels. The two captures can differ in
     # subsecond timestamps, but the exact critical payloads, seconds and
@@ -253,7 +303,7 @@ def corroborate_raw_job(prefixed,raw,job):
         if body.startswith('PAIR_INPUTS_OBSERVED '):
             need(not seen,'duplicate raw pair marker');seen=True
         if seen and critical(body):observed.append((sec,body))
-    need(seen and expected==observed and len(expected)==20,'actual raw critical marker payload/order/second differs')
+    need(seen and expected==observed and len(expected)==(26 if v3 else 20),'actual raw critical marker payload/order/second differs')
 
 
 def verify_fixture(pair,receipt_raw,log,api,fetch_job_logs):
@@ -271,7 +321,7 @@ def verify_fixture(pair,receipt_raw,log,api,fetch_job_logs):
     for step in (PAIR_STEP,SDK_STEP,NATIVE_STEP):job_step(j,step)
     prefixed,raw=fetch_job_logs(f['run'],f['job'])
     need(prefixed==log,'reviewed fixture log is not the actual GitHub step-prefixed job log')
-    corroborate_raw_job(prefixed,raw,j)
+    corroborate_raw_job(prefixed,raw,j,v3=fixture_v3(pair))
     return receipt
 
 

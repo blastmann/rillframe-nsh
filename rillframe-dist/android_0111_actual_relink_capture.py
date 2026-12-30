@@ -7,7 +7,7 @@ from pathlib import Path,PurePosixPath
 from android_0111_root_link_witness import Held,actual_driver_pin,exactpath,need,pack,sha,validate_driver_pin
 from android_0111_root_driver_pins import SDK,PINS,DRIVERS,TOOLCHAIN
 from android_0111_relink_trusted_caller import expand_held,effective_linker,require_alias
-from android_0111_lld_dependency_capture import support_candidate,plan_with_depfile,parse_depfile,library_candidates,held_dependency_inventory,compare_depfiles
+from android_0111_lld_dependency_capture import help_diagnostic,support_candidate,plan_with_depfile,parse_depfile,library_candidates,held_dependency_inventory,compare_depfiles
 
 TRACE_CAP=32<<20
 DRIVER_OUTPUT_CAP=4<<20
@@ -65,7 +65,12 @@ def preflight(env):
     controlled={"PATH":"/usr/bin","LANG":"C","LC_ALL":"C","HOME":str(root),"TMPDIR":str(root)}
     with contextlib.ExitStack() as stack:
         utility,tools=tool_holds(stack);lld=tools["lld"][0]
-        rc,out,err=bounded_run([str(lld),"--help"],controlled,root/"help");need(rc==0,"RELINK_LLD_HELP_EXIT");help_result=support_candidate(out+err)
+        rc,out,err=bounded_run([str(lld),"--help"],controlled,root/"help");need(rc==0,"RELINK_LLD_HELP_EXIT")
+        try:help_result=support_candidate(out+err)
+        except ValueError as exc:
+            if str(exc)=="DEPFILE_HELP_UNPROVEN":
+                print("ANDROID_RELINK_LLD_HELP_NONPASS "+json.dumps(help_diagnostic(out+err),sort_keys=True,separators=(",",":")),flush=True)
+            raise
         rc,version,err=bounded_run([str(lld),"--version"],controlled,root/"version");need(rc==0 and version.startswith(b"LLD ") and len(version+err)<=4096,"RELINK_LLD_VERSION")
         rc,tracer,err=bounded_run([str(tools["tracer"][0]),"--version"],controlled,root/"tracer");need(rc==0 and tracer.startswith(b"strace -- version") and len(tracer+err)<=65536,"RELINK_TRACE_VERSION")
         check_tools(tools)

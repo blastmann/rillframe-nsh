@@ -10,12 +10,21 @@ from android_0111_root_link_witness import need,pack,sha
 MAX_FILES=20000
 MAX_DEP_BYTES=16<<20
 
-def support_candidate(raw):
+def help_diagnostic(raw):
+    """Bounded known-shape observation; never print any actual help text."""
     need(type(raw) is bytes and 0<len(raw)<=4<<20,"DEPFILE_HELP_BOUND")
-    lines=raw.decode("utf8",errors="strict").splitlines()
-    hits=[x.strip() for x in lines if "--dependency-file" in x]
-    need(len(hits)==1 and re.fullmatch(r"--dependency-file(?:=|\s+)<file>\s+Write a dependency file",hits[0]),"DEPFILE_HELP_UNPROVEN")
-    return {"helpSha256":sha(raw),"status":"HELP_FEATURE_OBSERVED_NOT_ACTUAL_LINK"}
+    lines=raw.decode("utf8",errors="strict").split("\n")
+    hits=[i for i,x in enumerate(lines) if "--dependency-file" in x]
+    # NDK r30's published LLVM base 2d287f51 OptTable.cpp prints a
+    # newline for option names longer than the <=23-column field.
+    one=[i for i in hits if re.fullmatch(r"  --dependency-file=<file> +Write a dependency file",lines[i])]
+    wrapped=[i for i in hits if lines[i]=="  --dependency-file=<file>" and i+1<len(lines) and re.fullmatch(r" {3,26}Write a dependency file",lines[i+1])]
+    return {"helpSha256":sha(raw),"helpBytes":len(raw),"optionSubstringCount":len(hits),"exactSingleLineCount":len(one),"exactWrappedCount":len(wrapped)}
+
+def support_candidate(raw):
+    row=help_diagnostic(raw)
+    need(row["optionSubstringCount"]==1 and row["exactSingleLineCount"]+row["exactWrappedCount"]==1,"DEPFILE_HELP_UNPROVEN")
+    return {"helpSha256":row["helpSha256"],"status":"HELP_FEATURE_OBSERVED_NOT_ACTUAL_LINK"}
 
 def plan_with_depfile(argv,expanded,source,audit,target,output,mapfile):
     """Separate third-output mode; preserve historical two-position plan."""

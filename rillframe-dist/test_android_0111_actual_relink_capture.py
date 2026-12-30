@@ -22,6 +22,17 @@ def complete_receipt_fixture():
     return row,receipt,direct,pf,pfsha
 
 class Tests(unittest.TestCase):
+    def test_preflight_unknown_help_logs_only_finite_shape_and_stops(self):
+        secret=b"SECRET_UNKNOWN_NDK_OUTPUT\n"
+        with tempfile.TemporaryDirectory() as td:
+            runner=Path(td).resolve();output=io.StringIO()
+            with patch.object(C,"gate",return_value=runner),patch.object(C,"tool_holds",return_value=({},{"lld":(LLD,Mock())})),patch.object(C,"bounded_run",return_value=(0,secret,b"")) as run,contextlib.redirect_stdout(output):
+                with self.assertRaisesRegex(ValueError,"DEPFILE_HELP_UNPROVEN"):C.preflight({})
+            self.assertEqual(run.call_count,1)
+            marker=output.getvalue().strip();prefix="ANDROID_RELINK_LLD_HELP_NONPASS "
+            self.assertTrue(marker.startswith(prefix));self.assertNotIn("SECRET",marker)
+            self.assertEqual(json.loads(marker[len(prefix):]),{"helpSha256":sha(secret),"helpBytes":len(secret),"optionSubstringCount":0,"exactSingleLineCount":0,"exactWrappedCount":0})
+            self.assertFalse((runner/"nsh-0111-android-relink-preflight.json").exists())
     def test_root_only_flags_default_unchanged(self):
         args=["--crate-name","nsh","--crate-type","cdylib","--target",T];base=L.observed_arguments("android","nsh-platform-android",args,Path(MAP));self.assertEqual(len(base),len(args)+4)
         new=L.observed_arguments("android","nsh-platform-android",args,Path(MAP),True);self.assertEqual(new[:len(base)],base);self.assertIn("link-arg=--no-default-config",new);self.assertTrue(any("--dependency-file=" in x for x in new))

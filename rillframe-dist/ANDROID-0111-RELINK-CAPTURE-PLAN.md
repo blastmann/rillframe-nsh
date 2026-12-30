@@ -316,3 +316,31 @@ when the explicit Android mode is enabled. The existing Linux effective audit
 and Android relink mode cannot both be admitted by the shared proxy. No actual
 Linux rebuild or prior pair relabel is requested. The workflow/template change
 is a separate coordinated source candidate; this port changes neither.
+
+### Actual pre-Cargo help formatting check
+
+Hosted run 52747371619 / Android job 163255400763 (recipe
+18b751e8acd321bc048e9d4e49639f39a8bc686d) passed source and exact installed
+SDK pins (steps 1--12); step 13 failed at `DEPFILE_HELP_UNPROVEN`. Its
+held LLD help command had exited zero, but raw help text was not exported.
+Step 14 fetch, step 15 build, and all candidate attestation/upload steps
+were skipped; artifact count was zero. The historical failed log SHA-256
+is `a116af3bc32fb46a49a9037bf99455d33c4395537f6cf47ccc331125a4813989`
+(193,351 bytes). There was no product link or relink.
+
+The official [NDK r30 source metadata](https://android.googlesource.com/toolchain/prebuilts/ndk/r30/+/92537cd408ece74f1a3d0fe608932c14221e796e/toolchains/llvm/prebuilt/linux-x86_64/clang_source_info.md)
+pins LLVM base `2d287f51eff2a5fbf84458a33f7fb2493cf67965`; the matching
+source.properties SHA-256 `e73b7dc557cea2da9212c09ee1795434957d62e63b7550eef69fd1887a355d94`
+equals the prior attested SDK package pin. At that base,
+[lld/ELF/Options.td](https://github.com/llvm/llvm-project/blob/2d287f51eff2a5fbf84458a33f7fb2493cf67965/lld/ELF/Options.td#L181)
+defines the option and exact help text, and
+[OptTable.cpp](https://github.com/llvm/llvm-project/blob/2d287f51eff2a5fbf84458a33f7fb2493cf67965/llvm/lib/Option/OptTable.cpp#L663-L695)
+wraps names beyond an option field width capped at 23. The joined option
+name is 24 bytes. The parser therefore accepts the exact option/text
+either on one line or immediately wrapped at source-derived indentation,
+once only. Unknown, ambiguous, or absent help remains NONPASS, printing
+only bounded counts, size, and SHA-256 (no raw help). The historical
+runner text was not captured, so the source explains a plausible
+formatting defect, not verified actual NDK help or an actual linker
+feature result. Actual held-binary help and all other pre-Cargo,
+dependency, access, and relink checks remain required.

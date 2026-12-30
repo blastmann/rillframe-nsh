@@ -1,13 +1,27 @@
 import unittest
 from pathlib import PurePosixPath as P
 from test_android_0111_relink_trusted_caller import Hold,T,S,A,OUT,MAP,ROOTS,SCRIPT,ARGV
-from android_0111_lld_dependency_capture import (support_candidate,plan_with_depfile,parse_depfile,library_candidates,absolute_script_transitives,held_dependency_inventory,compare_depfiles)
+from android_0111_lld_dependency_capture import (help_diagnostic,support_candidate,plan_with_depfile,parse_depfile,library_candidates,absolute_script_transitives,held_dependency_inventory,compare_depfiles)
 NDK="/sdk/ndk/toolchain/sysroot/usr/lib/aarch64-linux-android/28";LIBC=NDK+"/libc.so";LIBDL=NDK+"/libdl.so";LIBM=NDK+"/libm.a";GROUP=NDK+"/libgroup.so";INCLUDED=NDK+"/group.ld";REL=A+"/"+T+".relink.so";ROOTS_ALLOWED=[S,A,NDK];SCOPES=[('workspace',S),('runner-temp',A),('android-ndk',NDK)]
 def output(out,paths):return (out+":"+"".join(" \\\n "+x for x in paths)+"\n"+"".join("\n"+x+":\n" for x in paths)).encode()
 class DepTests(unittest.TestCase):
     def test_exact_llvm_help_candidate(self):
         r=support_candidate(b"OVERVIEW: lld\n  --dependency-file=<file>  Write a dependency file\n");self.assertIn("NOT_ACTUAL_LINK",r["status"])
-        with self.assertRaises(ValueError):support_candidate(b"--dependency-file=<file> unrelated\n")
+        wrapped=b"OPTIONS:\n  --dependency-file=<file>\n                          Write a dependency file\n  --other option\n"
+        self.assertEqual(support_candidate(wrapped)["status"],r["status"])
+        self.assertEqual(help_diagnostic(wrapped)["exactWrappedCount"],1)
+        for raw in (b"  --dependency-file=<file> unrelated\n",
+                    b"  --dependency-file=<file>\n  Write a dependency file\n",
+                    b"  --dependency-file=<file>\n\n                          Write a dependency file\n",
+                    b"  --dependency-file=<file>\n                          Write a dependency file extra\n",
+                    b"  --dependency-file <file>  Write a dependency file\n",
+                    b"  --not-dependency-file=<file>  Write a dependency file\n",
+                    wrapped+b"  --dependency-file=<file>  Write a dependency file\n",
+                    wrapped+b"  --other Alias for --dependency-file\n"):
+            with self.subTest(raw=raw),self.assertRaisesRegex(ValueError,"DEPFILE_HELP_UNPROVEN"):support_candidate(raw)
+        nonpass=help_diagnostic(b"SECRET_UNEXPECTED_RAW_HELP\n")
+        self.assertEqual(set(nonpass),{"helpSha256","helpBytes","optionSubstringCount","exactSingleLineCount","exactWrappedCount"})
+        self.assertNotIn("SECRET",str(nonpass));self.assertEqual(nonpass["optionSubstringCount"],0)
     def test_third_output_plan_separate(self):
         arg="-Wl,--dependency-file="+A+"/"+T+".inputs.d";v=ARGV+[arg];expanded=[x for x in v if not x.startswith("@")];rel,rec=plan_with_depfile(v,expanded,S,A,T,OUT,MAP);self.assertEqual(rel[-1],"-Wl,--dependency-file="+A+"/"+T+".relink.inputs.d");self.assertEqual(rec["dependencyArgIndex"],len(v)-1);self.assertFalse(rec["releaseAuthorized"])
         for alias in ("-Wl,--dependency-file,/foreign","--dependency-file=/foreign",arg):

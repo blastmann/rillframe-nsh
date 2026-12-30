@@ -125,7 +125,7 @@ class CandidateSource(unittest.TestCase):
         O=runpy.run_path(str(HERE/"observe-windows-0111-producer.py"))
         failure=M["BaselineNonpass"]("restricted-child-capture",None,d)
         rec=O["baseline_failure_record"]({"recipeHeadSha":"a"*40,"recipeTree":"b"*40,"runId":123},{"scope":"windows-0111-hosted-restricted-helper-baseline-only"},M,failure,"HOST_PROBE_EXCLUDES_PINNED_SETUP_ACTION_VERSION_PROBES")
-        self.assertEqual(rec["schema"],3);self.assertEqual(rec["captureDiagnostic"],d);self.assertIsNone(rec["launchDiagnostic"])
+        self.assertEqual(rec["schema"],4);self.assertEqual(rec["captureDiagnostic"],d);self.assertIsNone(rec["launchDiagnostic"])
         for key in ("candidateLoaded","cargoInvoked","nativeLoadAuthorized","releaseAuthorized","retentionAuthorized"):self.assertIs(rec[key],False)
         for bad in (dict(d,childStage="private"),dict(d,stderrEof=False),dict(d,stderrBytes=1),dict(d,rootExitCode=True),dict(d,stdoutBytes=(64<<10)+2),dict(d,api="CreateProcessAsUserW",errorCode=5,errorSource="ctypes-last-error"),dict(d,resumeResult=0xffffffff),dict(d,controlWriteState="PENDING"),dict(d,raw="private")):
             with self.assertRaises(ValueError):M["validate_capture_diagnostic"](bad)
@@ -161,6 +161,83 @@ class CandidateSource(unittest.TestCase):
             self.assertTrue(d["stdoutEof"]);self.assertTrue(d["stderrEof"]);self.assertEqual(d["childStage"],"mapped-path")
             self.assertEqual(d["substage"],"root-nonzero-exit");self.assertEqual(d["controlWriteState"],"COMPLETE")
         finally:g["_LIVE_SCOPES"].pop(scope,None);g["_WRITER_TRANSFERRED"].discard(scope)
+    def test_startup_prerequisites_exact_and_negative(self):
+        R=M;P=runpy.run_path(str(HERE/"windows-0111-native-host-policy-candidate.py"))
+        pins=[dict(r,identitySha256="c"*64) for r in P["project"]()["staticModulePins"]]
+        sh=R["sha"]; mk=R["prerequisite_row"]
+        rows=[mk("module-image",sh((r["base"]+"/"+r["relative"]).encode("ascii")),identity=r["identitySha256"],descriptor="d"*64,mask=0xa0000000,mandatory="e"*64,outcome="PASS") for r in pins]
+        rows.extend(mk("startup-file",sh(n.encode("ascii")),identity="c"*64,descriptor="d"*64,mask=0x80000000,mandatory="e"*64,outcome="PASS") for n in R["STARTUP_FILES"])
+        rows.extend(mk("helper-source",sh(n.encode("ascii")),identity="c"*64,descriptor="d"*64,mask=0x80000000,mandatory="e"*64,outcome="PASS") for n in R["SOURCE_NAMES"]|{"windows-0111-native-owner-policy-proposal.json","windows-0111-baseline-owner-policy-proposal.json"})
+        rows.append(mk("ancestor","a"*64,identity="c"*64,descriptor="d"*64,mask=0x1000a0,mandatory="e"*64,outcome="PASS"))
+        for role,mask in (("window-station",0x2037f),("desktop",0x201ff)):
+            rows.append(mk(role,sh(role.encode("ascii")),identity="c"*64,descriptor="d"*64,mask=mask,outcome="PASS",station_visible=False if role=="window-station" else None))
+        report=dict(R["empty_startup_prerequisites"](),rows=rows,tokenIntegritySha256="f"*64,tokenMandatoryPolicy=1,tokenIdentitySha256="1"*64,tokenEffectiveStateSha256="2"*64,restoredThreadToken=True,status="PASS")
+        verify=lambda r:R["validate_prerequisites"](r,complete=True,module_pins=pins)
+        self.assertEqual(verify(report),report)
+        for mutate in (lambda x:x.update(restoredThreadToken=False),lambda x:x["rows"].pop(),lambda x:x["rows"][0].update(identitySha256="f"*64),lambda x:x["rows"][0].update(mandatoryLabelSha256=None),lambda x:x["rows"][0].update(requestedMask=1),lambda x:x["rows"][0].update(outcome="DENIED",win32Error=5,phase="restricted-open"),lambda x:x["rows"][0].update(keySha256=x["rows"][1]["keySha256"]),lambda x:x["rows"][-1].update(role="window-station"),lambda x:x["rows"][-1].update(rawPath="private")):
+            bad=copy.deepcopy(report);mutate(bad)
+            with self.assertRaises(ValueError):verify(bad)
+        bad=copy.deepcopy(report);bad["rows"][-1].update(outcome="DENIED",win32Error=5,phase="restricted-open");bad["status"]="NONPASS"
+        self.assertEqual(R["validate_prerequisites"](bad),bad)
+        with self.assertRaises(ValueError):verify(bad)
+        failure=R["BaselineNonpass"]("startup-prerequisites",prerequisites=bad)
+        O=runpy.run_path(str(HERE/"observe-windows-0111-producer.py"))
+        rec=O["baseline_failure_record"]({"recipeHeadSha":"a"*40,"recipeTree":"b"*40,"runId":123},{"scope":"windows-0111-hosted-restricted-helper-baseline-only"},R,failure,"HOST_PROBE_EXCLUDES_PINNED_SETUP_ACTION_VERSION_PROBES")
+        self.assertEqual(rec["schema"],4);self.assertEqual(rec["startupPrerequisites"],bad);self.assertFalse(rec["candidateLoaded"]);self.assertFalse(rec["cargoInvoked"])
+        with self.assertRaises(ValueError):R["BaselineNonpass"]("restricted-child-launch",prerequisites=bad)
+    def test_startup_prerequisite_actual_owner_flow_mock_denial_and_visible_station(self):
+        R=M; P=runpy.run_path(str(HERE/"windows-0111-native-host-policy-candidate.py"))
+        pins=[dict(r,identitySha256="c"*64) for r in P["project"]()["staticModulePins"]]
+        py=Path(r"C:\exact-python\python.exe");source=Path(r"C:\exact-source")
+        sources=[source/n for n in sorted(R["SOURCE_NAMES"]|{"windows-0111-native-owner-policy-proposal.json","windows-0111-baseline-owner-policy-proposal.json"})]
+        modules=[(py.parent if r["base"]=="python" else Path(r"C:\Windows\System32"))/Path(r["relative"]) for r in pins]
+        stage=Path(r"C:\owned-stage")
+        with patch.object(Path,"exists",return_value=False):
+            groups=R["startup_paths"](py,sources,modules,pins,stage,stage/"profile",stage/"temp")
+        self.assertEqual(sum(role=="module-image" for role,_,_ in groups),78)
+        self.assertEqual(sum(role=="startup-file" for role,_,_ in groups),len(R["STARTUP_FILES"]))
+        self.assertEqual(sum(role=="helper-source" for role,_,_ in groups),8)
+        self.assertLessEqual(len(groups)+2,R["PREREQ_MAX_ROWS"])
+        state={"identitySha256":"a"*64,"effectiveStateSha256":"b"*64}
+        class API:
+            @contextmanager
+            def held(self,path,directory):
+                yield (123,"c"*64,None if directory else "e"*64)
+        class Probe:
+            active=False
+            opened=[]
+            def __init__(self,visible,denial):
+                self.visible=visible;self.denial=denial;self.opened=[]
+            def token_integrity(self,token):return "d"*64,1
+            def descriptor(self,handle,flags):return "f"*64
+            def ui_snapshot(self,role):return (123,role,"WindowStation" if role=="window-station" else "Desktop",int(self.visible) if role=="window-station" else None)
+            def ui_dacl(self,h):return b"descriptor"
+            @contextmanager
+            def same_impersonation(self,imp,expected):
+                self.assert_token=(imp,expected);self.active=True
+                try:yield
+                finally:self.active=False
+            def file_open(self,path,held,directory,mask):
+                if not self.active:raise AssertionError("unrestricted open")
+                self.opened.append(("file",path,mask))
+                if self.denial and path.name=="python.exe":raise R["StartupProbeFailure"](5,True)
+            def ui_open(self,role,snapshot,mask,descriptor):
+                if not self.active:raise AssertionError("unrestricted UI open")
+                self.opened.append(("ui",role,mask))
+        from contextlib import ExitStack
+        for visible,denial in ((False,False),(False,True),(True,False)):
+            report=R["empty_startup_prerequisites"]();probe=Probe(visible,denial);fn=R["probe_startup_prerequisites"]
+            with patch.dict(fn.__globals__,{"StartupAPIs":lambda a,ns:probe,"canonical":lambda p:p}),ExitStack() as stack:
+                if visible or denial:
+                    with self.assertRaises(ValueError):fn(API(),{},1,2,state,groups,{},stack,report,pins)
+                else:self.assertEqual(fn(API(),{},1,2,state,groups,{},stack,report,pins)["status"],"PASS")
+            self.assertFalse(probe.active);self.assertTrue(report["restoredThreadToken"]);self.assertEqual(probe.assert_token,(2,state))
+            if denial:
+                self.assertEqual(sum(r["outcome"]=="DENIED" for r in report["rows"]),1)
+                d=next(r for r in report["rows"] if r["outcome"]=="DENIED");self.assertEqual(d["win32Error"],5);self.assertEqual(d["phase"],"restricted-open")
+            if visible:
+                self.assertFalse(any(x[0]=="ui" for x in probe.opened));self.assertTrue(next(r for r in report["rows"] if r["role"]=="window-station")["stationVisible"])
+            self.assertEqual(report["status"],"NONPASS" if visible or denial else "PASS")
     def test_baseline_failure_record_finite_launch_schema(self):
         O=runpy.run_path(str(HERE/"observe-windows-0111-producer.py"))
         trace=M["LaunchDiagnostic"]();trace.mark("create-process-as-user");trace.fail_return("CreateProcessAsUserW",1314);trace.cleanup="COMPLETED"
@@ -168,7 +245,7 @@ class CandidateSource(unittest.TestCase):
         identity={"recipeHeadSha":"a"*40,"recipeTree":"b"*40,"runId":123}
         policy={"scope":"windows-0111-hosted-restricted-helper-baseline-only"}
         receipt=O["baseline_failure_record"](identity,policy,M,failure,"HOST_PROBE_EXCLUDES_PINNED_SETUP_ACTION_VERSION_PROBES")
-        self.assertEqual(receipt["schema"],3);self.assertEqual(receipt["launchDiagnostic"],trace.receipt());self.assertIsNone(receipt["captureDiagnostic"])
+        self.assertEqual(receipt["schema"],4);self.assertEqual(receipt["launchDiagnostic"],trace.receipt());self.assertIsNone(receipt["captureDiagnostic"])
         for key in ("candidateLoaded","cargoInvoked","nativeLoadAuthorized","releaseAuthorized","retentionAuthorized"):self.assertIs(receipt[key],False)
         other=O["baseline_failure_record"](identity,policy,M,ValueError("private error"),"HOST_PROBE_EXCLUDES_PINNED_SETUP_ACTION_VERSION_PROBES")
         self.assertIsNone(other["launchDiagnostic"]);self.assertEqual(other["failureBoundary"],"receipt-verification");self.assertNotIn("private",str(other))

@@ -6,8 +6,8 @@ authority is granted by this policy; this exact pin is baseline-only.
 import hashlib,json,re
 from pathlib import Path
 HERE=Path(__file__).resolve().parent
-POLICY_SHA256='d8c8557f0ea7922d6f89f9603ce1d80782463edc75ce33e17cb3ee668ece7651'
-PROPOSED_POLICY_SHA256='d8c8557f0ea7922d6f89f9603ce1d80782463edc75ce33e17cb3ee668ece7651'
+POLICY_SHA256='c6ffd65d36d1c9c8aef76edca52592529930e5eebe381701d913ee42a7ea977e'
+PROPOSED_POLICY_SHA256='c6ffd65d36d1c9c8aef76edca52592529930e5eebe381701d913ee42a7ea977e'
 REVIEWED_PLAN_BASE="a94199c8c5f7492a59a5646fc0ed2df3f279a25f"
 REVIEWED_PLAN_TREE="e0210076dc8c0c64ee3e116ad27f567db2f40938"
 PROPOSAL_SHA256="39d0e8c4b1df67e4ef11391ea1187233a7d1d8bb1cb51d544a2b63d0cc879a51"

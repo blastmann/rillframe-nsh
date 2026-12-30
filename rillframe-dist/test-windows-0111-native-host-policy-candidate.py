@@ -47,13 +47,21 @@ class Tests(unittest.TestCase):
         verdict=P["baseline_verdict"](self.proposal,mapped)
         tc=P["pinned_history"]()[0]["toolchainObservation"]
         tools={n:{"sha256":r["sha256"],"size":r["size"],"scope":r["scope"],"identitySha256":"a"*64} for n,r in self.proposal["tools"].items()}
-        result={"schema":1,"mode":"pre-cargo-restricted-helper-baseline","status":"OWNED_BASELINE_COLLISION","recipeHead":claim["recipeHead"],"recipeTree":claim["recipeTree"],"runId":4,"runAttempt":1,"proposalSha256":claim["proposalSha256"],"ownerAdmissionSha256":claim["ownerAdmissionSha256"],"claim":claim,"capture":capture,"collisionVerdict":verdict,"toolchainObservation":tc,"heldToolRows":tools,"ownerScope":"windows-0111-hosted-synthetic-native-only","setupActionProbeScope":P["H"]["SETUP_PROBE_SCOPE"],"actualRestrictedChildCaptured":True,"cargoInvokedBeforeBaseline":False,"nativeLoadAuthorized":False,"candidateLoaded":False,"releaseAuthorized":False,"retentionAuthorized":False}
+        sh=R["sha"];mk=R["prerequisite_row"]
+        prereq_rows=[mk("module-image",sh((r["base"]+"/"+r["relative"]).encode("ascii")),identity=r["identitySha256"],descriptor="d"*64,mask=0xa0000000,mandatory="e"*64,outcome="PASS") for r in pins]
+        prereq_rows.extend(mk("startup-file",sh(n.encode("ascii")),identity="c"*64,descriptor="d"*64,mask=0x80000000,mandatory="e"*64,outcome="PASS") for n in R["STARTUP_FILES"])
+        prereq_rows.extend(mk("helper-source",sh(n.encode("ascii")),identity="c"*64,descriptor="d"*64,mask=0x80000000,mandatory="e"*64,outcome="PASS") for n in R["SOURCE_NAMES"]|{"windows-0111-native-owner-policy-proposal.json","windows-0111-baseline-owner-policy-proposal.json"})
+        prereq_rows.append(mk("ancestor","f"*64,identity="c"*64,descriptor="d"*64,mask=0x1000a0,mandatory="e"*64,outcome="PASS"))
+        for role,mask in (("window-station",0x2037f),("desktop",0x201ff)):
+            prereq_rows.append(mk(role,sh(role.encode("ascii")),identity="c"*64,descriptor="d"*64,mask=mask,outcome="PASS",station_visible=False if role=="window-station" else None))
+        prereq=dict(R["empty_startup_prerequisites"](),rows=prereq_rows,tokenIntegritySha256="f"*64,tokenMandatoryPolicy=1,tokenIdentitySha256="1"*64,tokenEffectiveStateSha256=claim["childEffectiveStateSha256"],restoredThreadToken=True,status="PASS")
+        result={"schema":2,"startupPrerequisites":prereq,"mode":"pre-cargo-restricted-helper-baseline","status":"OWNED_BASELINE_COLLISION","recipeHead":claim["recipeHead"],"recipeTree":claim["recipeTree"],"runId":4,"runAttempt":1,"proposalSha256":claim["proposalSha256"],"ownerAdmissionSha256":claim["ownerAdmissionSha256"],"claim":claim,"capture":capture,"collisionVerdict":verdict,"toolchainObservation":tc,"heldToolRows":tools,"ownerScope":"windows-0111-hosted-synthetic-native-only","setupActionProbeScope":P["H"]["SETUP_PROBE_SCOPE"],"actualRestrictedChildCaptured":True,"cargoInvokedBeforeBaseline":False,"nativeLoadAuthorized":False,"candidateLoaded":False,"releaseAuthorized":False,"retentionAuthorized":False}
         return result,{"recipeHeadSha":"2"*40,"recipeTree":"3"*40,"runId":4},{"restrictedSourcePins":sources,"scope":"windows-0111-hosted-synthetic-native-only"}
     def test_owned_receipt_resealed_negatives(self):
         result,identity,policy=self.mock_owned()
         verify=lambda x:P["verify_owned_receipt"](x,self.proposal,identity,"c"*64,policy)
         self.assertEqual(verify(result)["status"],"DIRECT_BASENAME_COLLISION")
-        for change in (lambda x:x.update(status="OWNED_BASELINE_COMPATIBLE_PENDING_EXTERNAL_CALLER"),lambda x:x.update(actualRestrictedChildCaptured=1),lambda x:x.update(runId=5),lambda x:x["capture"]["job"].update(jobTotalProcesses=2),lambda x:x["capture"]["child"].update(noCandidateMapped=False),lambda x:x["capture"]["child"]["modules"][0].update(identitySha256="d"*64),lambda x:x["heldToolRows"]["python"].update(identitySha256="d"*64),lambda x:x["toolchainObservation"]["tools"]["cl.exe"].update(bannerSha256="d"*64),lambda x:x["claim"]["sourcePins"].update({"windows-0111-pe-review.py":"d"*64}),lambda x:x["capture"].update(stdoutBytes=1),lambda x:x.update(nativeLoadAuthorized=True)):
+        for change in (lambda x:x["startupPrerequisites"].update(tokenEffectiveStateSha256="1"*64),lambda x:x.update(schema=1),lambda x:x["startupPrerequisites"]["rows"].pop(),lambda x:x.update(status="OWNED_BASELINE_COMPATIBLE_PENDING_EXTERNAL_CALLER"),lambda x:x.update(actualRestrictedChildCaptured=1),lambda x:x.update(runId=5),lambda x:x["capture"]["job"].update(jobTotalProcesses=2),lambda x:x["capture"]["child"].update(noCandidateMapped=False),lambda x:x["capture"]["child"]["modules"][0].update(identitySha256="d"*64),lambda x:x["heldToolRows"]["python"].update(identitySha256="d"*64),lambda x:x["toolchainObservation"]["tools"]["cl.exe"].update(bannerSha256="d"*64),lambda x:x["claim"]["sourcePins"].update({"windows-0111-pe-review.py":"d"*64}),lambda x:x["capture"].update(stdoutBytes=1),lambda x:x.update(nativeLoadAuthorized=True)):
             bad=copy.deepcopy(result);change(bad)
             with self.assertRaises(ValueError):verify(bad)
     def test_baseline_lease_exact_mode_and_binding(self):
@@ -146,7 +154,7 @@ class Tests(unittest.TestCase):
         R=P["N"]["RESTRICT"]
         with patch.dict(os.environ,env,clear=True),patch.object(R["C"],"WinDLL",side_effect=AssertionError("pure baseline preflight cannot call Win32"),create=True) as api:
             owner_sha,policy,_=R["require_baseline_owner"]()
-            self.assertEqual(owner_sha,"d8c8557f0ea7922d6f89f9603ce1d80782463edc75ce33e17cb3ee668ece7651")
+            self.assertEqual(owner_sha,"c6ffd65d36d1c9c8aef76edca52592529930e5eebe381701d913ee42a7ea977e")
             self.assertIs(policy["cargoAuthorized"],False);self.assertIs(policy["nativeLoadAuthorized"],False)
             self.assertEqual(P["require_pre_cargo_baseline"](policy),self.proposal)
             self.assertFalse(self.proposal["restrictedHelperBaselineExecuted"])

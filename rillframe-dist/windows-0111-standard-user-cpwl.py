@@ -40,7 +40,11 @@ def file_sddl(parent,user,role):
 class OneShotCredential:
     def __init__(self,name,buffer):
         need(re.fullmatch(r"rfstd[a-f0-9]{15}",name) and isinstance(buffer,C.Array) and buffer._type_ is C.c_wchar and len(buffer)==49 and buffer[48]=="\0")
-        self.name=name;self._buffer=buffer;self._thread=threading.current_thread();self._used=False
+        self.name=name;self._buffer=buffer;self._thread=threading.current_thread();self._used=False;self._accepted=False
+    @property
+    def wiped(self):return self._used is True and self._buffer is None
+    @property
+    def accepted(self):return self._accepted is True
     def wipe(self):
         need(threading.current_thread() is self._thread)
         if self._buffer is not None:
@@ -54,7 +58,7 @@ class OneShotCredential:
             need(isinstance(command,C.Array) and command._type_ is C.c_wchar and 1<len(command)<=1024 and isinstance(env,C.Array) and env._type_ is C.c_wchar)
             need(tuple(fn.argtypes)==CPWL_ARGS and fn.restype is B and type(si) is U["SI"] and type(pi) is U["PI"] and si.cb==C.sizeof(si)==104 and not si.flags and not any((si.stdin,si.stdout,si.stderr)) and bool(si.desktop) and all(isinstance(p,Path) and p.is_absolute() for p in (exe,work)))
             C.set_last_error(0);ok=fn(name,".",C.cast(self._buffer,P),LOGON_FLAGS,str(exe),command,CREATE_FLAGS,env,str(work),C.byref(si),C.byref(pi));error=C.get_last_error()&0xffffffff
-            return bool(ok),error if not ok and error else None
+            self._accepted=bool(ok);return self._accepted,error if not ok and error else None
         finally:self.wipe()
 @contextmanager
 def owned_account(api,nonce,privileges):
@@ -262,6 +266,11 @@ def _run_cpwl(ledger,api,stage,credential,name,identity,old,privileges,desktop,p
         except Exception as problem:trace.capture(problem,cleanup=True);raise
     return result
 
+def require_credential_completion(credential,capture_removed):
+    # Only actual accepted CPWL invocation + used and wiped native buffer
+    # and independently completed owned-file cleanup can reach success.
+    need(type(credential) is OneShotCredential and credential.wiped is True and credential.accepted is True and capture_removed is True)
+
 def validate_pending(row,expected):
     need(G["exact"](expected,"recipeHead recipeTree runId nonce policySha256") and G["commit"](expected["recipeHead"]) and G["commit"](expected["recipeTree"]) and G["uint"](expected["runId"],10**19-1) and expected["runId"]>0 and G["nonce"](expected["nonce"]) and G["digest"](expected["policySha256"]))
     need(G["exact"](row,"schema status recipeHead recipeTree runId nonce policySha256 restrictedBaseline previousCpasNonpass account token actualChildToken membershipProvisioning ownedUI profileIdentitySha256 runtimeManifest job fileCapture childProof cleanup externalCallerVerified cargoInvoked candidateLoaded nativeLoadAuthorized releaseAuthorized retentionAuthorized") and type(row["schema"]) is int and row["schema"]==1 and all(type(row[k]) is type(v) and row[k]==v for k,v in expected.items()))
@@ -335,7 +344,7 @@ def _run_preflight(policy,expected,cpwl_trace):
                             finally:resources.no_launch_if_fresh()
             resources.complete_resources()
         finally:resources.no_launch_if_fresh()
-    need(credential._pointer is None and credential._used and cpwl_trace.row["captureRemoved"])
+    require_credential_completion(credential,cpwl_trace.row["captureRemoved"])
     result={"schema":1,"status":"STANDARD_USER_CPWL_PENDING_EXTERNAL_CALLER",**expected,"restrictedBaseline":{"status":"NOT_PASS","runId":G["RESTRICTED_RUN"],"jobId":G["RESTRICTED_JOB"],"artifactId":G["RESTRICTED_ARTIFACT"],"receiptSha256":G["RESTRICTED_RECEIPT"]},"previousCpasNonpass":{"runId":52746097448,"status":"NOT_PASS","win32Error":1314,"receiptSha256":"1771d3ba6592c088359985a3837c89c2e0be3230b93ced9b2877bda25d38fde6"},"account":{"newAccount":True,"createdByOwner":True,"userSidSha256":identity[1],"localAccount":True,"nonexistingBefore":True,"builtinUsersOnly":True,"credentialRedacted":True},"token":old,"membershipProvisioning":api.provisioning_receipt(),"ownedUI":{**{k:claim[k] for k in ("stationIdentitySha256","desktopIdentitySha256","stationDescriptorSha256","desktopDescriptorSha256")},**dict.fromkeys(("ownedNonceMatched","noninteractive","explicitDesktop","originalUnchanged"),True)},"profileIdentitySha256":claim["profileIdentitySha256"],"runtimeManifest":manifest,**job,"cleanup":dict.fromkeys("accountDeletedExactSid accountAbsent profileOwned profileRemoved stageOwned stageRemoved stationClosed desktopClosed originalStationRestored originalDesktopRestored allHandlesClosed captureRemoved credentialWiped".split(),True),**dict.fromkeys("externalCallerVerified cargoInvoked candidateLoaded nativeLoadAuthorized releaseAuthorized retentionAuthorized".split(),False)}
     return validate_pending(result,expected)
 def failure(expected,problem):

@@ -47,6 +47,25 @@ class Tests(unittest.TestCase):
         self.assertEqual(lease.invoke(*args),(False,1314));self.assertEqual(seen,[True]);self.assertEqual(buf[:],"\0"*49)
         with self.assertRaises(ValueError):lease.invoke(*args)
         self.assertEqual(seen,[True])
+    def test_actual_success_postcondition_uses_wiped_property(self):
+        name="rfstd"+"a"*15;buf=C.create_unicode_buffer("X"*48)
+        lease=P["OneShotCredential"](name,buf)
+        with self.assertRaises(ValueError):P["require_credential_completion"](lease,True)
+        lease.wipe();self.assertFalse(lease.wiped)
+        with self.assertRaises(ValueError):P["require_credential_completion"](lease,True)
+        si=P["U"]["SI"]();si.cb=C.sizeof(si);si.desktop="RFStd_"+"a"*32+"\\Desk_"+"a"*32;pi=P["U"]["PI"]()
+        def invoke(value):
+            b=C.create_unicode_buffer("X"*48);c=P["OneShotCredential"](name,b)
+            fn=C.CFUNCTYPE(W.BOOL,*P["CPWL_ARGS"],use_last_error=True)(lambda *_:value)
+            self.assertEqual(c.invoke(fn,name,Path("C:/scope/python.exe"),C.create_unicode_buffer("python.exe"),C.create_unicode_buffer("X=Y\0\0"),Path("C:/scope"),si,pi),(bool(value),None))
+            self.assertTrue(c.wiped);self.assertEqual(b[:],"\0"*49)
+            return c
+        failed=invoke(0)
+        with self.assertRaises(ValueError):P["require_credential_completion"](failed,True)
+        accepted=invoke(1)
+        P["require_credential_completion"](accepted,True)
+        with self.assertRaises(ValueError):P["require_credential_completion"](accepted,False)
+        with self.assertRaises(AttributeError):accepted.wiped=False
     def test_bad_credential_shape_and_rejection_wipe(self):
         with self.assertRaises(ValueError):P["OneShotCredential"]("rfstd"+"a"*15,C.create_unicode_buffer("x"))
         buf=C.create_unicode_buffer("X"*48);lease=P["OneShotCredential"]("rfstd"+"a"*15,buf)

@@ -6,7 +6,10 @@ HERE=Path(__file__).resolve().parent;ROOT=HERE.parent
 G=runpy.run_path(str(HERE/"windows-0111-standard-user-contract.py"))
 T=runpy.run_path(str(HERE/"windows-0111-toolchain-observation.py"))
 F=runpy.run_path(str(HERE/"windows-0111-final-link-proof.py"));L=runpy.run_path(str(HERE/"windows-0111-linked-material-observation.py"))
-POLICY_SHA256="2a1218b58fd10df600d6dc0844563ecacd10038272621936c4d15007da663f59"
+POLICY_SHA256="6f3d331791b9da90b2550bbb6807aab58c337995f9eede1b4ae7871c00caaf2d"
+# No compile authority follows from coherent signing or matching a different tool.
+# A later independently reviewed exact observation digest is the only compile gate.
+REVIEWED_LIBRARY_MANAGER_PIN=None
 GUARD_SHA="80ef189f8abea60b17d2bcea028ce9a49a7e23584466f26555d89061a214c666"
 ENTRY=b'extern "C" int nsh_cxx_guard(void (*body)(void*), void* context);\nextern "C" __declspec(dllexport) int rf_fixture_entry(void (*body)(void*), void* context) { return nsh_cxx_guard(body, context); }\n'
 MAX_TEXT=256<<10;MAX_LINES=128;MAX_SHAPE=512
@@ -63,8 +66,24 @@ def stable_comparison(tc,expected,H):
 def validate_stable_comparison(row):
     need(G["exact"](row,"observedSha256 expectedSha256 matches") and G["digest"](row["observedSha256"]) and G["digest"](row["expectedSha256"]) and row["matches"] is (row["observedSha256"]==row["expectedSha256"]))
     return row
+def validate_library_manager(row):
+    need(G["exact"](row,"role sha256 size signatureSha256 signerDerSha256 heldLinkSignerDerSha256 sameExactHeldLinkSigner") and row["role"]=="same-toolset-lib.exe" and G["digest"](row["sha256"]) and type(row["size"]) is int and 0<row["size"]<=T["MAX_TOOL"] and G["digest"](row["signatureSha256"]))
+    for key in ("signerDerSha256","heldLinkSignerDerSha256"):
+        need(type(row[key]) is list and 1<=len(row[key])<=32 and all(G["digest"](v) for v in row[key]))
+    need(row["sameExactHeldLinkSigner"] is (row["signerDerSha256"]==row["heldLinkSignerDerSha256"]))
+    return row
+def observe_library_manager(meta,sig,link_signer,H):
+    # The actual caller has already held/canonicalized the exact sibling file,
+    # rehashed its bytes, and independently pinned the current link signer.
+    need(H["coherent_signature"](sig) and G["exact"](meta,"sha256 size"))
+    signer=sig["signer"]["derSha256"]
+    return validate_library_manager({"role":"same-toolset-lib.exe",**meta,"signatureSha256":sha(canonical(sig)),"signerDerSha256":signer,"heldLinkSignerDerSha256":link_signer,"sameExactHeldLinkSigner":signer==link_signer})
+def require_library_manager_pin(row):
+    validate_library_manager(row)
+    G["need"](G["digest"](REVIEWED_LIBRARY_MANAGER_PIN) and sha(canonical(row))==REVIEWED_LIBRARY_MANAGER_PIN,"LINK_FORMAT_LIBRARY_MANAGER_NOT_ADMITTED")
+    return row
 def policy():
-    return {"schema":1,"scope":"TINY_HOSTED_MSVC_LINK_FORMAT_ONLY","guardSha256":GUARD_SHA,"entrySha256":sha(ENTRY),"maxTextBytes":MAX_TEXT,"maxLineFormats":MAX_LINES,"compilerCommands":4,"dumpbinCommands":3,"candidateLoaded":False,"cargoInvoked":False,"releaseAuthorized":False}
+    return {"schema":1,"scope":"TINY_HOSTED_MSVC_LINK_FORMAT_ONLY","guardSha256":GUARD_SHA,"entrySha256":sha(ENTRY),"maxTextBytes":MAX_TEXT,"maxLineFormats":MAX_LINES,"compilerCommands":4,"dumpbinCommands":3,"libraryManagerPinRequired":True,"libraryManagerPin":REVIEWED_LIBRARY_MANAGER_PIN,"candidateLoaded":False,"cargoInvoked":False,"releaseAuthorized":False}
 def require_admission(env):
     G["need"](POLICY_SHA256 is not None,"LINK_FORMAT_FIXTURE_NOT_ADMITTED")
     need(sha(canonical(policy()))==POLICY_SHA256 and env.get("RF_LINK_FORMAT_FIXTURE_0111")=="true" and all(env.get(k,"false")=="false" for k in MODES))
@@ -115,8 +134,9 @@ def main():
                         if n=="link.exe":
                             need(sha(canonical(sig))==native["tools"][n]["signatureSha256"]);link_signer=sig["signer"]["derSha256"]
                         else:
-                            need(link_signer is not None and sig["signer"]["derSha256"]==link_signer)
-                            result["observations"]["libraryManager"]={**meta,"signatureSha256":sha(canonical(sig)),"sameExactHeldLinkSigner":True}
+                            row=observe_library_manager(meta,sig,link_signer,H)
+                            result["observations"]["libraryManager"]=row
+                            require_library_manager_pin(row)
                     held[n]=h
                 for name in ("vcruntime.lib","msvcrt.lib"):
                     tool_substage=name+"-canonical";p=F["canonical"](vc_lib/name)

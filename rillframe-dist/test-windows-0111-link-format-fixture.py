@@ -60,6 +60,34 @@ class Fixture(unittest.TestCase):
         self.assertLess(source.index('need(comparison["matches"])'),source.index('stage="source"'))
         self.assertLess(source.index('if stage=="tools":result["observations"]["toolFailure"]'),source.index('stage="post-source"'))
         self.assertIn('if stage=="tools" and "toolFailure" not in result["observations"]',source)
+    def test_library_manager_observation_differs_without_authority(self):
+        H=runpy.run_path(str(HERE/"windows-0111-native-host-preflight.py"))
+        sig={"status":"OBSERVED","winVerifyTrustStatus":0,"subjectMode":"embedded","wholeChainRevocationRequested":True,"noUI":True,"signer":{"derSha256":["1"*64,"2"*64],"trustedRoot":True,"chainErrorStatus":0,"policyError":0,"providerError":0,"policyApiSuccess":True,"elementErrors":[[0,0,0],[0,0,0]]},"timestamps":[],"catalog":None}
+        meta={"sha256":"3"*64,"size":100};link=["4"*64,"2"*64]
+        row=F["observe_library_manager"](meta,sig,link,H)
+        self.assertFalse(row["sameExactHeldLinkSigner"]);self.assertEqual(row["signatureSha256"],F["sha"](F["canonical"](sig)));self.assertEqual(row["role"],"same-toolset-lib.exe")
+        self.assertEqual(F["validate_library_manager"](row),row)
+        with self.assertRaisesRegex(ValueError,"LIBRARY_MANAGER_NOT_ADMITTED"):F["require_library_manager_pin"](row)
+        with self.assertRaisesRegex(ValueError,"LIBRARY_MANAGER_NOT_ADMITTED"):F["require_library_manager_pin"](F["observe_library_manager"](meta,sig,sig["signer"]["derSha256"],H))
+        with self.assertRaises(ValueError):F["observe_library_manager"](meta,{**sig,"status":"NONPASS"},link,H)
+        with self.assertRaises(ValueError):F["observe_library_manager"](meta,sig,None,H)
+        for bad in ({**row,"sameExactHeldLinkSigner":True},{**row,"role":"link.exe"},{**row,"size":True},{**row,"signerDerSha256":[]},{**row,"heldLinkSignerDerSha256":["private"]},{**row,"path":"Secret"}):
+            with self.assertRaises(ValueError):F["validate_library_manager"](bad)
+        # Test-only exact hypothetical pin. The committed actual pin remains None.
+        self.assertIsNone(F["REVIEWED_LIBRARY_MANAGER_PIN"])
+        with patch.dict(F["require_library_manager_pin"].__globals__,{"REVIEWED_LIBRARY_MANAGER_PIN":F["sha"](F["canonical"](row))}):
+            self.assertEqual(F["require_library_manager_pin"](row),row)
+            for bad in ({**row,"sha256":"5"*64},{**row,"size":101},{**row,"signatureSha256":"6"*64},{**row,"signerDerSha256":["7"*64]}):
+                with self.assertRaisesRegex(ValueError,"LIBRARY_MANAGER_NOT_ADMITTED"):F["require_library_manager_pin"](bad)
+    def test_library_manager_observation_stops_before_any_fixture_command(self):
+        import inspect
+        source=inspect.getsource(F["main"]);self.assertIsNone(F["policy"]()["libraryManagerPin"])
+        self.assertTrue(F["policy"]()["libraryManagerPinRequired"])
+        self.assertLess(source.index('result["observations"]["libraryManager"]=row'),source.index('require_library_manager_pin(row)'))
+        self.assertLess(source.index('require_library_manager_pin(row)'),source.index('stage="source"'))
+        self.assertLess(source.index('require_library_manager_pin(row)'),source.index('for tag,argv in commands('))
+        self.assertIn('if n=="link.exe":',source)
+        self.assertIn('need(sha(canonical(sig))==native["tools"][n]["signatureSha256"])',source)
     def test_hardfalse_no_api_or_process(self):
         self.assertEqual(F["POLICY_SHA256"],F["sha"](F["canonical"](F["policy"]())))
         G=F["G"];env={**dict.fromkeys(F["MODES"],"false"),"RF_LINK_FORMAT_FIXTURE_0111":"true","GITHUB_ACTIONS":"true","RUNNER_ENVIRONMENT":"github-hosted","RUNNER_OS":"Windows","GITHUB_REPOSITORY":G["REPO"],"GITHUB_REF":G["REF"],"GITHUB_WORKFLOW_REF":G["WORKFLOW"],"GITHUB_EVENT_NAME":"workflow_dispatch","GITHUB_RUN_ATTEMPT":"1"}

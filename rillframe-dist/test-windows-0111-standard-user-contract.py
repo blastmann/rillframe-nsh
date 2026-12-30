@@ -48,9 +48,7 @@ class Contract(unittest.TestCase):
     def test_exact_hosted_policy_pure_and_native_still_blocked(self):
         e={"RF_STANDARD_USER_PREFLIGHT_0111":"true","RF_NATIVE_HOST_0111":"false","RF_NATIVE_0111":"false","RF_NATIVE_BASELINE_0111":"false","GITHUB_ACTIONS":"true","RUNNER_ENVIRONMENT":"github-hosted","RUNNER_OS":"Windows","GITHUB_REPOSITORY":M["REPO"],"GITHUB_EVENT_NAME":"workflow_dispatch","GITHUB_RUN_ATTEMPT":"1","GITHUB_REF":M["REF"],"GITHUB_WORKFLOW_REF":M["WORKFLOW"],"RF_EXPECTED_RECIPE_SHA":self.scope["recipeHead"],"GITHUB_SHA":self.scope["recipeHead"],"RF_EXPECTED_RECIPE_TREE":self.scope["recipeTree"],"GITHUB_RUN_ID":"123"}
         M["require_context"](e)
-        policy=M["require_preflight_admission"](e)
-        self.assertEqual(policy["scope"],"windows-0111-hosted-standard-user-harmless-preflight-only")
-        self.assertFalse(policy["cargoAuthorized"]);self.assertFalse(policy["nativeLoadAuthorized"])
+        with self.assertRaisesRegex(ValueError,"BACKEND_NOT_ADMITTED"):M["require_preflight_admission"](e)
         with self.assertRaisesRegex(ValueError,"BACKEND_NOT_ADMITTED"):M["require_native_admission"](e)
         for k,v in (("RF_NATIVE_BASELINE_0111","true"),("RF_NATIVE_0111","true"),("RUNNER_ENVIRONMENT","self-hosted"),("GITHUB_RUN_ATTEMPT","2")):
             with self.assertRaises(ValueError):M["require_context"](dict(e,**{k:v}))

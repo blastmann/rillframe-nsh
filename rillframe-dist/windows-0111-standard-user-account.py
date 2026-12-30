@@ -111,7 +111,7 @@ class LOCALGROUP_USERS_INFO_0(C.Structure):
     _fields_=[("name",P)]
 
 @contextmanager
-def password_buffer():
+def password_buffer(as_array=False):
     # The real password is never a Python string or passed on argv/env.
     # Fixed complexity classes plus cryptographic random remaining values.
     # Only this mutable native WCHAR buffer holds the full credential.
@@ -124,7 +124,7 @@ def password_buffer():
         for i in range(n-1,0,-1):
             j=secrets.randbelow(i+1);a,b=buf[i],buf[j];buf[i],buf[j]=b,a
         need(buf[n]=="\0","password")
-        yield C.cast(buf,P)
+        need(type(as_array) is bool,"password");yield buf if as_array else C.cast(buf,P)
     finally:C.memset(C.addressof(buf),0,C.sizeof(buf))
 
 TOKEN_QUERY_STAGES=("parent-session","user","integrity","groups","restrictions","known-group-sids","privilege-policy","privilege-rows","session","type","elevation-type","elevation","predicate")

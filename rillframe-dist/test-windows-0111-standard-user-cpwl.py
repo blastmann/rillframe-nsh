@@ -1,0 +1,94 @@
+import ctypes as C,hashlib,os,runpy,unittest,copy
+from ctypes import wintypes as W
+from pathlib import Path
+from types import SimpleNamespace
+from unittest.mock import patch
+HERE=Path(__file__).resolve().parent
+P=runpy.run_path(str(HERE/"windows-0111-standard-user-cpwl.py"));G=P["G"]
+H=lambda s:hashlib.sha256(s.encode()).hexdigest()
+class Tests(unittest.TestCase):
+    def setUp(self):
+        self.token={"userSidSha256":H("user"),"logonSidSha256":H("old"),"sessionId":2,"tokenType":1,"integrityRid":8192,"elevationType":1,"elevated":False,"administratorsPresent":False,"administratorsEnabled":False,"administratorsDenyOnly":False,"builtinUsersEnabled":True,"restrictingSidCount":0,"privilegeRowsSha256":hashlib.sha256(G["canonical"](G["PRIVILEGE_ROWS"])).hexdigest(),"privilegePolicyVerified":True}
+        self.actual=dict(self.token,logonSidSha256=H("new"))
+        self.claim={"nonce":"a"*32,"token":self.actual,"privilegeNames":list(P["A"]["PRIVILEGE_NAMES"]),"profileIdentitySha256":H("profile"),"stationIdentitySha256":H("st"),"desktopIdentitySha256":H("de"),"stationDescriptorSha256":H("std"),"desktopDescriptorSha256":H("ded"),"runtimeManifestSha256":H("manifest")}
+        self.proof={k:v for k,v in self.claim.items() if k!="privilegeNames"};self.proof.update(marker="STANDARD_USER_PREFLIGHT_CHILD",sourceMaterialSha256=H("sources"),profileEnvironmentMatched=True,stdlibSubset={"indexes":[0],"count":1,"sha256":H("stdlib")},moduleSubset={"indexes":[0],"count":1,"sha256":H("module")})
+    def test_hardfalse_before_any_api_or_account(self):
+        with patch.object(C,"WinDLL",side_effect=AssertionError("no actual APIs"),create=True) as w:
+            for f,args in ((P["run_preflight"],(None,None)),(P["run_cpwl"],(None,)*16)):
+                with self.assertRaisesRegex(ValueError,"NOT_ADMITTED"):f(*args)
+            with self.assertRaisesRegex(ValueError,"NOT_ADMITTED"):
+                with P["owned_account"](None,None,None):self.fail()
+            child=runpy.run_path(str(HERE/"windows-0111-standard-user-cpwl-child.py"))
+            with self.assertRaisesRegex(ValueError,"NOT_ADMITTED"):child["main"]()
+            w.assert_not_called()
+    def test_actual_new_logon_token_exact(self):
+        self.assertEqual(P["child_token"](self.token,self.actual),self.actual)
+        for change in ({"logonSidSha256":self.token["logonSidSha256"]},{"userSidSha256":H("other")},{"sessionId":3},{"administratorsPresent":True},{"elevated":True},{"privilegeRowsSha256":H("other")}):
+            with self.assertRaises(ValueError):P["child_token"](self.token,{**self.actual,**change})
+    def test_exact_account_dacl_masks(self):
+        a="S-1-5-21-1-2-3-4";b="S-1-5-21-1-2-3-5"
+        self.assertEqual(P["account_ui_sddl"](a,b,"desktop"),f"D:P(A;;0x201ff;;;{a})(A;;0x201ff;;;{b})")
+        self.assertEqual(P["file_sddl"](a,b,"claim"),f"O:{a}D:P(A;;FA;;;{a})(A;;0x1200a9;;;{b})")
+        self.assertEqual(P["file_sddl"](a,b,"result"),f"O:{a}D:P(A;;FA;;;{a})(A;;0x120082;;;{b})")
+        self.assertFalse(P["RESULT_MASK"]&0x10000);self.assertTrue(P["RESULT_MASK"]&2);self.assertFalse(P["RESULT_MASK"]&1)
+        for bad in ("S-1-5-32-545","S-1-5-5-1-2",a):
+            with self.assertRaises(ValueError):P["account_ui_sddl"](a,bad,"desktop")
+            with self.assertRaises(ValueError):P["file_sddl"](a,bad,"result")
+    def test_actual_ctypes_cpwl_shape_and_one_shot_wipe(self):
+        seen=[]
+        def callback(name,domain,pw,logon,exe,cmd,flags,env,work,si,pi):
+            self.assertEqual((name,domain,logon,flags),("rfstd"+"a"*15,".",0,0x08000404));self.assertEqual(C.wstring_at(pw),"X"*48)
+            self.assertEqual(si.contents.cb,104);self.assertEqual(si.contents.flags,0);self.assertFalse(si.contents.stdin);self.assertFalse(si.contents.stdout);self.assertFalse(si.contents.stderr)
+            seen.append(True);C.set_last_error(1314);return 0
+        fn=C.CFUNCTYPE(W.BOOL,*P["CPWL_ARGS"],use_last_error=True)(callback)
+        buf=C.create_unicode_buffer("X"*48);lease=P["OneShotCredential"]("rfstd"+"a"*15,buf)
+        si=P["U"]["SI"]();si.cb=C.sizeof(si);si.desktop="RFStd_"+"a"*32+"\\Desk_"+"a"*32;pi=P["U"]["PI"]()
+        args=(fn,lease.name,Path("C:/scope/python.exe"),C.create_unicode_buffer("python.exe -I -S -B"),C.create_unicode_buffer("X=Y\0\0"),Path("C:/scope"),si,pi)
+        self.assertEqual(lease.invoke(*args),(False,1314));self.assertEqual(seen,[True]);self.assertEqual(buf[:],"\0"*49)
+        with self.assertRaises(ValueError):lease.invoke(*args)
+        self.assertEqual(seen,[True])
+    def test_bad_credential_shape_and_rejection_wipe(self):
+        with self.assertRaises(ValueError):P["OneShotCredential"]("rfstd"+"a"*15,C.create_unicode_buffer("x"))
+        buf=C.create_unicode_buffer("X"*48);lease=P["OneShotCredential"]("rfstd"+"a"*15,buf)
+        with self.assertRaises(ValueError):lease.invoke(None,"other",None,None,None,None,None,None)
+        self.assertEqual(buf[:],"\0"*49)
+    def test_file_capture_receipt_exact(self):
+        raw=G["canonical"](self.proof);e={"schema":1,"claim":self.claim,"claimIdentitySha256":H("claim"),"resultIdentitySha256":H("result")};claim_raw=G["canonical"](e)
+        r={"schema":1,"mode":"OWNED_FILE_CAPTURE","claimSize":len(claim_raw),"claimSha256":P["sha"](claim_raw),"resultSize":len(raw),"resultSha256":P["sha"](raw),"claimIdentitySha256":e["claimIdentitySha256"],"resultIdentitySha256":e["resultIdentitySha256"],"noDeleteHold":True,"noWriteFinalHold":True,"naturalDrain":True}
+        self.assertEqual(P["validate_capture_receipt"](r,raw,claim_raw),r)
+        for change in ({"resultSize":len(raw)+1},{"claimIdentitySha256":H("other")},{"naturalDrain":False},{"noWriteFinalHold":False},{"resultIdentitySha256":r["claimIdentitySha256"]},{"stdoutEof":True}):
+            with self.assertRaises(ValueError):P["validate_capture_receipt"]({**r,**change},raw,claim_raw)
+        with self.assertRaises(ValueError):P["validate_capture_receipt"](r,b"X"*4097,claim_raw)
+    def test_complete_pending_receipt_distinct_from_stdio(self):
+        base=runpy.run_path(str(HERE/"test-windows-0111-standard-user-contract.py"))["Contract"]();base.setUp();r=base.row;expected=base.scope
+        r["schema"]=1;r["status"]="STANDARD_USER_CPWL_PENDING_EXTERNAL_CALLER";r["previousCpasNonpass"]={"runId":52746097448,"status":"NOT_PASS","win32Error":1314,"receiptSha256":"1771d3ba6592c088359985a3837c89c2e0be3230b93ced9b2877bda25d38fde6"}
+        r["actualChildToken"]["logonSidSha256"]=H("new-logon");r["childProof"]["token"]=copy.deepcopy(r["actualChildToken"])
+        for k in ("childStationIdentitySha256","childDesktopIdentitySha256"):del r["ownedUI"][k]
+        for k in ("stdoutEof","stderrEof"):del r["job"][k]
+        del r["outputs"];r["cleanup"].update(captureRemoved=True,credentialWiped=True)
+        proof=r["childProof"];claim={"nonce":expected["nonce"],"token":r["actualChildToken"],"privilegeNames":list(P["A"]["PRIVILEGE_NAMES"]),"profileIdentitySha256":r["profileIdentitySha256"],"runtimeManifestSha256":proof["runtimeManifestSha256"],**{k:r["ownedUI"][k] for k in ("stationIdentitySha256","desktopIdentitySha256","stationDescriptorSha256","desktopDescriptorSha256")}}
+        e={"schema":1,"claim":claim,"claimIdentitySha256":H("claim"),"resultIdentitySha256":H("result")};raw,claimraw=G["canonical"](proof),G["canonical"](e)
+        r["fileCapture"]={"schema":1,"mode":"OWNED_FILE_CAPTURE","claimSize":len(claimraw),"claimSha256":P["sha"](claimraw),"resultSize":len(raw),"resultSha256":P["sha"](raw),"claimIdentitySha256":e["claimIdentitySha256"],"resultIdentitySha256":e["resultIdentitySha256"],"noDeleteHold":True,"noWriteFinalHold":True,"naturalDrain":True}
+        self.assertEqual(P["validate_pending"](r,expected),r)
+        for path,value in ((("actualChildToken","logonSidSha256"),r["token"]["logonSidSha256"]),(("job","activeProcesses"),1),(("fileCapture","resultSha256"),H("wrong")),(("cleanup","credentialWiped"),False),(("cleanup","captureRemoved"),False),(("releaseAuthorized",),True),(("previousCpasNonpass","status"),"PASS"),(("job","stdoutEof"),True)):
+            q=copy.deepcopy(r);parent=q
+            for k in path[:-1]:parent=parent[k]
+            parent[path[-1]]=value
+            with self.assertRaises(ValueError):P["validate_pending"](q,expected)
+    def test_owned_capture_physical_identity_and_size(self):
+        cap=object.__new__(P["OwnedCapture"]);p=Path("C:/scope/cpwl-result.json");cap.rows={"result":(p,(1,2,3),b"dacl")}
+        cap.stage=SimpleNamespace(identity=lambda h,p,d,e:(1,2,3,4096,5,6))
+        with patch.dict(P["U"],{"canonical":lambda x:x}):
+            self.assertEqual(cap.check("result",1)[:3],(1,2,3))
+            for row in ((1,2,4,1,5,6),(1,2,3,4097,5,6)):
+                cap.stage.identity=lambda *_,r=row:r
+                with self.assertRaises(ValueError):cap.check("result",1)
+    def test_trace_missing_process_and_counts(self):
+        t=P["Trace"]();t.row.update(ledgerStarted=True,jobCreated=True,processCreated=True,threadHandlePresent=True);t.begin("process-create");t.capture(ValueError("private"))
+        r=t.report();self.assertNotIn("private",str(r))
+        for change in ({"cleanupDrainVerified":True},{"rootSignaled":True},{"processHandles":True},{"ledgerClosed":True}):
+            with self.assertRaises(ValueError):P["validate_trace"]({**r,**change})
+        t.row.update(processHandlePresent=True,processHandles=True,assigned=True,rootSignaled=True,cleanupDrainVerified=True,ledgerClosed=True,totalProcesses=1,activeProcesses=0,captureRemoved=True);r=t.report()
+        with self.assertRaises(ValueError):P["validate_trace"]({**r,"activeProcesses":1})
+        with self.assertRaises(ValueError):P["validate_trace"]({**r,"totalProcesses":None,"activeProcesses":None})
+if __name__=="__main__":unittest.main()

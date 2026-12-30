@@ -331,9 +331,9 @@ def bound_ui_attributes(probe,descriptor):
     check(isinstance(cls,type) and issubclass(cls,C.Structure) and pointer is C.POINTER(cls) and cls._fields_==SA._fields_ and C.sizeof(cls)==C.sizeof(SA)==24 and C.alignment(cls)==C.alignment(SA)==8 and [getattr(cls,k).offset for k,_ in cls._fields_]==[0,8,16],"ui-identity")
     return cls(C.sizeof(cls),descriptor,False)
 @contextmanager
-def ui_security(probe,parent_sid,logon_sid,role,trace=None):
+def ui_security(probe,parent_sid,logon_sid,role,trace=None,sddl_factory=ui_sddl):
     sd=P();size=D()
-    C.set_last_error(0);ok=probe.sddl(ui_sddl(parent_sid,logon_sid,role),1,C.byref(sd),C.byref(size));error=C.get_last_error()&0xffffffff
+    C.set_last_error(0);ok=probe.sddl(sddl_factory(parent_sid,logon_sid,role),1,C.byref(sd),C.byref(size));error=C.get_last_error()&0xffffffff
     if not ok and trace is not None:trace.error(error)
     check(ok and bool(sd.value) and 0<size.value<=2048,"ui-create")
     try:
@@ -353,7 +353,7 @@ def ui_security(probe,parent_sid,logon_sid,role,trace=None):
             if trace is not None:trace.current=previous
 
 @contextmanager
-def isolated_ui(api,parent_sid,logon_sid,nonce,trace=None):
+def isolated_ui(api,parent_sid,logon_sid,nonce,trace=None,sddl_factory=None):
     trace=trace if trace is not None else UITrace()
     probe=api.ui
     try:
@@ -365,7 +365,7 @@ def isolated_ui(api,parent_sid,logon_sid,nonce,trace=None):
     station=desktop=None;yielded=False
     try:
         trace.begin("station-security")
-        with ui_security(probe,parent_sid,logon_sid,"window-station",trace) as (attrs,expected):
+        with ui_security(probe,parent_sid,logon_sid,"window-station",trace,*([] if sddl_factory is None else [sddl_factory])) as (attrs,expected):
             trace.begin("station-create");C.set_last_error(0);h=probe.create_station(names[0],1,MASKS["window-station"],C.byref(attrs))
             error=C.get_last_error()&0xffffffff
             if not h or error==183:trace.error(error)
@@ -379,7 +379,7 @@ def isolated_ui(api,parent_sid,logon_sid,nonce,trace=None):
             if not ok:trace.error(error)
             check(ok and probe.station()==station,"ui-create")
         trace.begin("desktop-security")
-        with ui_security(probe,parent_sid,logon_sid,"desktop",trace) as (attrs,expected):
+        with ui_security(probe,parent_sid,logon_sid,"desktop",trace,*([] if sddl_factory is None else [sddl_factory])) as (attrs,expected):
             trace.begin("desktop-create");C.set_last_error(0);h=probe.create_desktop(names[1],None,None,0,MASKS["desktop"],C.byref(attrs))
             error=C.get_last_error()&0xffffffff
             if not h or error==183:trace.error(error)

@@ -7,7 +7,8 @@ M=D["M"];O=D["O"]
 class Tests(unittest.TestCase):
     def test_inactive_and_exclusive(self):
         p=D["policy"]();env={"GITHUB_ACTIONS":"true","RUNNER_ENVIRONMENT":"github-hosted","RUNNER_OS":"Windows","GITHUB_REPOSITORY":O["REPO"],"GITHUB_REF":O["COMBINED_REF"],"GITHUB_WORKFLOW_REF":O["REPO"]+"/"+O["WORKFLOW"]+"@"+O["COMBINED_REF"],"GITHUB_EVENT_NAME":"workflow_dispatch","GITHUB_RUN_ATTEMPT":"1","GITHUB_SHA":"a"*40,"RF_EXPECTED_RECIPE_SHA":"a"*40,"RF_EXPECTED_RECIPE_TREE":"b"*40,"GITHUB_RUN_ID":"123",D["MODE"]:"true"}
-        with self.assertRaises(ValueError):D["require_admission"](env)
+        with patch.dict(D["require_admission"].__globals__,{"POLICY_SHA256":None}):
+            with self.assertRaises(ValueError):D["require_admission"](env)
         with patch.dict(D["require_admission"].__globals__,{"POLICY_SHA256":D["sha"](D["canonical"](p))}):
             self.assertEqual(D["require_admission"](env),p)
             for k in D["OTHERS"]:

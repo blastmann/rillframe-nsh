@@ -1,7 +1,7 @@
 import ast,copy,runpy,unittest,threading,subprocess,sys
 from contextlib import contextmanager
 from pathlib import Path,PureWindowsPath
-from unittest.mock import Mock
+from unittest.mock import Mock,patch
 
 HERE=Path(__file__).resolve().parent
 M=runpy.run_path(str(HERE/"windows-0111-restricted-native-candidate.py"))
@@ -44,6 +44,86 @@ class CandidateSource(unittest.TestCase):
         M["check_environment"](env,root,profile,tmp)
         for bad in (dict(env,PATH="C:\\ambient"),dict(env,SECRET_TOKEN="x"),dict(env,TEMP=str(profile))):
             with self.assertRaises(ValueError):M["check_environment"](bad,root,profile,tmp)
+    def test_shared_environment_constructor_system32_spelling_and_diagnostic(self):
+        system=PureWindowsPath(r"C:\Windows\system32")
+        profile=PureWindowsPath(r"C:\scratch\profile");tmp=PureWindowsPath(r"C:\scratch\tmp")
+        paths=M["child_environment_paths"](system.parent,profile,tmp)
+        self.assertEqual(paths["PATH"],r"C:\Windows\System32")
+        self.assertEqual(PureWindowsPath(paths["PATH"]),system)
+        trace=M["LaunchDiagnostic"]()
+        M["check_environment"](paths,system.parent,profile,tmp,launch_trace=trace)
+        # The previous baseline construction directly used str(system).
+        # Strict value equality remains unchanged; shared constructor fixes
+        # spelling divergence without accepting the alternate string.
+        old={**paths,"PATH":str(system)}
+        with self.assertRaises(ValueError):M["check_environment"](old,system.parent,profile,tmp,launch_trace=trace)
+        self.assertEqual(trace.receipt(),{"substage":"environment-path-values","api":None,"win32LastError":None,"cleanup":"NOT_REACHED"})
+        with self.assertRaises(ValueError):M["check_environment"]({**paths,"TOKEN":"secret"},system.parent,profile,tmp,launch_trace=trace)
+        self.assertEqual(trace.receipt()["substage"],"environment-key-inventory")
+        self.assertNotIn("secret",str(trace.receipt()))
+    def test_launch_last_error_immediate_bounded_and_not_inferred_from_success(self):
+        trace=M["LaunchDiagnostic"]();calls=[]
+        def set_error(code):calls.append(("set",code))
+        def fail(*args):calls.append(("call","CreateProcessAsUserW"));return 0
+        def get_error():calls.append(("get",1314));return 1314
+        with patch.object(M["C"],"set_last_error",side_effect=set_error,create=True),patch.object(M["C"],"get_last_error",side_effect=get_error,create=True):
+            self.assertEqual(M["launch_call"](trace,"create-process-as-user","CreateProcessAsUserW",fail),0)
+            self.assertEqual(calls,[("set",0),("call","CreateProcessAsUserW"),("get",1314)])
+            self.assertEqual(trace.receipt(),{"substage":"create-process-as-user","api":"CreateProcessAsUserW","win32LastError":1314,"cleanup":"NOT_REACHED"})
+            # A successful API return may leave a stale code. Never report it.
+            self.assertEqual(M["launch_call"](trace,"job-assign","AssignProcessToJobObject",lambda:1),1)
+            self.assertIsNone(trace.receipt()["win32LastError"]);self.assertIsNone(trace.receipt()["api"])
+            # Normal sizing probe FALSE is not an actual launch failure.
+            self.assertEqual(M["launch_call"](trace,"attribute-size","InitializeProcThreadAttributeList",lambda:0,failed=lambda _:False),0)
+            self.assertIsNone(trace.receipt()["win32LastError"])
+            self.assertEqual(M["launch_call"](trace,"pre-resume-wait","WaitForSingleObject",lambda:0xffffffff,failed=lambda r:r==0xffffffff),0xffffffff)
+            self.assertEqual(trace.receipt()["api"],"WaitForSingleObject")
+        for bad in (dict(trace.receipt(),substage=r"C:\private"),dict(trace.receipt(),api="CreateProcessAsUserW"),dict(trace.receipt(),win32LastError=True),dict(trace.receipt(),win32LastError=1<<32),dict(trace.receipt(),api=None),dict(trace.receipt(),cleanup="private"),dict(trace.receipt(),raw="private")):
+            with self.assertRaises(ValueError):M["validate_launch_diagnostic"](bad)
+        # Exception strings never become fields; a stage may have no
+        # underlying Win32 failed return at all.
+        with patch.object(M["C"],"set_last_error",return_value=None,create=True),patch.object(M["C"],"get_last_error",return_value=123,create=True):
+            def error():raise ValueError("private raw argument")
+            with self.assertRaises(ValueError):M["launch_call"](trace,"child-token-open","OpenProcessToken",error)
+        self.assertEqual(trace.receipt()["api"],None);self.assertNotIn("private",str(trace.receipt()))
+    def test_get_file_type_unknown_success_has_stage_only_and_real_failure_code(self):
+        trace=M["LaunchDiagnostic"]()
+        observed=[]
+        current={"last":6}
+        def clear(code):
+            observed.append(("clear",code));current["last"]=code
+        def unknown_success():
+            observed.append(("unknown",0));return 0
+        def unknown_failure():
+            current["last"]=6;return 0
+        def real_pipe():
+            # Even a stale/nonzero code after a successful return cannot
+            # turn the real PIPE return into a failed API diagnostic.
+            current["last"]=123;return 3
+        with patch.object(M["C"],"set_last_error",side_effect=clear,create=True),patch.object(M["C"],"get_last_error",side_effect=lambda:current["last"],create=True):
+            result=M["launch_call"](trace,"child-pipe-type","GetFileType",unknown_success)
+            self.assertEqual(result,0);self.assertNotEqual(result,3) # unchanged reject
+            self.assertEqual(observed,[("clear",0),("unknown",0)])
+            self.assertEqual(trace.receipt(),{"substage":"child-pipe-type","api":None,"win32LastError":None,"cleanup":"NOT_REACHED"})
+            result=M["launch_call"](trace,"parent-pipe-type","GetFileType",unknown_failure)
+            self.assertEqual(result,0);self.assertNotEqual(result,3)
+            self.assertEqual(trace.receipt()["api"],"GetFileType");self.assertEqual(trace.receipt()["win32LastError"],6)
+            result=M["launch_call"](trace,"pre-resume-pipe-type","GetFileType",real_pipe)
+            self.assertEqual(result,3);self.assertIsNone(trace.receipt()["api"]);self.assertIsNone(trace.receipt()["win32LastError"])
+        with self.assertRaises(ValueError):M["validate_launch_diagnostic"](dict(trace.receipt(),api="GetFileType",win32LastError=0))
+    def test_baseline_failure_record_finite_launch_schema(self):
+        O=runpy.run_path(str(HERE/"observe-windows-0111-producer.py"))
+        trace=M["LaunchDiagnostic"]();trace.mark("create-process-as-user");trace.fail_return("CreateProcessAsUserW",1314);trace.cleanup="COMPLETED"
+        failure=M["BaselineNonpass"]("restricted-child-launch",trace.receipt())
+        identity={"recipeHeadSha":"a"*40,"recipeTree":"b"*40,"runId":123}
+        policy={"scope":"windows-0111-hosted-restricted-helper-baseline-only"}
+        receipt=O["baseline_failure_record"](identity,policy,M,failure,"HOST_PROBE_EXCLUDES_PINNED_SETUP_ACTION_VERSION_PROBES")
+        self.assertEqual(receipt["schema"],2);self.assertEqual(receipt["launchDiagnostic"],trace.receipt())
+        for key in ("candidateLoaded","cargoInvoked","nativeLoadAuthorized","releaseAuthorized","retentionAuthorized"):self.assertIs(receipt[key],False)
+        other=O["baseline_failure_record"](identity,policy,M,ValueError("private error"),"HOST_PROBE_EXCLUDES_PINNED_SETUP_ACTION_VERSION_PROBES")
+        self.assertIsNone(other["launchDiagnostic"]);self.assertEqual(other["failureBoundary"],"receipt-verification");self.assertNotIn("private",str(other))
+        with self.assertRaises(ValueError):M["BaselineNonpass"]("restricted-child-launch")
+        with self.assertRaises(ValueError):M["BaselineNonpass"]("fresh-scratch",trace.receipt())
     def test_exact_hosted_context_is_not_ambient_environment(self):
         root=PureWindowsPath(r"C:\Windows");profile=PureWindowsPath(r"C:\scratch\profile");tmp=PureWindowsPath(r"C:\scratch\tmp")
         paths={"SystemRoot":str(root),"WINDIR":str(root),"PATH":str(root/"System32"),"USERPROFILE":str(profile),"TEMP":str(tmp),"TMP":str(tmp),"PYTHONNOUSERSITE":"1"}

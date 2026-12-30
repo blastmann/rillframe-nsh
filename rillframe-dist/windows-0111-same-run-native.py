@@ -463,7 +463,7 @@ def run_same_run_native(receipt,graph_raw,policy,*,root,work,target,dll,staged,c
                 try:
                     data=make_foreign_stage(work,case,api)
                     profile,temp=data/"profile",data/"temp";system=api.system_root().parent
-                    child_env={**{k:os.environ[k] for k in RESTRICT["HOSTED_KEYS"]},"SystemRoot":str(system),"WINDIR":str(system),"PATH":str(system/"System32"),"USERPROFILE":str(profile),"TEMP":str(temp),"TMP":str(temp),"PYTHONNOUSERSITE":"1"}
+                    child_env={**{k:os.environ[k] for k in RESTRICT["HOSTED_KEYS"]},**RESTRICT["child_environment_paths"](system,profile,temp)}
                     rows,baseline_access_raw=module_policy_for_case(policy,plan,api,staged,python,baseline)
                     role_rows={r["role"]:r for r in rows if r["role"] in ("candidate","runtime")}
                     with api.held(Path(bundles["generic"]),False) as generic:

@@ -53,14 +53,26 @@ def check_module(claim,observed):
     require(type(observed["moduleHandle"]) is int and observed["moduleHandle"]>0 and type(observed["runtimeHandle"]) is int and observed["runtimeHandle"]>0 and observed["moduleHandle"]!=observed["runtimeHandle"],"module handle invalid")
     require(observed["candidateDirectoryCollision"] is False and observed["defaultSearchSystem32Only"] is True and observed["activationContextUnredirected"] is True,"unsafe loader context")
     return observed["moduleHandle"]
-def check_environment(env,system_root,owned_profile,owned_temp,*,hosted_identity=None):
-    paths={"SystemRoot","WINDIR","PATH","USERPROFILE","TEMP","TMP","PYTHONNOUSERSITE"}
+def child_environment_paths(system_root,owned_profile,owned_temp):
+    # One exact spelling for producer and validator. System32 is already
+    # independently canonical/held; this does not expand search or accept
+    # alternate environment paths, even case-only string differences.
+    return {"SystemRoot":str(system_root),"WINDIR":str(system_root),"PATH":str(system_root/"System32"),"USERPROFILE":str(owned_profile),"TEMP":str(owned_temp),"TMP":str(owned_temp),"PYTHONNOUSERSITE":"1"}
+def check_environment(env,system_root,owned_profile,owned_temp,*,hosted_identity=None,launch_trace=None):
+    expected=child_environment_paths(system_root,owned_profile,owned_temp);paths=set(expected)
+    launch_mark(launch_trace,"environment-hosted-context")
     require(hosted_identity is None or (type(hosted_identity) is dict and set(hosted_identity)==set(HOSTED_KEYS) and all(type(v) is str and v and "\0" not in v for v in hosted_identity.values())),"explicit hosted child context")
+    launch_mark(launch_trace,"environment-key-inventory")
     require(type(env) is dict and set(env)==paths|(set(HOSTED_KEYS) if hosted_identity is not None else set()),"explicit child environment inventory")
+    launch_mark(launch_trace,"environment-hosted-values")
     if hosted_identity is not None:require(all(env[k]==hosted_identity[k] for k in HOSTED_KEYS),"child hosted context differs from owner")
+    launch_mark(launch_trace,"environment-value-shape")
     require(all(type(v) is str and v and "\0" not in v for v in env.values()),"invalid child environment")
-    require({k:env[k] for k in paths}=={"SystemRoot":str(system_root),"WINDIR":str(system_root),"PATH":str(system_root/"System32"),"USERPROFILE":str(owned_profile),"TEMP":str(owned_temp),"TMP":str(owned_temp),"PYTHONNOUSERSITE":"1"},"child environment path mismatch")
+    launch_mark(launch_trace,"environment-path-values")
+    require({k:env[k] for k in paths}==expected,"child environment path mismatch")
+    launch_mark(launch_trace,"environment-isolation")
     require(not owned_profile.is_relative_to(system_root) and not owned_temp.is_relative_to(system_root) and owned_profile!=owned_temp,"owned child environment isolation")
+
 
 def require_fixture_capability(case,observed):
     require(case in CASES and type(observed) is dict and set(observed)=={"actualWindowsSession","actualNativeWindowCapability","actualD3dCapability","driverKind"},"native capability receipt")
@@ -198,31 +210,104 @@ def _owner_context(fn):
 def _writer_transferred(scope):
     with _SCOPE_LOCK:return type(scope) is _LiveRestrictedChild and scope in _WRITER_TRANSFERRED
 
+# Bounded diagnostic vocabulary. Never publish exception strings, paths,
+# raw environment values, PIDs, tokens, handles, or subprocess output.
+LAUNCH_DIAGNOSTIC_APIS={
+    "entry":(),"owner-context":(),"executable-context":(),"baseline-binding":(),
+    "private-pipe-inventory":(),"environment-inventory":(),"environment-paths":(),
+    "environment-hosted-context":(),"environment-key-inventory":(),"environment-hosted-values":(),
+    "environment-value-shape":(),"environment-path-values":(),"environment-isolation":(),
+    "api-bindings":(),"held-executable":(),
+    "child-pipe-flags":("GetHandleInformation",),"child-pipe-type":("GetFileType",),
+    "parent-pipe-flags":("GetHandleInformation",),"parent-pipe-type":("GetFileType",),
+    "attribute-size":("InitializeProcThreadAttributeList",),
+    "attribute-init":("InitializeProcThreadAttributeList",),
+    "attribute-handles":("UpdateProcThreadAttribute",),
+    "job-create":("CreateJobObjectW",),"job-kill-on-close":("SetInformationJobObject",),
+    "command-buffer":(),"create-process-as-user":("CreateProcessAsUserW",),
+    "initial-process-identity":(),"job-assign":("AssignProcessToJobObject",),
+    "job-membership":("IsProcessInJob",),"child-image":("QueryFullProcessImageNameW",),
+    "child-birth":("GetProcessTimes",),"child-token-open":("OpenProcessToken",),
+    "child-token-state":(),"thread-birth":("GetThreadTimes","GetProcessTimes"),
+    "child-ids":("GetProcessId","GetThreadId","GetProcessIdOfThread"),
+    "pre-resume-wait":("WaitForSingleObject",),
+    "pre-resume-ids":("GetProcessId","GetThreadId","GetProcessIdOfThread"),
+    "pre-resume-birth":("GetProcessTimes","GetThreadTimes"),
+    "pre-resume-job":("IsProcessInJob","QueryInformationJobObject"),
+    "pre-resume-image":("QueryFullProcessImageNameW",),
+    "pre-resume-token-open":("OpenProcessToken",),"pre-resume-token-state":(),
+    "pre-resume-pipe-flags":("GetHandleInformation",),"pre-resume-pipe-type":("GetFileType",),
+    "scope-mint":(),
+}
+def validate_launch_diagnostic(value):
+    require(type(value) is dict and set(value)=={"substage","api","win32LastError","cleanup"} and type(value["substage"]) is str and value["substage"] in LAUNCH_DIAGNOSTIC_APIS and type(value["cleanup"]) is str and value["cleanup"] in ("NOT_REACHED","FAILED_OR_UNVERIFIED","COMPLETED"),"finite launch diagnostic")
+    if value["api"] is None:require(value["win32LastError"] is None,"no API failure code without actual return")
+    else:require(type(value["api"]) is str and value["api"] in LAUNCH_DIAGNOSTIC_APIS[value["substage"]] and type(value["win32LastError"]) is int and 0<=value["win32LastError"]<=0xffffffff and (value["api"]!="GetFileType" or value["win32LastError"]!=0),"bounded actual Win32 return failure")
+    return value
+class LaunchDiagnostic:
+    def __init__(self):
+        self.substage="entry";self.api=None;self.last_error=None;self.cleanup="NOT_REACHED"
+    def mark(self,stage):
+        require(stage in LAUNCH_DIAGNOSTIC_APIS,"finite launch stage")
+        self.substage=stage;self.api=None;self.last_error=None
+    def fail_return(self,api,error):
+        require(api in LAUNCH_DIAGNOSTIC_APIS[self.substage] and type(error) is int and 0<=error<=0xffffffff and (api!="GetFileType" or error!=0),"finite immediate Win32 return")
+        self.api=api;self.last_error=error
+    def receipt(self):
+        return validate_launch_diagnostic({"substage":self.substage,"api":self.api,"win32LastError":self.last_error,"cleanup":self.cleanup})
+def launch_mark(trace,stage):
+    if trace is not None:trace.mark(stage)
+def launch_call(trace,stage,api,fn,*args,failed=None):
+    # Diagnostic only. Actual return value and all original admission checks
+    # remain unchanged. Capture last-error immediately, before any validation
+    # or cleanup Win32 call can replace it; never infer an error from success.
+    if trace is None:return fn(*args)
+    trace.mark(stage)
+    C.set_last_error(0)
+    result=fn(*args)
+    error=C.get_last_error()&0xffffffff
+    # GetFileType can return FILE_TYPE_UNKNOWN(0) without failure when
+    # GetLastError is ERROR_SUCCESS(0). The caller still rejects non-PIPE.
+    if (failed(result) if failed is not None else not result) and (api!="GetFileType" or error!=0):trace.fail_return(api,error)
+    return result
+
 @_owner_context
-def launch_suspended(primary,argv,env,cwd,stdio,expected_exe,token_state,imp_state,held_api,token_namespace,owned_profile,owned_temp,exe_sha=None,exe_identity=None,nonce=None,parent_pipes=None,*,mode="foreign",baseline_binding=None):
+def launch_suspended(primary,argv,env,cwd,stdio,expected_exe,token_state,imp_state,held_api,token_namespace,owned_profile,owned_temp,exe_sha=None,exe_identity=None,nonce=None,parent_pipes=None,*,mode="foreign",baseline_binding=None,launch_trace=None):
     """Prospective mode-specific suspended child API. Both owner pins remain absent."""
     require(mode in ("foreign","baseline"),"exact restricted child mode")
-    if mode=="baseline":require_baseline_admission()
-    else:require_admission()
+    if mode=="baseline":
+        require(type(launch_trace) is LaunchDiagnostic,"exact parent launch diagnostic")
+        launch_mark(launch_trace,"owner-context")
+        require_baseline_admission()
+    else:
+        require(launch_trace is None,"foreign launch has no baseline diagnostic")
+        require_admission()
+    launch_mark(launch_trace,"owner-context")
     # Freeze the exact current owner context; the child cannot supply an
     # alternative hosted identity or inherit any unrelated environment value.
     owner_context={k:os.environ[k] for k in HOSTED_KEYS}
     require(os.name=="nt","Windows required")
+    launch_mark(launch_trace,"executable-context")
     exe=canonical(expected_exe)
     require(type(argv) is list and argv and Path(argv[0])==exe and exe.suffix.lower()==".exe","exact executable")
     require(digest(exe_sha) and digest(exe_identity),"exact executable identity required")
     require(mode in ("foreign","baseline") and type(nonce) is str and NONCE_RE.fullmatch(nonce),"exact reserved child nonce")
     require(argv==[str(exe),"-I","-S","-B",str(canonical(HERE/"windows-0111-restricted-native-candidate.py")),"--baseline-child" if mode=="baseline" else "--child",nonce],"exact restricted child argv")
+    launch_mark(launch_trace,"baseline-binding")
     if mode=="baseline":
         proposal_raw,_=require_baseline_admission()
         require(type(baseline_binding) is dict and set(baseline_binding)=={"proposalSha256","modulePinsSha256"} and baseline_binding["proposalSha256"]==sha(proposal_raw) and digest(baseline_binding["modulePinsSha256"]),"exact baseline launch binding")
     else:require(baseline_binding is None,"foreign launcher cannot bind baseline")
+    launch_mark(launch_trace,"private-pipe-inventory")
     require(type(parent_pipes) is tuple and len(parent_pipes)==3 and len(set(parent_pipes+stdio))==6 and all(type(h) is int and h>0 for h in parent_pipes),"exact private control/output pipes")
     require(type(stdio) is tuple and len(stdio)==3 and len(set(stdio))==3 and all(type(h) is int and h>0 for h in stdio),"explicit inherited handle inventory")
+    launch_mark(launch_trace,"environment-inventory")
     require(type(env) is dict and env and all(type(k) is str and type(v) is str and k and "=" not in k and "\0" not in k+v for k,v in env.items()),"explicit environment")
     require(len({k.casefold() for k in env})==len(env),"environment alias")
+    launch_mark(launch_trace,"environment-paths")
     cwd=canonical(cwd)
-    check_environment(env,held_api.system_root().parent,canonical(owned_profile),canonical(owned_temp),hosted_identity=owner_context)
+    check_environment(env,held_api.system_root().parent,canonical(owned_profile),canonical(owned_temp),hosted_identity=owner_context,launch_trace=launch_trace)
+    launch_mark(launch_trace,"api-bindings")
     k=C.WinDLL("kernel32.dll",winmode=0x800,use_last_error=True);a=C.WinDLL("advapi32.dll",winmode=0x800,use_last_error=True)
     ptr=C.c_void_p;H=W.HANDLE;D=W.DWORD;B=W.BOOL
     init=api_fn(k,"InitializeProcThreadAttributeList",B,[ptr,D,D,C.POINTER(C.c_size_t)])
@@ -248,66 +333,77 @@ def launch_suspended(primary,argv,env,cwd,stdio,expected_exe,token_state,imp_sta
     job=proc=thread=None;attributes=None;assigned=False;initialized=False;scope=None;scoperow=None
     with ExitStack() as stack:
         # Parent holds exact executable while creating suspended child.
+        launch_mark(launch_trace,"held-executable")
         exe_held=stack.enter_context(held_api.held(exe,False))
         require(exe_held[1]==exe_identity and exe_held[2]==exe_sha,"held launcher executable differs")
         # These are ONLY the three handles created by the owning parent scope:
         # one control pipe and two output pipes. Refuse other inherited types.
         for h in stdio:
-            flags=D();require(handle_info(h,C.byref(flags)) and flags.value&1 and file_type(h)==3,"non-inherited/non-pipe stdio")
+            flags=D();require(launch_call(launch_trace,"child-pipe-flags","GetHandleInformation",handle_info,h,C.byref(flags)) and flags.value&1 and launch_call(launch_trace,"child-pipe-type","GetFileType",file_type,h)==3,"non-inherited/non-pipe stdio")
         for h in parent_pipes:
-            flags=D();require(handle_info(h,C.byref(flags)) and not flags.value&1 and file_type(h)==3,"unsafe parent pipe inheritance")
+            flags=D();require(launch_call(launch_trace,"parent-pipe-flags","GetHandleInformation",handle_info,h,C.byref(flags)) and not flags.value&1 and launch_call(launch_trace,"parent-pipe-type","GetFileType",file_type,h)==3,"unsafe parent pipe inheritance")
         try:
-            n=C.c_size_t();init(None,1,0,C.byref(n));require(0<n.value<=65536,"startup attribute size")
+            n=C.c_size_t()
+            # Sizing normally returns FALSE/ERROR_INSUFFICIENT_BUFFER; only
+            # retain its error if the returned size is unusable.
+            launch_call(launch_trace,"attribute-size","InitializeProcThreadAttributeList",init,None,1,0,C.byref(n),failed=lambda r:not r and not 0<n.value<=65536)
+            require(0<n.value<=65536,"startup attribute size")
             buf=C.create_string_buffer(n.value);attributes=C.cast(buf,ptr)
-            require(init(attributes,1,0,C.byref(n)),"startup attribute init");initialized=True
+            require(launch_call(launch_trace,"attribute-init","InitializeProcThreadAttributeList",init,attributes,1,0,C.byref(n)),"startup attribute init");initialized=True
             handles=(H*3)(*stdio)
-            require(update(attributes,0,0x00020002,C.cast(handles,ptr),C.sizeof(handles),None,None),"explicit handle list")
+            require(launch_call(launch_trace,"attribute-handles","UpdateProcThreadAttribute",update,attributes,0,0x00020002,C.cast(handles,ptr),C.sizeof(handles),None,None),"explicit handle list")
             si=SIEX();si.startup.cb=C.sizeof(si);si.startup.flags=0x100
             si.startup.stdin,si.startup.stdout,si.startup.stderr=stdio;si.attributes=attributes
-            job=createjob(None,None);require(bool(job),"owned job")
+            job=launch_call(launch_trace,"job-create","CreateJobObjectW",createjob,None,None);require(bool(job),"owned job")
             limits=EXT_LIMITS();limits.basic.flags=0x2000
-            require(setjob(job,9,C.byref(limits),C.sizeof(limits)),"job kill-on-close")
+            require(launch_call(launch_trace,"job-kill-on-close","SetInformationJobObject",setjob,job,9,C.byref(limits),C.sizeof(limits)),"job kill-on-close")
+            launch_mark(launch_trace,"command-buffer")
             envbuf=C.create_unicode_buffer("\0".join(k+"="+env[k] for k in sorted(env,key=str.casefold))+"\0\0")
             command=C.create_unicode_buffer(subprocess.list2cmdline(argv));pi=PI()
             # CREATE_SUSPENDED|CREATE_NO_WINDOW|EXTENDED_STARTUPINFO_PRESENT|CREATE_UNICODE_ENVIRONMENT
-            require(create(primary,str(exe),command,None,None,True,0x4|0x08000000|0x00080000|0x400,C.cast(envbuf,ptr),str(cwd),C.byref(si.startup),C.byref(pi)),"restricted CreateProcessAsUserW refused")
+            require(launch_call(launch_trace,"create-process-as-user","CreateProcessAsUserW",create,primary,str(exe),command,None,None,True,0x4|0x08000000|0x00080000|0x400,C.cast(envbuf,ptr),str(cwd),C.byref(si.startup),C.byref(pi)),"restricted CreateProcessAsUserW refused")
             proc,thread=pi.process,pi.thread
+            launch_mark(launch_trace,"initial-process-identity")
             require(bool(proc) and bool(thread) and pi.pid>0 and pi.tid>0,"actual child process identity")
-            require(assign(job,proc),"restricted suspended child job assign");assigned=True
-            member=B();require(in_job(proc,job,C.byref(member)) and member.value,"actual restricted child not in owned Job")
+            require(launch_call(launch_trace,"job-assign","AssignProcessToJobObject",assign,job,proc),"restricted suspended child job assign");assigned=True
+            member=B();require(launch_call(launch_trace,"job-membership","IsProcessInJob",in_job,proc,job,C.byref(member)) and member.value,"actual restricted child not in owned Job")
             path=C.create_unicode_buffer(32768);length=D(len(path))
-            require(child_image(proc,0,path,C.byref(length)) and Path(path.value)==exe,"actual child image differs")
+            require(launch_call(launch_trace,"child-image","QueryFullProcessImageNameW",child_image,proc,0,path,C.byref(length)) and Path(path.value)==exe,"actual child image differs")
             created,exited,kern,user=(W.FILETIME() for _ in range(4))
-            require(times(proc,*[C.byref(x) for x in (created,exited,kern,user)]),"actual child birth unavailable")
+            require(launch_call(launch_trace,"child-birth","GetProcessTimes",times,proc,*[C.byref(x) for x in (created,exited,kern,user)]),"actual child birth unavailable")
             birth=(created.dwHighDateTime<<32)|created.dwLowDateTime
-            actual=H();require(held_api.openToken(proc,0x0008,C.byref(actual)),"actual child token open")
+            actual=H();require(launch_call(launch_trace,"child-token-open","OpenProcessToken",held_api.openToken,proc,0x0008,C.byref(actual)),"actual child token open")
+            launch_mark(launch_trace,"child-token-state")
             try:
                 with held_api.known_sid("S-1-5-32-544") as admin,held_api.known_sid("S-1-5-32-545") as users:
                     state=held_api.token_state(actual,held_api.sid_hash(admin),held_api.sid_hash(users),held_api.dangerous_ids())
                 child_token=check_child_token(token_state,imp_state,state,token_namespace)
             finally:require(close(actual),"child token close")
-            def birth_of(fn,handle):
+            def birth_of(fn,handle,stage,name):
                 stamps=[W.FILETIME() for _ in range(4)]
-                require(fn(handle,*[C.byref(t) for t in stamps]),"actual suspended creation unavailable")
+                require(launch_call(launch_trace,stage,name,fn,handle,*[C.byref(t) for t in stamps]),"actual suspended creation unavailable")
                 return (stamps[0].dwHighDateTime<<32)|stamps[0].dwLowDateTime
-            thread_birth=birth_of(thread_times,thread)
-            require(birth>0 and thread_birth>0 and get_pid(proc)==pi.pid and get_tid(thread)==pi.tid and owner_pid(thread)==pi.pid,"actual child/thread birth or owner invalid")
+            thread_birth=birth_of(thread_times,thread,"thread-birth","GetThreadTimes")
+            launch_mark(launch_trace,"child-ids")
+            require(birth>0 and thread_birth>0 and launch_call(launch_trace,"child-ids","GetProcessId",get_pid,proc)==pi.pid and launch_call(launch_trace,"child-ids","GetThreadId",get_tid,thread)==pi.tid and launch_call(launch_trace,"child-ids","GetProcessIdOfThread",owner_pid,thread)==pi.pid,"actual child/thread birth or owner invalid")
             def recheck():
-                require(wait(proc,0)==258 and wait(thread,0)==258 and get_pid(proc)==pi.pid and get_tid(thread)==pi.tid and owner_pid(thread)==pi.pid
-                        and birth_of(times,proc)==birth and birth_of(thread_times,thread)==thread_birth,"actual suspended process/thread identity changed")
+                require(launch_call(launch_trace,"pre-resume-wait","WaitForSingleObject",wait,proc,0,failed=lambda v:v==0xffffffff)==258 and launch_call(launch_trace,"pre-resume-wait","WaitForSingleObject",wait,thread,0,failed=lambda v:v==0xffffffff)==258 and launch_call(launch_trace,"pre-resume-ids","GetProcessId",get_pid,proc)==pi.pid and launch_call(launch_trace,"pre-resume-ids","GetThreadId",get_tid,thread)==pi.tid and launch_call(launch_trace,"pre-resume-ids","GetProcessIdOfThread",owner_pid,thread)==pi.pid
+                        and birth_of(times,proc,"pre-resume-birth","GetProcessTimes")==birth and birth_of(thread_times,thread,"pre-resume-birth","GetThreadTimes")==thread_birth,"actual suspended process/thread identity changed")
                 member=B();counts=JOB_ACCOUNTING()
-                require(in_job(proc,job,C.byref(member)) and member.value and query_job(job,1,C.byref(counts),C.sizeof(counts),None) and counts.total==1 and counts.active==1,"actual suspended owned Job membership changed")
+                require(launch_call(launch_trace,"pre-resume-job","IsProcessInJob",in_job,proc,job,C.byref(member)) and member.value and launch_call(launch_trace,"pre-resume-job","QueryInformationJobObject",query_job,job,1,C.byref(counts),C.sizeof(counts),None) and counts.total==1 and counts.active==1,"actual suspended owned Job membership changed")
                 path=C.create_unicode_buffer(32768);length=D(len(path))
-                require(child_image(proc,0,path,C.byref(length)) and Path(path.value)==exe,"actual suspended child image differs")
-                actual=H();require(held_api.openToken(proc,0x0008,C.byref(actual)),"actual suspended child token open")
+                require(launch_call(launch_trace,"pre-resume-image","QueryFullProcessImageNameW",child_image,proc,0,path,C.byref(length)) and Path(path.value)==exe,"actual suspended child image differs")
+                actual=H();require(launch_call(launch_trace,"pre-resume-token-open","OpenProcessToken",held_api.openToken,proc,0x0008,C.byref(actual)),"actual suspended child token open")
+                launch_mark(launch_trace,"pre-resume-token-state")
                 try:
                     with held_api.known_sid("S-1-5-32-544") as admin,held_api.known_sid("S-1-5-32-545") as users:
                         newstate=held_api.token_state(actual,held_api.sid_hash(admin),held_api.sid_hash(users),held_api.dangerous_ids())
                     require(check_child_token(token_state,imp_state,newstate,token_namespace)==child_token and newstate["effectiveStateSha256"]==state["effectiveStateSha256"],"actual suspended child token changed")
                 finally:require(close(actual),"suspended child token close")
                 for h in parent_pipes:
-                    flags=D();require(handle_info(h,C.byref(flags)) and not flags.value&1 and file_type(h)==3,"actual private parent pipe changed")
+                    flags=D();require(launch_call(launch_trace,"pre-resume-pipe-flags","GetHandleInformation",handle_info,h,C.byref(flags)) and not flags.value&1 and launch_call(launch_trace,"pre-resume-pipe-type","GetFileType",file_type,h)==3,"actual private parent pipe changed")
             recheck()
+            launch_mark(launch_trace,"scope-mint")
             scope=_LiveRestrictedChild(_SCOPE_MINT)
             scoperow={"mode":mode,"pid":int(pi.pid),"creation":str(birth),"childTokenIdentitySha256":child_token,"childEffectiveStateSha256":state["effectiveStateSha256"],
                       "nonce":nonce,"job":job,"process":proc,"thread":thread,"threadId":int(pi.tid),"threadCreation":str(thread_birth),"controlWriter":parent_pipes[0],
@@ -318,6 +414,7 @@ def launch_suspended(primary,argv,env,cwd,stdio,expected_exe,token_state,imp_sta
         finally:
             # Only the exact owned child/Job. On a naturally drained successful
             # capture no termination API is invoked. Failure remains nonpass.
+            if launch_trace is not None:launch_trace.cleanup="FAILED_OR_UNVERIFIED"
             cleanup_ok=True
             if scope is not None:
                 with _SCOPE_LOCK:
@@ -340,6 +437,7 @@ def launch_suspended(primary,argv,env,cwd,stdio,expected_exe,token_state,imp_sta
                 scoperow["writer"].join(timeout=5)
                 cleanup_ok=not scoperow["writer"].is_alive() and cleanup_ok
             require(cleanup_ok,"restricted child cleanup failed")
+            if launch_trace is not None:launch_trace.cleanup="COMPLETED"
 
 def run_foreign_with_verified_handle(case,candidate,bundle,module,claim,observed,capability):
     # Hard-block before even fixture import or capability callbacks. Future
@@ -920,15 +1018,18 @@ def verify_baseline_capture(raw,stderr,job,claim):
     return {"schema":1,"status":"RESTRICTED_BASELINE_PENDING_OWNER_COMPLETION","child":r,"job":job,"stdoutSha256":sha(raw),"stdoutBytes":len(raw),"stderrSha256":sha(stderr),"stderrBytes":len(stderr),"candidateLoaded":False,"releaseAuthorized":False}
 BASELINE_STAGES=("owner-preflight","fresh-scratch","static-tool-probes","held-inputs","fresh-module-trust","restricted-child-launch","restricted-child-capture","candidate-collision-verdict","owned-context-drain")
 class BaselineNonpass(ValueError):
-    def __init__(self,stage):
+    def __init__(self,stage,launch_diagnostic=None):
         require(stage in BASELINE_STAGES,"baseline finite stage")
-        self.stage=stage
+        require((stage=="restricted-child-launch")==(launch_diagnostic is not None),"baseline launch diagnostic stage")
+        self.stage=stage;self.launch_diagnostic=validate_launch_diagnostic(launch_diagnostic) if launch_diagnostic is not None else None
         super().__init__("RESTRICTED_BASELINE_NONPASS_"+stage)
 def run_pre_cargo_baseline(work,identity,policy):
     # No mutable failure text leaves the boundary; exact finite stage only.
-    progress={"stage":"owner-preflight"}
+    progress={"stage":"owner-preflight","launchTrace":None}
     try:return _run_pre_cargo_baseline(work,identity,policy,progress)
-    except Exception:raise BaselineNonpass(progress["stage"]) from None
+    except Exception:
+        diagnostic=progress["launchTrace"].receipt() if progress["stage"]=="restricted-child-launch" else None
+        raise BaselineNonpass(progress["stage"],diagnostic) from None
 def _run_pre_cargo_baseline(work,identity,policy,progress):
     """Prospective separate owned baseline. No Cargo, fixture or candidate DLL.
     Caller must persist the returned sanitized receipt AFTER all contexts drain.
@@ -1015,11 +1116,12 @@ def _run_pre_cargo_baseline(work,identity,policy,progress):
             baseline_pin_match(proposal,pins)
             py=[r for r in pins if (r["base"],r["relative"])==("python","python.exe")];require(len(py)==1 and py[0]["sha256"]==proposal["tools"]["python"]["sha256"],"baseline exact interpreter image")
             py=py[0]
-            env={**{n:os.environ[n] for n in HOSTED_KEYS},"SystemRoot":str(system.parent),"WINDIR":str(system.parent),"PATH":str(system),"USERPROFILE":str(profile),"TEMP":str(temp),"TMP":str(temp),"PYTHONNOUSERSITE":"1"}
+            env={**{n:os.environ[n] for n in HOSTED_KEYS},**child_environment_paths(system.parent,profile,temp)}
             binding={"proposalSha256":sha(proposal_raw),"modulePinsSha256":sha(canonical_json(pins))}
             argv=[str(exe),"-I","-S","-B",str(canonical(HERE/"windows-0111-restricted-native-candidate.py")),"--baseline-child",nonce]
+            trace=LaunchDiagnostic();progress["launchTrace"]=trace
             progress["stage"]="restricted-child-launch"
-            with launch_suspended(primary,argv,env,stage,stdio,exe,state,impstate,a,ns,profile,temp,py["sha256"],py["identitySha256"],nonce,(cw,orr,er),mode="baseline",baseline_binding=binding) as scope:
+            with launch_suspended(primary,argv,env,stage,stdio,exe,state,impstate,a,ns,profile,temp,py["sha256"],py["identitySha256"],nonce,(cw,orr,er),mode="baseline",baseline_binding=binding,launch_trace=trace) as scope:
                 with _SCOPE_LOCK:
                     row=_registered_scope(scope)
                     child={n:row[n] for n in ("pid","creation","childTokenIdentitySha256","childEffectiveStateSha256")}

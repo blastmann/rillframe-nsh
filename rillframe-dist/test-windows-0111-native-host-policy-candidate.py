@@ -124,13 +124,13 @@ class Tests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError,"RESTRICTED_HELPER_PRE_CARGO_BASELINE_NOT_ADMITTED"):
                 P["require_pre_cargo_baseline"](self.proposal)
     def test_hosted_active_baseline_preflight_is_pure_not_execution(self):
-        # Exact prior actual run context, simulated without invoking bootstrap
-        # or any native API. The admitted policy selects only the pure proposal.
+        # Simulated hosted flag/identity shape, no actual historical policy/run claim;
+        # no bootstrap/native API. The admitted policy selects only the pure proposal.
         env={"RF_NATIVE_BASELINE_0111":"true","RF_NATIVE_0111":"false","RF_NATIVE_HOST_0111":"false","GITHUB_ACTIONS":"true","RUNNER_ENVIRONMENT":"github-hosted","RUNNER_OS":"Windows","GITHUB_REPOSITORY":"blastmann/rillframe-nsh","GITHUB_EVENT_NAME":"workflow_dispatch","GITHUB_RUN_ATTEMPT":"1","GITHUB_REF":"refs/heads/dot/windows-0111-notice-candidate-intake","GITHUB_WORKFLOW_REF":"blastmann/rillframe-nsh/.github/workflows/rillframe-windows-desktop-release-r2.yml@refs/heads/dot/windows-0111-notice-candidate-intake","RF_EXPECTED_RECIPE_SHA":"f1de6c51afc35aa78817c0d0c5f14a40286fb693","GITHUB_SHA":"f1de6c51afc35aa78817c0d0c5f14a40286fb693","RF_EXPECTED_RECIPE_TREE":"b9ac1a29cad49abf395cea34339e2decdccee1ca","GITHUB_RUN_ID":"52709680976"}
         R=P["N"]["RESTRICT"]
         with patch.dict(os.environ,env,clear=True),patch.object(R["C"],"WinDLL",side_effect=AssertionError("pure baseline preflight cannot call Win32"),create=True) as api:
             owner_sha,policy,_=R["require_baseline_owner"]()
-            self.assertEqual(owner_sha,"a6a47c0fb6db1a9aedece175a1e9b84f220047f2b785ae0afcb0352e82f19619")
+            self.assertEqual(owner_sha,"b07834966648427e3d37dedb14e1278a2ede3fe3ad16fc7c7536d149717d28c8")
             self.assertIs(policy["cargoAuthorized"],False);self.assertIs(policy["nativeLoadAuthorized"],False)
             self.assertEqual(P["require_pre_cargo_baseline"](policy),self.proposal)
             self.assertFalse(self.proposal["restrictedHelperBaselineExecuted"])

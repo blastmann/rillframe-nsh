@@ -280,7 +280,7 @@ class RootCapture:
         except (ValueError,OSError,UnicodeError) as exc:self.status={"status":"NONPASS","reason":safe_code(exc),"stage":"EFFECTIVE_PREFLIGHT"}
     def probe(self,argv,root):
         cmd=[str(self.driver),*argv,"-###"];rc,out,err=bounded_run(cmd,self.controlled,root);need(rc==0 and not out,"RELINK_EFFECTIVE_PROBE_EXIT");check_tools(self.tools);self.held_driver.recheck();return err
-    def admit(self,p):
+    def admit(self,p,role="direct"):
         p=Path(p);need(p.is_absolute() and str(p)==str(p.resolve(strict=True)) and any(p.is_relative_to(r) for _,r in self.roots),"RELINK_INPUT_SCOPE");return p
     def hold_dir(self,p):
         p=exactpath(p);k=str(p)
@@ -307,7 +307,7 @@ class RootCapture:
             elif v.startswith(("--sysroot=","--version-script=","--script=","--rpath-link=")):value=v.split("=",1)[1]
             elif v.startswith("/"):value=v
             if value is not None and value not in special:
-                p=self.admit(value)
+                p=self.admit(value,"search-directory" if v in ("-L","--sysroot","-rpath-link","--rpath-link") or v.startswith(("-L/","--sysroot=","--rpath-link=")) else "direct-input")
                 if p.is_dir():dirs.append(p);self.hold_dir(p)
                 else:need(p.is_file(),"RELINK_EFFECTIVE_DIRECT_INPUT");paths.add(p)
             elif v=="-l" or v.startswith("-l"):
@@ -319,7 +319,7 @@ class RootCapture:
         for d in set(dirs):
             for n in names:
                 p=d/n
-                if p.is_file():paths.add(self.admit(p))
+                if p.is_file():paths.add(self.admit(p,"library-candidate"))
         need(len(paths)<=20000,"RELINK_PREHOLD_FILE_CAP")
         for p in sorted(paths):self.hold(p)
         need(sum(q.size for q in self.preheld.values())<=2<<30,"RELINK_PREHOLD_BYTES_CAP")

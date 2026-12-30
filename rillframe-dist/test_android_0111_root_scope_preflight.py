@@ -130,6 +130,7 @@ class WorkflowTests(unittest.TestCase):
         self.assertEqual(w.read_bytes(),t.read_bytes());text=w.read_text()
         self.assertIn("root_scope_preflight_only:\n        description: Tiny synthetic root object grammar probe, stop before real link\n        type: boolean\n        default: false",text)
         old,job=text.split("  root_scope_preflight:\n",1)
+        job=job.split("\n  linux_driver_discovery:\n",1)[0]
         self.assertEqual(old.count("inputs.root_scope_preflight_only == false"),2)
         self.assertIn("inputs.root_scope_preflight_only == true",job)
         for name in ("candidate","android_only","root_codegen_witness","resolve_reviewed_candidate_locks_only","use_frozen_four_patch_lock"):

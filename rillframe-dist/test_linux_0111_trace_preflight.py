@@ -60,14 +60,14 @@ class TraceFixtureTests(unittest.TestCase):
         self.assertIn("build_linux_frozen_cli_only:\n        description:",wf)
         self.assertIn("type: boolean\n        default: false",wf.split("build_linux_frozen_cli_only:",1)[1].split("expected_head:",1)[0])
         guards=dict(re.findall(r"^  ([a-z_]+):\n    if: (github\.repository[^\n]+)$",wf,re.M))
-        self.assertEqual(len(guards),7)
+        self.assertEqual(len(guards),8)
         # Resolve only the exact boolean guard grammar, with every actual
         # input combination; do not flatten an OR into contradictory flags.
         suffixes={name:guard.split(" && inputs.",1)[1] for name,guard in guards.items()}
         suffixes={name:"inputs."+tail for name,tail in suffixes.items()}
         names=sorted(set().union(*(set(re.findall(r"inputs\.([a-z_]+)",s)) for s in suffixes.values())))
-        self.assertEqual(len(names),12)
-        admitted=[];android_relink=[];crt=[]
+        self.assertEqual(len(names),13)
+        admitted=[];android_relink=[];crt=[];fixture=[]
         for combination in itertools.product(("true","false"),repeat=len(names)):
             values=dict(zip(names,combination));matched=[]
             for name,s in suffixes.items():
@@ -86,6 +86,12 @@ class TraceFixtureTests(unittest.TestCase):
                 self.assertTrue(not matched or matched==["linux_crt_package_provenance"])
                 if matched:crt.append(values)
             else:self.assertNotIn("linux_crt_package_provenance",matched)
+            if values["observe_android_relink_fixture_only"]=="true":
+                self.assertTrue(not matched or matched==["android_relink_tiny_fixture"])
+                if matched:fixture.append(values)
+            else:self.assertNotIn("android_relink_tiny_fixture",matched)
+        self.assertEqual(len(fixture),1)
+        self.assertEqual({k for k,v in fixture[0].items() if v=="true"},{"candidate","observe_android_relink_fixture_only"})
         self.assertEqual(len(crt),1)
         self.assertEqual({k for k,v in crt[0].items() if v=="true"},{"candidate","observe_linux_crt_only"})
         self.assertEqual(len(admitted),2) # only optional pinned Rust setup differs

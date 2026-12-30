@@ -174,10 +174,11 @@ class Provenance(unittest.TestCase):
         workflow=(root/".github/workflows/rillframe-promote.yml").read_bytes()
         self.assertEqual(workflow,(root/"rillframe-dist/android-0111-material-observation.yml.in").read_bytes())
         lines=[x for x in workflow.decode().splitlines() if x.startswith("    if: github.repository")]
-        self.assertEqual(len(lines),7)
-        self.assertTrue(all("inputs.observe_linux_crt_only == false" in line for line in lines[:-1]))
-        self.assertIn("inputs.observe_linux_crt_only == true",lines[-1])
-        job=workflow.decode().split("  linux_crt_package_provenance:",1)[1]
+        self.assertEqual(len(lines),8)
+        self.assertEqual(sum("inputs.observe_linux_crt_only == false" in line for line in lines),7)
+        self.assertEqual(sum("inputs.observe_linux_crt_only == true" in line for line in lines),1)
+        job=workflow.decode().split("  linux_crt_package_provenance:",1)[1].split("\n  android_relink_tiny_fixture:",1)[0]
+        self.assertIn("inputs.observe_linux_crt_only == true",job.splitlines()[1])
         for forbidden in ("apt-get","setup-rust","cargo ","sdkmanager","sudo ","attest-build","checkout@v"):
             self.assertNotIn(forbidden,job)
         self.assertIn("ImageVersion",job)

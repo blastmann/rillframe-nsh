@@ -52,6 +52,10 @@ on:
         description: Read-only exact original Linux CRT package provenance; no build or release
         type: boolean
         default: false
+      observe_android_relink_fixture_only:
+        description: Tiny owned NDK root diagnostic only; no product Cargo/release
+        type: boolean
+        default: false
       expected_head:
         required: true
         type: string
@@ -63,7 +67,7 @@ permissions:
   actions: read
 jobs:
   observe:
-    if: github.repository == 'blastmann/rillframe-nsh' && github.ref == 'refs/heads/dot/android-0111-release-graph' && github.run_attempt == 1 && inputs.candidate == true && inputs.android_only == true && inputs.resolve_reviewed_candidate_locks_only == false && inputs.root_scope_preflight_only == false && inputs.observe_linux_driver_only == false && inputs.observe_linux_effective_audit_only == false && inputs.prepare_linux_trace_rust == false && inputs.build_linux_frozen_cli_only == false && (inputs.observe_android_relink == false || (inputs.root_codegen_witness == true && inputs.use_frozen_four_patch_lock == true)) && inputs.observe_linux_crt_only == false
+    if: github.repository == 'blastmann/rillframe-nsh' && github.ref == 'refs/heads/dot/android-0111-release-graph' && github.run_attempt == 1 && inputs.candidate == true && inputs.android_only == true && inputs.resolve_reviewed_candidate_locks_only == false && inputs.root_scope_preflight_only == false && inputs.observe_linux_driver_only == false && inputs.observe_linux_effective_audit_only == false && inputs.prepare_linux_trace_rust == false && inputs.build_linux_frozen_cli_only == false && (inputs.observe_android_relink == false || (inputs.root_codegen_witness == true && inputs.use_frozen_four_patch_lock == true)) && inputs.observe_linux_crt_only == false && inputs.observe_android_relink_fixture_only == false
     strategy:
       fail-fast: false
       matrix:
@@ -375,7 +379,7 @@ jobs:
           if-no-files-found: error
           retention-days: 7
   resolve_reviewed_candidate_locks:
-    if: github.repository == 'blastmann/rillframe-nsh' && github.ref == 'refs/heads/dot/android-0111-release-graph' && github.run_attempt == 1 && inputs.resolve_reviewed_candidate_locks_only == true && inputs.candidate == false && inputs.android_only == false && inputs.root_codegen_witness == false && inputs.use_frozen_four_patch_lock == false && inputs.root_scope_preflight_only == false && inputs.observe_linux_driver_only == false && inputs.observe_linux_effective_audit_only == false && inputs.prepare_linux_trace_rust == false && inputs.build_linux_frozen_cli_only == false && inputs.observe_android_relink == false && inputs.observe_linux_crt_only == false
+    if: github.repository == 'blastmann/rillframe-nsh' && github.ref == 'refs/heads/dot/android-0111-release-graph' && github.run_attempt == 1 && inputs.resolve_reviewed_candidate_locks_only == true && inputs.candidate == false && inputs.android_only == false && inputs.root_codegen_witness == false && inputs.use_frozen_four_patch_lock == false && inputs.root_scope_preflight_only == false && inputs.observe_linux_driver_only == false && inputs.observe_linux_effective_audit_only == false && inputs.prepare_linux_trace_rust == false && inputs.build_linux_frozen_cli_only == false && inputs.observe_android_relink == false && inputs.observe_linux_crt_only == false && inputs.observe_android_relink_fixture_only == false
     runs-on: ubuntu-24.04
     timeout-minutes: 50
     permissions:
@@ -488,7 +492,7 @@ jobs:
           if-no-files-found: error
           retention-days: 7
   root_scope_preflight:
-    if: github.repository == 'blastmann/rillframe-nsh' && github.ref == 'refs/heads/dot/android-0111-release-graph' && github.run_attempt == 1 && inputs.root_scope_preflight_only == true && inputs.candidate == false && inputs.android_only == false && inputs.root_codegen_witness == false && inputs.resolve_reviewed_candidate_locks_only == false && inputs.use_frozen_four_patch_lock == false && inputs.observe_linux_driver_only == false && inputs.observe_linux_effective_audit_only == false && inputs.prepare_linux_trace_rust == false && inputs.build_linux_frozen_cli_only == false && inputs.observe_android_relink == false && inputs.observe_linux_crt_only == false
+    if: github.repository == 'blastmann/rillframe-nsh' && github.ref == 'refs/heads/dot/android-0111-release-graph' && github.run_attempt == 1 && inputs.root_scope_preflight_only == true && inputs.candidate == false && inputs.android_only == false && inputs.root_codegen_witness == false && inputs.resolve_reviewed_candidate_locks_only == false && inputs.use_frozen_four_patch_lock == false && inputs.observe_linux_driver_only == false && inputs.observe_linux_effective_audit_only == false && inputs.prepare_linux_trace_rust == false && inputs.build_linux_frozen_cli_only == false && inputs.observe_android_relink == false && inputs.observe_linux_crt_only == false && inputs.observe_android_relink_fixture_only == false
     runs-on: ubuntu-24.04
     timeout-minutes: 12
     permissions:
@@ -547,7 +551,7 @@ jobs:
           retention-days: 7
 
   linux_driver_discovery:
-    if: github.repository == 'blastmann/rillframe-nsh' && github.ref == 'refs/heads/dot/android-0111-release-graph' && github.run_attempt == 1 && inputs.candidate == true && inputs.android_only == false && inputs.root_codegen_witness == false && inputs.resolve_reviewed_candidate_locks_only == false && inputs.use_frozen_four_patch_lock == false && inputs.root_scope_preflight_only == false && inputs.observe_linux_driver_only == true && inputs.observe_linux_effective_audit_only == false && inputs.prepare_linux_trace_rust == false && inputs.build_linux_frozen_cli_only == false && inputs.observe_android_relink == false && inputs.observe_linux_crt_only == false
+    if: github.repository == 'blastmann/rillframe-nsh' && github.ref == 'refs/heads/dot/android-0111-release-graph' && github.run_attempt == 1 && inputs.candidate == true && inputs.android_only == false && inputs.root_codegen_witness == false && inputs.resolve_reviewed_candidate_locks_only == false && inputs.use_frozen_four_patch_lock == false && inputs.root_scope_preflight_only == false && inputs.observe_linux_driver_only == true && inputs.observe_linux_effective_audit_only == false && inputs.prepare_linux_trace_rust == false && inputs.build_linux_frozen_cli_only == false && inputs.observe_android_relink == false && inputs.observe_linux_crt_only == false && inputs.observe_android_relink_fixture_only == false
     runs-on: ubuntu-24.04
     timeout-minutes: 2
     permissions:
@@ -598,7 +602,7 @@ jobs:
           retention-days: 7
 
   linux_effective_audit_preflight:
-    if: github.repository == 'blastmann/rillframe-nsh' && github.ref == 'refs/heads/dot/android-0111-release-graph' && github.run_attempt == 1 && inputs.candidate == true && inputs.android_only == false && inputs.root_codegen_witness == false && inputs.resolve_reviewed_candidate_locks_only == false && inputs.use_frozen_four_patch_lock == false && inputs.root_scope_preflight_only == false && inputs.observe_linux_driver_only == false && inputs.observe_linux_effective_audit_only == true && inputs.build_linux_frozen_cli_only == false && inputs.observe_android_relink == false && inputs.observe_linux_crt_only == false
+    if: github.repository == 'blastmann/rillframe-nsh' && github.ref == 'refs/heads/dot/android-0111-release-graph' && github.run_attempt == 1 && inputs.candidate == true && inputs.android_only == false && inputs.root_codegen_witness == false && inputs.resolve_reviewed_candidate_locks_only == false && inputs.use_frozen_four_patch_lock == false && inputs.root_scope_preflight_only == false && inputs.observe_linux_driver_only == false && inputs.observe_linux_effective_audit_only == true && inputs.build_linux_frozen_cli_only == false && inputs.observe_android_relink == false && inputs.observe_linux_crt_only == false && inputs.observe_android_relink_fixture_only == false
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     permissions:
@@ -683,7 +687,7 @@ jobs:
           retention-days: 7
 
   linux_frozen_cli:
-    if: github.repository == 'blastmann/rillframe-nsh' && github.ref == 'refs/heads/dot/android-0111-release-graph' && github.run_attempt == 1 && inputs.candidate == true && inputs.android_only == false && inputs.root_codegen_witness == true && inputs.resolve_reviewed_candidate_locks_only == false && inputs.use_frozen_four_patch_lock == true && inputs.root_scope_preflight_only == false && inputs.observe_linux_driver_only == false && inputs.observe_linux_effective_audit_only == false && inputs.build_linux_frozen_cli_only == true && inputs.observe_android_relink == false && inputs.observe_linux_crt_only == false
+    if: github.repository == 'blastmann/rillframe-nsh' && github.ref == 'refs/heads/dot/android-0111-release-graph' && github.run_attempt == 1 && inputs.candidate == true && inputs.android_only == false && inputs.root_codegen_witness == true && inputs.resolve_reviewed_candidate_locks_only == false && inputs.use_frozen_four_patch_lock == true && inputs.root_scope_preflight_only == false && inputs.observe_linux_driver_only == false && inputs.observe_linux_effective_audit_only == false && inputs.build_linux_frozen_cli_only == true && inputs.observe_android_relink == false && inputs.observe_linux_crt_only == false && inputs.observe_android_relink_fixture_only == false
     runs-on: ubuntu-24.04
     timeout-minutes: 150
     permissions:
@@ -870,7 +874,7 @@ jobs:
           retention-days: 7
 
   linux_crt_package_provenance:
-    if: github.repository == 'blastmann/rillframe-nsh' && github.ref == 'refs/heads/dot/android-0111-release-graph' && github.run_attempt == 1 && inputs.candidate == true && inputs.observe_linux_crt_only == true && inputs.android_only == false && inputs.root_codegen_witness == false && inputs.resolve_reviewed_candidate_locks_only == false && inputs.use_frozen_four_patch_lock == false && inputs.root_scope_preflight_only == false && inputs.observe_linux_driver_only == false && inputs.observe_linux_effective_audit_only == false && inputs.prepare_linux_trace_rust == false && inputs.build_linux_frozen_cli_only == false && inputs.observe_android_relink == false
+    if: github.repository == 'blastmann/rillframe-nsh' && github.ref == 'refs/heads/dot/android-0111-release-graph' && github.run_attempt == 1 && inputs.candidate == true && inputs.observe_linux_crt_only == true && inputs.android_only == false && inputs.root_codegen_witness == false && inputs.resolve_reviewed_candidate_locks_only == false && inputs.use_frozen_four_patch_lock == false && inputs.root_scope_preflight_only == false && inputs.observe_linux_driver_only == false && inputs.observe_linux_effective_audit_only == false && inputs.prepare_linux_trace_rust == false && inputs.build_linux_frozen_cli_only == false && inputs.observe_android_relink == false && inputs.observe_android_relink_fixture_only == false
     runs-on: ubuntu-24.04
     timeout-minutes: 3
     permissions:
@@ -921,3 +925,86 @@ jobs:
           if-no-files-found: error
           retention-days: 7
           overwrite: false
+
+  android_relink_tiny_fixture:
+    if: github.repository == 'blastmann/rillframe-nsh' && github.ref == 'refs/heads/dot/android-0111-release-graph' && github.run_attempt == 1 && inputs.candidate == true && inputs.observe_android_relink_fixture_only == true && inputs.android_only == false && inputs.root_codegen_witness == false && inputs.resolve_reviewed_candidate_locks_only == false && inputs.use_frozen_four_patch_lock == false && inputs.root_scope_preflight_only == false && inputs.observe_linux_driver_only == false && inputs.observe_linux_effective_audit_only == false && inputs.prepare_linux_trace_rust == false && inputs.build_linux_frozen_cli_only == false && inputs.observe_android_relink == false && inputs.observe_linux_crt_only == false
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    permissions:
+      contents: read
+      actions: read
+      id-token: write
+      attestations: write
+    env:
+      ANDROID_RELINK_FIXTURE_ONLY: 'true'
+      NSH_AUDIT_PART: android
+      # Internal guards share the exact held-tool preflight, not a product lock.
+      NSH_AUDIT_ROOT_WITNESS: '1'
+      NSH_AUDIT_ROOT_RELINK: '1'
+      NSH_USE_FROZEN_FOUR_PATCH_LOCK: 'true'
+      ROOT_CODEGEN_WITNESS: 'true'
+      EXPECTED_HEAD: ${{ inputs.expected_head }}
+      EXPECTED_TREE: ${{ inputs.expected_tree }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+          sparse-checkout-cone-mode: false
+          sparse-checkout: |
+            rillframe-dist/android_0111_relink_fixture.py
+            rillframe-dist/test_android_0111_relink_fixture.py
+            rillframe-dist/android_0111_actual_relink_capture.py
+            rillframe-dist/android_0111_root_link_witness.py
+            rillframe-dist/android_0111_root_driver_pins.py
+            rillframe-dist/android_0111_relink_trusted_caller.py
+            rillframe-dist/android_0111_relink_witness_plan.py
+            rillframe-dist/android_0111_lld_dependency_capture.py
+            rillframe-dist/android_0111_preinstalled_sdk.py
+            rillframe-dist/android-0111-material-observation.yml.in
+            .github/workflows/rillframe-promote.yml
+      - name: Gate exact reviewed tiny fixture identity and source tests
+        shell: bash
+        run: |
+          set -euo pipefail
+          [[ "$RUNNER_ENVIRONMENT" = github-hosted && "$GITHUB_REPOSITORY" = blastmann/rillframe-nsh && "$GITHUB_EVENT_NAME" = workflow_dispatch && "$GITHUB_REF" = refs/heads/dot/android-0111-release-graph && "$GITHUB_RUN_ATTEMPT" = 1 ]]
+          [[ "$ANDROID_RELINK_FIXTURE_ONLY" = true && "$EXPECTED_HEAD" =~ ^[0-9a-f]{40}$ && "$EXPECTED_TREE" =~ ^[0-9a-f]{40}$ ]]
+          [[ "$GITHUB_SHA" = "$EXPECTED_HEAD" && "$(git rev-parse HEAD)" = "$EXPECTED_HEAD" && "$(git rev-parse HEAD^{tree})" = "$EXPECTED_TREE" ]]
+          [[ -z "$(git status --porcelain --untracked-files=no)" ]]
+          [[ "$ImageOS" = ubuntu24 && "$ImageVersion" = 20261129.29.1 && "$(uname -m)" = x86_64 ]]
+          cmp rillframe-dist/android-0111-material-observation.yml.in .github/workflows/rillframe-promote.yml
+          (cd rillframe-dist && python3 -B -m unittest test_android_0111_relink_fixture -q)
+      - name: Verify exact already installed SDK and held NDK tools
+        shell: bash
+        run: |
+          set -euo pipefail
+          umask 077
+          [[ -x /usr/bin/strace && -f /usr/bin/strace ]]
+          sdk="$RUNNER_TEMP/android-sdk-view"
+          python3 -B rillframe-dist/android_0111_preinstalled_sdk.py --view "$sdk" --receipt evidence/preinstalled-sdk.json
+          python3 -B rillframe-dist/android_0111_root_driver_pins.py > "$RUNNER_TEMP/nsh-0111-root-driver-pins.json"
+          python3 -B rillframe-dist/android_0111_actual_relink_capture.py --preflight
+          cp -- "$RUNNER_TEMP/nsh-0111-android-relink-preflight.json" evidence/android-relink-preflight.json
+      - name: Actual one tiny owned Android C object and root trace diagnostic
+        shell: bash
+        run: |
+          set -euo pipefail
+          umask 077
+          python3 -B rillframe-dist/android_0111_relink_fixture.py
+          python3 -B rillframe-dist/android_0111_preinstalled_sdk.py --view "$RUNNER_TEMP/android-sdk-view" --receipt evidence/preinstalled-sdk.json --recheck
+          [[ -f evidence/android-relink-fixture.json && ! -L evidence/android-relink-fixture.json && "$(wc -c < evidence/android-relink-fixture.json)" -le 65536 ]]
+          sha256sum evidence/preinstalled-sdk.json evidence/android-relink-preflight.json evidence/android-relink-fixture.json > evidence/fixture-subject-checksums.txt
+      - name: Attest exact tiny diagnostic receipts only
+        uses: actions/attest-build-provenance@977bb373ede98d70efdf65b84cb5f73e068dcc2a
+        with:
+          subject-checksums: evidence/fixture-subject-checksums.txt
+      - name: Retain bounded diagnostic only, not product or raw trace
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+        with:
+          name: android-0111-tiny-root-fixture-${{ github.run_attempt }}
+          path: |
+            evidence/preinstalled-sdk.json
+            evidence/android-relink-preflight.json
+            evidence/android-relink-fixture.json
+            evidence/fixture-subject-checksums.txt
+          if-no-files-found: error
+          retention-days: 7

@@ -383,3 +383,41 @@ hash remains the primary identity. Unknown output is NONPASS with
 only finite known-shape flags, size and digest; this is not a claim
 that the prior unknown line matched any form, nor that actual
 relink or release succeeded.
+
+### Actual first-link evidence and targeted diagnostic-only follow-up
+
+Run 52749112926/job 163261291698 (93522f88) passed the held tool
+preflight, frozen graph, three ABI product builds and eight-subject
+attestation. Artifact 18240789605 (93,479,276-byte ZIP, SHA-256
+`5b0febf7aa641b98fdeca5023d7d128865d600d1dffd9a528d46ad06c7a9ca2c`)
+contains a new AAR, not the earlier frozen candidate bytes. All
+three conditional second links were NOT_RUN: prehold status
+`RELINK_INPUT_SCOPE` in effective preflight and independent
+first trace `RELINK_UNKNOWN_ACCESS_OR_EXEC` despite actual first
+driver/tracer exit zero and drained owned groups. First depfiles
+contained 388/387/389 held inputs; 386/385/387 were discovered after
+first access. No raw traces were retained in the artifact. The
+prior successful first products are not evidence of second link
+or distribution rights.
+
+The exact Android LLVM fork [Linux.cpp](https://android.googlesource.com/toolchain/llvm-project/+/9f872551d3c681d06fd303b36f16ed5c274735eb/clang/lib/Driver/ToolChains/Linux.cpp)
+derives a sysroot using ClangDir plus /../sysroot, and the
+[ToolChain.cpp](https://android.googlesource.com/toolchain/llvm-project/+/9f872551d3c681d06fd303b36f16ed5c274735eb/clang/lib/Driver/ToolChain.cpp)
+forwards generated library search arguments. This is one plausible
+source-derived alias, not proof of the actual rejected path. No
+alias is admitted by the new source.
+
+The new existing-workflow opt-in `observe_android_relink_fixture_only`
+is default-false and mutually exclusive with all seven historical
+jobs. It uses already installed exact SDK/NDK/tracer and the same
+held help/version preflight, without upstream checkout, package
+installation, Rust setup, Cargo, Kotlin, or any product task. One
+tiny source object is compiled for aarch64 API28, a single actual
+shared root link uses the exact driver, disabled default config,
+Android libraries, depfile and map and the existing tracer. It
+records only finite prehold role/scope and trace shape diagnostics
+plus bounded identity hashes; raw scratch and outputs are never
+uploaded. It does not execute the object or attempt a second
+link, and reports diagnostic observations, not product admission.
+Existing producer mode behavior and scope rejection remain
+unchanged, and all authority flags remain false.

@@ -24,10 +24,16 @@ def require_admission(env):
     return policy()
 def source_first_policy():
     native=N["native_policy"]()
-    return {"schema":1,"scope":"STANDARD_NATIVE_SOURCE_FIRST_ONLY","compilePolicy":policy(),"nativePolicySha256":N["POLICY_SHA256"],"layoutRequired":True,"sameTargetOneCompile":True,"sourceExeAllowedImports":native["sourceExeAllowedImports"],"heldThroughProduct":True,"productBuildAuthorizedByThisGate":False,"testExecutionAuthorizedByThisGate":False,"nativeLoadAuthorized":False,"releaseAuthorized":False}
+    return {"schema":1,"scope":"STANDARD_NATIVE_SOURCE_FIRST_ONLY","compilePolicy":policy(),"nativePolicySha256":N["POLICY_SHA256"],"layoutRequired":True,"sameTargetOneCompile":True,"noAmbientWrappersOrAlternateBuildLayout":True,"sourceExeAllowedImports":native["sourceExeAllowedImports"],"heldThroughProduct":True,"productBuildAuthorizedByThisGate":False,"testExecutionAuthorizedByThisGate":False,"nativeLoadAuthorized":False,"releaseAuthorized":False}
+def reject_ambient_source_first(env):
+    # Keep exact real toolchain and canonical layout. Empty/alias keys
+    # are rejected too: environment names on Windows are case-insensitive.
+    forbidden={"RUSTC_WRAPPER","RUSTC_WORKSPACE_WRAPPER","__CARGO_DEFAULT_LIB_METADATA","CARGO_BUILD_BUILD_DIR","CARGO_UNSTABLE_BUILD_DIR_NEW_LAYOUT"}
+    need(not any(k.upper() in forbidden for k in env))
 def require_source_first_admission(env):
     prospective=source_first_policy()
     need(SOURCE_FIRST_POLICY_SHA256 is not None and sha(canonical(prospective))==SOURCE_FIRST_POLICY_SHA256 and env.get(MODE,"false")=="false" and env.get("RF_STANDARD_USER_NATIVE_0111")=="true" and all(env.get(k,"false")=="false" for k in OTHERS if k!="RF_STANDARD_USER_NATIVE_0111"))
+    reject_ambient_source_first(env)
     N["require_admission"](env);identity=O["hosted_identity"](env,env.get("GITHUB_SHA",""),env.get("RF_EXPECTED_RECIPE_TREE",""))
     runner=Path(env["RUNNER_TEMP"]).resolve(strict=True)
     C=runpy.run_path(str(HERE/"windows-0111-standard-user-native-caller.py"))
@@ -207,6 +213,7 @@ class HeldSourceFirst:
         # Same in-memory live held file and current immutable receipt, not
         # a path or metadata-only substitute from another invocation.
         approved,identity,layout,step=require_source_first_admission(env)
+        need(all(self.receipt[k]==identity[k] for k in ("recipeHeadSha","recipeTree","runId","runAttempt")) and self.receipt["layoutReceiptSha256"]==sha(layout) and self.receipt["layoutStepSha256"]==sha(canonical(step)))
         validate_source_first_receipt(self.receipt,plan)
         need(self.receipt_path==work/"standard-source-first.json" and self.receipt_path.read_bytes()==canonical(self.receipt))
         return self._verify_live(root,target,work)
@@ -227,10 +234,10 @@ def validate_source_first_receipt(row,plan):
     expected=source_first_policy();need(SOURCE_FIRST_POLICY_SHA256 is not None and sha(canonical(expected))==SOURCE_FIRST_POLICY_SHA256)
     need(keys(row,"schema scope repository recipeRef recipeHeadSha recipeTree validatedSourceRevision validatedSourceTree sourceRunId sourceRunAttempt combinedSourceRevision combinedSourceTree combinedResolverReceiptSha256 cargoLockSha256 workflowPath runId runAttempt status failedStage policySha256 sourceFirstPolicySha256 toolchain graphSha256 layoutReceiptSha256 layoutStepSha256 pkgid capture postJobReadback compile failureReason postCompileProgress liveHoldEstablishedForProduct productBuildAuthorized nativeLoadAuthorized testExecutionAuthorized releaseAuthorized"))
     H=runpy.run_path(str(HERE/"windows-0111-native-host-preflight.py"));need(H["stable_toolchain_projection"](row["toolchain"])==expected["compilePolicy"]["stableToolchain"])
-    need(row["schema"]==1 and row["scope"]=="STANDARD_NATIVE_SOURCE_FIRST_ONLY" and row["status"]=="ACTUAL_SOURCE_COMPILE_ONLY_REVIEW_REQUIRED" and row["failedStage"] is None and row["failureReason"] is None and row["sourceFirstPolicySha256"]==SOURCE_FIRST_POLICY_SHA256 and row["policySha256"]==POLICY_SHA256)
+    need(type(row["schema"]) is int and row["schema"]==1 and row["scope"]=="STANDARD_NATIVE_SOURCE_FIRST_ONLY" and row["status"]=="ACTUAL_SOURCE_COMPILE_ONLY_REVIEW_REQUIRED" and row["failedStage"] is None and row["failureReason"] is None and row["sourceFirstPolicySha256"]==SOURCE_FIRST_POLICY_SHA256 and row["policySha256"]==POLICY_SHA256)
     c=plan["currentSameRun"];p=c["candidatePlan"]
     need(row["repository"]==O["REPO"] and row["recipeRef"]==O["COMBINED_REF"] and row["workflowPath"]==O["WORKFLOW"] and row["combinedSourceRevision"]==p["source"]==M["SOURCE"] and row["combinedSourceTree"]==p["tree"]==M["TREE"] and row["cargoLockSha256"]==p["lockSha256"]==M["LOCK"] and row["combinedResolverReceiptSha256"]==O["COMBINED_RESOLVER"] and row["validatedSourceRevision"]==O["SOURCE"] and row["validatedSourceTree"]==O["SOURCE_TREE"] and row["sourceRunId"]==52571014046 and row["sourceRunAttempt"]==1)
-    need(row["recipeHeadSha"]==p["recipeHead"] and row["recipeTree"]==p["recipeTree"] and row["runId"]==p["runId"] and row["graphSha256"]==c["exactGraphSha256"] and row["layoutReceiptSha256"]==c["currentLayoutReceiptSha256"] and row["layoutStepSha256"]==c["currentLayoutExternalStepSha256"] and row["runAttempt"]==1)
+    need(row["recipeHeadSha"]==p["recipeHead"] and row["recipeTree"]==p["recipeTree"] and row["runId"]==p["runId"] and row["graphSha256"]==c["exactGraphSha256"] and row["layoutReceiptSha256"]==c["currentLayoutReceiptSha256"] and row["layoutStepSha256"]==c["currentLayoutExternalStepSha256"] and type(row["runAttempt"]) is int and row["runAttempt"]==1 and integer(row["runId"],1))
     need(all(row[k] is False for k in ("productBuildAuthorized","nativeLoadAuthorized","testExecutionAuthorized","releaseAuthorized")) and row["liveHoldEstablishedForProduct"] is True)
     child=validate_child(row["compile"]);validate_capture(row["capture"],canonical(child));qualify_compile(row["capture"],child)
     readback=row["postJobReadback"];need(keys(readback,"drain childResultStatus streams childStreamMatch") and readback["drain"]=="NATURAL" and readback["childResultStatus"]=="VALID" and readback["childStreamMatch"] is True and readback["streams"]=={k:child[k] for k in ("cargoJson","cargoStderr","cargoMessages","stderrDiagnostic")})

@@ -78,6 +78,10 @@ class Tests(unittest.TestCase):
         with patch.dict(g,{"SOURCE_FIRST_POLICY_SHA256":D["sha"](D["canonical"](p))}):
             for e in ({},{D["MODE"]:"true","RF_STANDARD_USER_NATIVE_0111":"true"},{"RF_STANDARD_USER_NATIVE_0111":"true","RF_NATIVE_0111":"true"}):
                 with self.assertRaises(ValueError):D["require_source_first_admission"](e)
+    def test_source_first_reject_ambient_wrapper_or_layout(self):
+        D["reject_ambient_source_first"]({"RUSTC":"exact","CARGO_TARGET_DIR":"exact"})
+        for name in ("RUSTC_WRAPPER","Rustc_Workspace_Wrapper","__CARGO_DEFAULT_LIB_METADATA","cargo_build_build_dir","CARGO_UNSTABLE_BUILD_DIR_NEW_LAYOUT"):
+            with self.assertRaises(ValueError):D["reject_ambient_source_first"]({name:""})
     def test_postflight_finite_failure_stages(self):
         raw=D["canonical"]({"reason":"build-finished","success":True})
         def summary(b):return {"present":True,"full":True,"bytes":len(b),"capturedBytes":len(b),"sha256":D["sha"](b)}
@@ -119,17 +123,27 @@ class Tests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as td:
             work=Path(td).resolve();target=work/"cargo";target.mkdir();exe=target/"test.exe";exe.write_bytes(b"exact executable")
             physical=(1,2,3,16,4,5);meta=M["file_meta"](exe);imports=["kernel32.dll"]
-            row={"compile":{"actualTestExe":meta},"postCompileProgress":{"peImports":{"count":1,"canonicalSha256":D["sha"](D["canonical"](imports))}}};rp=work/"standard-source-first.json";rp.write_bytes(D["canonical"](row))
+            identity={"recipeHeadSha":"a"*40,"recipeTree":"b"*40,"runId":12,"runAttempt":1};layout=b"layout";step={"x":"step"}
+            row={**identity,"layoutReceiptSha256":D["sha"](layout),"layoutStepSha256":D["sha"](D["canonical"](step)),"compile":{"actualTestExe":meta},"postCompileProgress":{"peImports":{"count":1,"canonicalSha256":D["sha"](D["canonical"](imports))}}};rp=work/"standard-source-first.json";rp.write_bytes(D["canonical"](row))
             hold={"handle":3,"identity":physical,"path":exe,"meta":meta,"chunks":lambda:iter((exe.read_bytes(),))}
             da={"handle":1,"identity":(1,1,1),"path":work};db={"handle":2,"identity":(1,2,2),"path":target}
             class API:
                 def file_identity(self,h,directory):return {1:da["identity"],2:db["identity"],3:physical}[h]
             frame=D["HeldSourceFirst"](row,exe,physical,imports,hold,[da,db],API(),{"canonical":lambda p:p},rp)
             g=frame.verify.__globals__
-            with patch.dict(g,{"ROOT":work,"require_source_first_admission":lambda env:(None,None,None,None),"validate_source_first_receipt":lambda row,plan:row}):
+            with patch.dict(g,{"ROOT":work,"require_source_first_admission":lambda env:(None,identity,layout,step),"validate_source_first_receipt":lambda row,plan:row}):
                 self.assertEqual(frame.verify(None,work,target,work,{}),(exe,row,imports))
+                for changed in (identity|{"runId":13},identity|{"recipeHeadSha":"c"*40}):
+                    with patch.dict(g,{"require_source_first_admission":lambda env:(None,changed,layout,step)}):
+                        with self.assertRaises(ValueError):frame.verify(None,work,target,work,{})
+                with patch.dict(g,{"require_source_first_admission":lambda env:(None,identity,b"other layout",step)}):
+                    with self.assertRaises(ValueError):frame.verify(None,work,target,work,{})
                 frame.physical=(1,2,4,16,4,5)
                 with self.assertRaises(ValueError):frame.verify(None,work,target,work,{})
+    def test_retired_standard_direct_compile(self):
+        # No prior plan, path or API is accessed before the hard reject.
+        with self.assertRaisesRegex(ValueError,"STANDARD_SOURCE_COMPILE_RETIRED_USE_SOURCE_FIRST"):
+            M["compile_source_child"](None,None,None,None,None,None,standard=True)
     def test_source_first_order_no_second_compile(self):
         tree=ast.parse((H/"observe-windows-0111-producer.py").read_text());m=next(n for n in tree.body if isinstance(n,ast.FunctionDef) and n.name=="producer_main")
         call=lambda text:[n.lineno for n in ast.walk(m) if isinstance(n,ast.Call) and text in ast.unparse(n.func)]

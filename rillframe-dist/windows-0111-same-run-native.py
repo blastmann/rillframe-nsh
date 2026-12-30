@@ -186,12 +186,12 @@ def require_standard_source_policy(policy,plan):
     return expected
 def compile_source_child(plan_path,policy_path,root,target,cargo,work,*,standard=False):
     """Actual future child is itself in existing parent's owned Job."""
-    if standard:runpy.run_path(str(HERE/"windows-0111-standard-user-native-runtime.py"))["require_admission"]()
-    else:need(NATIVE_POLICY_SHA256 is not None,"SAME_RUN_NATIVE_OWNER_POLICY_NOT_ADMITTED")
+    # Retired standard standalone entry cannot trigger a duplicate compile.
+    # The separate exact pre-product source-first child is the only route.
+    need(not standard,"STANDARD_SOURCE_COMPILE_RETIRED_USE_SOURCE_FIRST")
+    need(NATIVE_POLICY_SHA256 is not None,"SAME_RUN_NATIVE_OWNER_POLICY_NOT_ADMITTED")
     plan=read_canonical(plan_path);policy=read_canonical(policy_path)
-    if standard:require_standard_source_policy(policy,plan)
-    else:
-        require_native_admission(policy,plan);need(OWNER["require_hosted"](os.environ)==policy,"held source child owner policy")
+    require_native_admission(policy,plan);need(OWNER["require_hosted"](os.environ)==policy,"held source child owner policy")
     root=Path(root);target=Path(target);work=Path(work);cargo=recipe_file(cargo)
     need(Path(os.environ["CARGO_TARGET_DIR"])==target and target==work/"cargo" and file_meta(cargo)["sha256"]==policy["cargoSha256"],"source compile pinned target/tool")
     need(sha((root/"Cargo.lock").read_bytes().replace(b"\r\n",b"\n"))==LOCK,"source compile immutable lock")

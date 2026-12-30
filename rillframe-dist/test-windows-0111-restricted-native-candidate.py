@@ -125,7 +125,7 @@ class CandidateSource(unittest.TestCase):
         O=runpy.run_path(str(HERE/"observe-windows-0111-producer.py"))
         failure=M["BaselineNonpass"]("restricted-child-capture",None,d)
         rec=O["baseline_failure_record"]({"recipeHeadSha":"a"*40,"recipeTree":"b"*40,"runId":123},{"scope":"windows-0111-hosted-restricted-helper-baseline-only"},M,failure,"HOST_PROBE_EXCLUDES_PINNED_SETUP_ACTION_VERSION_PROBES")
-        self.assertEqual(rec["schema"],4);self.assertEqual(rec["captureDiagnostic"],d);self.assertIsNone(rec["launchDiagnostic"])
+        self.assertEqual(rec["schema"],5);self.assertEqual(rec["captureDiagnostic"],d);self.assertIsNone(rec["launchDiagnostic"])
         for key in ("candidateLoaded","cargoInvoked","nativeLoadAuthorized","releaseAuthorized","retentionAuthorized"):self.assertIs(rec[key],False)
         for bad in (dict(d,childStage="private"),dict(d,stderrEof=False),dict(d,stderrBytes=1),dict(d,rootExitCode=True),dict(d,stdoutBytes=(64<<10)+2),dict(d,api="CreateProcessAsUserW",errorCode=5,errorSource="ctypes-last-error"),dict(d,resumeResult=0xffffffff),dict(d,controlWriteState="PENDING"),dict(d,raw="private")):
             with self.assertRaises(ValueError):M["validate_capture_diagnostic"](bad)
@@ -171,7 +171,9 @@ class CandidateSource(unittest.TestCase):
         rows.append(mk("ancestor","a"*64,identity="c"*64,descriptor="d"*64,mask=0x1000a0,mandatory="e"*64,outcome="PASS"))
         for role,mask in (("window-station",0x2037f),("desktop",0x201ff)):
             rows.append(mk(role,sh(role.encode("ascii")),identity="c"*64,descriptor="d"*64,mask=mask,outcome="PASS",station_visible=False if role=="window-station" else None))
-        report=dict(R["empty_startup_prerequisites"](),rows=rows,tokenIntegritySha256="f"*64,tokenMandatoryPolicy=1,tokenIdentitySha256="1"*64,tokenEffectiveStateSha256="2"*64,restoredThreadToken=True,status="PASS")
+        token=dict(R["empty_token_trace"](),stage="verified",assigned=True,verified=True,restoreStage="restored")
+        owned=dict(R["empty_owned_ui"](),stage="owned-active",stationDaclVerified=True,desktopDaclVerified=True,binding=R["ui_binding"](rows))
+        report=dict(R["empty_startup_prerequisites"](),rows=rows,tokenIntegritySha256="f"*64,tokenMandatoryPolicy=1,tokenIdentitySha256="1"*64,tokenEffectiveStateSha256="2"*64,restoredThreadToken=True,status="PASS",tokenInitial=dict(token),tokenAccess=dict(token),ownedUI=owned)
         verify=lambda r:R["validate_prerequisites"](r,complete=True,module_pins=pins)
         self.assertEqual(verify(report),report)
         for mutate in (lambda x:x.update(restoredThreadToken=False),lambda x:x["rows"].pop(),lambda x:x["rows"][0].update(identitySha256="f"*64),lambda x:x["rows"][0].update(mandatoryLabelSha256=None),lambda x:x["rows"][0].update(requestedMask=1),lambda x:x["rows"][0].update(outcome="DENIED",win32Error=5,phase="restricted-open"),lambda x:x["rows"][0].update(keySha256=x["rows"][1]["keySha256"]),lambda x:x["rows"][-1].update(role="window-station"),lambda x:x["rows"][-1].update(rawPath="private")):
@@ -183,7 +185,7 @@ class CandidateSource(unittest.TestCase):
         failure=R["BaselineNonpass"]("startup-prerequisites",prerequisites=bad)
         O=runpy.run_path(str(HERE/"observe-windows-0111-producer.py"))
         rec=O["baseline_failure_record"]({"recipeHeadSha":"a"*40,"recipeTree":"b"*40,"runId":123},{"scope":"windows-0111-hosted-restricted-helper-baseline-only"},R,failure,"HOST_PROBE_EXCLUDES_PINNED_SETUP_ACTION_VERSION_PROBES")
-        self.assertEqual(rec["schema"],4);self.assertEqual(rec["startupPrerequisites"],bad);self.assertFalse(rec["candidateLoaded"]);self.assertFalse(rec["cargoInvoked"])
+        self.assertEqual(rec["schema"],5);self.assertEqual(rec["startupPrerequisites"],bad);self.assertFalse(rec["candidateLoaded"]);self.assertFalse(rec["cargoInvoked"])
         with self.assertRaises(ValueError):R["BaselineNonpass"]("restricted-child-launch",prerequisites=bad)
     def test_startup_prerequisite_actual_owner_flow_mock_denial_and_visible_station(self):
         R=M; P=runpy.run_path(str(HERE/"windows-0111-native-host-policy-candidate.py"))
@@ -213,10 +215,10 @@ class CandidateSource(unittest.TestCase):
             def ui_snapshot(self,role):return (123,role,"WindowStation" if role=="window-station" else "Desktop",int(self.visible) if role=="window-station" else None)
             def ui_dacl(self,h):return b"descriptor"
             @contextmanager
-            def same_impersonation(self,imp,expected):
-                self.assert_token=(imp,expected);self.active=True
+            def same_impersonation(self,imp,expected,trace):
+                self.assert_token=(imp,expected);self.active=True;trace.update(stage="verified",assigned=True,verified=True)
                 try:yield
-                finally:self.active=False
+                finally:self.active=False;trace.update(restoreStage="restored")
             def file_open(self,path,held,directory,mask):
                 if not self.active:raise AssertionError("unrestricted open")
                 self.opened.append(("file",path,mask))
@@ -227,6 +229,9 @@ class CandidateSource(unittest.TestCase):
         from contextlib import ExitStack
         for visible,denial in ((False,False),(False,True),(True,False)):
             report=R["empty_startup_prerequisites"]();probe=Probe(visible,denial);fn=R["probe_startup_prerequisites"]
+            report["tokenInitial"].update(stage="verified",assigned=True,verified=True,restoreStage="restored")
+            if not visible:
+                report["ownedUI"].update(stage="owned-active",stationDaclVerified=True,desktopDaclVerified=True,binding={role:{"identitySha256":R["sha"](R["canonical_json"](list(probe.ui_snapshot(role)[1:]))),"descriptorSha256":R["sha"](b"descriptor")} for role in R["UI_MASKS"]})
             with patch.dict(fn.__globals__,{"StartupAPIs":lambda a,ns:probe,"canonical":lambda p:p}),ExitStack() as stack:
                 if visible or denial:
                     with self.assertRaises(ValueError):fn(API(),{},1,2,state,groups,{},stack,report,pins)
@@ -238,6 +243,123 @@ class CandidateSource(unittest.TestCase):
             if visible:
                 self.assertFalse(any(x[0]=="ui" for x in probe.opened));self.assertTrue(next(r for r in report["rows"] if r["role"]=="window-station")["stationVisible"])
             self.assertEqual(report["status"],"NONPASS" if visible or denial else "PASS")
+    def test_owned_ui_dacl_names_and_context_restoration_failures(self):
+        import os
+        from contextlib import contextmanager
+        R=M;nonce="1"*32;names=R["station_names"](nonce)
+        user="S-1-5-21-1-2-3-1001"
+        self.assertEqual(R["exact_ui_sddl"](user,"window-station"),"D:P(A;;0x0002037f;;;"+user+")(A;;0x0002037f;;;BU)")
+        self.assertEqual(R["exact_ui_sddl"](user,"desktop"),"D:P(A;;0x000201ff;;;"+user+")(A;;0x000201ff;;;BU)")
+        for invalid in ("S-1-5-32-545","BU","S-1-5-21-1)(A;;GA;;;WD)"):
+            with self.assertRaises(ValueError):R["exact_ui_sddl"](invalid,"desktop")
+        token=dict(R["empty_token_trace"](),stage="verified",assigned=True,verified=True,restoreStage="restored")
+        state=self.token(1);impstate=self.token(2,"c")
+        class Probe:
+            def __init__(self,fail):
+                self.fail=fail;self.st=1;self.dt=2;self.log=[];self.ns=RESTRICT;self.a=self
+            def no_thread_token(self):pass
+            @contextmanager
+            def known_sid(self,s):yield s
+            def sid_hash(self,s):return s
+            def dangerous_ids(self):return {}
+            def token_state(self,t,*args):return state if t==11 else impstate
+            @contextmanager
+            def current_token(self,query_only):yield 11
+            def station(self):return self.st
+            def tid(self):return 10
+            def desktop(self,tid):return self.dt
+            def ui_handle_snapshot(self,role,h):
+                name={1:"original-station",2:"original-desktop",3:names[0],4:names[1]}[h]
+                return h,name,"WindowStation" if role=="window-station" else "Desktop",int(h==1) if role=="window-station" else None
+            def ui_snapshot(self,role):return self.ui_handle_snapshot(role,self.st if role=="window-station" else self.dt)
+            def ui_name(self,h,kind):return self.ui_handle_snapshot("window-station" if h in (1,3) else "desktop",h)[1]
+            def ui_dacl(self,h):return bytes([h])
+            def create_station(self,*args):
+                self.log.append("create-station");return 0 if self.fail=="create-station" else 3
+            def set_station(self,h):
+                self.log.append(("set-station",h))
+                if self.fail==("set-station",h):return False
+                self.st=h;return True
+            def create_desktop(self,*args):
+                self.log.append("create-desktop")
+                return 0 if self.fail=="create-desktop" else 4
+            def set_desktop(self,h):
+                self.log.append(("set-desktop",h))
+                if self.fail==("set-desktop",h):return False
+                self.dt=h;return True
+            def handle_flags(self,h,flags):flags._obj.value=0;return True
+            def close_station(self,h):
+                self.log.append(("close-station",h));return self.fail!="close-station"
+            def close_desktop(self,h):
+                self.log.append(("close-desktop",h));return self.fail!="close-desktop"
+        @contextmanager
+        def security(probe,user,role):yield R["UI_SECURITY_ATTRIBUTES"](),bytes([3 if role=="window-station" else 4])
+        fn=R["owned_noninteractive_ui"]
+        for failure in (None,"create-station","station-dacl",("set-station",3),"create-desktop","desktop-dacl",("set-desktop",4),("set-station",1),("set-desktop",2),"close-station","close-desktop","unknown-drain"):
+            probe=Probe(failure);trace=R["empty_owned_ui"]();lease=None
+            def dacl(_probe,raw):return b"wrong" if (failure=="station-dacl" and raw==bytes([3]) or failure=="desktop-dacl" and raw==bytes([4])) else raw
+            with patch.dict(fn.__wrapped__.__globals__,{"require_baseline_admission":lambda:None,"token_user":lambda _p,_t:(user,"a"*64),"owned_security":security,"protected_dacl_bytes":dacl}),patch.dict(os.environ,{"RF_NATIVE_BASELINE_0111":"true"}):
+                if failure is None:
+                    with fn(probe,11,12,impstate,nonce,trace,token) as lease:
+                        self.assertEqual(lease.checked_name(),names[0]+chr(92)+names[1])
+                        self.assertEqual(probe.st,3);self.assertEqual(probe.dt,4)
+                        with self.assertRaises(ValueError):R["OwnedUI"](object())
+                        with self.assertRaises(ValueError):R["OwnedUI"](R["_UI_MINT"]).checked_name()
+                    self.assertEqual(R["validate_owned_ui"](trace,complete=True),trace)
+                    with self.assertRaises(ValueError):lease.checked_name()
+                else:
+                    with self.assertRaises((R["StartupProbeFailure"],ValueError)):
+                        with fn(probe,11,12,impstate,nonce,trace,token) as owned:
+                            if failure=="unknown-drain":owned.live_row()["childStarted"]=True
+                    with self.assertRaises(ValueError):R["validate_owned_ui"](trace,complete=True)
+            self.assertNotIn(("close-station",1),probe.log);self.assertNotIn(("close-desktop",2),probe.log)
+            if failure in (("set-station",1),("set-desktop",2),"unknown-drain"):
+                self.assertEqual(trace["originalRestored"],failure=="unknown-drain");self.assertNotIn(("close-station",3),probe.log);self.assertNotIn(("close-desktop",4),probe.log)
+            else:
+                self.assertEqual((probe.st,probe.dt),(1,2))
+                if failure not in ("create-station","station-dacl",("set-station",3),"create-desktop"):
+                    self.assertIn(("close-desktop",4),probe.log)
+            if failure=="close-desktop":self.assertIn(("close-station",3),probe.log)
+    def test_exact_thread_token_set_and_restore_failure_matrix(self):
+        R=M;S=R["StartupAPIs"]
+        @contextmanager
+        def sid(s):yield s
+        from types import SimpleNamespace
+        state=self.token(2,"c")
+        for failure in (None,"preexisting","set","open","mismatch","revert","restored-check"):
+            trace=R["empty_token_trace"]();probe=S.__new__(S);calls=[];last=[0];checks=[0]
+            probe.a=SimpleNamespace(known_sid=sid,sid_hash=lambda s:s,dangerous_ids=lambda :{},token_state=lambda *_:dict(state,identitySha256="d"*64) if failure=="mismatch" else state,close=lambda h:True)
+            def no_token():
+                checks[0]+=1;calls.append("no-token")
+                if failure=="preexisting" or failure=="restored-check" and checks[0]==2:raise R["StartupProbeFailure"](5)
+            probe.no_thread_token=no_token;probe.thread=lambda:11
+            def set_token(thread,token):
+                self.assertIsNone(thread);self.assertEqual(token,12);calls.append("set")
+                if failure=="set":last[0]=5;return False
+                return True
+            probe.set_thread_token=set_token
+            def open_token(thread,mask,as_self,out):
+                self.assertEqual((thread,mask,as_self),(11,8,True));calls.append("open")
+                if failure=="open":last[0]=5;return False
+                out._obj.value=15;return True
+            probe.open_thread=open_token
+            def revert():
+                calls.append("revert")
+                if failure=="revert":last[0]=5;return False
+                return True
+            probe.revert=revert
+            with patch.object(R["C"],"set_last_error",side_effect=lambda v:last.__setitem__(0,v)),patch.object(R["C"],"get_last_error",side_effect=lambda :last[0]):
+                if failure is None:
+                    with probe.same_impersonation(12,state,trace):calls.append("body")
+                    self.assertTrue(trace["verified"]);self.assertEqual(trace["restoreStage"],"restored")
+                else:
+                    with self.assertRaises(R["StartupProbeFailure"]):
+                        with probe.same_impersonation(12,state,trace):calls.append("body")
+            self.assertEqual(R["validate_token_trace"](trace),trace)
+            if failure in ("preexisting","set"):self.assertNotIn("revert",calls)
+            else:self.assertIn("revert",calls)
+            if failure in ("preexisting","set","open","mismatch"):self.assertNotIn("body",calls)
+            if failure in ("revert","restored-check"):self.assertNotEqual(trace["restoreStage"],"restored")
     def test_baseline_failure_record_finite_launch_schema(self):
         O=runpy.run_path(str(HERE/"observe-windows-0111-producer.py"))
         trace=M["LaunchDiagnostic"]();trace.mark("create-process-as-user");trace.fail_return("CreateProcessAsUserW",1314);trace.cleanup="COMPLETED"
@@ -245,7 +367,7 @@ class CandidateSource(unittest.TestCase):
         identity={"recipeHeadSha":"a"*40,"recipeTree":"b"*40,"runId":123}
         policy={"scope":"windows-0111-hosted-restricted-helper-baseline-only"}
         receipt=O["baseline_failure_record"](identity,policy,M,failure,"HOST_PROBE_EXCLUDES_PINNED_SETUP_ACTION_VERSION_PROBES")
-        self.assertEqual(receipt["schema"],4);self.assertEqual(receipt["launchDiagnostic"],trace.receipt());self.assertIsNone(receipt["captureDiagnostic"])
+        self.assertEqual(receipt["schema"],5);self.assertEqual(receipt["launchDiagnostic"],trace.receipt());self.assertIsNone(receipt["captureDiagnostic"])
         for key in ("candidateLoaded","cargoInvoked","nativeLoadAuthorized","releaseAuthorized","retentionAuthorized"):self.assertIs(receipt[key],False)
         other=O["baseline_failure_record"](identity,policy,M,ValueError("private error"),"HOST_PROBE_EXCLUDES_PINNED_SETUP_ACTION_VERSION_PROBES")
         self.assertIsNone(other["launchDiagnostic"]);self.assertEqual(other["failureBoundary"],"receipt-verification");self.assertNotIn("private",str(other))

@@ -167,9 +167,10 @@ def prerequisite_row(role,key,*,identity=None,descriptor=None,mask=None,mandator
     require(role in PREREQ_ROLES and digest(key),"bounded prerequisite role")
     return {"role":role,"keySha256":key,"identitySha256":identity,"descriptorSha256":descriptor,"requestedMask":mask,"mandatoryLabelSha256":mandatory,"outcome":outcome,"win32Error":error,"stationVisible":station_visible,"phase":phase or ("complete" if outcome=="PASS" else "planned")}
 def validate_prerequisites(report,*,complete=False,module_pins=None):
-    require(type(report) is dict and set(report)=={"schema","rows","tokenIntegritySha256","tokenMandatoryPolicy","tokenIdentitySha256","tokenEffectiveStateSha256","restoredThreadToken","status"} and type(report["schema"]) is int and report["schema"]==1,"startup prerequisite report")
+    require(type(report) is dict and set(report)=={"schema","rows","tokenIntegritySha256","tokenMandatoryPolicy","tokenIdentitySha256","tokenEffectiveStateSha256","restoredThreadToken","status","tokenInitial","tokenAccess","ownedUI"} and type(report["schema"]) is int and report["schema"]==2,"startup prerequisite report")
     require(report["status"] in ("PASS","NONPASS") and type(report["restoredThreadToken"]) is bool and all(report[k] is None or digest(report[k]) for k in ("tokenIntegritySha256","tokenIdentitySha256","tokenEffectiveStateSha256")),"startup prerequisite token")
     require(report["tokenMandatoryPolicy"] is None or type(report["tokenMandatoryPolicy"]) is int and 0<=report["tokenMandatoryPolicy"]<=3,"startup mandatory policy")
+    validate_token_trace(report["tokenInitial"]);validate_token_trace(report["tokenAccess"]);validate_owned_ui(report["ownedUI"])
     rows=report["rows"];require(type(rows) is list and len(rows)<=PREREQ_MAX_ROWS,"startup prerequisite bound")
     keys=set();counts={r:0 for r in PREREQ_ROLES}
     for row in rows:
@@ -186,8 +187,9 @@ def validate_prerequisites(report,*,complete=False,module_pins=None):
         require(row["outcome"]=="PASS" or row["phase"]!="complete","positive startup phase cannot overclaim")
     station_rows=[r for r in rows if r["role"]=="window-station"];desk_rows=[r for r in rows if r["role"]=="desktop"]
     require(len(station_rows)<=1 and len(desk_rows)<=1 and (not desk_rows or desk_rows[0]["phase"] not in ("restricted-open","complete") or len(station_rows)==1 and station_rows[0]["stationVisible"] is False),"desktop only with noninteractive inherited station")
-    passed=(report["restoredThreadToken"] is True and all(digest(report[k]) for k in ("tokenIntegritySha256","tokenIdentitySha256","tokenEffectiveStateSha256")) and type(report["tokenMandatoryPolicy"]) is int and counts["module-image"]==78 and len(STARTUP_FILES)<=counts["startup-file"]<=len(STARTUP_FILES)+len(STARTUP_OPTIONAL) and counts["helper-source"]==8 and counts["ancestor"]>0 and counts["window-station"]==counts["desktop"]==1 and all(r["outcome"]=="PASS" for r in rows))
+    passed=(report["tokenInitial"]["verified"] is True and report["tokenInitial"]["restoreStage"]=="restored" and report["tokenAccess"]["verified"] is True and report["tokenAccess"]["restoreStage"]=="restored" and report["ownedUI"]["binding"] is not None and report["restoredThreadToken"] is True and all(digest(report[k]) for k in ("tokenIntegritySha256","tokenIdentitySha256","tokenEffectiveStateSha256")) and type(report["tokenMandatoryPolicy"]) is int and counts["module-image"]==78 and len(STARTUP_FILES)<=counts["startup-file"]<=len(STARTUP_FILES)+len(STARTUP_OPTIONAL) and counts["helper-source"]==8 and counts["ancestor"]>0 and counts["window-station"]==counts["desktop"]==1 and all(r["outcome"]=="PASS" for r in rows))
     if passed:
+        require(ui_binding(rows)==report["ownedUI"]["binding"],"exact owned UI same-token rows")
         startup={r["keySha256"] for r in rows if r["role"]=="startup-file"}
         require({sha(n.encode("ascii")) for n in STARTUP_FILES}<=startup<={sha(n.encode("ascii")) for n in STARTUP_FILES+STARTUP_OPTIONAL},"exact startup file set")
         helpers={r["keySha256"] for r in rows if r["role"]=="helper-source"}
@@ -224,7 +226,7 @@ class StartupAPIs:
         self.thread=api_fn(k,"GetCurrentThread",H,[])
         self.tid=api_fn(k,"GetCurrentThreadId",D,[])
         self.open_thread=api_fn(adv,"OpenThreadToken",B,[H,D,B,C.POINTER(H)])
-        self.impersonate=api_fn(adv,"ImpersonateLoggedOnUser",B,[H])
+        self.set_thread_token=api_fn(adv,"SetThreadToken",B,[C.POINTER(H),H])
         self.revert=api_fn(adv,"RevertToSelf",B,[])
         self.station=api_fn(u,"GetProcessWindowStation",H,[])
         self.desktop=api_fn(u,"GetThreadDesktop",H,[D])
@@ -234,25 +236,55 @@ class StartupAPIs:
         self.open_desktop=api_fn(u,"OpenDesktopW",H,[W.LPCWSTR,D,B,D])
         self.close_station=api_fn(u,"CloseWindowStation",B,[H])
         self.close_desktop=api_fn(u,"CloseDesktop",B,[H])
+        self.create_station=api_fn(u,"CreateWindowStationW",H,[W.LPCWSTR,D,D,C.POINTER(UI_SECURITY_ATTRIBUTES)])
+        self.create_desktop=api_fn(u,"CreateDesktopW",H,[W.LPCWSTR,W.LPCWSTR,P,D,D,C.POINTER(UI_SECURITY_ATTRIBUTES)])
+        self.set_station=api_fn(u,"SetProcessWindowStation",B,[H])
+        self.set_desktop=api_fn(u,"SetThreadDesktop",B,[H])
+        self.sid_text=api_fn(adv,"ConvertSidToStringSidW",B,[P,C.POINTER(P)])
+        self.sddl=api_fn(adv,"ConvertStringSecurityDescriptorToSecurityDescriptorW",B,[W.LPCWSTR,D,C.POINTER(P),C.POINTER(D)])
+        self.sd_dacl=api_fn(adv,"GetSecurityDescriptorDacl",B,[P,C.POINTER(B),C.POINTER(P),C.POINTER(B)])
+        self.sd_control=api_fn(adv,"GetSecurityDescriptorControl",B,[P,C.POINTER(W.WORD),C.POINTER(D)])
+        self.handle_flags=api_fn(k,"GetHandleInformation",B,[H,C.POINTER(D)])
+
     def no_thread_token(self):
         h=W.HANDLE();C.set_last_error(0)
         if self.open_thread(self.thread(),8,True,C.byref(h)):
             startup_need(self.a.close(h));raise StartupProbeFailure()
         startup_need(startup_error()==1008,startup_error())
     @contextmanager
-    def same_impersonation(self,imp,expected):
-        self.no_thread_token();C.set_last_error(0)
-        startup_need(self.impersonate(imp),startup_error())
+    def same_impersonation(self,imp,expected,trace):
+        # Snapshot only expected SID/LUID identities as the parent. The
+        # restricted thread uses GetTokenInformation, not new LSA lookups.
+        trace["stage"]="expected-identities"
+        with self.a.known_sid("S-1-5-32-544") as admin,self.a.known_sid("S-1-5-32-545") as users:
+            admin_hash=self.a.sid_hash(admin);users_hash=self.a.sid_hash(users);dangerous=self.a.dangerous_ids()
+        trace["stage"]="preexisting-thread-token"
         try:
+            self.no_thread_token();trace["stage"]="set-thread-token"
+            C.set_last_error(0);startup_need(self.set_thread_token(None,imp),startup_error())
+        except StartupProbeFailure as e:
+            trace["errorCode"]=e.error;raise
+        trace["assigned"]=True
+        try:
+            trace["stage"]="actual-thread-token"
             h=W.HANDLE();C.set_last_error(0);startup_need(self.open_thread(self.thread(),8,True,C.byref(h)),startup_error())
             try:
-                with self.a.known_sid("S-1-5-32-544") as admin,self.a.known_sid("S-1-5-32-545") as users:
-                    actual=self.a.token_state(h,self.a.sid_hash(admin),self.a.sid_hash(users),self.a.dangerous_ids())
+                trace["stage"]="exact-token-state"
+                actual=self.a.token_state(h,admin_hash,users_hash,dangerous)
                 startup_need(actual==expected)
             finally:startup_need(self.a.close(h))
+            trace["stage"]="verified";trace["verified"]=True
             yield
+        except StartupProbeFailure as e:
+            trace["errorCode"]=e.error;raise
         finally:
-            C.set_last_error(0);startup_need(self.revert(),startup_error());self.no_thread_token()
+            trace["restoreStage"]="revert"
+            try:
+                C.set_last_error(0);startup_need(self.revert(),startup_error())
+                trace["restoreStage"]="no-thread-token";self.no_thread_token()
+                trace["restoreStage"]="restored"
+            except StartupProbeFailure as e:
+                trace["restoreErrorCode"]=e.error;raise
     def token_integrity(self,token):
         buf=self.a.token_info(token,25);startup_need(len(buf)>=C.sizeof(self.ns["SID_ATTR"]))
         row=self.ns["SID_ATTR"].from_buffer(buf);sid=self.a.sid_hash(row.sid)
@@ -283,6 +315,8 @@ class StartupAPIs:
         return buf.value
     def ui_snapshot(self,role):
         h=self.station() if role=="window-station" else self.desktop(self.tid())
+        return self.ui_handle_snapshot(role,h)
+    def ui_handle_snapshot(self,role,h):
         startup_need(bool(h),startup_error())
         name=self.ui_name(h,2);kind=self.ui_name(h,3)
         startup_need(kind.casefold()==("windowstation" if role=="window-station" else "desktop"))
@@ -308,11 +342,208 @@ class StartupAPIs:
             startup_need(self.ui_name(actual,2)==name and self.ui_name(actual,3)==kind and sha(bytes(self.ui_dacl(actual)))==descriptor)
         finally:startup_need((self.close_station if role=="window-station" else self.close_desktop)(actual))
         startup_need(self.ui_snapshot(role)==snapshot)
-def probe_startup_prerequisites(a,ns,primary,imp,impstate,groups,held_paths,stack,report,pins):
+# Only the existing dedicated GitHub-hosted owner can create these two new
+# noninteractive objects. No owner/group/DACL/mandatory-label edits on any
+# existing object, no interactive desktop open or switch outside this process.
+UI_MASKS={"window-station":0x2037f,"desktop":0x201ff}
+class UI_SECURITY_ATTRIBUTES(C.Structure):
+    _fields_=[("length",W.DWORD),("descriptor",C.c_void_p),("inherit",W.BOOL)]
+def station_names(nonce):
+    require(type(nonce) is str and NONCE_RE.fullmatch(nonce),"owned UI nonce")
+    return "rf0111-"+nonce,"baseline-"+nonce
+def exact_ui_sddl(user,role):
+    require(type(user) is str and re.fullmatch(r"S-1-(?:[0-9]+-){1,14}[0-9]+",user) and user!="S-1-5-32-545" and role in UI_MASKS,"exact owner user SID")
+    mask=UI_MASKS[role]
+    return "D:P(A;;0x%08x;;;%s)(A;;0x%08x;;;BU)"%(mask,user,mask)
+def empty_token_trace():
+    return {"stage":"not-run","assigned":False,"verified":False,"errorCode":None,"restoreStage":"not-run","restoreErrorCode":None}
+def validate_token_trace(t):
+    require(type(t) is dict and set(t)==set(empty_token_trace()) and t["stage"] in ("not-run","expected-identities","preexisting-thread-token","set-thread-token","actual-thread-token","exact-token-state","verified") and t["restoreStage"] in ("not-run","revert","no-thread-token","restored") and type(t["assigned"]) is bool and type(t["verified"]) is bool and all(t[k] is None or type(t[k]) is int and 0<t[k]<=0xffffffff for k in ("errorCode","restoreErrorCode")),"finite token diagnostic")
+    require(not t["verified"] or t["assigned"] and t["stage"]=="verified","actual token verification")
+    require((t["restoreStage"]!="not-run")==t["assigned"] and (t["restoreStage"]!="restored" or t["restoreErrorCode"] is None),"token restoration diagnostic")
+    return t
+def ui_binding(rows):
+    out={}
+    for r in rows:
+        role=r["role"]
+        if role not in UI_MASKS:continue
+        require(role not in out and digest(r["identitySha256"]) and digest(r["descriptorSha256"]) and r["requestedMask"]==UI_MASKS[role] and r["outcome"]=="PASS" and (role!="window-station" or r["stationVisible"] is False),"exact owned UI prerequisite")
+        out[role]={"identitySha256":r["identitySha256"],"descriptorSha256":r["descriptorSha256"]}
+    require(set(out)==set(UI_MASKS),"exact owned UI proof")
+    return out
+def validate_ui_binding(value):
+    require(type(value) is dict and set(value)==set(UI_MASKS) and all(type(r) is dict and set(r)=={"identitySha256","descriptorSha256"} and all(digest(v) for v in r.values()) for r in value.values()),"exact owned UI binding")
+    return value
+def snapshot_binding(probe):
+    result={}
+    for role in UI_MASKS:
+        snap=probe.ui_snapshot(role)
+        require(role!="window-station" or not snap[3]&1,"owned station must be noninteractive")
+        result[role]={"identitySha256":sha(canonical_json(list(snap[1:]))),"descriptorSha256":sha(bytes(probe.ui_dacl(snap[0])))}
+    return validate_ui_binding(result)
+def empty_owned_ui():
+    return {"stage":"not-run","errorCode":None,"originalStationIdentitySha256":None,"originalDesktopIdentitySha256":None,"originalStationDescriptorSha256":None,"originalDesktopDescriptorSha256":None,"originalStationVisible":None,"stationDaclVerified":False,"desktopDaclVerified":False,"originalRestored":False,"stationClosed":False,"desktopClosed":False,"childStarted":False,"childDrained":False,"binding":None}
+def validate_owned_ui(row,complete=False):
+    require(type(row) is dict and set(row)==set(empty_owned_ui()) and row["stage"] in ("not-run","original-identity","exact-user-dacl","create-station","station-identity","switch-station","create-desktop","desktop-identity","owned-active","restore-original","job-drain-unverified","close-owned","complete") and (row["errorCode"] is None or type(row["errorCode"]) is int and 0<row["errorCode"]<=0xffffffff),"finite owned UI evidence")
+    require(all(row[k] is None or digest(row[k]) for k in ("originalStationIdentitySha256","originalDesktopIdentitySha256","originalStationDescriptorSha256","originalDesktopDescriptorSha256")) and (row["originalStationVisible"] is None or type(row["originalStationVisible"]) is bool) and all(type(row[k]) is bool for k in ("stationDaclVerified","desktopDaclVerified","originalRestored","stationClosed","desktopClosed","childStarted","childDrained")),"owned UI evidence shape")
+    if row["binding"] is not None:validate_ui_binding(row["binding"]);require(row["stationDaclVerified"] and row["desktopDaclVerified"],"owned UI exact two DACLs")
+    require(not row["stationClosed"] or row["originalRestored"],"station closed only after restoration")
+    require(not row["desktopClosed"] or row["originalRestored"],"desktop closed only after restoration")
+    require(not row["childDrained"] or row["childStarted"],"owned child drain relation")
+    require(not row["childStarted"] or row["childDrained"] or not row["stationClosed"] and not row["desktopClosed"],"owned UI retained until actual child drain")
+    done=row["stage"]=="complete" and row["errorCode"] is None and all(row[k] is True for k in ("stationDaclVerified","desktopDaclVerified","originalRestored","stationClosed","desktopClosed")) and digest(row["originalStationIdentitySha256"]) and digest(row["originalDesktopIdentitySha256"]) and digest(row["originalStationDescriptorSha256"]) and digest(row["originalDesktopDescriptorSha256"]) and type(row["originalStationVisible"]) is bool and row["binding"] is not None
+    require(not complete or done,"owned UI natural restoration required")
+    return row
+def token_user(probe,token):
+    buf=probe.a.token_info(token,1);startup_need(len(buf)>=C.sizeof(probe.ns["SID_ATTR"]))
+    row=probe.ns["SID_ATTR"].from_buffer(buf);sid_hash=probe.a.sid_hash(row.sid)
+    text=C.c_void_p();C.set_last_error(0);startup_need(probe.sid_text(row.sid,C.byref(text)) and bool(text),startup_error())
+    try:
+        value=C.wstring_at(text);startup_need(len(value)<=184 and re.fullmatch(r"S-1-(?:[0-9]+-){1,14}[0-9]+",value) is not None)
+        return value,sid_hash
+    finally:startup_need(probe.a.free(text) is None)
+def protected_dacl_bytes(probe,descriptor):
+    present=W.BOOL();defaulted=W.BOOL();acl=C.c_void_p();control=W.WORD();revision=W.DWORD()
+    startup_need(probe.sd_control(descriptor,C.byref(control),C.byref(revision)) and control.value&0x1000)
+    startup_need(probe.sd_dacl(descriptor,C.byref(present),C.byref(acl),C.byref(defaulted)) and present.value and acl.value and not defaulted.value)
+    header=C.string_at(acl,8);size=int.from_bytes(header[2:4],"little");count=int.from_bytes(header[4:6],"little")
+    startup_need(8<size<=512 and count==2)
+    return C.string_at(acl,size)
+@contextmanager
+def owned_security(probe,user,role):
+    sd=C.c_void_p();size=W.DWORD();C.set_last_error(0)
+    startup_need(probe.sddl(exact_ui_sddl(user,role),1,C.byref(sd),C.byref(size)) and bool(sd) and 0<size.value<=2048,startup_error())
+    try:
+        expected=protected_dacl_bytes(probe,sd)
+        attrs=UI_SECURITY_ATTRIBUTES(C.sizeof(UI_SECURITY_ATTRIBUTES),sd,False)
+        yield attrs,expected
+    finally:startup_need(probe.a.free(sd) is None)
+_UI_MINT=object()
+_LIVE_UI=weakref.WeakKeyDictionary()
+class OwnedUI:
+    __slots__=("__weakref__",)
+    def __init__(self,mint):
+        require(mint is _UI_MINT,"owned UI context only")
+    def live_row(self):
+        r=_LIVE_UI.get(self)
+        require(r is not None and r["owner"] is threading.current_thread(),"closed or foreign owned UI")
+        return r
+    def checked_name(self):
+        r=self.live_row();probe=r["probe"];names=station_names(r["nonce"])
+        require(probe.station()==r["station"] and probe.desktop(probe.tid())==r["desktop"] and probe.ui_name(r["station"],2)==names[0] and probe.ui_name(r["desktop"],2)==names[1] and snapshot_binding(probe)==r["binding"],"owned UI identity changed")
+        return names[0]+chr(92)+names[1]
+    def binding(self):
+        r=self.live_row();self.checked_name()
+        return exact_json(canonical_json(r["binding"]))
+@contextmanager
+def owned_noninteractive_ui(probe,primary,imp,impstate,nonce,trace,token_trace):
+    # The exact owner is already a dedicated single Python main-thread hosted
+    # job process. This process-local station association is not user/global
+    # configuration. Do not start a child until all owned object checks pass.
+    require_baseline_admission()
+    require(os.environ.get("RF_NATIVE_BASELINE_0111")=="true" and threading.current_thread() is threading.main_thread() and threading.active_count()==1,"dedicated baseline-only UI owner")
+    probe.no_thread_token()
+    validate_token_trace(token_trace)
+    require(token_trace["verified"] is True and token_trace["restoreStage"]=="restored","exact restored same-token admission before owned UI")
+    with probe.a.known_sid("S-1-5-32-544") as admin,probe.a.known_sid("S-1-5-32-545") as users:
+        ah=probe.a.sid_hash(admin);uh=probe.a.sid_hash(users);dangerous=probe.a.dangerous_ids()
+        state=probe.a.token_state(primary,ah,uh,dangerous);actual_imp=probe.a.token_state(imp,ah,uh,dangerous)
+    require(actual_imp==impstate,"owned UI exact restricted impersonation token")
+    check_child_token(state,actual_imp,state,probe.ns)
+    names=station_names(nonce);trace["stage"]="original-identity"
+    original_station=probe.ui_snapshot("window-station");original_desktop=probe.ui_snapshot("desktop")
+    trace["originalStationIdentitySha256"]=sha(canonical_json(list(original_station[1:])))
+    trace["originalDesktopIdentitySha256"]=sha(canonical_json(list(original_desktop[1:])))
+    trace["originalStationVisible"]=bool(original_station[3]&1)
+    trace["originalStationDescriptorSha256"]=sha(bytes(probe.ui_dacl(original_station[0])))
+    trace["originalDesktopDescriptorSha256"]=sha(bytes(probe.ui_dacl(original_desktop[0])))
+    station=desktop=lease=None
+    try:
+        trace["stage"]="exact-user-dacl"
+        user,user_hash=token_user(probe,primary);startup_need(token_user(probe,imp)==(user,user_hash))
+        with probe.a.current_token(query_only=True) as parent:startup_need(token_user(probe,parent)==(user,user_hash))
+        with owned_security(probe,user,"window-station") as (attrs,expected):
+            trace["stage"]="create-station";C.set_last_error(0)
+            station=probe.create_station(names[0],1,UI_MASKS["window-station"],C.byref(attrs))
+            startup_need(bool(station),startup_error());startup_need(startup_error()!=183)
+            trace["stage"]="station-identity"
+            snap=probe.ui_handle_snapshot("window-station",station)
+            startup_need(snap[1]==names[0] and not snap[3]&1)
+            startup_need(protected_dacl_bytes(probe,probe.ui_dacl(station))==expected)
+            hflags=W.DWORD();startup_need(probe.handle_flags(station,C.byref(hflags)) and not hflags.value&1)
+            trace["stationDaclVerified"]=True
+            trace["stage"]="switch-station"
+            startup_need(probe.station() in (original_station[0],station))
+            if probe.station()!=station:
+                C.set_last_error(0);startup_need(probe.set_station(station),startup_error())
+            startup_need(probe.station()==station)
+        with owned_security(probe,user,"desktop") as (attrs,expected):
+            trace["stage"]="create-desktop";C.set_last_error(0)
+            desktop=probe.create_desktop(names[1],None,None,0,UI_MASKS["desktop"],C.byref(attrs))
+            startup_need(bool(desktop),startup_error());startup_need(startup_error()!=183)
+            trace["stage"]="desktop-identity"
+            snap=probe.ui_handle_snapshot("desktop",desktop);startup_need(snap[1]==names[1])
+            startup_need(protected_dacl_bytes(probe,probe.ui_dacl(desktop))==expected)
+            hflags=W.DWORD();startup_need(probe.handle_flags(desktop,C.byref(hflags)) and not hflags.value&1)
+            trace["desktopDaclVerified"]=True
+            # Explicitly establish/verify the owner thread's own fresh desktop;
+            # CreateDesktop may already have associated it.
+            if probe.desktop(probe.tid())!=desktop:
+                C.set_last_error(0);startup_need(probe.set_desktop(desktop),startup_error())
+            startup_need(probe.desktop(probe.tid())==desktop)
+        binding=snapshot_binding(probe);trace["binding"]=binding
+        lease=OwnedUI(_UI_MINT);_LIVE_UI[lease]={"owner":threading.current_thread(),"probe":probe,"nonce":nonce,"station":station,"desktop":desktop,"binding":binding,"childStarted":False,"childDrained":False}
+        lease.checked_name();trace["stage"]="owned-active"
+        yield lease
+        lease.checked_name()
+    except StartupProbeFailure as e:
+        trace["errorCode"]=e.error;raise
+    finally:
+        if lease is not None:
+            row=_LIVE_UI.pop(lease,None)
+            # Missing private lease state is not cleanup authority: still
+            # restore the original context, but retain handles until process exit.
+            trace["childStarted"]=True if row is None else row["childStarted"];trace["childDrained"]=False if row is None else row["childDrained"]
+        previous_stage=trace["stage"];trace["stage"]="restore-original"
+        restored=False
+        try:
+            probe.no_thread_token()
+            current=probe.station();startup_need(current in tuple(x for x in (original_station[0],station) if x))
+            if current!=original_station[0]:
+                C.set_last_error(0);startup_need(probe.set_station(original_station[0]),startup_error())
+            if probe.desktop(probe.tid())!=original_desktop[0]:
+                C.set_last_error(0);startup_need(probe.set_desktop(original_desktop[0]),startup_error())
+            startup_need(probe.ui_snapshot("window-station")==original_station and probe.ui_snapshot("desktop")==original_desktop and sha(bytes(probe.ui_dacl(original_station[0])))==trace["originalStationDescriptorSha256"] and sha(bytes(probe.ui_dacl(original_desktop[0])))==trace["originalDesktopDescriptorSha256"])
+            restored=True;trace["originalRestored"]=True
+        except StartupProbeFailure as e:
+            trace["errorCode"]=e.error;raise
+        finally:
+            if restored:
+                if trace["childStarted"] and not trace["childDrained"]:
+                    trace["stage"]="job-drain-unverified";raise StartupProbeFailure()
+                trace["stage"]="close-owned"
+                # Only retained handles returned by these create calls. Never
+                # close either borrowed original handle or any current object.
+                failures=[]
+                if desktop:
+                    try:
+                        startup_need(desktop!=original_desktop[0] and desktop!=probe.desktop(probe.tid()))
+                        C.set_last_error(0);startup_need(probe.close_desktop(desktop),startup_error());trace["desktopClosed"]=True
+                    except StartupProbeFailure as e:failures.append(e)
+                if station:
+                    try:
+                        startup_need(station!=original_station[0] and station!=probe.station())
+                        C.set_last_error(0);startup_need(probe.close_station(station),startup_error());trace["stationClosed"]=True
+                    except StartupProbeFailure as e:failures.append(e)
+                if failures:
+                    trace["errorCode"]=failures[0].error;raise failures[0]
+                trace["stage"]="complete" if previous_stage=="owned-active" and trace["binding"] is not None and trace["stationClosed"] and trace["desktopClosed"] else previous_stage
+
+def probe_startup_prerequisites(a,ns,primary,imp,impstate,groups,held_paths,stack,report,pins,*,probe=None):
     # Keep all new file/dir holds in the same launch lifetime. Probe the exact
     # marked roles with the same restricted impersonation, then revert before
     # any process creation. No filesystem/UI object is created or changed.
-    probe=StartupAPIs(a,ns)
+    if probe is None:probe=StartupAPIs(a,ns)
     report["tokenIntegritySha256"],report["tokenMandatoryPolicy"]=probe.token_integrity(imp)
     startup_need(probe.token_integrity(primary)==(report["tokenIntegritySha256"],report["tokenMandatoryPolicy"]))
     report["tokenIdentitySha256"]=impstate["identitySha256"];report["tokenEffectiveStateSha256"]=impstate["effectiveStateSha256"]
@@ -349,7 +580,7 @@ def probe_startup_prerequisites(a,ns,primary,imp,impstate,groups,held_paths,stac
             ui.append((row,snap))
         except Exception as e:
             if type(e) is StartupProbeFailure:row["win32Error"]=e.error
-    with probe.same_impersonation(imp,impstate):
+    with probe.same_impersonation(imp,impstate,report["tokenAccess"]):
         for row,path,held,directory in prepared:
             try:
                 row["phase"]="restricted-open";startup_need(time.monotonic()<deadline);probe.file_open(path,held,directory,row["requestedMask"]);row["outcome"]="PASS";row["phase"]="complete"
@@ -365,9 +596,9 @@ def probe_startup_prerequisites(a,ns,primary,imp,impstate,groups,held_paths,stac
     validate_prerequisites(report,complete=True,module_pins=pins)
     return report
 def empty_startup_prerequisites():
-    return {"schema":1,"rows":[],"tokenIntegritySha256":None,"tokenMandatoryPolicy":None,"tokenIdentitySha256":None,"tokenEffectiveStateSha256":None,"restoredThreadToken":False,"status":"NONPASS"}
+    return {"schema":2,"rows":[],"tokenIntegritySha256":None,"tokenMandatoryPolicy":None,"tokenIdentitySha256":None,"tokenEffectiveStateSha256":None,"restoredThreadToken":False,"status":"NONPASS","tokenInitial":empty_token_trace(),"tokenAccess":empty_token_trace(),"ownedUI":empty_owned_ui()}
 
-CHILD_BASELINE_STAGES=("owner-admission","inherited-stdio","control-claim","owner-claim-proof","pin-inventory","access-bootstrap","anticipated-imports","control-parent","child-creation","current-token","held-source","held-policy","held-module","loader-search","loader-actctx","candidate-absence","module-enumeration","mapped-path","mapped-backing","child-context-drain","result-output")
+CHILD_BASELINE_STAGES=("owner-admission","inherited-stdio","control-claim","owner-claim-proof","pin-inventory","access-bootstrap","anticipated-imports","control-parent","child-creation","current-token","owned-ui-binding","held-source","held-policy","held-module","loader-search","loader-actctx","candidate-absence","module-enumeration","mapped-path","mapped-backing","child-context-drain","result-output")
 CAPTURE_STAGES=("entry","lease-validation","pre-resume-recheck","single-resume","capture-bindings","control-writer-start","capture-deadline","stdout-peek","stderr-peek","stdout-read","stderr-read","job-accounting","root-wait","root-exit-code","control-write-drain","natural-drain-deadline","root-nonzero-exit","receipt-validation")
 CAPTURE_APIS={
     "stdout-peek":"PeekNamedPipe","stderr-peek":"PeekNamedPipe",
@@ -455,7 +686,7 @@ def _capture_lease(scope,claim,*,baseline=False,capture_trace=None):
         row=_registered_scope(scope)
         require(row["mode"]==("baseline" if baseline else "foreign") and row["ownerThread"] is threading.current_thread() and not row["closing"] and not row["captureActive"] and not row["resumed"] and row["writer"] is None and type(claim) is dict and claim.get("nonce")==row["nonce"],"restricted child capture lease unavailable")
         raw=canonical_json(claim);verified=(validate_baseline_claim if baseline else validate_claim)(raw,row["nonce"])
-        require(verified["childPid"]==row["pid"] and verified["childCreation"]==row["creation"] and verified["childTokenIdentitySha256"]==row["childTokenIdentitySha256"] and verified["childEffectiveStateSha256"]==row["childEffectiveStateSha256"] and all(verified[k]==row[k] for k in (("proposalSha256","modulePinsSha256") if baseline else ("candidateIdentitySha256","runtimeIdentitySha256","runtimeSha256"))),"restricted child claim differs")
+        require(verified["childPid"]==row["pid"] and verified["childCreation"]==row["creation"] and verified["childTokenIdentitySha256"]==row["childTokenIdentitySha256"] and verified["childEffectiveStateSha256"]==row["childEffectiveStateSha256"] and all(verified[k]==row[k] for k in (("proposalSha256","modulePinsSha256","desktopBindingSha256") if baseline else ("candidateIdentitySha256","runtimeIdentitySha256","runtimeSha256"))),"restricted child claim differs")
         # Consume the one-use right and publish the exclusive lease while
         # locked. The owner-bound contexts cannot close while this is active,
         # even on a same-thread callback. Do not hold a non-reentrant lock
@@ -574,7 +805,7 @@ def launch_call(trace,stage,api,fn,*args,failed=None):
     return result
 
 @_owner_context
-def launch_suspended(primary,argv,env,cwd,stdio,expected_exe,token_state,imp_state,held_api,token_namespace,owned_profile,owned_temp,exe_sha=None,exe_identity=None,nonce=None,parent_pipes=None,*,mode="foreign",baseline_binding=None,launch_trace=None):
+def launch_suspended(primary,argv,env,cwd,stdio,expected_exe,token_state,imp_state,held_api,token_namespace,owned_profile,owned_temp,exe_sha=None,exe_identity=None,nonce=None,parent_pipes=None,*,mode="foreign",baseline_binding=None,launch_trace=None,desktop_context=None):
     """Prospective mode-specific suspended child API. Both owner pins remain absent."""
     require(mode in ("foreign","baseline"),"exact restricted child mode")
     if mode=="baseline":
@@ -598,8 +829,8 @@ def launch_suspended(primary,argv,env,cwd,stdio,expected_exe,token_state,imp_sta
     launch_mark(launch_trace,"baseline-binding")
     if mode=="baseline":
         proposal_raw,_=require_baseline_admission()
-        require(type(baseline_binding) is dict and set(baseline_binding)=={"proposalSha256","modulePinsSha256"} and baseline_binding["proposalSha256"]==sha(proposal_raw) and digest(baseline_binding["modulePinsSha256"]),"exact baseline launch binding")
-    else:require(baseline_binding is None,"foreign launcher cannot bind baseline")
+        require(type(baseline_binding) is dict and set(baseline_binding)=={"proposalSha256","modulePinsSha256","desktopBindingSha256"} and baseline_binding["proposalSha256"]==sha(proposal_raw) and digest(baseline_binding["modulePinsSha256"]) and type(desktop_context) is OwnedUI and desktop_context.live_row()["nonce"]==nonce and baseline_binding["desktopBindingSha256"]==sha(canonical_json(desktop_context.binding())),"exact baseline launch binding")
+    else:require(baseline_binding is None and desktop_context is None,"foreign launcher cannot bind baseline")
     launch_mark(launch_trace,"private-pipe-inventory")
     require(type(parent_pipes) is tuple and len(parent_pipes)==3 and len(set(parent_pipes+stdio))==6 and all(type(h) is int and h>0 for h in parent_pipes),"exact private control/output pipes")
     require(type(stdio) is tuple and len(stdio)==3 and len(set(stdio))==3 and all(type(h) is int and h>0 for h in stdio),"explicit inherited handle inventory")
@@ -655,6 +886,7 @@ def launch_suspended(primary,argv,env,cwd,stdio,expected_exe,token_state,imp_sta
             handles=(H*3)(*stdio)
             require(launch_call(launch_trace,"attribute-handles","UpdateProcThreadAttribute",update,attributes,0,0x00020002,C.cast(handles,ptr),C.sizeof(handles),None,None),"explicit handle list")
             si=SIEX();si.startup.cb=C.sizeof(si);si.startup.flags=0x100
+            if mode=="baseline":si.startup.desktop=desktop_context.checked_name()
             si.startup.stdin,si.startup.stdout,si.startup.stderr=stdio;si.attributes=attributes
             job=launch_call(launch_trace,"job-create","CreateJobObjectW",createjob,None,None);require(bool(job),"owned job")
             limits=EXT_LIMITS();limits.basic.flags=0x2000
@@ -665,6 +897,7 @@ def launch_suspended(primary,argv,env,cwd,stdio,expected_exe,token_state,imp_sta
             # CREATE_SUSPENDED|CREATE_NO_WINDOW|EXTENDED_STARTUPINFO_PRESENT|CREATE_UNICODE_ENVIRONMENT
             require(launch_call(launch_trace,"create-process-as-user","CreateProcessAsUserW",create,primary,str(exe),command,None,None,True,0x4|0x08000000|0x00080000|0x400,C.cast(envbuf,ptr),str(cwd),C.byref(si.startup),C.byref(pi)),"restricted CreateProcessAsUserW refused")
             proc,thread=pi.process,pi.thread
+            if mode=="baseline":desktop_context.live_row()["childStarted"]=True
             launch_mark(launch_trace,"initial-process-identity")
             require(bool(proc) and bool(thread) and pi.pid>0 and pi.tid>0,"actual child process identity")
             require(launch_call(launch_trace,"job-assign","AssignProcessToJobObject",assign,job,proc),"restricted suspended child job assign");assigned=True
@@ -689,6 +922,7 @@ def launch_suspended(primary,argv,env,cwd,stdio,expected_exe,token_state,imp_sta
             launch_mark(launch_trace,"child-ids")
             require(birth>0 and thread_birth>0 and launch_call(launch_trace,"child-ids","GetProcessId",get_pid,proc)==pi.pid and launch_call(launch_trace,"child-ids","GetThreadId",get_tid,thread)==pi.tid and launch_call(launch_trace,"child-ids","GetProcessIdOfThread",owner_pid,thread)==pi.pid,"actual child/thread birth or owner invalid")
             def recheck():
+                if mode=="baseline":require(sha(canonical_json(desktop_context.binding()))==baseline_binding["desktopBindingSha256"],"owned UI binding before resume")
                 require(launch_call(launch_trace,"pre-resume-wait","WaitForSingleObject",wait,proc,0,failed=lambda v:v==0xffffffff)==258 and launch_call(launch_trace,"pre-resume-wait","WaitForSingleObject",wait,thread,0,failed=lambda v:v==0xffffffff)==258 and launch_call(launch_trace,"pre-resume-ids","GetProcessId",get_pid,proc)==pi.pid and launch_call(launch_trace,"pre-resume-ids","GetThreadId",get_tid,thread)==pi.tid and launch_call(launch_trace,"pre-resume-ids","GetProcessIdOfThread",owner_pid,thread)==pi.pid
                         and birth_of(times,proc,"pre-resume-birth","GetProcessTimes")==birth and birth_of(thread_times,thread,"pre-resume-birth","GetThreadTimes")==thread_birth,"actual suspended process/thread identity changed")
                 member=B();counts=JOB_ACCOUNTING()
@@ -734,7 +968,18 @@ def launch_suspended(primary,argv,env,cwd,stdio,expected_exe,token_state,imp_sta
                 elif wait(proc,0)!=0:
                     if launch_trace is not None:launch_trace.termination_attempted=True
                     cleanup_ok=bool(terminate(proc,1)) and cleanup_ok
-                cleanup_ok=(wait(proc,5000)==0) and cleanup_ok
+                signaled=(wait(proc,5000)==0)
+                cleanup_ok=signaled and cleanup_ok
+                if mode=="baseline":
+                    # Before explicit owned UI close, prove the root departed
+                    # and the actual owned Job has no active member. If the
+                    # suspended child was never assigned, it was never resumed.
+                    drained=signaled
+                    if assigned:
+                        final_counts=JOB_ACCOUNTING()
+                        drained=drained and bool(query_job(job,1,C.byref(final_counts),C.sizeof(final_counts),None)) and final_counts.active==0 and final_counts.total==1
+                    desktop_context.live_row()["childDrained"]=drained
+                    cleanup_ok=drained and cleanup_ok
             for h in (thread,proc,job):
                 if h:cleanup_ok=bool(close(h)) and cleanup_ok
             if initialized:delete(attributes)
@@ -1274,7 +1519,7 @@ def run_one_candidate(template,expected_exe,exe_sha,exe_identity,env,cwd,owned_p
         require(cleanup_ok,"owned control/output handles failed to close/drain")
 # Separate pre-Cargo baseline mode. No candidate path/fixture/module handle
 # exists in this claim, and a baseline lease cannot enter the foreign route.
-BASELINE_KEYS={"schema","mode","nonce","recipeHead","recipeTree","runId","childPid","childCreation","childTokenIdentitySha256","childEffectiveStateSha256","parentPid","parentCreation","parentImageSha256","ownerAdmissionSha256","proposalSha256","modulePinsSha256","modulePins","sourcePins"}
+BASELINE_KEYS={"schema","mode","nonce","recipeHead","recipeTree","runId","childPid","childCreation","childTokenIdentitySha256","childEffectiveStateSha256","parentPid","parentCreation","parentImageSha256","ownerAdmissionSha256","proposalSha256","modulePinsSha256","desktopBindingSha256","modulePins","sourcePins"}
 def require_baseline_owner():
     if os.environ.get("RF_NATIVE_BASELINE_0111","false")=="true":
         gate=runpy.run_path(str(HERE/"windows-0111-baseline-owner-admission.py"))
@@ -1296,7 +1541,7 @@ def require_baseline_admission():
 def validate_baseline_claim(raw,nonce,*,consume=False):
     require(type(raw) is bytes and 0<len(raw)<=MAX_CONTROL and type(nonce) is str and NONCE_RE.fullmatch(nonce),"bounded baseline claim")
     j=exact_json(raw)
-    require(type(j) is dict and set(j)==BASELINE_KEYS and type(j["schema"]) is int and j["schema"]==1 and j["mode"]=="pre-cargo-baseline" and j["nonce"]==nonce,"baseline claim mode")
+    require(type(j) is dict and set(j)==BASELINE_KEYS and type(j["schema"]) is int and j["schema"]==2 and j["mode"]=="pre-cargo-baseline" and j["nonce"]==nonce,"baseline claim mode")
     require(all(type(j[k]) is str and re.fullmatch("[0-9a-f]{40}",j[k]) for k in ("recipeHead","recipeTree")) and type(j["runId"]) is int and j["runId"]>0 and all(type(j[k]) is int and j[k]>0 for k in ("childPid","parentPid")) and j["childPid"]!=j["parentPid"] and all(type(j[k]) is str and re.fullmatch("[1-9][0-9]{0,19}",j[k]) for k in ("childCreation","parentCreation")),"actual baseline process identity")
     require(all(digest(v) for k,v in j.items() if k.endswith("Sha256")),"baseline claim digests")
     require(type(j["sourcePins"]) is dict and set(j["sourcePins"])==SOURCE_NAMES and all(digest(v) for v in j["sourcePins"].values()),"baseline source pins")
@@ -1347,6 +1592,9 @@ def baseline_child_bootstrap(nonce,*,child_trace=None):
         tokenrow=api.token_state(token,api.sid_hash(admin),api.sid_hash(users),api.dangerous_ids())
         ns["validate_token"](tokenrow,1);require(ns["token_candidate"](tokenrow),"baseline actual child not restricted")
         verify_child_identity(claim,os.getpid(),creation,tokenrow)
+    mark_child_baseline(child_trace,"owned-ui-binding")
+    ui_probe=StartupAPIs(api,ns)
+    require(sha(canonical_json(snapshot_binding(ui_probe)))==claim["desktopBindingSha256"],"actual restricted child owned UI differs")
     with ExitStack() as stack:
         mark_child_baseline(child_trace,"held-source")
         for n,h in claim["sourcePins"].items():
@@ -1387,12 +1635,14 @@ def baseline_child_bootstrap(nonce,*,child_trace=None):
             result.append({**pinmap[key],"mappedBackingVerified":True})
         result.sort(key=lambda r:(r["base"],r["relative"]))
         mark_child_baseline(child_trace,"child-context-drain")
-    return {"schema":1,"mode":"pre-cargo-baseline","nonce":nonce,"claimSha256":sha(canonical_json(claim)),"pid":os.getpid(),"creation":creation,"childTokenIdentitySha256":tokenrow["identitySha256"],"modules":result,"noCandidateMapped":True}
+    mark_child_baseline(child_trace,"owned-ui-binding")
+    require(sha(canonical_json(snapshot_binding(ui_probe)))==claim["desktopBindingSha256"],"actual restricted child owned UI changed")
+    return {"schema":2,"desktopBindingSha256":claim["desktopBindingSha256"],"mode":"pre-cargo-baseline","nonce":nonce,"claimSha256":sha(canonical_json(claim)),"pid":os.getpid(),"creation":creation,"childTokenIdentitySha256":tokenrow["identitySha256"],"modules":result,"noCandidateMapped":True}
 def verify_baseline_capture(raw,stderr,job,claim):
     require(type(raw) is bytes and 0<len(raw)<=MAX_CAPTURE and stderr==b"" and type(stderr) is bytes,"bounded baseline output")
     require(type(job) is dict and set(job)=={"rootExitCode","jobTotalProcesses","jobActiveProcesses","stdoutEof","stderrEof","naturalDrain","forcedTermination"} and all(type(job[k]) is int and job[k]==v for k,v in (("rootExitCode",0),("jobTotalProcesses",1),("jobActiveProcesses",0))) and all(job[k] is True for k in ("stdoutEof","stderrEof","naturalDrain")) and job["forcedTermination"] is False,"baseline actual natural Job/pipe drain")
     r=exact_json(raw)
-    expected={"schema":1,"mode":"pre-cargo-baseline","nonce":claim["nonce"],"claimSha256":sha(canonical_json(claim)),"pid":claim["childPid"],"creation":claim["childCreation"],"childTokenIdentitySha256":claim["childTokenIdentitySha256"],"noCandidateMapped":True}
+    expected={"schema":2,"desktopBindingSha256":claim["desktopBindingSha256"],"mode":"pre-cargo-baseline","nonce":claim["nonce"],"claimSha256":sha(canonical_json(claim)),"pid":claim["childPid"],"creation":claim["childCreation"],"childTokenIdentitySha256":claim["childTokenIdentitySha256"],"noCandidateMapped":True}
     require(type(r) is dict and set(r)==set(expected)|{"modules"} and type(r["schema"]) is int and type(r["pid"]) is int and r["noCandidateMapped"] is True and all(r[k]==v for k,v in expected.items()),"actual baseline child receipt identity")
     pins={(x["base"],x["relative"]):x for x in claim["modulePins"]}
     rows=r["modules"];require(type(rows) is list and 0<len(rows)<=len(pins),"baseline actual mapped rows")
@@ -1513,18 +1763,22 @@ def _run_pre_cargo_baseline(work,identity,policy,progress):
             py=py[0]
             env={**{n:os.environ[n] for n in HOSTED_KEYS},**child_environment_paths(system.parent,profile,temp)}
             progress["stage"]="startup-prerequisites";prerequisites=empty_startup_prerequisites();progress["prerequisites"]=prerequisites
+            require(policy["scope"]=="windows-0111-hosted-restricted-helper-baseline-only","owned UI proof baseline-only")
+            probe=StartupAPIs(a,ns)
+            with probe.same_impersonation(imp,impstate,prerequisites["tokenInitial"]):pass
+            owned_ui=stack.enter_context(owned_noninteractive_ui(probe,primary,imp,impstate,nonce,prerequisites["ownedUI"],prerequisites["tokenInitial"]))
             groups=startup_paths(exe,[canonical(p) for p,_ in source_inputs],module_paths,pins,stage,profile,temp)
-            probe_startup_prerequisites(a,ns,primary,imp,impstate,groups,startup_held,stack,prerequisites,pins)
-            binding={"proposalSha256":sha(proposal_raw),"modulePinsSha256":sha(canonical_json(pins))}
+            probe_startup_prerequisites(a,ns,primary,imp,impstate,groups,startup_held,stack,prerequisites,pins,probe=probe)
+            binding={"proposalSha256":sha(proposal_raw),"modulePinsSha256":sha(canonical_json(pins)),"desktopBindingSha256":sha(canonical_json(owned_ui.binding()))}
             argv=[str(exe),"-I","-S","-B",str(canonical(HERE/"windows-0111-restricted-native-candidate.py")),"--baseline-child",nonce]
             trace=LaunchDiagnostic();progress["launchTrace"]=trace
             progress["stage"]="restricted-child-launch"
-            with launch_suspended(primary,argv,env,stage,stdio,exe,state,impstate,a,ns,profile,temp,py["sha256"],py["identitySha256"],nonce,(cw,orr,er),mode="baseline",baseline_binding=binding,launch_trace=trace) as scope:
+            with launch_suspended(primary,argv,env,stage,stdio,exe,state,impstate,a,ns,profile,temp,py["sha256"],py["identitySha256"],nonce,(cw,orr,er),mode="baseline",baseline_binding=binding,launch_trace=trace,desktop_context=owned_ui) as scope:
                 with _SCOPE_LOCK:
                     row=_registered_scope(scope)
                     child={n:row[n] for n in ("pid","creation","childTokenIdentitySha256","childEffectiveStateSha256")}
                 for h in stdio:close(h)
-                claim={"schema":1,"mode":"pre-cargo-baseline","nonce":nonce,"recipeHead":identity["recipeHeadSha"],"recipeTree":identity["recipeTree"],"runId":identity["runId"],"childPid":child["pid"],"childCreation":child["creation"],"childTokenIdentitySha256":child["childTokenIdentitySha256"],"childEffectiveStateSha256":child["childEffectiveStateSha256"],"parentPid":os.getpid(),"parentCreation":parent_creation,"parentImageSha256":py["sha256"],"ownerAdmissionSha256":owner_sha,**binding,"modulePins":pins,"sourcePins":source}
+                claim={"schema":2,"mode":"pre-cargo-baseline","nonce":nonce,"recipeHead":identity["recipeHeadSha"],"recipeTree":identity["recipeTree"],"runId":identity["runId"],"childPid":child["pid"],"childCreation":child["creation"],"childTokenIdentitySha256":child["childTokenIdentitySha256"],"childEffectiveStateSha256":child["childEffectiveStateSha256"],"parentPid":os.getpid(),"parentCreation":parent_creation,"parentImageSha256":py["sha256"],"ownerAdmissionSha256":owner_sha,**binding,"modulePins":pins,"sourcePins":source}
                 validate_baseline_claim(canonical_json(claim),nonce)
                 capture_trace=CaptureDiagnostic();progress["captureTrace"]=capture_trace
                 progress["stage"]="restricted-child-capture"
@@ -1536,7 +1790,8 @@ def _run_pre_cargo_baseline(work,identity,policy,progress):
             verdict=pmod["baseline_verdict"](proposal,receipt["child"]["modules"])
             progress["stage"]="owned-context-drain"
         # Only after all token/held file/Job contexts successfully closed.
-        result={"schema":2,"startupPrerequisites":prerequisites,"mode":"pre-cargo-restricted-helper-baseline","status":"OWNED_BASELINE_COLLISION" if verdict["collisions"] else "OWNED_BASELINE_COMPATIBLE_PENDING_EXTERNAL_CALLER","recipeHead":identity["recipeHeadSha"],"recipeTree":identity["recipeTree"],"runId":identity["runId"],"runAttempt":1,"proposalSha256":sha(proposal_raw),"ownerAdmissionSha256":owner_sha,"claim":verified,"capture":receipt,"collisionVerdict":verdict,"toolchainObservation":toolchain,"heldToolRows":toolrows,"ownerScope":policy["scope"],"setupActionProbeScope":hmod["SETUP_PROBE_SCOPE"],"actualRestrictedChildCaptured":True,"cargoInvokedBeforeBaseline":False,"nativeLoadAuthorized":False,"candidateLoaded":False,"releaseAuthorized":False,"retentionAuthorized":False}
+        validate_owned_ui(prerequisites["ownedUI"],complete=True)
+        result={"schema":3,"startupPrerequisites":prerequisites,"mode":"pre-cargo-restricted-helper-baseline","status":"OWNED_BASELINE_COLLISION" if verdict["collisions"] else "OWNED_BASELINE_COMPATIBLE_PENDING_EXTERNAL_CALLER","recipeHead":identity["recipeHeadSha"],"recipeTree":identity["recipeTree"],"runId":identity["runId"],"runAttempt":1,"proposalSha256":sha(proposal_raw),"ownerAdmissionSha256":owner_sha,"claim":verified,"capture":receipt,"collisionVerdict":verdict,"toolchainObservation":toolchain,"heldToolRows":toolrows,"ownerScope":policy["scope"],"setupActionProbeScope":hmod["SETUP_PROBE_SCOPE"],"actualRestrictedChildCaptured":True,"cargoInvokedBeforeBaseline":False,"nativeLoadAuthorized":False,"candidateLoaded":False,"releaseAuthorized":False,"retentionAuthorized":False}
     finally:
         if _writer_transferred(scope):handles.discard(cw)
         capture_trace=progress["captureTrace"]

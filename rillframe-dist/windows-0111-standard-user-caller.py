@@ -8,7 +8,7 @@ def sha(raw):return hashlib.sha256(raw).hexdigest()
 def ordinary(p,directory):
     need(p.is_absolute() and p.resolve(strict=True)==p and (p.is_dir() if directory else p.is_file()) and all(not x.is_symlink() and not getattr(x.lstat(),"st_file_attributes",0)&0x400 for x in (p,*p.parents)))
     return p
-DYNAMIC_SOURCE_NAMES=("windows-0111-standard-user-admission.py","windows-0111-standard-user-policy-proposal.json","producer-evidence-history/52721133852/native-baseline-evidence.json","observe-windows-0111-producer.py")
+DYNAMIC_SOURCE_NAMES=("windows-0111-standard-user-admission.py","windows-0111-standard-user-policy-proposal.json","producer-evidence-history/52721133852/native-baseline-evidence.json","producer-evidence-history/52727797385/standard-user-preflight.json","observe-windows-0111-producer.py")
 def dynamic_pins(head):
     out={}
     for n in DYNAMIC_SOURCE_NAMES:
@@ -26,10 +26,17 @@ FAILURE_CODES=frozenset(("STANDARD_USER_HOST_MATERIAL_NONPASS","STANDARD_USER_PR
 def failure_code(problem):
     # Only exact one-value finite diagnostic, never arbitrary exception
     # text, usernames, paths, credentials, output or a traceback.
-    if type(problem).__name__ in ("Refusal","ScopeError","JobError","ValueError") and len(problem.args)==1 and type(problem.args[0]) is str and problem.args[0] in FAILURE_CODES:return problem.args[0]
+    if type(problem).__name__ in ("Refusal","MembershipFailure","ScopeError","JobError","ValueError") and len(problem.args)==1 and type(problem.args[0]) is str and problem.args[0] in FAILURE_CODES:return problem.args[0]
     return "UNVERIFIED"
 def failure(expected,problem):
-    return {"schema":1,"status":"STANDARD_USER_PREFLIGHT_NONPASS","failureBoundary":failure_code(problem),**expected,"restrictedBaseline":{"status":"NOT_PASS","runId":G["RESTRICTED_RUN"],"jobId":G["RESTRICTED_JOB"],"artifactId":G["RESTRICTED_ARTIFACT"],"receiptSha256":G["RESTRICTED_RECEIPT"]},"accountCleanupVerified":False,"externalCallerVerified":False,"cargoInvoked":False,"candidateLoaded":False,"nativeLoadAuthorized":False,"releaseAuthorized":False,"retentionAuthorized":False}
+    diagnostic=None;cleanup=False;cleanup_stage="UNVERIFIED"
+    if type(problem).__name__=="MembershipFailure" and failure_code(problem)=="account-membership":
+        account=runpy.run_path(str(HERE/"windows-0111-standard-user-account.py"))
+        diagnostic=account["validate_membership_report"](problem.diagnostic)
+        need(all(diagnostic[k] is not None for k in ("direct","includingIndirect","usersAliasLookup")))
+        need(type(problem.accountCleanupVerified) is bool and problem.cleanupStage in ("NOT_RUN","UNVERIFIED","EXACT_SID_DELETED_ABSENT") and problem.accountCleanupVerified==(problem.cleanupStage=="EXACT_SID_DELETED_ABSENT"))
+        cleanup=problem.accountCleanupVerified;cleanup_stage=problem.cleanupStage
+    return {"schema":2,"status":"STANDARD_USER_PREFLIGHT_NONPASS","failureBoundary":failure_code(problem),"membershipDiagnostic":diagnostic,"accountCleanupStage":cleanup_stage,**expected,"restrictedBaseline":{"status":"NOT_PASS","runId":G["RESTRICTED_RUN"],"jobId":G["RESTRICTED_JOB"],"artifactId":G["RESTRICTED_ARTIFACT"],"receiptSha256":G["RESTRICTED_RECEIPT"]},"accountCleanupVerified":cleanup,"externalCallerVerified":False,"cargoInvoked":False,"candidateLoaded":False,"nativeLoadAuthorized":False,"releaseAuthorized":False,"retentionAuthorized":False}
 def main():
     # No output/scratch/account/API before exact immutable source admission.
     policy=G["require_preflight_admission"](os.environ)

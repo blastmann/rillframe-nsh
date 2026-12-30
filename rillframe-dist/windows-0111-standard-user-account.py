@@ -29,6 +29,37 @@ class Refusal(Exception):
 STAGES=frozenset(("unverified","name","account-existing","account-create","account-identity","account-membership","account-delete","account-absent","password","logon","token","token-close","sid","net-buffer","owner-context","not-admitted"))
 def need(ok,stage):
     if not ok:raise Refusal(stage)
+GROUP_CLASSES=frozenset(("BUILTIN_USERS","BUILTIN_ADMINISTRATORS","OTHER_BUILTIN_ALIAS","OTHER_LOCAL_ALIAS","UNVERIFIED"))
+MAX_GROUPS=32
+def membership_report():
+    return {"schema":1,"direct":None,"includingIndirect":None,"usersAliasLookup":None}
+def validate_membership_report(row):
+    need(G["exact"](row,"schema direct includingIndirect usersAliasLookup") and type(row["schema"]) is int and row["schema"]==1,"account-membership")
+    for key,flags in (("direct",0),("includingIndirect",1)):
+        q=row[key]
+        if q is None:continue
+        need(G["exact"](q,"flags netStatus entriesRead totalEntries bufferPresent bufferSizeStatus bufferBytes groups freed") and type(q["flags"]) is int and q["flags"]==flags and all(G["uint"](q[k]) for k in ("netStatus","entriesRead","totalEntries")) and type(q["bufferPresent"]) is bool and all(q[k] is None or G["uint"](q[k]) for k in ("bufferSizeStatus","bufferBytes")) and type(q["groups"]) is list and len(q["groups"])<=MAX_GROUPS and type(q["freed"]) is bool,"account-membership")
+        need(len(q["groups"])<=q["entriesRead"] and (not q["groups"] or q["bufferPresent"] and q["bufferSizeStatus"]==0 and G["uint"](q["bufferBytes"],65536) and q["bufferBytes"]>=q["entriesRead"]*C.sizeof(P)),"account-membership")
+        for g in q["groups"]:
+            need(G["exact"](g,"sidClass sidUse lookupErrorCodes") and g["sidClass"] in GROUP_CLASSES and (g["sidUse"] is None or G["uint"](g["sidUse"],11)) and type(g["lookupErrorCodes"]) is list and len(g["lookupErrorCodes"])<=2 and all(G["uint"](x) and x>0 for x in g["lookupErrorCodes"]),"account-membership")
+            need(g["sidClass"]=="UNVERIFIED" or g["sidClass"] in ("BUILTIN_USERS","BUILTIN_ADMINISTRATORS") and g["sidUse"] is not None or g["sidUse"]==4,"account-membership")
+    a=row["usersAliasLookup"]
+    if a is not None:
+        need(G["exact"](a,"stage win32Error sidUse matched") and a["stage"] in ("size","resolve","complete") and (a["win32Error"] is None or G["uint"](a["win32Error"]) and a["win32Error"]>0) and (a["sidUse"] is None or G["uint"](a["sidUse"],11)) and type(a["matched"]) is bool and (not a["matched"] or a["stage"]=="complete" and a["sidUse"]==4 and a["win32Error"] is None),"account-membership")
+    return row
+def membership_pass(row):
+    validate_membership_report(row)
+    q=row["includingIndirect"];direct=row["direct"];a=row["usersAliasLookup"]
+    # Original policy remains sole Users from LG_INCLUDE_INDIRECT, with
+    # exact localized reverse alias and new exact forward SID proof. No
+    # group additions or acceptance of implicit/unknown membership.
+    return bool(direct is not None and direct["netStatus"]==0 and direct["entriesRead"]==direct["totalEntries"]==len(direct["groups"])<=1 and direct["freed"] and all(g["sidClass"]=="BUILTIN_USERS" and g["sidUse"]==4 for g in direct["groups"]) and q is not None and q["netStatus"]==0 and q["entriesRead"]==q["totalEntries"]==1 and q["bufferPresent"] and q["freed"] and len(q["groups"])==1 and q["groups"][0]["sidClass"]=="BUILTIN_USERS" and q["groups"][0]["sidUse"]==4 and a is not None and a["matched"] is True)
+class MembershipFailure(Refusal):
+    def __init__(self,diagnostic):
+        super().__init__("account-membership")
+        self.diagnostic=validate_membership_report(diagnostic)
+        self.accountCleanupVerified=False
+        self.cleanupStage="NOT_RUN"
 def account_name(nonce):
     need(G["nonce"](nonce),"name")
     return "rfstd"+nonce[:15]
@@ -41,7 +72,7 @@ class USER_INFO_1(C.Structure):
 class USER_INFO_23(C.Structure):
     _fields_=[("name",S),("full_name",S),("comment",S),("flags",D),("sid",P)]
 class LOCALGROUP_USERS_INFO_0(C.Structure):
-    _fields_=[("name",S)]
+    _fields_=[("name",P)]
 
 @contextmanager
 def password_buffer():
@@ -106,8 +137,10 @@ class AccountAPIs:
         self.user_del=bind(net,"NetUserDel",D,[S,S])
         self.user_groups=bind(net,"NetUserGetLocalGroups",D,[S,S,D,D,C.POINTER(P),D,C.POINTER(D),C.POINTER(D)])
         self.net_free=bind(net,"NetApiBufferFree",D,[P])
+        self.net_size=bind(net,"NetApiBufferSize",D,[P,C.POINTER(D)])
         self.local_name=bind(k,"GetComputerNameW",B,[W.LPWSTR,C.POINTER(D)])
         self.lookup_sid=bind(adv,"LookupAccountSidW",B,[S,P,W.LPWSTR,C.POINTER(D),W.LPWSTR,C.POINTER(D),C.POINTER(D)])
+        self.lookup_name=bind(adv,"LookupAccountNameW",B,[S,S,P,C.POINTER(D),W.LPWSTR,C.POINTER(D),C.POINTER(D)])
         self.sid_text=bind(adv,"ConvertSidToStringSidW",B,[P,C.POINTER(P)])
         self.logon=bind(adv,"LogonUserW",B,[S,S,P,D,D,C.POINTER(H)])
         self.lookup_priv=bind(adv,"LookupPrivilegeValueW",B,[S,S,C.POINTER(self.A["LUID"])])
@@ -142,27 +175,87 @@ class AccountAPIs:
         need(self.get(name) is None,"account-existing")
         row=USER_INFO_1(name,password,0,USER_PRIV_USER,None,None,USER_FLAGS,None);bad=D()
         need(self.user_add(None,1,C.byref(row),C.byref(bad))==SUCCESS,"account-create")
-    def users_group_name(self):
-        # Localized name comes directly from the exact well-known alias SID.
-        # NetUserGetLocalGroups(NULL, ...) provides local group names.
+    def users_alias_observation(self,returned_name):
+        # Exact well-known SID reverse lookup, no locale-name assumption.
+        trace={"stage":"size","win32Error":None,"sidUse":None,"matched":False}
         with self.a.known_sid(GROUP_USERS) as sid:
-            n=D();m=D();kind=D()
-            C.set_last_error(0);ok=self.lookup_sid(None,sid,None,C.byref(n),None,C.byref(m),C.byref(kind))
-            need(not ok and C.get_last_error()==122 and 0<n.value<=256 and 0<m.value<=256,"account-membership")
-            name=C.create_unicode_buffer(n.value);domain=C.create_unicode_buffer(m.value)
-            need(self.lookup_sid(None,sid,name,C.byref(n),domain,C.byref(m),C.byref(kind)) and kind.value==4 and bool(name.value),"account-membership")
-            return name.value
-    def users_only(self,name):
+            n=D();m=D();kind=D();C.set_last_error(0)
+            ok=self.lookup_sid(None,sid,None,C.byref(n),None,C.byref(m),C.byref(kind));err=C.get_last_error()&0xffffffff
+            if ok or err!=122 or not 0<n.value<=256 or not 0<m.value<=256:
+                trace["win32Error"]=err or None;return trace
+            trace["stage"]="resolve";name=C.create_unicode_buffer(n.value);domain=C.create_unicode_buffer(m.value);C.set_last_error(0)
+            ok=self.lookup_sid(None,sid,name,C.byref(n),domain,C.byref(m),C.byref(kind));err=C.get_last_error()&0xffffffff
+            if not ok:trace["win32Error"]=err or None;return trace
+            trace["stage"]="complete";trace["sidUse"]=int(kind.value)
+            trace["matched"]=bool(kind.value==4 and name.value and returned_name is not None and name.value.casefold()==returned_name.casefold())
+            return trace
+    def local_group_class(self,name):
+        # Only names returned by NetUserGetLocalGroups on the exact local
+        # disposable account. Qualify explicitly to BUILTIN or this machine,
+        # never pass arbitrary domain/user names or emit raw identifiers.
+        errors=[]
+        fail=lambda:{"sidClass":"UNVERIFIED","sidUse":None,"lookupErrorCodes":errors}
+        if type(name) is not str or not 0<len(name)<=256 or any(ch in name for ch in ("\\","/","\0")):return fail()
+        machine=self.computer()
+        for domain in ("BUILTIN",machine):
+            q=domain+"\\"+name;n=D();m=D();kind=D();C.set_last_error(0)
+            ok=self.lookup_name(machine,q,None,C.byref(n),None,C.byref(m),C.byref(kind));err=C.get_last_error()&0xffffffff
+            if ok or err!=122 or not 8<=n.value<=68 or not 0<m.value<=256:
+                if err:errors.append(err)
+                if err==1332:continue
+                return fail()
+            sid=C.create_string_buffer(n.value);d=C.create_unicode_buffer(m.value);C.set_last_error(0)
+            ok=self.lookup_name(machine,q,sid,C.byref(n),d,C.byref(m),C.byref(kind));err=C.get_last_error()&0xffffffff
+            if not ok:
+                if err:errors.append(err)
+                if err==1332:continue
+                return fail()
+            text,_=self._sid_text(sid);use=int(kind.value)
+            cls="UNVERIFIED"
+            if text==GROUP_USERS:cls="BUILTIN_USERS"
+            elif text==GROUP_ADMIN:cls="BUILTIN_ADMINISTRATORS"
+            elif use==4:
+                if re.fullmatch(r"S-1-5-32-[0-9]+",text):cls="OTHER_BUILTIN_ALIAS"
+                elif d.value.casefold()==machine.casefold() and re.fullmatch(r"S-1-5-21-(?:[0-9]+-){3}[0-9]+",text):cls="OTHER_LOCAL_ALIAS"
+            return {"sidClass":cls,"sidUse":use if 0<=use<=11 else None,"lookupErrorCodes":errors}
+        return fail()
+    def group_observation(self,name,flags):
         p=P();read=D();total=D()
-        # Include indirect membership; do not alter user/group membership.
-        code=self.user_groups(None,name,0,1,C.byref(p),65536,C.byref(read),C.byref(total))
+        code=int(self.user_groups(None,name,0,flags,C.byref(p),65536,C.byref(read),C.byref(total)))
+        q={"flags":flags,"netStatus":code,"entriesRead":int(read.value),"totalEntries":int(total.value),"bufferPresent":bool(p.value),"bufferSizeStatus":None,"bufferBytes":None,"groups":[],"freed":not bool(p.value)}
+        names=[]
         try:
-            need(code==SUCCESS and bool(p.value) and read.value==total.value==1,"account-membership")
-            r=C.cast(p,C.POINTER(LOCALGROUP_USERS_INFO_0)).contents
-            need(type(r.name) is str and 0<len(r.name)<=256,"account-membership")
-            return r.name.casefold()==self.users_group_name().casefold()
+            if p.value:
+                size=D();status=int(self.net_size(p,C.byref(size)));q["bufferSizeStatus"]=status;q["bufferBytes"]=int(size.value) if status==0 else None
+                if code==0 and status==0 and read.value==total.value<=MAX_GROUPS and read.value*C.sizeof(LOCALGROUP_USERS_INFO_0)<=size.value<=65536:
+                    arr=C.cast(p,C.POINTER(LOCALGROUP_USERS_INFO_0*read.value)).contents
+                    for r in arr:
+                        ptr=r.name;unit=C.sizeof(C.c_wchar)
+                        name=None
+                        if ptr and p.value<=ptr<p.value+size.value and ptr%unit==0:
+                            max_units=min(257,(p.value+size.value-ptr)//unit)
+                            chars=(C.c_wchar*max_units).from_address(ptr)
+                            for i,ch in enumerate(chars):
+                                if ch=="\0":
+                                    if 0<i<=256:name="".join(chars[:i])
+                                    break
+                        names.append(name)
+                        try:q["groups"].append(self.local_group_class(name))
+                        except Exception:q["groups"].append({"sidClass":"UNVERIFIED","sidUse":None,"lookupErrorCodes":[]})
         finally:
-            if p.value:need(self.net_free(p)==SUCCESS,"net-buffer")
+            if p.value:q["freed"]=self.net_free(p)==0
+        return q,names
+    def users_only(self,name):
+        report=membership_report()
+        # Direct and original LG_INCLUDE_INDIRECT queries are both bounded
+        # read-only. Neither is permission to add a membership.
+        report["direct"],_=self.group_observation(name,0)
+        report["includingIndirect"],names=self.group_observation(name,1)
+        try:report["usersAliasLookup"]=self.users_alias_observation(names[0] if len(names)==1 else None)
+        except Exception:report["usersAliasLookup"]={"stage":"size","win32Error":None,"sidUse":None,"matched":False}
+        validate_membership_report(report)
+        if not membership_pass(report):raise MembershipFailure(report)
+        return True
     def logon_user(self,name,password):
         token=H()
         need(self.logon(name,".",password,2,0,C.byref(token)) and bool(token.value),"logon")
@@ -201,12 +294,13 @@ def owned_account(api,nonce,privilege_names):
     delete by name. The disposable VM is the safety boundary.
     """
     name=account_name(nonce);need(api.get(name) is None,"account-existing")
-    identity=None;token=None;created=False;yielded=False
+    identity=None;token=None;created=False;yielded=False;membership_failure=None
     try:
         with password_buffer() as password:
             api.create(name,password);created=True
             identity=api.get(name);need(identity is not None,"account-identity")
-            need(api.users_only(name),"account-membership")
+            try:need(api.users_only(name),"account-membership")
+            except MembershipFailure as problem:membership_failure=problem;raise
             token=api.logon_user(name,password)
         # Password is already zeroed before yielding any owned handle.
         row=api.token_row(token,identity,privilege_names,api.current_session())
@@ -220,7 +314,15 @@ def owned_account(api,nonce,privilege_names):
         if token is not None:api.close_token(token)
         if created:
             need(identity is not None,"account-identity")
-            api.delete_exact(name,identity)
+            try:api.delete_exact(name,identity)
+            except Exception:
+                if membership_failure is not None:
+                    membership_failure.cleanupStage="UNVERIFIED"
+                    raise membership_failure from None
+                raise
+            if membership_failure is not None:
+                membership_failure.accountCleanupVerified=True
+                membership_failure.cleanupStage="EXACT_SID_DELETED_ABSENT"
 
 def main():
     # No implementation or account creation by invoking this file. Full

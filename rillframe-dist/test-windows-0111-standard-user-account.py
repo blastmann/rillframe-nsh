@@ -1,4 +1,4 @@
-import ctypes as C,os,runpy,unittest
+import copy,ctypes as C,os,runpy,unittest
 from pathlib import Path
 from unittest.mock import patch
 M=runpy.run_path(str(Path(__file__).with_name("windows-0111-standard-user-account.py")))
@@ -74,4 +74,64 @@ class AccountTest(unittest.TestCase):
         with self.assertRaises(E):
             with M["owned_account"](api,N,()):api.row=("other","b"*64)
         self.assertEqual(api.row,("other","b"*64))
+class MembershipTest(unittest.TestCase):
+    def group(self,flags,rows=(),status=0,total=None):
+        n=len(rows)
+        return {"flags":flags,"netStatus":status,"entriesRead":n,"totalEntries":n if total is None else total,"bufferPresent":bool(n),"bufferSizeStatus":0 if n else None,"bufferBytes":2048 if n else None,"groups":list(rows),"freed":True}
+    def report(self):
+        user={"sidClass":"BUILTIN_USERS","sidUse":4,"lookupErrorCodes":[]}
+        return {"schema":1,"direct":self.group(0),"includingIndirect":self.group(1,[user]),"usersAliasLookup":{"stage":"complete","win32Error":None,"sidUse":4,"matched":True}}
+    def test_membership_diagnostic_and_gate(self):
+        report=self.report();self.assertTrue(M["membership_pass"](report))
+        for k,v in (("netStatus",5),("totalEntries",2),("freed",False)):
+            r=copy.deepcopy(report);r["includingIndirect"][k]=v;self.assertFalse(M["membership_pass"](r))
+        r=copy.deepcopy(report);r["includingIndirect"]=self.group(1);self.assertFalse(M["membership_pass"](r))
+        r=copy.deepcopy(report);r["includingIndirect"]["groups"][0]["sidClass"]="BUILTIN_ADMINISTRATORS";self.assertFalse(M["membership_pass"](r))
+        r=copy.deepcopy(report);r["usersAliasLookup"].update(stage="resolve",win32Error=1332,sidUse=None,matched=False);self.assertFalse(M["membership_pass"](r))
+        r=copy.deepcopy(report);r["direct"]=self.group(0,status=5);self.assertFalse(M["membership_pass"](r))
+    def test_malformed_diagnostic_rejected(self):
+        r=self.report();r["includingIndirect"]["groups"][0]["name"]="must never be emitted"
+        with self.assertRaises(E):M["validate_membership_report"](r)
+        r=self.report();r["includingIndirect"]["bufferBytes"]=1
+        with self.assertRaises(E):M["validate_membership_report"](r)
+        r=self.report();r["usersAliasLookup"]["matched"]=1
+        with self.assertRaises(E):M["validate_membership_report"](r)
+    def test_zero_group_and_query_error_observed(self):
+        a=object.__new__(M["AccountAPIs"]);a.user_groups=lambda *args:0
+        q,n=a.group_observation("synthetic",1)
+        self.assertEqual((q["netStatus"],q["entriesRead"],q["totalEntries"],q["bufferPresent"],n),(0,0,0,False,[]))
+        a.user_groups=lambda *args:5
+        q,n=a.group_observation("synthetic",1)
+        self.assertEqual((q["netStatus"],q["entriesRead"],n),(5,0,[]))
+    def test_bounded_group_buffer_and_no_raw_name(self):
+        a=object.__new__(M["AccountAPIs"]);buf=C.create_string_buffer(128);ptr=C.addressof(buf)
+        arr=M["LOCALGROUP_USERS_INFO_0"].from_buffer(buf);name=C.create_unicode_buffer("synthetic private group")
+        C.memmove(ptr+16,name,C.sizeof(name));arr.name=ptr+16
+        def query(_server,_name,_level,_flags,out,_pref,read,total):
+            C.cast(out,C.POINTER(C.c_void_p))[0]=ptr
+            C.cast(read,C.POINTER(M["D"]))[0]=1;C.cast(total,C.POINTER(M["D"]))[0]=1
+            return 0
+        def size(_ptr,out):C.cast(out,C.POINTER(M["D"]))[0]=128;return 0
+        a.user_groups=query;a.net_size=size;a.net_free=lambda _:0
+        a.local_group_class=lambda value:{"sidClass":"BUILTIN_USERS" if value=="synthetic private group" else "UNVERIFIED","sidUse":4 if value else None,"lookupErrorCodes":[]}
+        row,names=a.group_observation("synthetic",1)
+        self.assertEqual(names,["synthetic private group"]);self.assertEqual(row["groups"][0]["sidClass"],"BUILTIN_USERS")
+        self.assertNotIn("synthetic private group",repr(row))
+        arr.name=1
+        row,names=a.group_observation("synthetic",1)
+        self.assertEqual(names,[None]);self.assertEqual(row["groups"][0]["sidClass"],"UNVERIFIED")
+    def test_exact_cleanup_observation_on_membership_failure(self):
+        r=self.report();r["includingIndirect"]=self.group(1)
+        for delete_ok in (True,False):
+            api=Fake()
+            def reject(_):raise M["MembershipFailure"](r)
+            api.users_only=reject
+            if not delete_ok:
+                def refuse(*args):raise E("account-delete")
+                api.delete_exact=refuse
+            with self.assertRaises(M["MembershipFailure"]) as err:
+                with M["owned_account"](api,N,()):self.fail()
+            self.assertEqual(err.exception.accountCleanupVerified,delete_ok)
+            self.assertEqual(err.exception.cleanupStage,"EXACT_SID_DELETED_ABSENT" if delete_ok else "UNVERIFIED")
+            self.assertNotIn("logon",api.events)
 if __name__=="__main__":unittest.main()

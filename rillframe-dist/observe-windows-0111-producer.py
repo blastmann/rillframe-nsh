@@ -37,6 +37,10 @@ HOST_FIX_BASE="ffed655bf51f0c4187d3727678b1e552485bb5b6"
 HOST_FIX_BASE_TREE="7b690458c1fb0b26ec20173600e85b992bcb0ede"
 HOST_FIX_MATERIAL_FILES={'rillframe-dist/windows-0111-native-host-preflight.py': '0f80a65686acb9928d3ed255f490db98fc22827e6ddc9ab2b925fc2d21fc659b', 'rillframe-dist/test-windows-0111-native-host-preflight.py': '7f645f27af4eb7d16d4de333f00bb16596b7663da265e6d526578e32dadf9745', 'rillframe-dist/windows-0111-native-host-preflight.md': 'cbe597144418a19c9746c8bbc7e46f55d5be83e24ffdf3d20e53b5f41bc2cf95'}
 HOST_FIX_PATHS=set(HOST_FIX_MATERIAL_FILES)|{"rillframe-dist/observe-windows-0111-producer.py"}
+STANDARD_MEMBERSHIP_BASE="f1ad51c4f962d2806275be21bcce0738ce7c527a"
+STANDARD_MEMBERSHIP_TREE="9937f82d65196c7bb576d2e7a140e73db519ef92"
+STANDARD_MEMBERSHIP_MATERIAL_FILES={'rillframe-dist/WINDOWS-0111-STANDARD-USER-NATIVE-CONTRACT.md': '723e23e00524051002bbfc6208b2c7271c3aa44c53ae290e6edd112003eef9e0', 'rillframe-dist/producer-evidence-history/52727797385/standard-user-preflight.json': 'd85cc5261cce9e3dcb95a21d5c09e2774641e611b8357dcd6e1521a1ed709e37', 'rillframe-dist/test-windows-0111-standard-user-account.py': 'b2baf9c76503f588335622465b509ec8f3597cb4efd5d3a6140fa162d575c72c', 'rillframe-dist/test-windows-0111-standard-user-policy.py': '44a2201a1f12422aa409d8bd7c0f31ef57365b8c9674b6f8fe3f2c83f73a5a7c', 'rillframe-dist/windows-0111-standard-user-account.py': 'b76877b4095861f426f2223c605088833a65ba81b426757e96a900fd42ea4873', 'rillframe-dist/windows-0111-standard-user-admission.py': '279113cd1d41e6a5d7906cdd571893b607c2b0f6d8cdcf0399bb6d591897527b', 'rillframe-dist/windows-0111-standard-user-caller.py': '333fcb8940f4062139b6dc9d5472299f268dbe407f72acdb874cca96235861ce', 'rillframe-dist/windows-0111-standard-user-policy-proposal.json': 'a0e010eee7c171130be0c2523052eace0ee1dcd394b565e5098e3edb9cf6e9f5'}
+STANDARD_MEMBERSHIP_PATHS=set(STANDARD_MEMBERSHIP_MATERIAL_FILES)|{"rillframe-dist/observe-windows-0111-producer.py"}
 STANDARD_ACTIVATION_BASE="79f1dab3be3691a08230b50c5510a17078389029"
 STANDARD_ACTIVATION_TREE="74ed49bb4fb3e0ba866946dad1fc0cbd2b3e4ecd"
 STANDARD_ACTIVATION_MATERIAL_FILES={'rillframe-dist/test-windows-0111-standard-user-account.py': 'ef5bdcd3dc6f61cb45b914f4bee4b9b8d41b39480b283f6b282339753ee63539', 'rillframe-dist/test-windows-0111-standard-user-contract.py': '7217370f749deab9134615eafde4536f59a322de142f6b0b92d02201625d72bc', 'rillframe-dist/test-windows-0111-standard-user-job.py': '196fbd8472f2242bf88cf30f753908420ea0eca2991db440f222c2c65f4b17c3', 'rillframe-dist/test-windows-0111-standard-user-policy.py': 'e4e89300b351024e543152ca5bec5b58c1f827cb8ce966819bdcdc0ba29fd043', 'rillframe-dist/test-windows-0111-standard-user-scope.py': 'acfe3b7a3c1ba0b8c5d011282b625f712b30434c151e6bb0896be214bf2d654e', 'rillframe-dist/windows-0111-standard-user-admission.py': 'cadf54fa5dce2030504bb51c3d6273bb4015c9341c2e1ae9938c9f64106458ac'}
@@ -246,6 +250,13 @@ def validate_fixture_compiler_version(version, head):
 
 def attest_commit_paths(head):
     need(type(head) is str and COMMIT.fullmatch(head),"Invalid receipt commit identity")
+    if run(["git","rev-parse",head+"^"])==STANDARD_MEMBERSHIP_BASE:
+        attest_commit_paths(STANDARD_MEMBERSHIP_BASE)
+        need(run(["git","rev-parse",STANDARD_MEMBERSHIP_BASE+"^{tree}"])==STANDARD_MEMBERSHIP_TREE,"Exact prior standard membership predecessor")
+        need(set(run(["git","diff","--name-only",STANDARD_MEMBERSHIP_BASE,head]).splitlines())==STANDARD_MEMBERSHIP_PATHS,"Exact standard-user membership diagnostic paths")
+        for path,expected in STANDARD_MEMBERSHIP_MATERIAL_FILES.items():
+            need(digest(subprocess.check_output(["git","show",head+":"+path],cwd=ROOT,timeout=30))==expected,"Exact standard-user membership diagnostic material")
+        return
     if run(["git","rev-parse",head+"^"])==STANDARD_ACTIVATION_BASE:
         attest_commit_paths(STANDARD_ACTIVATION_BASE)
         need(run(["git","rev-parse",STANDARD_ACTIVATION_BASE+"^{tree}"])==STANDARD_ACTIVATION_TREE,"Exact standard-user activation predecessor")
@@ -392,7 +403,8 @@ def attest_commit_paths(head):
 def attest_source_paths():
     head=run(["git","rev-parse","HEAD"])
     attest_commit_paths(head)
-    standard_activation=(run(["git","rev-parse",head+"^"])==STANDARD_ACTIVATION_BASE)
+    standard_membership=(run(["git","rev-parse",head+"^"])==STANDARD_MEMBERSHIP_BASE)
+    standard_activation=standard_membership or (run(["git","rev-parse",head+"^"])==STANDARD_ACTIVATION_BASE)
     standard_user=standard_activation or (run(["git","rev-parse",head+"^"])==STANDARD_USER_BASE)
     baseline_station_matrix=standard_user or (run(["git","rev-parse",head+"^"])==BASELINE_STATION_MATRIX_BASE)
     baseline_station_mask=baseline_station_matrix or (run(["git","rev-parse",head+"^"])==BASELINE_STATION_MASK_BASE)
@@ -410,7 +422,7 @@ def attest_source_paths():
     host=host_fix or (run(["git","rev-parse",head+"^"])==HOST_BASE)
     native=host or (run(["git","rev-parse",head+"^"])==NATIVE_BASE)
     v6=native or (head!=V6_PARENT and run(["git","rev-parse",head+"^"])==V6_RECIPE_PARENT)
-    for path in set(COMBINED_SOURCE_FILES)|set(WIRE_MATERIAL_FILES)|({*V6_PATHS} if v6 else set())|({*NATIVE_PATHS} if native else set())|({*HOST_PATHS} if host else set())|({*HOST_FIX_PATHS} if host_fix else set())|({*HOST_STABLE_PATHS} if host_stable else set())|({*NATIVE_POLICY_PREP_PATHS} if native_policy_prep else set())|({*BASELINE_ONLY_PATHS} if baseline_only_recipe else set())|({*BASELINE_ACTIVATION_PATHS} if baseline_activation else set())|({*BASELINE_ENV_TEST_FIX_PATHS} if baseline_env_test_fix else set())|({*BASELINE_CANONICAL_TEST_FIX_PATHS} if baseline_canonical_test_fix else set())|({*BASELINE_LAUNCH_DIAGNOSTIC_PATHS} if baseline_launch_diagnostic else set())|({*BASELINE_CAPTURE_DIAGNOSTIC_PATHS} if baseline_capture_diagnostic else set())|({*BASELINE_PREREQ_PATHS} if baseline_prereq else set())|({*BASELINE_OWNED_UI_PATHS} if baseline_owned_ui else set())|({*BASELINE_STATION_MASK_PATHS} if baseline_station_mask else set())|({*BASELINE_STATION_MATRIX_PATHS} if baseline_station_matrix else set())|({*STANDARD_USER_PATHS} if standard_user else set())|({*STANDARD_ACTIVATION_PATHS} if standard_activation else set())|{"rillframe-dist/observe-windows-0111-producer.py","rillframe-dist/test-windows-0111-producer-observation.py"}:
+    for path in set(COMBINED_SOURCE_FILES)|set(WIRE_MATERIAL_FILES)|({*V6_PATHS} if v6 else set())|({*NATIVE_PATHS} if native else set())|({*HOST_PATHS} if host else set())|({*HOST_FIX_PATHS} if host_fix else set())|({*HOST_STABLE_PATHS} if host_stable else set())|({*NATIVE_POLICY_PREP_PATHS} if native_policy_prep else set())|({*BASELINE_ONLY_PATHS} if baseline_only_recipe else set())|({*BASELINE_ACTIVATION_PATHS} if baseline_activation else set())|({*BASELINE_ENV_TEST_FIX_PATHS} if baseline_env_test_fix else set())|({*BASELINE_CANONICAL_TEST_FIX_PATHS} if baseline_canonical_test_fix else set())|({*BASELINE_LAUNCH_DIAGNOSTIC_PATHS} if baseline_launch_diagnostic else set())|({*BASELINE_CAPTURE_DIAGNOSTIC_PATHS} if baseline_capture_diagnostic else set())|({*BASELINE_PREREQ_PATHS} if baseline_prereq else set())|({*BASELINE_OWNED_UI_PATHS} if baseline_owned_ui else set())|({*BASELINE_STATION_MASK_PATHS} if baseline_station_mask else set())|({*BASELINE_STATION_MATRIX_PATHS} if baseline_station_matrix else set())|({*STANDARD_USER_PATHS} if standard_user else set())|({*STANDARD_ACTIVATION_PATHS} if standard_activation else set())|({*STANDARD_MEMBERSHIP_PATHS} if standard_membership else set())|{"rillframe-dist/observe-windows-0111-producer.py","rillframe-dist/test-windows-0111-producer-observation.py"}:
         raw=subprocess.check_output(["git","show",head+":"+path],cwd=ROOT,timeout=30)
         need(digest((ROOT/path).read_bytes().replace(b"\r\n",b"\n"))==digest(raw.replace(b"\r\n",b"\n")),"Combined tracked working source differs")
     need(not run(["git", "status", "--porcelain", "--untracked-files=all"]), "Candidate checkout not clean")

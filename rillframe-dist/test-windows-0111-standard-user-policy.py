@@ -40,6 +40,22 @@ class Policy(unittest.TestCase):
             with self.assertRaisesRegex(ValueError,"NOT_ADMITTED"):G["require_native_admission"](os.environ)
             with self.assertRaises(ValueError):obs["dispatch_options"](os.environ)
             w.assert_not_called()
+    def test_membership_failure_receipt_privacy_cleanup(self):
+        a=runpy.run_path(str(HERE/"windows-0111-standard-user-account.py"))
+        c=runpy.run_path(str(HERE/"windows-0111-standard-user-caller.py"))
+        diag=a["membership_report"]()
+        for key,flags in (("direct",0),("includingIndirect",1)):
+            diag[key]={"flags":flags,"netStatus":0,"entriesRead":0,"totalEntries":0,"bufferPresent":False,"bufferSizeStatus":None,"bufferBytes":None,"groups":[],"freed":True}
+        diag["usersAliasLookup"]={"stage":"complete","win32Error":None,"sidUse":4,"matched":False}
+        error=a["MembershipFailure"](diag)
+        expected={"recipeHead":"a"*40,"recipeTree":"b"*40,"runId":123,"nonce":"c"*32,"policySha256":"d"*64}
+        row=c["failure"](expected,error)
+        self.assertEqual(row["schema"],2);self.assertEqual(row["failureBoundary"],"account-membership")
+        self.assertIs(row["accountCleanupVerified"],False);self.assertEqual(row["membershipDiagnostic"],diag)
+        error.accountCleanupVerified=True;error.cleanupStage="EXACT_SID_DELETED_ABSENT"
+        row=c["failure"](expected,error);self.assertTrue(row["accountCleanupVerified"])
+        q=c["failure"](expected,ValueError("private user name or path"))
+        self.assertEqual(q["failureBoundary"],"UNVERIFIED");self.assertIsNone(q["membershipDiagnostic"])
     def test_workflow_separate_no_compiler_setup(self):
         raw=(HERE.parent/".github/workflows/rillframe-windows-desktop-release-r2.yml").read_text()
         self.assertIn("observe_0111_standard_user_preflight:\n        description:",raw)

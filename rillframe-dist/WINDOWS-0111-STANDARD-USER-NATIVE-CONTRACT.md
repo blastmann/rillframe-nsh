@@ -205,3 +205,35 @@ upload. The admission SHA remains None and no actual caller is allowed to
 run; future independently reviewed activation must pin only this harmless
 policy, not native or release. Previous actual restricted receipts and
 all product/producer sources/locks/defaults remain unchanged.
+
+## Actual first standard-user preflight: immutable NONPASS
+
+Run 52727797385 / job 163189395112 / attempt1, exact f1ad51c4 source,
+all 217 source tests passed. Rust setup/compiler, prior restricted, native
+and candidate paths skipped. Artifact 18229759072 ZIP SHA
+a5a26505db2b90d65ede3b8c9b448a5beaa8a5a27489649949ed6efc408b374a
+and inner raw734 bytes SHA
+d85cc5261cce9e3dcb95a21d5c09e2774641e611b8357dcd6e1521a1ed709e37
+preserved. Boundary account-membership before LogonUser/child.
+Account cleanup was not verified by that receipt. Neither a default empty
+membership, wrong locale, extra group nor actual query failure is inferred.
+
+NetUserGetLocalGroups level0 supports LG_INCLUDE_INDIRECT and returns
+status/read/total and a NetApiBufferFree-owned buffer. USER_PRIV_USER in
+NetUserAdd is required, but does not itself prove the sole local Users
+membership. Microsoft primary docs:
+https://learn.microsoft.com/en-us/windows/win32/api/lmaccess/nf-lmaccess-netusergetlocalgroups
+https://learn.microsoft.com/en-us/windows/win32/api/lmaccess/nf-lmaccess-netuseradd
+https://learn.microsoft.com/en-us/windows/win32/api/lmaccess/ns-lmaccess-user_info_1
+https://learn.microsoft.com/en-us/windows/win32/api/winbase/nf-winbase-lookupaccountnamew
+
+The narrow successor only queries the same fresh locally owned test account:
+direct and LG_INCLUDE_INDIRECT statuses/counts, bounded NetApiBufferSize
+and buffer inspection, finite actual local qualified SID classification
+and actual localized reverse Users SID alias lookup. No raw group names,
+account/user SIDs, credential, paths or arbitrary external domains emitted.
+No group membership is added or changed; ordinary token/admission remains
+sole exact Builtin Users only, no fallback if empty or unknown. A new
+membership NONPASS receipt can additionally record exact account deletion
+only if the pre-logon owned SID was rechecked, NetUserDel succeeded, and
+verified absent; old receipt is never relabeled.

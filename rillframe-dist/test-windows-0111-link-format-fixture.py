@@ -33,6 +33,33 @@ class Fixture(unittest.TestCase):
         F["finalize_success"](row,lambda:seen.append(row["status"]));self.assertEqual(seen,["NONPASS","NONPASS"]);self.assertEqual(row["status"],"ACTUAL_FORMAT_OBSERVED_REVIEW_REQUIRED")
         import inspect
         source=inspect.getsource(F["main"]);self.assertLess(source.index('finalize_success(result,O["attest_source_paths"])'),source.index('format_evidence_ready=true'))
+    def test_tool_failure_exact_finite_and_no_raw(self):
+        T=F["T"];diag={"stage":"environment","reason":"KEY_MISSING","completed":{"tools":{}}}
+        e=T["PreflightFailure"]("environment","KEY_MISSING",{"tools":{}})
+        row=F["tool_failure"]("discover",e)
+        self.assertEqual(row,{"substage":"discover","reason":"DISCOVERY_NONPASS","discovery":diag})
+        self.assertEqual(F["validate_tool_failure"](row),row)
+        for stage in F["TOOL_SUBSTAGES"]:
+            for err,reason in ((FileNotFoundError("Secret"),"PATH_NOT_FOUND"),(OSError("Secret"),"OS_ERROR"),(ValueError("Secret"),"VALIDATION_FAILED"),(RuntimeError("Secret"),"UNEXPECTED_ERROR")):
+                d=F["tool_failure"](stage,err);self.assertEqual(d,{"substage":stage,"reason":reason,"discovery":None});self.assertNotIn(b"Secret",F["canonical"](d))
+                self.assertEqual(F["validate_tool_failure"](d),d)
+        for bad in ({**row,"substage":"link.exe-hold"},{**row,"discovery":{**diag,"path":"Secret"}},{**row,"reason":"OS_ERROR"},{**row,"substage":"unknown"}):
+            with self.assertRaises(ValueError):F["validate_tool_failure"](bad)
+    def test_stable_comparison_exact_keeps_strict_gate(self):
+        H=runpy.run_path(str(HERE/"windows-0111-native-host-preflight.py"))
+        N=runpy.run_path(str(HERE/"windows-0111-standard-user-native-runtime.py"))
+        expected=N["native_policy"]()["stableToolchain"]
+        tc={**expected,"tools":{n:{**v,"bannerSha256":"1"*64} for n,v in expected["tools"].items()}}
+        row=F["stable_comparison"](tc,expected,H);self.assertTrue(row["matches"]);self.assertEqual(F["validate_stable_comparison"](row),row)
+        tc["tools"]["link.exe"]["sha256"]="2"*64;row=F["stable_comparison"](tc,expected,H);self.assertFalse(row["matches"])
+        with self.assertRaises(ValueError):F["validate_stable_comparison"]({**row,"matches":True})
+    def test_first_tool_failure_recorded_before_unwind_and_no_bypass(self):
+        import inspect
+        source=inspect.getsource(F["main"])
+        self.assertIn('need(comparison["matches"])',source)
+        self.assertLess(source.index('need(comparison["matches"])'),source.index('stage="source"'))
+        self.assertLess(source.index('if stage=="tools":result["observations"]["toolFailure"]'),source.index('stage="post-source"'))
+        self.assertIn('if stage=="tools" and "toolFailure" not in result["observations"]',source)
     def test_hardfalse_no_api_or_process(self):
         self.assertEqual(F["POLICY_SHA256"],F["sha"](F["canonical"](F["policy"]())))
         G=F["G"];env={**dict.fromkeys(F["MODES"],"false"),"RF_LINK_FORMAT_FIXTURE_0111":"true","GITHUB_ACTIONS":"true","RUNNER_ENVIRONMENT":"github-hosted","RUNNER_OS":"Windows","GITHUB_REPOSITORY":G["REPO"],"GITHUB_REF":G["REF"],"GITHUB_WORKFLOW_REF":G["WORKFLOW"],"GITHUB_EVENT_NAME":"workflow_dispatch","GITHUB_RUN_ATTEMPT":"1"}

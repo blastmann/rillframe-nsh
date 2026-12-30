@@ -201,10 +201,26 @@ class RunnerTests(unittest.TestCase):
   self.assertIn("PROCESS_CRASHED",d["known_labels"])
   self.assertNotIn("private",json.dumps(d));self.assertNotIn("secret",json.dumps(d))
  def test_reap_exact_adopted_group_only(self):
-  wait=Mock(side_effect=[(501,0),ChildProcessError(),(0,0)])
-  with patch("run_hosted_fixture.os.waitpid",wait),patch("run_hosted_fixture.os.WNOHANG",1,create=True),patch("run_hosted_fixture.os.waitstatus_to_exitcode",return_value=0,create=True):
+  pending=Mock(si_pid=501,si_code=1,si_status=0)
+  waitid=Mock(side_effect=[pending,ChildProcessError(),None])
+  wait=Mock(return_value=(501,0));ident=(7,42,"Z",100)
+  with patch("run_hosted_fixture.os.waitid",waitid,create=True),patch("run_hosted_fixture.os.P_PGID",2,create=True),patch("run_hosted_fixture.os.WEXITED",4,create=True),patch("run_hosted_fixture.os.WNOHANG",1,create=True),patch("run_hosted_fixture.os.WNOWAIT",8,create=True),patch("run_hosted_fixture.os.CLD_EXITED",1,create=True),patch("run_hosted_fixture.os.waitpid",wait),patch("run_hosted_fixture.os.waitstatus_to_exitcode",return_value=0,create=True),patch("run_hosted_fixture.os.getpid",return_value=7),patch("run_hosted_fixture.proc_identity",return_value=ident),patch("run_hosted_fixture.observed_child_role",return_value="other"),redirect_stdout(io.StringIO()):
    self.assertEqual(reap_owned_groups([Mock(pid=42),Mock(pid=43)]),[0])
-  self.assertEqual([c.args for c in wait.call_args_list],[(-42,1),(-42,1),(-43,1)])
+  self.assertEqual([c.args for c in waitid.call_args_list],[(2,42,13),(2,42,13),(2,43,13)])
+  wait.assert_called_once_with(501,1)
+ def test_grace_reaps_before_group_absence_and_never_waives_abnormal(self):
+  from run_hosted_fixture import natural_emulator_drain
+  em=Mock(pid=43); ident=(7,43,"Z",101)
+  with patch("run_hosted_fixture.reap_owned_groups",side_effect=[[0],[-9]]) as reap,patch("run_hosted_fixture.group_presence",side_effect=[["present"],["absent"]]),patch("run_hosted_fixture.proc_snapshot",return_value={91:ident}),patch("run_hosted_fixture.proc_identity",return_value=ident),patch("run_hosted_fixture.time.monotonic",side_effect=[0,1,1,2]),patch("run_hosted_fixture.time.sleep"),redirect_stdout(io.StringIO()):
+   exits,elapsed,state=natural_emulator_drain(em,{(91,101)},{},{})
+  self.assertEqual((exits,elapsed,state),([0,-9],2,"absent"));self.assertEqual(reap.call_count,2)
+  with patch("run_hosted_fixture.rows",return_value={}),patch("run_hosted_fixture.group_presence",return_value=["absent"]),patch("run_hosted_fixture.reap_owned_groups",return_value=[]),patch("run_hosted_fixture.group_members",return_value=([{}],{})),patch("run_hosted_fixture.own_children_absent",return_value=True),redirect_stdout(io.StringIO()):
+   with self.assertRaises(OwnerError) as cm:final_drain(True,[Mock(pid=43,returncode=0)],0,early_reaped=exits,grace_seconds=elapsed)
+  self.assertEqual(str(cm.exception),"DESCENDANT_ABNORMAL_EXIT")
+ def test_grace_unknown_members_never_promoted(self):
+  from run_hosted_fixture import natural_emulator_drain
+  with patch("run_hosted_fixture.reap_owned_groups",return_value=[]),patch("run_hosted_fixture.group_presence",return_value=["present"]),patch("run_hosted_fixture.proc_snapshot",return_value={91:(7,43,"S",101)}),redirect_stdout(io.StringIO()):
+   self.assertEqual(natural_emulator_drain(Mock(pid=43),set(),{},{} )[2],"unknown")
  def test_drain_reaps_adopted_then_requires_group_absence(self):
   b=io.StringIO()
   with patch("run_hosted_fixture.rows",return_value={}),patch("run_hosted_fixture.group_presence",side_effect=[["present"],["absent"]]),patch("run_hosted_fixture.reap_owned_groups",side_effect=[[],[0]]),patch("run_hosted_fixture.group_members",side_effect=[([{"Z":1}],{}),([{}],{})]),patch("run_hosted_fixture.own_children_absent",side_effect=[False,True]),patch("run_hosted_fixture.time.sleep"),redirect_stdout(b):
@@ -263,7 +279,7 @@ class RunnerTests(unittest.TestCase):
  def test_adopted_zombie_requires_stable_direct_identity(self):
   owner=Mock(pid=42);snap={90:(7,80,"Z",100),91:(7,81,"S",101),92:(9,82,"Z",102),93:(7,42,"Z",103)}
   wait=Mock(return_value=(90,0))
-  with patch("run_hosted_fixture.proc_snapshot",return_value=snap),patch("run_hosted_fixture.os.getpid",return_value=7),patch("run_hosted_fixture.proc_identity",return_value=snap[90]),patch("run_hosted_fixture.os.waitpid",wait),patch("run_hosted_fixture.os.WNOHANG",1,create=True),patch("run_hosted_fixture.os.waitstatus_to_exitcode",return_value=0,create=True):
+  with patch("run_hosted_fixture.proc_snapshot",return_value=snap),patch("run_hosted_fixture.os.getpid",return_value=7),patch("run_hosted_fixture.proc_identity",return_value=snap[90]),patch("run_hosted_fixture.os.waitpid",wait),patch("run_hosted_fixture.os.WNOHANG",1,create=True),patch("run_hosted_fixture.os.waitstatus_to_exitcode",return_value=0,create=True),patch("run_hosted_fixture.os.waitid",return_value=Mock(si_pid=90,si_code=1,si_status=0),create=True),patch("run_hosted_fixture.os.P_PID",1,create=True),patch("run_hosted_fixture.os.WEXITED",4,create=True),patch("run_hosted_fixture.os.WNOWAIT",8,create=True),patch("run_hosted_fixture.os.CLD_EXITED",1,create=True),patch("run_hosted_fixture.observed_child_role",return_value="other"),redirect_stdout(io.StringIO()):
    self.assertEqual(reap_adopted_zombies([owner],{(90,100)}),([0],1))
   wait.assert_called_once_with(90,1)
   with patch("run_hosted_fixture.proc_snapshot",return_value=snap),patch("run_hosted_fixture.os.getpid",return_value=7),patch("run_hosted_fixture.proc_identity",return_value=(7,80,"Z",200)),patch("run_hosted_fixture.os.waitpid") as w:

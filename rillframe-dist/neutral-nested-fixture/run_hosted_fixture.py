@@ -279,17 +279,61 @@ def enable_subreaper():
  # Verify via PR_GET_CHILD_SUBREAPER before spawning any child session.
  libc=ctypes.CDLL(None,use_errno=True);flag=ctypes.c_int()
  need(libc.prctl(36,ctypes.c_ulong(1),ctypes.c_ulong(0),ctypes.c_ulong(0),ctypes.c_ulong(0))==0 and libc.prctl(37,ctypes.byref(flag),ctypes.c_ulong(0),ctypes.c_ulong(0),ctypes.c_ulong(0))==0 and flag.value==1,"owner subreaper setup")
-def reap_owned_groups(processes,limit=64):
- # Only after all Popen leader waits. Negative PID restricts waitpid to
- # adopted children of this owner in the exact same known process group.
+def observed_child_role(pid,identity):
+ # comm is a bounded observation, not executable provenance or exit authority.
+ try:
+  with Path(f"/proc/{pid}/comm").open(encoding="utf8",errors="replace") as f:comm=f.read(128).strip()
+ except OSError:return "unknown"
+ if proc_identity(pid)!=identity:return "unknown"
+ return {"adb":"adb","emulator":"emulator","qemu-system-x86":"qemu","qemu-system-x86_64":"qemu",
+         "crashpad_handle":"crashpad","crashpad_handler":"crashpad","netsimd":"netsimd"}.get(comm,"other")
+def child_row(pid,identity):
+ parent,group,state,start=identity
+ return {"pid":pid,"birth_ticks":start,"ppid":parent,"pgid":group,"state":state,"comm_role":observed_child_role(pid,identity)}
+def prestop_children(processes,tracked):
+ # Only identity-matched previously witnessed members; no foreign details.
+ owned={p.pid for p in processes};out={}
+ for pid,identity in sorted(proc_snapshot().items()):
+  parent,group,state,start=identity
+  if (pid,start) not in tracked or (group not in owned and parent!=os.getpid()):continue
+  if start<=0 or proc_identity(pid)!=identity:continue
+  if len(out)>=64:break # Diagnostic only; never obstruct owned cleanup.
+  row=child_row(pid,identity)
+  if proc_identity(pid)==identity:out[(pid,start)]=row
+ return out
+def reap_child(pid,identity,pending,tracked,prestop,signals):
+ # waitid WNOWAIT retains the exact owned zombie until identity and observed
+ # exit status are captured; waitpid is exact PID, never an unscoped wait.
+ parent,group,state,start=identity
+ need(parent==os.getpid() and state=="Z" and start>0 and pending.si_pid==pid,"owner adopted identity changed")
+ need(proc_identity(pid)==identity,"owner adopted identity changed")
+ row=child_row(pid,identity); prior=prestop.get((pid,start))
+ row.update(previously_tracked=(pid,start) in tracked,prestop=prior,group_sigterm_sent="TERM" in signals.get(group,()),
+            group_sigkill_sent="KILL" in signals.get(group,()),wait_code=pending.si_code,wait_status=pending.si_status)
+ need(proc_identity(pid)==identity,"owner adopted identity changed")
+ try:waited,status=os.waitpid(pid,os.WNOHANG)
+ except ChildProcessError:raise OwnerError("owner adopted identity changed")
+ need(waited==pid,"owner adopted identity changed")
+ rc=os.waitstatus_to_exitcode(status)
+ row["returncode"]=rc
+ receipt("teardown","OBSERVE",reaped_child=row)
+ expected=pending.si_status if pending.si_code==os.CLD_EXITED else -pending.si_status if pending.si_code in (os.CLD_KILLED,os.CLD_DUMPED) else None
+ need(rc==expected,"owner adopted identity changed")
+ return rc
+def reap_owned_groups(processes,limit=64,tracked=None,prestop=None,signals=None):
+ # Only after all Popen leaders are waited. P_PGID selects this owner's
+ # adopted children in the exact same process group; retain status first.
  exits=[]
  for p in processes:
   while True:
    need(len(exits)<limit,"owner descendant reap bound")
-   try:pid,status=os.waitpid(-p.pid,os.WNOHANG)
+   try:pending=os.waitid(os.P_PGID,p.pid,os.WEXITED|os.WNOHANG|os.WNOWAIT)
    except ChildProcessError:break
-   if not pid:break
-   exits.append(os.waitstatus_to_exitcode(status))
+   if pending is None:break
+   pid=pending.si_pid
+   identity=proc_identity(pid)
+   need(identity is not None and identity[1]==p.pid,"owner adopted identity changed")
+   exits.append(reap_child(pid,identity,pending,tracked or set(),prestop or {},signals or {}))
  return exits
 def own_children_absent():
  # Read-only WNOWAIT existence check, no unscoped wait/reaping.
@@ -335,21 +379,18 @@ def tracked_descendants(processes,leaders):
   if not extra:break
   tracked.update(extra)
  return {(pid,snapshot[pid][3]) for pid in tracked if pid in snapshot}
-def reap_adopted_zombies(processes,tracked,limit=64):
+def reap_adopted_zombies(processes,tracked,limit=64,prestop=None,signals=None):
  owned={p.pid for p in processes};exits=[];previously_tracked=0
- # The dedicated verified subreaper had no children before owner spawn.
- # After every direct Popen leader wait and synchronous command, a live
- # direct PPID witness is exclusive to this owner. Only exact Z PID can
- # be waited on; never signal or waitpid(-1) or collect unrelated children.
+ # Dedicated subreaper direct PPID witness; no unscoped reap or signal.
  for pid,identity in proc_snapshot().items():
   parent,group,state,start=identity
   if parent!=os.getpid() or group in owned or state!="Z":continue
   need(start>0 and len(exits)<limit,"owner adopted identity changed")
   need(proc_identity(pid)==identity,"owner adopted identity changed")
-  try:waited,status=os.waitpid(pid,os.WNOHANG)
+  try:pending=os.waitid(os.P_PID,pid,os.WEXITED|os.WNOHANG|os.WNOWAIT)
   except ChildProcessError:raise OwnerError("owner adopted identity changed")
-  need(waited==pid,"owner adopted identity changed")
-  exits.append(os.waitstatus_to_exitcode(status))
+  need(pending is not None,"owner adopted identity changed")
+  exits.append(reap_child(pid,identity,pending,tracked,prestop or {},signals or {}))
   if (pid,start) in tracked:previously_tracked+=1
  return exits,previously_tracked
 def group_members(processes):
@@ -378,13 +419,13 @@ def group_presence(processes):
   except OSError:groups.append("unknown")
   else:groups.append("present")
  return groups
-def final_drain(result,processes,forced,probe_only=False,tracked=None):
+def final_drain(result,processes,forced,probe_only=False,tracked=None,prestop=None,signals=None,early_reaped=None,grace_seconds=0):
  # Strict absence proof is inseparable from the final receipt.
- end=time.monotonic()+10;reaped=[];adopted=[];previously_tracked=0
+ end=time.monotonic()+max(0,10-grace_seconds);reaped=list(early_reaped or []);adopted=[];previously_tracked=0
  while True:
-  reaped.extend(reap_owned_groups(processes,64-len(reaped)-len(adopted)))
+  reaped.extend(reap_owned_groups(processes,64-len(reaped)-len(adopted),tracked,prestop,signals))
   if tracked is not None:
-   exits,n=reap_adopted_zombies(processes,tracked,64-len(reaped)-len(adopted));adopted.extend(exits);previously_tracked+=n
+   exits,n=reap_adopted_zombies(processes,tracked,64-len(reaped)-len(adopted),prestop,signals);adopted.extend(exits);previously_tracked+=n
   observed=rows();groups=group_presence(processes);members,unscoped=group_members(processes);children_absent=own_children_absent()
   if (not observed and all(g=="absent" for g in groups) and not any(members) and not unscoped and children_absent) or time.monotonic()>=end:break
   time.sleep(.2)
@@ -482,11 +523,29 @@ def graceful_emulator_stop(adb,env,processes,leaders):
   if r.returncode==0:
    try:em.wait(timeout=5)
    except subprocess.TimeoutExpired:receipt("teardown","OBSERVE",console_stop="leader_wait_expired")
-   else:receipt("teardown","OBSERVE",console_stop="leader_exited",returncode=em.returncode)
+   else:
+    receipt("teardown","OBSERVE",console_stop="leader_exited",returncode=em.returncode)
+    return em.returncode==0
  except (OwnerError,OSError,subprocess.SubprocessError) as exc:
   # No retry or command to an unverified serial; existing owned SIGTERM
   # fallback remains and strict drain independently decides acceptance.
   receipt("teardown","OBSERVE",console_stop="not_confirmed",code=failure_code(exc))
+def natural_emulator_drain(em,tracked,prestop,signals,seconds=3):
+ # ADB remains running for the confirmed clean console shutdown. Spend at
+ # most 3s from the existing 10s final-drain budget, never new forced time.
+ start=time.monotonic();end=start+seconds;exits=[]
+ while True:
+  exits.extend(reap_owned_groups([em],64-len(exits),tracked,prestop,signals))
+  groups=group_presence([em])
+  if groups==["absent"]:state="absent";break
+  if groups!=["present"]:state="unknown";break
+  members={pid:ident for pid,ident in proc_snapshot().items() if ident[1]==em.pid}
+  if not members or any((pid,ident[3]) not in tracked or proc_identity(pid)!=ident for pid,ident in members.items()):
+   state="unknown";break
+  if time.monotonic()>=end:state="live_residual" if any(ident[2]!="Z" for ident in members.values()) else "zombie_residual";break
+  time.sleep(min(.2,max(0,end-time.monotonic())))
+ receipt("teardown","OBSERVE",emulator_natural_grace=state,reaped_exit_codes=exits)
+ return exits,min(seconds,max(0,time.monotonic()-start)),state
 def execute(root,stage,probe_only=False,legacy_bind=False):
  stage("host_scope");need(not legacy_bind or probe_only,"ephemeral workflow required");need(os.environ.get("RUNNER_ENVIRONMENT")=="github-hosted" and os.environ.get("GITHUB_ACTIONS")=="true" and os.environ.get("GITHUB_REPOSITORY")=="blastmann/rillframe-nsh" and "GH_TOKEN" not in os.environ,"ephemeral workflow required")
  sdk=Path(os.environ["ANDROID_HOME"]); adb=str(sdk/"platform-tools/adb"); emu=str(sdk/"emulator/emulator")
@@ -595,20 +654,29 @@ def execute(root,stage,probe_only=False,legacy_bind=False):
   # exact owned console kill (if verified), never a default/shared ADB.
   try:tracked.update(tracked_descendants(processes,leaders))
   except OSError:receipt("teardown","OBSERVE",ancestry="unavailable")
-  graceful_emulator_stop(adb,e,processes,leaders)
+  try:prestop=prestop_children(processes,tracked)
+  except OSError:prestop={};receipt("teardown","OBSERVE",ancestry="unavailable")
+  signals={}
+  receipt("teardown","OBSERVE",prestop_children=list(prestop.values()))
+  confirmed=graceful_emulator_stop(adb,e,processes,leaders);early_reaped=[];grace_seconds=0;grace_state=None
+  if confirmed:
+   try:early_reaped,grace_seconds,grace_state=natural_emulator_drain(processes[1],tracked,prestop,signals)
+   except (OwnerError,OSError) as exc:
+    result=False;grace_seconds=3;grace_state="unknown";receipt("teardown","FAIL",code=failure_code(exc))
   for p in reversed(processes):
-   signal_owned_group(p,signal.SIGTERM,tracked,leaders)
+   if confirmed and p is processes[1] and grace_state!="live_residual":continue
+   if signal_owned_group(p,signal.SIGTERM,tracked,leaders):signals.setdefault(p.pid,[]).append("TERM")
   forced=0
   for p in reversed(processes):
    try:p.wait(timeout=10)
    except subprocess.TimeoutExpired:
     forced+=1
-    signal_owned_group(p,signal.SIGKILL,tracked,leaders)
+    if signal_owned_group(p,signal.SIGKILL,tracked,leaders):signals.setdefault(p.pid,[]).append("KILL")
     p.wait(timeout=5)
   for f in logs:f.close()
   for label in ("adb","emulator"):
    if (root/(label+".log")).is_file():receipt("teardown","OBSERVE",log=label,summary=bounded_log(root/(label+".log")))
-  return_value=final_drain(result and not legacy_bind,processes,forced,probe_only,tracked)
+  return_value=final_drain(result and not legacy_bind,processes,forced,probe_only,tracked,prestop,signals,early_reaped,grace_seconds)
  if legacy_known and forced==0:
   print("ADB legacy numeric bind: EXPECTED_FAILURE (native NOT_RUN)",flush=True)
   return "expected_legacy_bind_failure"

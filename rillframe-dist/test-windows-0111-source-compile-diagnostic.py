@@ -1,5 +1,5 @@
 from pathlib import Path
-import runpy,tempfile,unittest,copy
+import ast,contextlib,hashlib,inspect,json,runpy,tempfile,unittest,copy
 from unittest.mock import patch
 H=Path(__file__).resolve().parent
 D=runpy.run_path(str(H/"windows-0111-source-compile-diagnostic.py"))
@@ -63,6 +63,81 @@ class Tests(unittest.TestCase):
                     result,compile=D["post_job_readback"](failed,body,work);self.assertIsNone(result["streams"]);self.assertIsNone(compile)
                 result,compile=D["post_job_readback"](failed|{"forcedTermination":True,"postCleanupActiveProcesses":0,"postCleanupTotalProcesses":5},body,work)
                 self.assertEqual(result["drain"],"CONTROLLED_FAILURE_CLEANUP");self.assertIsNone(compile);self.assertEqual(result["streams"]["cargoStderr"]["sha256"],D["sha"](b"LNK1120"))
+    def test_actual_historic_compile_not_postflight_pass(self):
+        raw=(H/"windows-0111-source-compile-actual-nonpass-52837969183.json").read_bytes()
+        self.assertEqual(D["sha"](raw),"06f0a169b691fa546c97998b55c12022ee0426d9f4431d3428ce86850bb1fec0")
+        row=M["strict_json"](raw);self.assertEqual(row["status"],"NONPASS");self.assertEqual(row["pkgid"]["form"],"COMPACT_VERSION")
+        child=D["validate_child"](row["compile"]);D["validate_capture"](row["capture"],D["canonical"](child));D["qualify_compile"](row["capture"],child)
+        self.assertEqual(child["cargoExit"],0);self.assertEqual(row["capture"]["jobTotalProcesses"],848)
+    def test_source_first_hardfalse_and_scope(self):
+        p=D["source_first_policy"]();self.assertTrue(p["sameTargetOneCompile"] and p["layoutRequired"] and p["heldThroughProduct"])
+        self.assertFalse(p["nativeLoadAuthorized"] or p["productBuildAuthorizedByThisGate"] or p["testExecutionAuthorizedByThisGate"])
+        g=D["require_source_first_admission"].__globals__
+        with patch.dict(g,{"SOURCE_FIRST_POLICY_SHA256":None}):
+            with self.assertRaises(ValueError):D["require_source_first_admission"]({"RF_STANDARD_USER_NATIVE_0111":"true"})
+        with patch.dict(g,{"SOURCE_FIRST_POLICY_SHA256":D["sha"](D["canonical"](p))}):
+            for e in ({},{D["MODE"]:"true","RF_STANDARD_USER_NATIVE_0111":"true"},{"RF_STANDARD_USER_NATIVE_0111":"true","RF_NATIVE_0111":"true"}):
+                with self.assertRaises(ValueError):D["require_source_first_admission"](e)
+    def test_postflight_finite_failure_stages(self):
+        raw=D["canonical"]({"reason":"build-finished","success":True})
+        def summary(b):return {"present":True,"full":True,"bytes":len(b),"capturedBytes":len(b),"sha256":D["sha"](b)}
+        child={"actualTestExe":{"sha256":"a"*64,"bytes":500},"cargoJson":summary(raw),"cargoStderr":summary(b""),"cargoMessages":D["cargo_messages"](raw,True),"stderrDiagnostic":D["finite_stderr"](b"")}
+        g=D["final_source_postflight"].__globals__
+        cases={"stream":"source-compile-retained-stream-recheck","artifact":"source-compile-artifact-reparse","hold":"source-compile-executable-hold","pe":"source-compile-executable-pe","allow":"source-compile-executable-import-policy","rehash":"source-compile-executable-rehash","release":"source-compile-executable-release","lineage":"source-compile-final-lineage"}
+        with tempfile.TemporaryDirectory() as td:
+            root=Path(td).resolve();exe=root/"test.exe";exe.write_bytes(b"test")
+            for key,stage in cases.items():
+                def fail():raise ValueError("test PE signature" if key=="pe" else r"private path C:\Users\hidden")
+                def stream(path,_cap):
+                    if key=="stream":fail()
+                    return (summary(raw),raw) if path.name=="cargo-json.log" else (summary(b""),b"")
+                @contextlib.contextmanager
+                def held(*a,**k):
+                    if key=="hold":fail()
+                    yield {"meta":child["actualTestExe"],"identity":(1,2,3,500,4,5)}
+                    if key=="release":fail()
+                pm=dict(M,parse_cargo_test_artifact=lambda *a: fail() if key=="artifact" else exe,source_exe_imports=lambda *a:fail() if key=="pe" else ["kernel32.dll"],file_meta=lambda *a:fail() if key=="rehash" else child["actualTestExe"])
+                row={"compile":child,"postCompileProgress":D["progress_template"](),"status":"NONPASS","failedStage":None}
+                with patch.dict(g,{"M":pm,"file_summary":stream,"O":dict(O,attest_source_paths=lambda:fail() if key=="lineage" else None)}):
+                    with self.assertRaises(ValueError) as caught:D["final_source_postflight"](row,root,root,root,None,{"held_identity":held},allowed_imports=[] if key=="allow" else ["kernel32.dll"])
+                self.assertEqual(row["failedStage"],stage);self.assertEqual(row["status"],"NONPASS")
+                self.assertNotIn("hidden",D["finite_failure"](caught.exception))
+    def test_exact_source_first_receipt_synthetic_scope(self):
+        # Actual historic compile/Job result is used only as immutable input;
+        # synthetic successful postflight below is a pure validator exercise.
+        row=M["strict_json"]((H/"windows-0111-source-compile-actual-nonpass-52837969183.json").read_bytes())
+        pin=D["sha"](D["canonical"](D["source_first_policy"]()));progress=D["progress_template"]()
+        progress={k:True for k in progress}|{"peImports":{"count":1,"canonicalSha256":D["sha"](D["canonical"](["kernel32.dll"]))}}
+        row.update(scope="STANDARD_NATIVE_SOURCE_FIRST_ONLY",status="ACTUAL_SOURCE_COMPILE_ONLY_REVIEW_REQUIRED",failedStage=None,failureReason=None,sourceFirstPolicySha256=pin,layoutReceiptSha256="c"*64,layoutStepSha256="d"*64,postCompileProgress=progress,liveHoldEstablishedForProduct=True)
+        plan={"currentSameRun":{"exactGraphSha256":row["graphSha256"],"currentLayoutReceiptSha256":row["layoutReceiptSha256"],"currentLayoutExternalStepSha256":row["layoutStepSha256"],"candidatePlan":{"recipeHead":row["recipeHeadSha"],"recipeTree":row["recipeTree"],"runId":row["runId"],"source":M["SOURCE"],"tree":M["TREE"],"lockSha256":M["LOCK"]}}}
+        with patch.dict(D["validate_source_first_receipt"].__globals__,{"SOURCE_FIRST_POLICY_SHA256":pin}):
+            self.assertEqual(D["validate_source_first_receipt"](row,plan),row)
+            for change in ({"graphSha256":"e"*64},{"layoutReceiptSha256":"e"*64},{"liveHoldEstablishedForProduct":False},{"nativeLoadAuthorized":True},{"postCompileProgress":progress|{"executableReleased":False}},{"postJobReadback":row["postJobReadback"]|{"childStreamMatch":False}}):
+                with self.assertRaises(ValueError):D["validate_source_first_receipt"](row|change,plan)
+    def test_live_lease_rejects_stale_identity(self):
+        # Pure fake API, real ephemeral bytes only; no Windows handle calls.
+        with tempfile.TemporaryDirectory() as td:
+            work=Path(td).resolve();target=work/"cargo";target.mkdir();exe=target/"test.exe";exe.write_bytes(b"exact executable")
+            physical=(1,2,3,16,4,5);meta=M["file_meta"](exe);imports=["kernel32.dll"]
+            row={"compile":{"actualTestExe":meta},"postCompileProgress":{"peImports":{"count":1,"canonicalSha256":D["sha"](D["canonical"](imports))}}};rp=work/"standard-source-first.json";rp.write_bytes(D["canonical"](row))
+            hold={"handle":3,"identity":physical,"path":exe,"meta":meta,"chunks":lambda:iter((exe.read_bytes(),))}
+            da={"handle":1,"identity":(1,1,1),"path":work};db={"handle":2,"identity":(1,2,2),"path":target}
+            class API:
+                def file_identity(self,h,directory):return {1:da["identity"],2:db["identity"],3:physical}[h]
+            frame=D["HeldSourceFirst"](row,exe,physical,imports,hold,[da,db],API(),{"canonical":lambda p:p},rp)
+            g=frame.verify.__globals__
+            with patch.dict(g,{"ROOT":work,"require_source_first_admission":lambda env:(None,None,None,None),"validate_source_first_receipt":lambda row,plan:row}):
+                self.assertEqual(frame.verify(None,work,target,work,{}),(exe,row,imports))
+                frame.physical=(1,2,4,16,4,5)
+                with self.assertRaises(ValueError):frame.verify(None,work,target,work,{})
+    def test_source_first_order_no_second_compile(self):
+        tree=ast.parse((H/"observe-windows-0111-producer.py").read_text());m=next(n for n in tree.body if isinstance(n,ast.FunctionDef) and n.name=="producer_main")
+        call=lambda text:[n.lineno for n in ast.walk(m) if isinstance(n,ast.Call) and text in ast.unparse(n.func)]
+        self.assertEqual(len(call("run_source_first")),1);self.assertLess(call("run_source_first")[0],min(n.lineno for n in ast.walk(m) if isinstance(n,ast.Call) and '"nsh-cli"' in ast.unparse(n).replace("'",'"')))
+        self.assertLess(call("run_source_first")[0],call("source_capture_commands")[0])
+        t=ast.parse(inspect.getsource(M["_source_capture_commands"]));branch=next(n for n in ast.walk(t) if isinstance(n,ast.If) and ast.unparse(n.test)=="standard" and n.orelse)
+        self.assertIn("precompiled.verify",ast.unparse(branch));self.assertNotIn("--compile-source",ast.unparse(ast.Module(body=branch.body,type_ignores=[])));self.assertIn("--compile-source",ast.unparse(ast.Module(body=branch.orelse,type_ignores=[])))
+        w=(H.parent/".github/workflows/rillframe-windows-desktop-release-r2.yml").read_text();self.assertIn("inputs.observe_0111_standard_user_native && 150 || 90",w);self.assertEqual(w.count("/standard-source-first.json"),1)
     def test_workflow(self):
         w=(H.parent/".github/workflows/rillframe-windows-desktop-release-r2.yml").read_text()
         self.assertIn("observe_0111_source_compile_diagnostic:",w);self.assertIn("!inputs.observe_0111_source_compile_diagnostic",w)

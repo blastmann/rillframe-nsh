@@ -367,15 +367,15 @@ class SourceStageFailure(ValueError):
         super().__init__("source native stage nonpass")
         self.stage=stage;self.completed=completed
 
-def source_capture_commands(policy,plan,root,target,work,env,tool_paths,*,standard=False):
+def source_capture_commands(policy,plan,root,target,work,env,tool_paths,*,standard=False,precompiled=None,full_plan=None):
     if standard:require_standard_source_policy(policy,plan)
     else:need(NATIVE_POLICY_SHA256 is not None,"SAME_RUN_NATIVE_OWNER_POLICY_NOT_ADMITTED")
     progress={"stage":"source-compile-prepare","completed":{}}
-    try:return _source_capture_commands(policy,plan,root,target,work,env,tool_paths,progress,standard=standard)
+    try:return _source_capture_commands(policy,plan,root,target,work,env,tool_paths,progress,standard=standard,precompiled=precompiled,full_plan=full_plan)
     except (OSError,ValueError,RuntimeError,KeyError,subprocess.SubprocessError) as exc:
         raise SourceStageFailure(progress["stage"],progress["completed"]) from None
 
-def _source_capture_commands(policy,plan,root,target,work,env,tool_paths,progress,*,standard=False):
+def _source_capture_commands(policy,plan,root,target,work,env,tool_paths,progress,*,standard=False,precompiled=None,full_plan=None):
     # Existing reviewed owned Job helper with prospective structured receipt.
     capture=runpy.run_path(str(HERE/"windows-0111-owned-native.py"))["capture_native_proof"]
     cargo=recipe_file(Path(shutil.which("cargo",path=env["PATH"])))
@@ -388,23 +388,35 @@ def _source_capture_commands(policy,plan,root,target,work,env,tool_paths,progres
     stage=work/"same-run-native-inputs";stage.mkdir(exist_ok=False)
     plan_path=stage/"plan.json";policy_path=stage/"policy.json"
     exclusive_json(plan_path,plan);exclusive_json(policy_path,policy)
-    progress["stage"]="source-test-executable-compile"
     api=runpy.run_path(str(HERE/"windows-0111-restricted-access-observation.py"))["APIs"]()
-    with ExitStack() as held:
-        for p,h in ((cargo,policy["cargoSha256"]),(python,policy["pythonSha256"]),(Path(tool_paths["link.exe"]),policy["linkerSha256"])):
-            f=held.enter_context(api.held(recipe_file(p),False));need(f[2]==h,"held exact source compile tool")
-        for p,value in ((plan_path,plan),(policy_path,policy)):
-            f=held.enter_context(api.held(p,False));need(f[2]==sha(canonical(value)),"held source compile input")
-        obs=capture([str(python),"-I","-S","-B",str(HERE/"windows-0111-same-run-native.py"),("--compile-standard-source" if standard else "--compile-source"),str(plan_path),str(policy_path),str(root),str(target),str(cargo),str(work)],work,compile_env,timeout=900,observed=True)
-    compile_capture=validate_owned_capture(obs,single=False)
-    progress["completed"]["compileCapture"]=compile_capture
+    if standard:
+        # Standard lane must reuse the current pre-product live held lease;
+        # no fallback to a second cargo test --no-run.
+        progress["stage"]="source-test-executable-admission"
+        need(precompiled is not None and type(full_plan) is dict and full_plan["currentSameRun"]["candidatePlan"]==plan,"same-job source-first lease required")
+        exe,compile_capture,source_first_imports=precompiled.verify(full_plan,root,target,work,env)
+        D=runpy.run_path(str(HERE/"windows-0111-source-compile-diagnostic.py"));D["validate_source_first_receipt"](compile_capture,full_plan)
+        result={"relativeExe":exe.relative_to(target).as_posix(),"testExe":compile_capture["compile"]["actualTestExe"],"cargoJsonSha256":compile_capture["compile"]["cargoJson"]["sha256"],"cargoStderrSha256":compile_capture["compile"]["cargoStderr"]["sha256"],"actualSourceCompileExit":0}
+        progress["completed"]["compileCapture"]=compile_capture
+    else:
+        need(precompiled is None and full_plan is None,"restricted source lane cannot reuse standard source-first")
+        progress["stage"]="source-test-executable-compile"
+        with ExitStack() as held:
+            for p,h in ((cargo,policy["cargoSha256"]),(python,policy["pythonSha256"]),(Path(tool_paths["link.exe"]),policy["linkerSha256"])):
+                f=held.enter_context(api.held(recipe_file(p),False));need(f[2]==h,"held exact source compile tool")
+            for p,value in ((plan_path,plan),(policy_path,policy)):
+                f=held.enter_context(api.held(p,False));need(f[2]==sha(canonical(value)),"held source compile input")
+            obs=capture([str(python),"-I","-S","-B",str(HERE/"windows-0111-same-run-native.py"),"--compile-source",str(plan_path),str(policy_path),str(root),str(target),str(cargo),str(work)],work,compile_env,timeout=900,observed=True)
+        compile_capture=validate_owned_capture(obs,single=False)
+        progress["completed"]["compileCapture"]=compile_capture
+        result=strict_json(obs["stdout"].encode())
     progress["stage"]="source-test-executable-admission"
-    result=strict_json(obs["stdout"].encode())
     need(set(result)=={"relativeExe","testExe","cargoJsonSha256","cargoStderrSha256","actualSourceCompileExit"} and result["actualSourceCompileExit"]==0 and exact_meta(result["testExe"]) and digest(result["cargoJsonSha256"]) and digest(result["cargoStderrSha256"]),"actual source compile result")
     rel=PureWindowsPath(result["relativeExe"]);need(not rel.is_absolute() and ".." not in rel.parts,"source executable path")
     exe=recipe_file(target/Path(result["relativeExe"]));need(file_meta(exe)==result["testExe"],"actual source executable metadata")
     with exe.open("rb") as f:raw=f.read(MAX_EXE+1)
     imports=source_exe_imports(raw);allowed=policy["sourceExeAllowedImports"]
+    if standard:need(imports==source_first_imports,"same-job source-first PE imports changed")
     need(type(allowed) is list and allowed==sorted(set(allowed)) and all(re.fullmatch(r"[a-z0-9_.-]+\.dll",x) for x in allowed) and set(imports)<=set(allowed),"source test executable unreviewed imports")
     testroot=work/"source-native-tests";testexe=copy_exact_source_exe(exe,testroot,result["testExe"],standard=standard)
     progress["completed"]["actualTestExe"]=result["testExe"];progress["completed"]["sourceImports"]=imports
@@ -442,6 +454,7 @@ def _source_capture_commands(policy,plan,root,target,work,env,tool_paths,progres
             except (OSError,ValueError,RuntimeError,subprocess.SubprocessError):
                 d3d={"status":"NONPASS_HOSTED_D3D_FIXTURE","hardwareAcceptance":False}
         need(file_meta(testexe)==result["testExe"]==file_meta(exe),"source test executable bytes changed")
+        if standard:need(precompiled.verify(full_plan,root,target,work,env)==(exe,compile_capture,imports),"same-job source-first live lease final recheck")
         return {"sourceCompile":compile_capture,"actualTestExe":result["testExe"],"sourceImports":imports,"listing":listing,"sourceCapture":tests,"sourceTests":source,"d3d":d3d,"nativeCandidateDllUsedBySourceTests":False}
 
 def run_same_run_native(receipt,graph_raw,policy,*,root,work,target,dll,staged,cli,bundles,env,tool_paths,baseline=None):

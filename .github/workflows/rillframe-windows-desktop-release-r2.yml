@@ -64,7 +64,7 @@ jobs:
   observe-windows-0111-producer:
     if: github.event_name == 'workflow_dispatch' && inputs.observe_0111_producer
     runs-on: windows-2025
-    timeout-minutes: 90
+    timeout-minutes: ${{ inputs.observe_0111_standard_user_native && 150 || 90 }}
     permissions:
       contents: read
     env:
@@ -256,6 +256,14 @@ jobs:
           RF_STANDARD_LAYOUT_RUN_ID: ${{ steps.native_layout.outputs.run_id }}
           RF_STANDARD_LAYOUT_RECEIPT_SHA: ${{ steps.native_layout.outputs.layout_receipt_sha }}
         run: python -B rillframe-dist/observe-windows-0111-producer.py
+      - name: Upload only sanitized standard source-first compile metadata
+        if: always() && inputs.observe_0111_standard_user_native && steps.observe.outputs.source_first_evidence_ready == 'true' && steps.observe.outputs.run_id == github.run_id
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+        with:
+          name: nsh-windows-0111-standard-source-first-only
+          path: ${{ runner.temp }}/nsh-0111-producer-${{ github.run_id }}/standard-source-first.json
+          if-no-files-found: error
+          retention-days: 7
       - name: Upload separate sanitized pre-Cargo restricted helper baseline
         if: always() && (inputs.observe_0111_native || inputs.observe_0111_native_baseline) && steps.observe.outputs.native_baseline_ready == 'true' && steps.observe.outputs.run_id == github.run_id
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a

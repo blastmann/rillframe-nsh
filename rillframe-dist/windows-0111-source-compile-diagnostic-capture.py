@@ -13,9 +13,13 @@ def capture_source_diagnostic(argv,cwd,env):
     descendant may retain stdout even after that root exits. The suspended
     root is assigned to a private kill-on-close job before ResumeThread.
     """
-    need(os.name=="nt" and env.get("RF_SOURCE_COMPILE_DIAGNOSTIC_0111")=="true" and all(env.get(k,"false")=="false" for k in ("RF_NATIVE_0111","RF_NATIVE_HOST_0111","RF_NATIVE_BASELINE_0111","RF_STANDARD_USER_PREFLIGHT_0111","RF_STANDARD_USER_CPWL_0111","RF_STANDARD_USER_NATIVE_0111","RF_LINK_FORMAT_FIXTURE_0111")) and len(argv)==9 and argv[1:4]==["-I","-S","-B"] and env.get("GITHUB_ACTIONS")=="true" and env.get("RUNNER_ENVIRONMENT")=="github-hosted" and env.get("RUNNER_OS")=="Windows" and env.get("GITHUB_REPOSITORY")=="blastmann/rillframe-nsh" and env.get("GITHUB_REF")=="refs/heads/dot/windows-0111-notice-candidate-intake" and env.get("GITHUB_EVENT_NAME")=="workflow_dispatch" and env.get("GITHUB_RUN_ATTEMPT")=="1" and Path(argv[4])==Path(__file__).resolve().parent/"windows-0111-source-compile-diagnostic.py" and argv[5]=="--child" and Path(argv[6])==Path(__file__).resolve().parent.parent and Path(argv[7])==Path(cwd)==Path(env["RUNNER_TEMP"]).resolve()/("nsh-0111-source-compile-diagnostic-"+env["GITHUB_RUN_ID"]),"exact separate source diagnostic capture mode")
-    # Repeat exact independently pinned mode admission before loading Win32.
-    runpy.run_path(str(Path(__file__).resolve().parent/"windows-0111-source-compile-diagnostic.py"))["require_admission"](env)
+    need(os.name=="nt" and len(argv)==9 and argv[1:4]==["-I","-S","-B"] and Path(argv[4])==Path(__file__).resolve().parent/"windows-0111-source-compile-diagnostic.py" and argv[5] in ("--child","--standard-child") and Path(argv[6])==Path(__file__).resolve().parent.parent,"exact source diagnostic capture argv")
+    D=runpy.run_path(str(Path(__file__).resolve().parent/"windows-0111-source-compile-diagnostic.py"))
+    standard=argv[5]=="--standard-child"
+    if standard:D["require_source_first_admission"](env)
+    else:D["require_admission"](env)
+    prefix="nsh-0111-producer-" if standard else "nsh-0111-source-compile-diagnostic-"
+    need(Path(argv[7])==Path(cwd)==Path(env["RUNNER_TEMP"]).resolve()/(prefix+env["GITHUB_RUN_ID"]),"exact scope work root")
     timeout=3600;observed=True
     import _winapi
     import msvcrt

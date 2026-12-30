@@ -63,7 +63,7 @@ def foreign_series():
     MP=runpy.run_path(str(HERE/"windows-0111-map-member-proof.py"));bound=MP["bind_current_work"](work,Q["M"]["strict_json"](receipt));recomputed=N["bind_current_map"](recomputed,bound);need(recomputed==plan)
     # Producer must have completed exact independent source27 and WARP
     # evidence; never continue to a candidate mapping after source nonpass.
-    source_raw=read_raw(work/"standard-user-source-evidence.json",128<<10);source=json.loads(source_raw);need(source_raw==G["canonical"](source));Q["validate_source_observation"](source,plan)
+    source_raw=read_raw(work/"standard-user-source-evidence.json",128<<10);source=json.loads(source_raw);need(source_raw==G["canonical"](source));Q["validate_source_observation"](source,plan);need(source["schema"]==2 and read_raw(work/"standard-source-first.json",256<<10)==G["canonical"](source["source"]["sourceCompile"]))
     dest=work/"standard-user-foreign-evidence";need(not dest.exists());dest.mkdir(exist_ok=False);effective=effective_policy(policy,base["recipeHead"]);results=[];seen=set();roots=set();users=set()
     for case in N["CASES"]:
         scope=expected(base,policy);need(scope["nonce"] not in seen);seen.add(scope["nonce"])

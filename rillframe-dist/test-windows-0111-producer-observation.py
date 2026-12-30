@@ -309,7 +309,7 @@ class Producer(unittest.TestCase):
 
     def test_actual_main_fixture_compiler_gate_binds_version_and_head(self):
         tree = ast.parse((HERE / "observe-windows-0111-producer.py").read_text(encoding="utf-8"))
-        main, = [node for node in tree.body if isinstance(node, ast.FunctionDef) and node.name == "main"]
+        main, = [node for node in tree.body if isinstance(node, ast.FunctionDef) and node.name == "producer_main"]
         gate, = [node for node in ast.walk(main) if isinstance(node, ast.Call)
                  and isinstance(node.func, ast.Name) and node.func.id == "validate_fixture_compiler_version"]
         expression = compile(ast.fix_missing_locations(ast.Expression(body=gate)), "main-cli-gate", "eval")
@@ -348,7 +348,7 @@ class Producer(unittest.TestCase):
 
     def test_actual_main_native_branch_is_bound_to_strict_decision(self):
         tree = ast.parse((HERE / "observe-windows-0111-producer.py").read_text(encoding="utf-8"))
-        main, = [node for node in tree.body if isinstance(node, ast.FunctionDef) and node.name == "main"]
+        main, = [node for node in tree.body if isinstance(node, ast.FunctionDef) and node.name == "producer_main"]
         # Select the actual branch that sets the import-review outcome, not
         # the separately tested verifier. Compile its predicate and execute
         # both old and drift observations as the actual main would.
@@ -503,7 +503,7 @@ class Producer(unittest.TestCase):
         # shadows the global even when the restricted branch is skipped.
         import contextlib, dis, symtable
         source=(HERE/"observe-windows-0111-producer.py").read_text(encoding="utf8")
-        tree=ast.parse(source);main=next(n for n in tree.body if isinstance(n,ast.FunctionDef) and n.name=="main")
+        tree=ast.parse(source);main=next(n for n in tree.body if isinstance(n,ast.FunctionDef) and n.name=="producer_main")
         restricted=next(n for n in ast.walk(main) if isinstance(n,ast.If) and ast.unparse(n.test)=="native_policy is not None" and any(isinstance(w,ast.With) and ast.unparse(w.items[0].context_expr)=="ExitStack()" for w in ast.walk(n)))
         standard=next(n for n in main.body if isinstance(n,ast.If) and ast.unparse(n.test)=="standard_native and failure is None")
         exact=next(n for n in ast.walk(standard) if isinstance(n,ast.With) and ast.unparse(n.items[0].context_expr)=="ExitStack()")
@@ -515,10 +515,10 @@ class Producer(unittest.TestCase):
         ns={"ExitStack":contextlib.ExitStack};exec(compile(ast.fix_missing_locations(reduced),"<standard-branch-scope>","exec"),ns)
         self.assertEqual(ns["branch"](None,True,None),"held")
         self.assertEqual(ns["branch"](object(),True,None),"held")
-        table=next(x for x in symtable.symtable(source,"producer","exec").get_children() if x.get_name()=="main")
+        table=next(x for x in symtable.symtable(source,"producer","exec").get_children() if x.get_name()=="producer_main")
         self.assertTrue(table.lookup("ExitStack").is_global())
         self.assertFalse(any(x.is_imported() for x in table.get_symbols()))
-        loads=[x.opname for x in dis.get_instructions(M["main"]) if x.argval=="ExitStack" and x.opname.startswith("LOAD")]
+        loads=[x.opname for x in dis.get_instructions(M["producer_main"]) if x.argval=="ExitStack" and x.opname.startswith("LOAD")]
         self.assertEqual(loads,["LOAD_GLOBAL","LOAD_GLOBAL"])
     def test_validated_plan_only_ready_marker_and_no_duplicate_upload(self):
         import json
@@ -558,7 +558,7 @@ class Producer(unittest.TestCase):
         self.assertNotIn("nsh_platform_windows.dll", workflow)
         for name in M["EVIDENCE_NAMES"] | {"SHA256SUMS"}:
             self.assertIn("/evidence/" + name, workflow)
-        self.assertEqual(workflow.count("actions/upload-artifact@"), 11)
+        self.assertEqual(workflow.count("actions/upload-artifact@"), 12)
         self.assertEqual(workflow.count("/standard-user-preflight.json"),0)
         self.assertEqual(workflow.count("/standard-user-cpwl-preflight.json"),1)
         self.assertIn("observe_0111_standard_user_cpwl:",workflow)

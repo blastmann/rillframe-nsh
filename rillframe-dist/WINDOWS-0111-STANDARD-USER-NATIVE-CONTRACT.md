@@ -522,3 +522,40 @@ candidate load, test execution, raw executable upload, rights, or release.
 The exact Cargo package URI accepts only the canonical same workspace crate
 and compact #0.11.1 or explicit #nsh-platform-windows@0.11.1. This source
 correction is not proof of the historical failure cause.
+
+
+Actual separate source diagnostic 52837969183/job 163564016225
+(recipe 515acdcf/tree a9c69640) retained a genuine compile-only subresult:
+compact Cargo pkgid, real Cargo exit0 and build-finished true, zero compiler
+errors, exact observed test executable 56,251,904B, root0 and natural
+owned Job 848/0, both EOF and outer stderr empty, independently matched
+post-drain stream summaries. Overall receipt remains NONPASS after compile
+at source-compile-owned-job; the exact raw metadata is retained byte-exact.
+The remaining held-input close, stream/PE postflight and source attestation
+substage was not identified by that historical receipt. No raw executable
+or actual test execution was retained. Future finite substage progress and
+fixed reason classification distinguish these without inventing a cause or
+publishing arbitrary exception/path text.
+
+
+### Prospective same-job source-first standard-native gate (dormant)
+
+Only the exact separately pinned standard-native source-first role may
+compile the source lib-test once before CLI/DLL production, using the actual
+same-job layout external step, exact locked graph, seven held build tools and
+real pinned linker, target/release/features and ordinary isolated work root.
+The earlier native/source-only policies are not substitutes for this separate
+admission. A failed pre-source gate exports only bounded sanitized diagnostics
+and prevents product Cargo. A successful gate independently rechecks actual
+drained streams, PE32+ imports (existing source-only allowlist), source
+attestation and the live exact executable plus its owned target ancestors.
+A live no-delete lease remains held through product work. Existing current
+product direct MAP, ordinary-token, source fixture and foreign ABI gates are
+unchanged; the later source execution revalidates this exact live file and
+receipt against the actual same-run plan, and never invokes a second Cargo test
+compile. New standard source evidence schema 2 binds this receipt; historical
+schema 1 stays readable, and the old restricted source route remains distinct.
+No native or product test runs before the existing native grants; no raw
+binaries, rights, release, retention or product UI authority. The prospective
+full standard-native job has 150 minutes total (all other modes remain 90)
+and the source compile retains its own 3600-second Job/3500-second child cap.

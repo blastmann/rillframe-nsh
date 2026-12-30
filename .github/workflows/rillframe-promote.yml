@@ -32,6 +32,14 @@ on:
         description: Read-only explicit GNU driver identity discovery (no compiler build)
         type: boolean
         default: false
+      observe_linux_effective_audit_only:
+        description: Harmless owned exec trace and explicit Rust toolchain identity only
+        type: boolean
+        default: false
+      prepare_linux_trace_rust:
+        description: Permit pinned Rust 1.99.1 setup only if absent in the harmless trace preflight
+        type: boolean
+        default: false
       expected_head:
         required: true
         type: string
@@ -43,7 +51,7 @@ permissions:
   actions: read
 jobs:
   observe:
-    if: github.repository == 'blastmann/rillframe-nsh' && github.ref == 'refs/heads/dot/android-0111-release-graph' && github.run_attempt == 1 && inputs.candidate == true && inputs.android_only == true && inputs.resolve_reviewed_candidate_locks_only == false && inputs.root_scope_preflight_only == false && inputs.observe_linux_driver_only == false
+    if: github.repository == 'blastmann/rillframe-nsh' && github.ref == 'refs/heads/dot/android-0111-release-graph' && github.run_attempt == 1 && inputs.candidate == true && inputs.android_only == true && inputs.resolve_reviewed_candidate_locks_only == false && inputs.root_scope_preflight_only == false && inputs.observe_linux_driver_only == false && inputs.observe_linux_effective_audit_only == false && inputs.prepare_linux_trace_rust == false
     strategy:
       fail-fast: false
       matrix:
@@ -276,7 +284,7 @@ jobs:
           if-no-files-found: error
           retention-days: 7
   resolve_reviewed_candidate_locks:
-    if: github.repository == 'blastmann/rillframe-nsh' && github.ref == 'refs/heads/dot/android-0111-release-graph' && github.run_attempt == 1 && inputs.resolve_reviewed_candidate_locks_only == true && inputs.candidate == false && inputs.android_only == false && inputs.root_codegen_witness == false && inputs.use_frozen_four_patch_lock == false && inputs.root_scope_preflight_only == false && inputs.observe_linux_driver_only == false
+    if: github.repository == 'blastmann/rillframe-nsh' && github.ref == 'refs/heads/dot/android-0111-release-graph' && github.run_attempt == 1 && inputs.resolve_reviewed_candidate_locks_only == true && inputs.candidate == false && inputs.android_only == false && inputs.root_codegen_witness == false && inputs.use_frozen_four_patch_lock == false && inputs.root_scope_preflight_only == false && inputs.observe_linux_driver_only == false && inputs.observe_linux_effective_audit_only == false && inputs.prepare_linux_trace_rust == false
     runs-on: ubuntu-24.04
     timeout-minutes: 50
     permissions:
@@ -389,7 +397,7 @@ jobs:
           if-no-files-found: error
           retention-days: 7
   root_scope_preflight:
-    if: github.repository == 'blastmann/rillframe-nsh' && github.ref == 'refs/heads/dot/android-0111-release-graph' && github.run_attempt == 1 && inputs.root_scope_preflight_only == true && inputs.candidate == false && inputs.android_only == false && inputs.root_codegen_witness == false && inputs.resolve_reviewed_candidate_locks_only == false && inputs.use_frozen_four_patch_lock == false && inputs.observe_linux_driver_only == false
+    if: github.repository == 'blastmann/rillframe-nsh' && github.ref == 'refs/heads/dot/android-0111-release-graph' && github.run_attempt == 1 && inputs.root_scope_preflight_only == true && inputs.candidate == false && inputs.android_only == false && inputs.root_codegen_witness == false && inputs.resolve_reviewed_candidate_locks_only == false && inputs.use_frozen_four_patch_lock == false && inputs.observe_linux_driver_only == false && inputs.observe_linux_effective_audit_only == false && inputs.prepare_linux_trace_rust == false
     runs-on: ubuntu-24.04
     timeout-minutes: 12
     permissions:
@@ -448,7 +456,7 @@ jobs:
           retention-days: 7
 
   linux_driver_discovery:
-    if: github.repository == 'blastmann/rillframe-nsh' && github.ref == 'refs/heads/dot/android-0111-release-graph' && github.run_attempt == 1 && inputs.candidate == true && inputs.android_only == false && inputs.root_codegen_witness == false && inputs.resolve_reviewed_candidate_locks_only == false && inputs.use_frozen_four_patch_lock == false && inputs.root_scope_preflight_only == false && inputs.observe_linux_driver_only == true
+    if: github.repository == 'blastmann/rillframe-nsh' && github.ref == 'refs/heads/dot/android-0111-release-graph' && github.run_attempt == 1 && inputs.candidate == true && inputs.android_only == false && inputs.root_codegen_witness == false && inputs.resolve_reviewed_candidate_locks_only == false && inputs.use_frozen_four_patch_lock == false && inputs.root_scope_preflight_only == false && inputs.observe_linux_driver_only == true && inputs.observe_linux_effective_audit_only == false && inputs.prepare_linux_trace_rust == false
     runs-on: ubuntu-24.04
     timeout-minutes: 2
     permissions:
@@ -495,5 +503,82 @@ jobs:
         with:
           name: linux-0111-driver-discovery-only-${{ github.run_attempt }}
           path: linux-driver-evidence/driver-observation.json
+          if-no-files-found: error
+          retention-days: 7
+
+  linux_effective_audit_preflight:
+    if: github.repository == 'blastmann/rillframe-nsh' && github.ref == 'refs/heads/dot/android-0111-release-graph' && github.run_attempt == 1 && inputs.candidate == true && inputs.android_only == false && inputs.root_codegen_witness == false && inputs.resolve_reviewed_candidate_locks_only == false && inputs.use_frozen_four_patch_lock == false && inputs.root_scope_preflight_only == false && inputs.observe_linux_driver_only == false && inputs.observe_linux_effective_audit_only == true
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      actions: read
+    env:
+      EXPECTED_HEAD: ${{ inputs.expected_head }}
+      EXPECTED_TREE: ${{ inputs.expected_tree }}
+      CANDIDATE: ${{ inputs.candidate }}
+      ANDROID_ONLY: ${{ inputs.android_only }}
+      ROOT_CODEGEN: ${{ inputs.root_codegen_witness }}
+      RESOLVER_ONLY: ${{ inputs.resolve_reviewed_candidate_locks_only }}
+      FROZEN_LOCK: ${{ inputs.use_frozen_four_patch_lock }}
+      ROOT_SCOPE: ${{ inputs.root_scope_preflight_only }}
+      LINUX_DRIVER_ONLY: ${{ inputs.observe_linux_driver_only }}
+      LINUX_TRACE_ONLY: ${{ inputs.observe_linux_effective_audit_only }}
+      TRACE_RUST_SETUP: ${{ inputs.prepare_linux_trace_rust }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+          sparse-checkout-cone-mode: false
+          sparse-checkout: |
+            rillframe-dist/android_0111_root_link_witness.py
+            rillframe-dist/linux_0111_driver_discovery.py
+            rillframe-dist/linux_0111_trace_preflight.py
+            rillframe-dist/test_linux_0111_trace_preflight.py
+            rillframe-dist/linux_0111_effective_linker_audit.py
+            rillframe-dist/test_linux_0111_effective_linker_audit.py
+            rillframe-dist/candidates/android-cli-0111-four-patches/linux-driver-observation.json
+            rillframe-dist/android-0111-material-observation.yml.in
+            .github/workflows/rillframe-promote.yml
+      - name: Gate exact public hosted harmless preflight and existing tracer
+        id: trace_gate
+        shell: bash
+        run: |
+          set -euo pipefail
+          [[ "$RUNNER_ENVIRONMENT" = github-hosted && "$GITHUB_REPOSITORY" = blastmann/rillframe-nsh && "$GITHUB_EVENT_NAME" = workflow_dispatch && "$GITHUB_REF" = refs/heads/dot/android-0111-release-graph && "$GITHUB_RUN_ATTEMPT" = 1 ]]
+          [[ "$EXPECTED_HEAD" =~ ^[0-9a-f]{40}$ && "$EXPECTED_TREE" =~ ^[0-9a-f]{40}$ ]]
+          [[ "$GITHUB_SHA" = "$EXPECTED_HEAD" && "$(git rev-parse HEAD)" = "$EXPECTED_HEAD" && "$(git rev-parse HEAD^{tree})" = "$EXPECTED_TREE" ]]
+          [[ -z "$(git status --porcelain --untracked-files=no)" ]]
+          cmp rillframe-dist/android-0111-material-observation.yml.in .github/workflows/rillframe-promote.yml
+          (cd rillframe-dist && python3 -B -m unittest test_linux_0111_trace_preflight test_linux_0111_effective_linker_audit -q)
+          [[ "$ImageOS" = ubuntu24 && "$ImageVersion" = 20261129.29.1 ]]
+          [[ "$CANDIDATE" = true && "$ANDROID_ONLY" = false && "$ROOT_CODEGEN" = false && "$RESOLVER_ONLY" = false && "$FROZEN_LOCK" = false && "$ROOT_SCOPE" = false && "$LINUX_DRIVER_ONLY" = false && "$LINUX_TRACE_ONLY" = true ]]
+          [[ -x /usr/bin/strace ]] || { echo "TRACE_PREINSTALLED_TRACER_ABSENT"; exit 1; }
+          if [[ -x /home/runner/.rustup/toolchains/1.99.1-x86_64-unknown-linux-gnu/bin/rustc ]]; then
+            echo "rust_missing=false" >> "$GITHUB_OUTPUT"
+          else
+            [[ "$TRACE_RUST_SETUP" = true ]] || { echo "TRACE_EXACT_RUST_ABSENT_NO_SETUP_AUTHORITY"; exit 1; }
+            echo "rust_missing=true" >> "$GITHUB_OUTPUT"
+          fi
+      - if: steps.trace_gate.outputs.rust_missing == 'true' && inputs.prepare_linux_trace_rust == true
+        uses: actions-rust-lang/setup-rust-toolchain@a188e68d0fd2bd36ad51dccb2b07ba6e75105f30
+        with:
+          toolchain: 1.99.1
+          cache: false
+          build-warnings: ''
+      - name: Observe exact hosted tool identities and harmless owned exec trace
+        shell: bash
+        run: |
+          set -euo pipefail
+          umask 077
+          mkdir "$GITHUB_WORKSPACE/linux-trace-evidence"
+          timeout 45s python3 -B rillframe-dist/linux_0111_trace_preflight.py > "$GITHUB_WORKSPACE/linux-trace-evidence/trace-preflight.json"
+          test -s "$GITHUB_WORKSPACE/linux-trace-evidence/trace-preflight.json"
+          test "$(wc -c < "$GITHUB_WORKSPACE/linux-trace-evidence/trace-preflight.json")" -le 32768
+      - name: Retain sanitized harmless exec trace evidence only
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+        with:
+          name: linux-0111-effective-audit-preflight-only-${{ github.run_attempt }}
+          path: linux-trace-evidence/trace-preflight.json
           if-no-files-found: error
           retention-days: 7

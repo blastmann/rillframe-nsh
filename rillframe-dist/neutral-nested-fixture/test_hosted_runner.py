@@ -1,5 +1,9 @@
-import unittest
-from run_hosted_fixture import oracle,validate_ports,empty_ports,EXPECTED
+import unittest,io,json,tempfile,subprocess
+from pathlib import Path
+from contextlib import redirect_stdout
+from unittest.mock import patch
+from run_hosted_fixture import (oracle,validate_ports,empty_ports,EXPECTED,OwnerError,
+ failure_code,bounded_log,port_summary,receipt,Stage,main)
 GOOD="INSTRUMENTATION_RESULT: stream=NestedFixture PASS ["+", ".join(EXPECTED)+"]\n\nINSTRUMENTATION_CODE: -1\n"
 class RunnerTests(unittest.TestCase):
  def test_exact_markers(self):oracle(GOOD)
@@ -12,4 +16,41 @@ class RunnerTests(unittest.TestCase):
   for bad in ({5037:[("127.0.0.1:5037",[9])],**good},{15066:[("0.0.0.0:15066",[42])]},{15066:[("127.0.0.1:15066",[43])]},{}):
    with self.assertRaises(RuntimeError):validate_ports(bad,42)
   with self.assertRaises(RuntimeError):empty_ports(good)
+ def test_failure_codes_never_disclose(self):
+  self.assertEqual(failure_code(OwnerError("private ADB listener owner mismatch")),"ADB_LISTENER")
+  self.assertEqual(failure_code(OwnerError("secret.example/key")),"UNCLASSIFIED_GUARD")
+  self.assertEqual(failure_code(RuntimeError("secret.example/key")),"UNCLASSIFIED_EXCEPTION")
+  self.assertEqual(failure_code(subprocess.TimeoutExpired(["secret.example/key"],1)),"COMMAND_TIMEOUT")
+ def test_bounded_log_no_raw_data(self):
+  with tempfile.TemporaryDirectory() as d:
+   p=Path(d)/"log";p.write_bytes(b"unknown option private:token"+b"x"*100000+b"address already in use")
+   out=bounded_log(p)
+   self.assertEqual(out["labels"],["bind_error","option_error"])
+   self.assertEqual(len(out["sample_sha256"]),64)
+   self.assertEqual(out["bytes"],100050)
+   self.assertNotIn("private:token",json.dumps(out))
+   self.assertEqual(bounded_log(Path(d)/"missing"),{"status":"unavailable"})
+ def test_port_counts_redact_addresses_and_pids(self):
+  out=port_summary({15066:[("127.0.0.1:15066",[41]),("secret:15066",[99,42])]})
+  self.assertEqual(out,{"15066":{"count":2,"loopback":1,"pid_count":3}})
+ def test_failure_stage_never_passes(self):
+  b=io.StringIO();stage=Stage()
+  with redirect_stdout(b):
+   stage("adb_spawn");stage("adb_listener")
+   receipt(stage.current,"FAIL",code="ADB_LISTENER")
+   stage("teardown",previous_ok=False)
+   receipt("teardown","PASS",groups=1,ports_empty=True,forced_kill_count=0)
+  rows=[json.loads(line.removeprefix("OWNER ")) for line in b.getvalue().splitlines()]
+  self.assertEqual([(r["stage"],r["state"]) for r in rows],[
+   ("adb_spawn","START"),("adb_spawn","PASS"),("adb_listener","START"),
+   ("adb_listener","FAIL"),("teardown","START"),("teardown","PASS")])
+ def test_outer_failure_redacted_and_nonpass(self):
+  b=io.StringIO()
+  def fail(root,stage):
+   stage("avd_create");raise subprocess.CalledProcessError(42,["secret.example/key"])
+  with patch("run_hosted_fixture.execute",fail),redirect_stdout(b):
+   self.assertFalse(main(Path(".")))
+  self.assertNotIn("secret",b.getvalue())
+  self.assertIn('"code":"COMMAND_EXIT"',b.getvalue())
+  self.assertIn('"returncode":42',b.getvalue())
 if __name__=="__main__":unittest.main(verbosity=2)

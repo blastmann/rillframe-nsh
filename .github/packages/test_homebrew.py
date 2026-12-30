@@ -117,11 +117,12 @@ class PackageWorkflowTest(unittest.TestCase):
         self.assertIn("needs.fork_pr_inputs.result == 'success'", check)
         self.assertIn("github.event_name == 'release' && startsWith(github.event.release.tag_name, 'nsh-windows-desktop-v1-r')", check)
         # Default success() dependency semantics prevent a skipped check from
-        # scheduling the write-capable job; keep its other triggers intact.
-        self.assertIn(
-            "    needs: check\n"
-            "    if: github.event_name == 'release' || github.event_name == 'workflow_dispatch'\n",
-            homebrew,
+        # scheduling the write-capable job. Only upstream may write to its tap.
+        self.assertIn("    needs: check\n", homebrew)
+        self.assertEqual(
+            [line.strip() for line in homebrew.splitlines() if line.startswith("    if:")],
+            ["if: github.repository == 'longbridge/nsh' && "
+             "(github.event_name == 'release' || github.event_name == 'workflow_dispatch')"],
         )
 
 

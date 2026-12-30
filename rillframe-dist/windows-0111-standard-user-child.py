@@ -41,6 +41,7 @@ def main():
         probe=U["StartupAPIs"](api,R);probe.no_thread_token()
         ui=U["snapshot_binding"](probe)
     pyroot=Path(sys.executable).parent
+    work=Path.cwd();G["need"](HERE==work/"runtime"/"source" and pyroot==work/"runtime"/"python" and Path(sys.executable)==pyroot/"python.exe","exact staged child source and executable")
     RUNTIME["path_scope"](pyroot,sys.path)
     runtime_path=Path.cwd()/"runtime-manifest.json"
     with api.held(U["canonical"](runtime_path),False) as h:
@@ -52,7 +53,8 @@ def main():
         RUNTIME["validate_manifest"](manifest)
         stdlib=RUNTIME["actual_child_stdlib"](pyroot,api,manifest["stdlib"],sys.modules)
         modules=RUNTIME["module_subset"](api,pyroot,api.system_root(),manifest["modules"])
-    proof={"runtimeManifestSha256":claim["runtimeManifestSha256"],"stdlibSubset":stdlib,"moduleSubset":modules,"marker":"STANDARD_USER_PREFLIGHT_CHILD","nonce":claim["nonce"],"token":actual,"stationIdentitySha256":ui["window-station"]["identitySha256"],"desktopIdentitySha256":ui["desktop"]["identitySha256"],"stationDescriptorSha256":ui["window-station"]["descriptorSha256"],"desktopDescriptorSha256":ui["desktop"]["descriptorSha256"],"profileIdentitySha256":identity,"profileEnvironmentMatched":True}
+        source_sha=RUNTIME["actual_child_sources"](api,manifest["sources"])
+    proof={"runtimeManifestSha256":claim["runtimeManifestSha256"],"sourceMaterialSha256":source_sha,"stdlibSubset":stdlib,"moduleSubset":modules,"marker":"STANDARD_USER_PREFLIGHT_CHILD","nonce":claim["nonce"],"token":actual,"stationIdentitySha256":ui["window-station"]["identitySha256"],"desktopIdentitySha256":ui["desktop"]["identitySha256"],"stationDescriptorSha256":ui["window-station"]["descriptorSha256"],"desktopDescriptorSha256":ui["desktop"]["descriptorSha256"],"profileIdentitySha256":identity,"profileEnvironmentMatched":True}
     for k in ("stationIdentitySha256","desktopIdentitySha256","stationDescriptorSha256","desktopDescriptorSha256"):
         G["need"](proof[k]==claim[k],"exact child own UI")
     result=G["canonical"](proof);G["need"](len(result)<=4096,"bounded child proof")

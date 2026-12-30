@@ -19,7 +19,7 @@ class Policy(unittest.TestCase):
             with self.assertRaises(ValueError):P["verify"](G["canonical"](altered))
     def test_stdlib_subset_not_resealed_or_vacuous(self):
         rows=[{"relative":r,"sha256":H(r),"size":100} for r in sorted(R["REQUIRED_STARTUP"],key=str.casefold)]
-        manifest={"schema":1,"stdlib":rows,"modules":R["historical_module_pins"](),"provenance":"CURRENT_HOST_MATERIAL_OBSERVATION_ONLY"}
+        manifest={"schema":2,"stdlib":rows,"modules":R["historical_module_pins"](),"sources":[{"relative":n,"sha256":hashlib.sha256((HERE/n).read_bytes()).hexdigest(),"size":(HERE/n).stat().st_size} for n in R["source_inventory_names"]()],"provenance":"CURRENT_HOST_OWNED_READONLY_COPY_ONLY"}
         self.assertEqual(R["validate_manifest"](manifest),manifest)
         for item in ("Lib/site-packages/evil.py","Lib/../x.py","C:/x.py"):
             q=copy.deepcopy(manifest);q["stdlib"][0]["relative"]=item
@@ -88,11 +88,12 @@ class Policy(unittest.TestCase):
             with self.assertRaises(R["MaterialDiagnosticFailure"]) as e:
                 with R["held_runtime"](None,None,{},HERE,HERE):self.fail()
             self.assertEqual(e.exception.materialDiagnostic,R["material_trace"]("path-scope"));api.assert_not_called()
-    def test_material_exact_module_hash_and_access_failure_held_cleanup(self):
+    def test_material_exact_module_hash_and_staged_access(self):
         from contextlib import contextmanager
         from types import SimpleNamespace
-        g=R["held_runtime"].__wrapped__.__globals__;pin={"base":"python","relative":"python.exe","sha256":"a"*64,"size":17,"signatureSha256":"c"*64}
-        for actual,mask,stage in (("b"*64,0x120089,"module-hash"),("a"*64,0x1f01ff,"module-access")):
+        g=R["held_runtime"].__wrapped__.__globals__;projection={"safe":True};sigsha=H(G["canonical"](projection).decode("ascii"))
+        pin={"base":"python","relative":"python.exe","sha256":"a"*64,"size":17,"signatureSha256":sigsha}
+        for actual,mask,stage in (("b"*64,0x120089,"module-hash"),("a"*64,0x1f01ff,"module-access"),("a"*64,0x120089,"stdlib-inventory")):
             events=[]
             class Fake:
                 def duplicate(self,*args):
@@ -100,18 +101,107 @@ class Policy(unittest.TestCase):
                 def close(self,h):events.append("close-token");return True
                 @contextmanager
                 def held(self,p,directory):
-                    events.append("hold");yield (123,None,actual);events.append("close-file")
+                    if not directory:events.append("hold")
+                    yield (123,None,actual)
+                    if not directory:events.append("close-file")
                 def file_identity(self,h,directory):return (None,None,None,17)
-                def effective_access(self,h,imp):events.append("access");return {"accessCheckApiSuccess":True,"accessStatus":True,"maximumAllowedMappedAccess":mask}
+                def effective_access(self,h,imp):
+                    self_test.assertEqual(h,456);events.append("staged-access")
+                    return {"accessCheckApiSuccess":True,"accessStatus":True,"maximumAllowedMappedAccess":mask}
+            self_test=self
+            T=runpy.run_path(str(HERE/"windows-0111-held-signature-observation.py"))
             def lookup(path):
-                return {"APIs":lambda:object()} if "signature-observation" in path else {}
-            with patch.dict(g,{"path_scope":lambda *_:None,"sys":SimpleNamespace(path=[],executable=str(HERE/"python.exe")),"runpy":SimpleNamespace(run_path=lookup)}),patch.dict(g["G"],{"require_preflight_admission":lambda _:None}),patch.dict(g["U"],{"canonical":lambda p:p}),patch.object(C,"WinDLL",side_effect=AssertionError("actual API"),create=True) as api:
+                if "signature-observation" in path:return {**T,"APIs":lambda:SimpleNamespace(verify=lambda *args:{"winVerifyTrustStatus":0})}
+                if "native-host-preflight" in path:return {"signature_projection":lambda _:projection,"coherent_signature":lambda _:True,"canonical":G["canonical"]}
+                return {}
+            def copy_stage(kind,name,source,size,digest):
+                self.assertEqual((kind,name,source,size,digest),("python","python.exe",123,17,"a"*64));events.append("copy")
+                return HERE/"staged"/"python.exe",(456,None,digest)
+            fake_stage=SimpleNamespace(copy=copy_stage)
+            def stop_import(*_):raise ValueError("unobserved source")
+            with patch.dict(g,{"path_scope":lambda *_:None,"sys":SimpleNamespace(path=[],executable=str(HERE/"python.exe"),modules={}),"runpy":SimpleNamespace(run_path=lookup),"imported_stdlib":stop_import}),patch.dict(g["G"],{"require_preflight_admission":lambda _:None}),patch.dict(g["U"],{"canonical":lambda p:p}),patch.object(C,"WinDLL",side_effect=AssertionError("actual API"),create=True) as api:
                 with self.assertRaises(R["MaterialDiagnosticFailure"]) as e:
-                    with R["held_runtime"](Fake(),None,{"modulePins":[pin]},HERE,HERE):self.fail()
-                self.assertEqual(e.exception.materialDiagnostic["stage"],stage);self.assertEqual(e.exception.materialDiagnostic["rowIndex"],0)
+                    with R["held_runtime"](Fake(),None,{"modulePins":[pin]},HERE,HERE,fake_stage):self.fail()
+                self.assertEqual(e.exception.materialDiagnostic["stage"],stage)
                 if stage=="module-hash":self.assertEqual(e.exception.materialDiagnostic["observedSha256"],actual)
-                else:self.assertEqual(e.exception.materialDiagnostic["access"]["maximumAllowedMappedAccess"],mask)
-                self.assertEqual(events,["duplicate","hold"]+(["access"] if stage=="module-access" else [])+["close-file","close-token"]);api.assert_not_called()
+                elif stage=="module-access":self.assertEqual(e.exception.materialDiagnostic["access"]["maximumAllowedMappedAccess"],mask)
+                self.assertEqual(events,["duplicate","hold"]+(["copy","staged-access"] if stage!="module-hash" else [])+["close-file","close-token"]);api.assert_not_called()
+    def test_owned_stage_path_and_explicit_dacl(self):
+        st=runpy.run_path(str(HERE/"windows-0111-standard-user-stage.py"))
+        a="S-1-5-21-1-2-3-4";b="S-1-5-21-1-2-3-5"
+        self.assertEqual(st["relative"]("python","dlls/_bz2.pyd"),Path("python/DLLs/_bz2.pyd"))
+        self.assertEqual(st["dacl"](a,b,False),f"O:{a}D:P(A;;FA;;;{a})(A;;0x1200a9;;;{b})")
+        self.assertEqual(st["dacl"](a,b,True),f"O:{a}D:P(A;OICI;FA;;;{a})(A;OICI;0x1200a9;;;{b})")
+        for p in ("../x","C:/x","foo\\x","NUL.txt","a./x","a//b","/abs","a:stream"):
+            with self.subTest(p=p),self.assertRaises(ValueError):st["relative"]("source",p)
+        with self.assertRaises(ValueError):st["dacl"](a,a,False)
+        pins=P["project"]();self.assertEqual(pins["ownedStage"]["pythonModuleCount"],11)
+        self.assertEqual(len([p for p in pins["modulePins"] if p["base"]=="python"]),11)
+        self.assertEqual(pins["previousToolcacheAccessNonpass"]["mappedAccess"],0x1301bf)
+        self.assertFalse(pins["ownedStage"]["system32Copied"]);self.assertFalse(pins["ownedStage"]["originalAclChanged"])
+    def test_owned_copy_uses_exact_held_bytes_and_no_unowned_cleanup(self):
+        from contextlib import contextmanager,ExitStack
+        st=runpy.run_path(str(HERE/"windows-0111-standard-user-stage.py"));g=st["RuntimeStage"].copy.__globals__
+        raw=b"exact-reviewed-bytes";digest=hashlib.sha256(raw).hexdigest()
+        for expected,good in ((digest,True),("9"*64,False)):
+            written=bytearray();events=[]
+            class Fake:
+                def open(self,p,mask,share,sa,creation,flags,template):
+                    self_test.assertEqual((mask,share,creation),(0xc0020000,1,1));events.append("new");return 11
+                def close(self,h):events.append("close");return True
+                def seek(self,h,*args):self_test.assertEqual(h,7);return True
+                def read(self,h,b,n,got,*args):
+                    self_test.assertEqual(h,7);C.memmove(b,raw,n);C.cast(got,C.POINTER(st["D"]))[0]=n;return True
+                def file_hash(self,h,size):return hashlib.sha256(written).hexdigest()
+                @contextmanager
+                def held(self,p,directory):events.append("hold");yield (12,None,digest);events.append("unhold")
+            self_test=self;obj=object.__new__(st["RuntimeStage"])
+            obj.a=Fake();obj.root=HERE/"not-created";obj.owned=[];obj.names=set();obj.bytes=0;obj.files=0;obj.directories=lambda p:None
+            @contextmanager
+            def descriptor(directory):yield st["S"]["SA"](),b"exact"
+            obj.descriptor=descriptor
+            def identity(h,p,directory,acl):return (1,2,3,len(written),0,0 if h==11 else 1)
+            obj.identity=identity
+            def write(h,b,n,got,*_):
+                self.assertEqual(h,11);written.extend(C.string_at(b,n));C.cast(got,C.POINTER(st["D"]))[0]=n;return True
+            obj.write=write;obj.flush=lambda h:True
+            with ExitStack() as holds,patch.dict(g["U"],{"canonical":lambda p:p}):
+                obj.holds=holds
+                if good:
+                    dest,held=obj.copy("python","python.exe",7,len(raw),expected);self.assertEqual(dest,obj.root/"python"/"python.exe");self.assertEqual(held[2],digest)
+                    self.assertEqual(obj.owned[0][2],(1,2,3,len(raw),0,1));self.assertEqual(obj.files,1)
+                    with self.assertRaises(ValueError):obj.copy("python","PYTHON.EXE",7,len(raw),expected)
+                else:
+                    with self.assertRaises(ValueError):obj.copy("python","python.exe",7,len(raw),expected)
+                    self.assertEqual(obj.owned,[]);self.assertEqual(obj.files,0)
+            self.assertEqual(bytes(written),raw);self.assertEqual(events,["new","close"]+(["hold","unhold"] if good else []))
+    def test_owned_stage_cleanup_only_after_known_job_drain(self):
+        st=runpy.run_path(str(HERE/"windows-0111-standard-user-stage.py"));g=st["runtime_stage"].__wrapped__.__globals__
+        for drained in (True,False):
+            events=[]
+            class Resources:
+                def no_launch_if_fresh(self):events.append("close-if-fresh")
+                def child_closed(self):
+                    events.append("drain")
+                    if not drained:raise ValueError("unverified")
+            class FakeStage:
+                def __init__(self,api,probe,root,parent,user,holds):self.root=root;holds.callback(events.append,"release")
+                def directories(self,root):events.append("new-dir")
+                def clean(self):events.append("remove-exact")
+            with patch.dict(g,{"RuntimeStage":FakeStage}),patch.dict(g["G"],{"require_preflight_admission":lambda _:None}),patch.dict(g["U"],{"canonical":lambda p:p}),patch.object(C,"WinDLL",side_effect=AssertionError("actual API"),create=True) as api:
+                if drained:
+                    with st["runtime_stage"](None,None,Resources(),HERE/"nonexistent-work",None,None):events.append("child")
+                else:
+                    with self.assertRaises(ValueError):
+                        with st["runtime_stage"](None,None,Resources(),HERE/"nonexistent-work",None,None):events.append("child")
+                self.assertEqual(events,["new-dir","child","close-if-fresh","drain","release"]+(["remove-exact"] if drained else []));api.assert_not_called()
+    def test_staged_source_inventory_rejects_missing_or_resealed(self):
+        rows=[{"relative":n,"sha256":hashlib.sha256((HERE/n).read_bytes()).hexdigest(),"size":(HERE/n).stat().st_size} for n in R["source_inventory_names"]()]
+        self.assertEqual(R["validate_source_rows"](rows),rows)
+        self.assertIn("windows-0111-standard-user-stage.py",[r["relative"] for r in rows]);self.assertIn("producer-evidence-history/52733792358/standard-user-preflight.json",[r["relative"] for r in rows])
+        q=copy.deepcopy(rows);q[0]["sha256"]="a"*64
+        for bad in (rows[:-1],q,rows+[rows[0]]):
+            with self.assertRaises(ValueError):R["validate_source_rows"](bad)
     def test_workflow_separate_no_compiler_setup(self):
         raw=(HERE.parent/".github/workflows/rillframe-windows-desktop-release-r2.yml").read_text()
         self.assertIn("observe_0111_standard_user_preflight:\n        description:",raw)

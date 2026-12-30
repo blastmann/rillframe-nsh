@@ -31,8 +31,9 @@ def child_environment(host,system,profile,temp):
 def validate_proof(raw,claim):
     need(type(raw) is bytes and 0<len(raw)<=CAP,"proof")
     doc=json.loads(raw)
-    need(raw==G["canonical"](doc) and G["exact"](doc,"marker nonce token stationIdentitySha256 desktopIdentitySha256 stationDescriptorSha256 desktopDescriptorSha256 profileIdentitySha256 profileEnvironmentMatched runtimeManifestSha256 stdlibSubset moduleSubset"),"proof")
+    need(raw==G["canonical"](doc) and G["exact"](doc,"marker nonce token stationIdentitySha256 desktopIdentitySha256 stationDescriptorSha256 desktopDescriptorSha256 profileIdentitySha256 profileEnvironmentMatched runtimeManifestSha256 stdlibSubset moduleSubset sourceMaterialSha256"),"proof")
     need(doc["marker"]=="STANDARD_USER_PREFLIGHT_CHILD" and doc["profileEnvironmentMatched"] is True and all(doc[k]==claim[k] for k in ("nonce","token","stationIdentitySha256","desktopIdentitySha256","stationDescriptorSha256","desktopDescriptorSha256","profileIdentitySha256","runtimeManifestSha256")),"proof")
+    need(G["digest"](doc["sourceMaterialSha256"]),"proof")
     G["validate_token"](doc["token"],claim["token"]["userSidSha256"])
     return doc
 
@@ -57,11 +58,12 @@ def run_harmless(ledger,account_api,primary,account,expected_token,privileges,de
     need(desktop_name=="RFStd_"+claim["nonce"]+"\\Desk_"+claim["nonce"],"inputs")
     # Future immutable reviewed policy is required; never infer from path
     # or caller-supplied hashes alone. Current preflight cannot admit it.
-    need(G["exact"](policy,"pythonPath pythonSha256 sourcePins") and G["digest"](policy["pythonSha256"]) and set(policy["sourcePins"])==set(SOURCES) and all(G["digest"](v) for v in policy["sourcePins"].values()),"inputs")
+    need(G["exact"](policy,"pythonPath pythonSha256 sourceRoot sourcePins") and G["digest"](policy["pythonSha256"]) and set(SOURCES)<=set(policy["sourcePins"]) and len(policy["sourcePins"])<=128 and all(G["digest"](v) for v in policy["sourcePins"].values()),"inputs")
     a=account_api.a;exe=U["canonical"](Path(policy["pythonPath"]))
-    source=U["canonical"](HERE/SOURCES[0])
+    source_root=U["canonical"](Path(policy["sourceRoot"]));source=U["canonical"](source_root/SOURCES[0])
     system=U["canonical"](a.system_root()).parent
     profile=U["canonical"](profile);temp=U["canonical"](temp);work=U["canonical"](work)
+    need(exe==work/"runtime"/"python"/"python.exe" and source_root==work/"runtime"/"source","inputs")
     env=child_environment(os.environ,system,profile,temp)
     command=[str(exe),"-I","-S","-B",str(source),claim["nonce"]]
     raw_claim=G["canonical"](claim);need(len(raw_claim)<=CAP,"inputs")
@@ -109,8 +111,8 @@ def run_harmless(ledger,account_api,primary,account,expected_token,privileges,de
         # Exact source bytes and executable held no write/delete until
         # actual child exit/drain and postcheck. No copied candidate.
         eh=stack.enter_context(a.held(exe,False));need(eh[2]==policy["pythonSha256"],"inputs")
-        for name in SOURCES:
-            f=stack.enter_context(a.held(U["canonical"](HERE/name),False));need(f[2]==policy["sourcePins"][name],"inputs")
+        for name,digest in policy["sourcePins"].items():
+            f=stack.enter_context(a.held(U["canonical"](source_root/name),False));need(f[2]==digest,"inputs")
         manifest=U["canonical"](work/"runtime-manifest.json");mh=stack.enter_context(a.held(manifest,False));need(mh[2]==claim["runtimeManifestSha256"],"inputs")
         stdin_r,stdin_w=pair();out_r,out_w=pair();err_r,err_w=pair()
         std=(inherit(stdin_r),inherit(out_w),inherit(err_w))

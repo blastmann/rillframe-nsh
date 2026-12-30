@@ -14,6 +14,7 @@ S=runpy.run_path(str(HERE/"windows-0111-standard-user-scope.py"))
 J=runpy.run_path(str(HERE/"windows-0111-standard-user-job.py"))
 U=runpy.run_path(str(HERE/"windows-0111-restricted-native-candidate.py"))
 RUNTIME=runpy.run_path(str(HERE/"windows-0111-standard-user-runtime.py"))
+STAGE=runpy.run_path(str(HERE/"windows-0111-standard-user-stage.py"))
 P=C.c_void_p;D=W.DWORD;B=W.BOOL
 def need(ok):
     if not ok:raise ValueError("STANDARD_USER_PREFLIGHT_OWNER_NONPASS")
@@ -144,31 +145,30 @@ def run_preflight(policy,expected):
         parent_sid=U["token_user"](scope.ui,parent)[0]
     try:
         with A["owned_account"](api,nonce,priv) as (name,identity,token,row):
-            dependent_started=False
+            dependent_started=False;work_expected=U["canonical"](Path(os.environ["RUNNER_TEMP"]))/("rf-standard-preflight-"+nonce)
             try:
-                with RUNTIME["held_runtime"](api.a,token,policy,Path(policy["pythonPath"]).parent,api.a.system_root()) as stdlib:
-                    manifest={"schema":1,"stdlib":stdlib,"modules":policy["modulePins"],"provenance":"CURRENT_HOST_MATERIAL_OBSERVATION_ONLY"}
-                    dependent_started=True
-                    with S["isolated_profile"](scope,name,identity,token) as (profile,physical):
-                        try:
-                            # Hold profile root physical identity through active child;
-                            # writable contents may change, but path/identity may not.
-                            with hold_dir(api.a,profile) as actual:
-                                need(actual==physical)
-                                logon=api.logon_sid_text(token,row)
-                                with S["isolated_ui"](scope,parent_sid,logon,nonce) as (desktop,ui):
-                                    try:
-                                        with owned_stage(api.a,scope,resources,parent_sid,identity[0],nonce) as (work,temp):
-                                            with held_manifest(api.a,resources,work,manifest) as manifest_sha:
-                                                claim={"runtimeManifestSha256":manifest_sha,"nonce":nonce,"token":row,"privilegeNames":list(priv),"profileIdentitySha256":hashlib.sha256(G["canonical"](list(physical))).hexdigest(),"stationIdentitySha256":ui["window-station"]["identitySha256"],"desktopIdentitySha256":ui["desktop"]["identitySha256"],"stationDescriptorSha256":ui["window-station"]["descriptorSha256"],"desktopDescriptorSha256":ui["desktop"]["descriptorSha256"]}
-                                                job=J["run_harmless"](resources._ledger,api,token,identity,row,priv,desktop,profile,temp,work,claim,{"pythonPath":policy["pythonPath"],"pythonSha256":policy["pythonSha256"],"sourcePins":{n:policy["sourcePins"][n] for n in J["SOURCES"]}})
-                                    finally:resources.no_launch_if_fresh()
-                        finally:resources.no_launch_if_fresh()
-                # Only reached after owned profile, UI and stage cleanups.
+                with owned_stage(api.a,scope,resources,parent_sid,identity[0],nonce) as (work,temp):
+                    with STAGE["runtime_stage"](api.a,scope.ui,resources,work,parent_sid,identity[0]) as stage:
+                        with RUNTIME["held_runtime"](api.a,token,policy,Path(policy["pythonPath"]).parent,api.a.system_root(),stage) as (stdlib,source_rows):
+                            manifest={"schema":2,"stdlib":stdlib,"modules":policy["modulePins"],"sources":source_rows,"provenance":"CURRENT_HOST_OWNED_READONLY_COPY_ONLY"}
+                            dependent_started=True
+                            with S["isolated_profile"](scope,name,identity,token) as (profile,physical):
+                                try:
+                                    with hold_dir(api.a,profile) as actual:
+                                        need(actual==physical)
+                                        logon=api.logon_sid_text(token,row)
+                                        with S["isolated_ui"](scope,parent_sid,logon,nonce) as (desktop,ui):
+                                            try:
+                                                with held_manifest(api.a,resources,work,manifest) as manifest_sha:
+                                                    claim={"runtimeManifestSha256":manifest_sha,"nonce":nonce,"token":row,"privilegeNames":list(priv),"profileIdentitySha256":hashlib.sha256(G["canonical"](list(physical))).hexdigest(),"stationIdentitySha256":ui["window-station"]["identitySha256"],"desktopIdentitySha256":ui["desktop"]["identitySha256"],"stationDescriptorSha256":ui["window-station"]["descriptorSha256"],"desktopDescriptorSha256":ui["desktop"]["descriptorSha256"]}
+                                                    job=J["run_harmless"](resources._ledger,api,token,identity,row,priv,desktop,profile,temp,work,claim,{"pythonPath":str(stage.root/"python"/"python.exe"),"pythonSha256":policy["pythonSha256"],"sourceRoot":str(stage.root/"source"),"sourcePins":policy["sourcePins"]})
+                                            finally:resources.no_launch_if_fresh()
+                                finally:resources.no_launch_if_fresh()
+                # Only reached after owned profile, UI, runtime and stage cleanups.
                 resources.complete_resources()
             finally:
                 resources.no_launch_if_fresh()
-                if not dependent_started:
+                if not dependent_started and not work_expected.exists() and not work_expected.is_symlink():
                     scope.ui.no_thread_token();resources.complete_resources()
     except Exception as problem:
         if api._provisioning is not None:raise A["ProvisioningFailure"](problem,api._provisioning) from None
@@ -176,7 +176,7 @@ def run_preflight(policy,expected):
     # Account cleanup already completed: never emit pending receipt earlier.
     proof=job["childProof"]
     RUNTIME["verify_subset"](manifest["stdlib"],proof["stdlibSubset"]);RUNTIME["verify_subset"](manifest["modules"],proof["moduleSubset"])
-    result={"schema":1,"status":"STANDARD_USER_PREFLIGHT_PENDING_EXTERNAL_CALLER",**expected,"restrictedBaseline":{"status":"NOT_PASS","runId":G["RESTRICTED_RUN"],"jobId":G["RESTRICTED_JOB"],"artifactId":G["RESTRICTED_ARTIFACT"],"receiptSha256":G["RESTRICTED_RECEIPT"]},"account":{"newAccount":True,"createdByOwner":True,"userSidSha256":identity[1],"localAccount":True,"nonexistingBefore":True,"builtinUsersOnly":True,"credentialRedacted":True},"token":row,"membershipProvisioning":api.provisioning_receipt(),"ownedUI":{"stationIdentitySha256":claim["stationIdentitySha256"],"desktopIdentitySha256":claim["desktopIdentitySha256"],"stationDescriptorSha256":claim["stationDescriptorSha256"],"desktopDescriptorSha256":claim["desktopDescriptorSha256"],"childStationIdentitySha256":proof["stationIdentitySha256"],"childDesktopIdentitySha256":proof["desktopIdentitySha256"],"ownedNonceMatched":True,"noninteractive":True,"explicitDesktop":True,"originalUnchanged":True},"profileIdentitySha256":claim["profileIdentitySha256"],"runtimeManifest":manifest,**job,"cleanup":dict.fromkeys("accountDeletedExactSid accountAbsent profileOwned profileRemoved stageOwned stageRemoved stationClosed desktopClosed originalStationRestored originalDesktopRestored allHandlesClosed".split(),True),**dict.fromkeys("externalCallerVerified cargoInvoked candidateLoaded nativeLoadAuthorized releaseAuthorized retentionAuthorized".split(),False)}
+    result={"schema":2,"status":"STANDARD_USER_PREFLIGHT_PENDING_EXTERNAL_CALLER",**expected,"restrictedBaseline":{"status":"NOT_PASS","runId":G["RESTRICTED_RUN"],"jobId":G["RESTRICTED_JOB"],"artifactId":G["RESTRICTED_ARTIFACT"],"receiptSha256":G["RESTRICTED_RECEIPT"]},"account":{"newAccount":True,"createdByOwner":True,"userSidSha256":identity[1],"localAccount":True,"nonexistingBefore":True,"builtinUsersOnly":True,"credentialRedacted":True},"token":row,"membershipProvisioning":api.provisioning_receipt(),"ownedUI":{"stationIdentitySha256":claim["stationIdentitySha256"],"desktopIdentitySha256":claim["desktopIdentitySha256"],"stationDescriptorSha256":claim["stationDescriptorSha256"],"desktopDescriptorSha256":claim["desktopDescriptorSha256"],"childStationIdentitySha256":proof["stationIdentitySha256"],"childDesktopIdentitySha256":proof["desktopIdentitySha256"],"ownedNonceMatched":True,"noninteractive":True,"explicitDesktop":True,"originalUnchanged":True},"profileIdentitySha256":claim["profileIdentitySha256"],"runtimeManifest":manifest,**job,"cleanup":dict.fromkeys("accountDeletedExactSid accountAbsent profileOwned profileRemoved stageOwned stageRemoved stationClosed desktopClosed originalStationRestored originalDesktopRestored allHandlesClosed".split(),True),**dict.fromkeys("externalCallerVerified cargoInvoked candidateLoaded nativeLoadAuthorized releaseAuthorized retentionAuthorized".split(),False)}
     return G["validate_preflight"](result,expected)
 if __name__=="__main__":
     try:G["require_preflight_admission"](os.environ)

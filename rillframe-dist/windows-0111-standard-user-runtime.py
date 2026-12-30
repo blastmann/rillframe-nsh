@@ -102,15 +102,40 @@ def historical_module_pins():
     need(sha(raw)=="39d0e8c4b1df67e4ef11391ea1187233a7d1d8bb1cb51d544a2b63d0cc879a51")
     doc=json.loads(raw);need(raw==G["canonical"](doc) and len(doc["staticModulePins"])==78)
     return [{k:r[k] for k in ("base","relative","sha256","size","signatureSha256")} for r in doc["staticModulePins"]]
+def source_inventory_names():
+    admission=runpy.run_path(str(HERE/"windows-0111-standard-user-admission.py"))
+    caller=runpy.run_path(str(HERE/"windows-0111-standard-user-caller.py"))
+    return sorted(admission["SOURCE_NAMES"]|set(caller["DYNAMIC_SOURCE_NAMES"]))
+def validate_source_rows(rows):
+    need(type(rows) is list and 0<len(rows)<=128)
+    total=0;names=[]
+    for row in rows:
+        need(G["exact"](row,"relative sha256 size") and G["digest"](row["sha256"]) and G["uint"](row["size"],1<<20) and row["size"]>0)
+        names.append(safe_relative(row["relative"]));total+=row["size"]
+    need(names==source_inventory_names() and len({n.casefold() for n in names})==len(names) and total<=32<<20)
+    # Bind the retained exact current checkout/staged source, not merely a
+    # hash-shaped, self-resealed inventory. Actual child additionally holds it.
+    for row in rows:
+        path=U["canonical"](HERE/row["relative"]);raw=path.read_bytes()
+        need(0<len(raw)<=1<<20 and len(raw)==row["size"] and sha(raw)==row["sha256"])
+    return rows
+def actual_child_sources(api,rows):
+    for row in validate_source_rows(rows):
+        with api.held(U["canonical"](HERE/row["relative"]),False) as h:
+            need(h[2]==row["sha256"] and api.file_identity(h[0],False)[3]==row["size"])
+    return sha(G["canonical"](rows))
 def validate_manifest(doc):
-    need(G["exact"](doc,"schema stdlib modules provenance") and type(doc["schema"]) is int and doc["schema"]==1 and doc["provenance"]=="CURRENT_HOST_MATERIAL_OBSERVATION_ONLY")
-    validate_rows(doc["stdlib"])
+    need(G["exact"](doc,"schema stdlib modules sources provenance") and type(doc["schema"]) is int and doc["schema"]==2 and doc["provenance"]=="CURRENT_HOST_OWNED_READONLY_COPY_ONLY")
+    validate_rows(doc["stdlib"]);validate_source_rows(doc["sources"])
     pins=doc["modules"];need(type(pins) is list and len(pins)==78)
     keys=[]
     for r in pins:
         need(G["exact"](r,"base relative sha256 size signatureSha256") and r["base"] in ("python","system32") and G["digest"](r["sha256"]) and G["digest"](r["signatureSha256"]) and G["uint"](r["size"],128<<20) and r["size"]>0)
         keys.append((r["base"],safe_relative(r["relative"]).casefold()))
     need(keys==sorted(set(keys)) and ("python","python.exe") in keys and ("python","python312.dll") in keys and pins==historical_module_pins())
+    python=[r for r in pins if r["base"]=="python"]
+    staged=python+doc["stdlib"]+doc["sources"]
+    need(len(python)==11 and len(staged)<=651 and sum(r["size"] for r in staged)<=64<<20)
     return doc
 def read_only_mask(row,directory):
     minimum=0x120089|(0x20 if directory else 0)
@@ -119,14 +144,14 @@ def read_only_mask(row,directory):
 # Finite stage vocabulary. No path, SID, credential, raw exception or data bytes.
 MATERIAL_STAGES={
     "path-scope":None,"python-executable":None,"api-setup":None,"duplicate-token":None,
-    "module-path":"module","module-hold":"module","module-hash":"module","module-size":"module","module-access":"module","module-signature":"module",
-    "stdlib-inventory":None,"stdlib-path":"stdlib","stdlib-hold":"stdlib","stdlib-size":"stdlib","stdlib-access":"stdlib","stdlib-validation":None,
-    "source-path":"source","source-hold":"source","source-hash":"source","source-access":"source",
-    "ancestor-inventory":None,"ancestor-hold":"ancestor","ancestor-access":"ancestor",
+    "module-path":"module","module-hold":"module","module-hash":"module","module-size":"module","module-access":"module","module-signature":"module","module-copy":"module","module-staged-signature":"module",
+    "stdlib-inventory":None,"stdlib-path":"stdlib","stdlib-hold":"stdlib","stdlib-size":"stdlib","stdlib-access":"stdlib","stdlib-copy":"stdlib","stdlib-validation":None,
+    "source-path":"source","source-hold":"source","source-hash":"source","source-access":"source","source-copy":"source",
+    "original-ancestor-hold":"ancestor","ancestor-inventory":None,"ancestor-hold":"ancestor","ancestor-access":"ancestor",
     "probe-setup":None,"token-state":None,"impersonation":None,"file-open":"held","file-read":"held","file-identity":"held","restore":None,"normalized":"held","file-close":"held","runtime-cleanup":None}
 ACCESS_STAGES={"module-access","stdlib-access","source-access","ancestor-access"}
-PIN_STAGES={"module-hash","module-size","module-signature","source-hash"}
-MATERIAL_LIMITS={"module":78,"stdlib":MAX_ROWS,"source":128,"ancestor":128,"held":846}
+PIN_STAGES={"module-hash","module-size","module-signature","module-staged-signature","source-hash"}
+MATERIAL_LIMITS={"module":78,"stdlib":MAX_ROWS,"source":128,"ancestor":256,"held":974}
 def material_trace(stage="path-scope",index=None):
     return {"schema":1,"stage":stage,"rowKind":MATERIAL_STAGES[stage],"rowIndex":index,"expectedSha256":None,"observedSha256":None,"expectedSize":None,"observedSize":None,"access":None,"reportedError":None,"openDenied":False}
 def validate_material_diagnostic(row):
@@ -146,22 +171,22 @@ class MaterialDiagnosticFailure(ValueError):
 def access_projection(row):
     return {k:row[k] for k in ("accessCheckApiSuccess","accessStatus","maximumAllowedMappedAccess")}
 @contextmanager
-def held_runtime(api,primary,policy,pyroot,system):
+def held_runtime(api,primary,policy,pyroot,system,stage=None):
     G["require_preflight_admission"](os.environ)
     trace=material_trace();imp=W.HANDLE();stack=ExitStack();entered=False;duplicated=False
     def begin(stage,index=None,**fields):
         trace.clear();trace.update(material_trace(stage,index));trace.update(fields)
-    def access(h,directory):
+    def access(h,directory,strict=True):
         row=api.effective_access(h,imp);trace["access"]=access_projection(row)
-        if directory:need(row["accessCheckApiSuccess"] is True and row["accessStatus"] is True and row["maximumAllowedMappedAccess"]&0x20)
-        else:need(read_only_mask(row,False))
+        if directory and not strict:need(row["accessCheckApiSuccess"] is True and row["accessStatus"] is True and row["maximumAllowedMappedAccess"]&0x20)
+        else:need(read_only_mask(row,directory))
     def note_error(error):
         if type(error).__name__=="StartupProbeFailure" and trace["stage"] in ("impersonation","file-open","file-read","file-identity","restore","normalized","file-close"):
             trace["reportedError"]=error.error
             trace["openDenied"]=trace["stage"]=="file-open" and error.open_denied is True
     try:
         path_scope(pyroot,sys.path);begin("python-executable");need(sys.executable==str(pyroot/"python.exe"))
-        begin("api-setup")
+        begin("api-setup");need(stage is not None)
         R=runpy.run_path(str(HERE/"windows-0111-restricted-access-observation.py"))
         T=runpy.run_path(str(HERE/"windows-0111-held-signature-observation.py"))
         H=runpy.run_path(str(HERE/"windows-0111-native-host-preflight.py"))
@@ -170,43 +195,60 @@ def held_runtime(api,primary,policy,pyroot,system):
         ok=api.duplicate(primary,0x8|0x4,None,2,2,C.byref(imp));e=C.get_last_error()&0xffffffff
         if not ok:trace["reportedError"]=e or None
         need(ok and bool(imp.value));duplicated=True
-        rows=[];module_paths=set();held_files={};deadline=time.monotonic()+180
+        rows=[];source_rows=[];module_paths=set();held_files={};original_dirs={};deadline=time.monotonic()+180
+        def hold_original_ancestors(p):
+            for q in reversed(p.parents):
+                if q not in original_dirs:
+                    begin("ancestor-inventory");need(len(original_dirs)<256 and time.monotonic()<deadline)
+                    begin("original-ancestor-hold",len(original_dirs))
+                    original_dirs[q]=stack.enter_context(api.held(U["canonical"](q),True))
         for i,pin in enumerate(policy["modulePins"]):
             begin("module-path",i);need(time.monotonic()<deadline)
             base=pyroot if pin["base"]=="python" else system
             p=U["canonical"](base/Path(safe_relative(pin["relative"])))
             need(p not in module_paths);module_paths.add(p)
-            begin("module-hold",i);h=stack.enter_context(api.held(p,False));held_files[p]=h
+            hold_original_ancestors(p)
+            begin("module-hold",i);h=stack.enter_context(api.held(p,False))
             begin("module-hash",i,expectedSha256=pin["sha256"],observedSha256=h[2]);need(h[2]==pin["sha256"])
             begin("module-size",i,expectedSize=pin["size"]);size=api.file_identity(h[0],False)[3];trace["observedSize"]=size;need(size==pin["size"])
-            begin("module-access",i);access(h[0],False)
             begin("module-signature",i,expectedSha256=pin["signatureSha256"])
             it=T["FILE_INFO"](C.sizeof(T["FILE_INFO"]),str(p),h[0],None)
             sig=trust.verify(1,it)
             if sig["winVerifyTrustStatus"]==T["NOSIG"] and pin["base"]=="system32":sig=trust.catalog(p,h[0])
             projected=H["signature_projection"](sig);trace["observedSha256"]=sha(H["canonical"](projected))
             need(H["coherent_signature"](projected) and trace["observedSha256"]==pin["signatureSha256"])
+            if pin["base"]=="python":
+                begin("module-copy",i);p,h=stage.copy("python",pin["relative"],h[0],size,pin["sha256"])
+                begin("module-staged-signature",i,expectedSha256=pin["signatureSha256"])
+                it=T["FILE_INFO"](C.sizeof(T["FILE_INFO"]),str(p),h[0],None)
+                projected=H["signature_projection"](trust.verify(1,it));trace["observedSha256"]=sha(H["canonical"](projected))
+                need(H["coherent_signature"](projected) and trace["observedSha256"]==pin["signatureSha256"])
+            held_files[p]=h
+            begin("module-access",i);access(h[0],False)
         # Capture the finite actual stdlib source/bytecode closure present
         # in the parent, not entire installation or future release provenance.
         begin("stdlib-inventory")
         for i,rel in enumerate(imported_stdlib(pyroot,sys.modules)):
             begin("stdlib-path",i);need(time.monotonic()<deadline)
-            p=U["canonical"](pyroot/Path(rel));begin("stdlib-hold",i);h=stack.enter_context(api.held(p,False));held_files[p]=h
+            p=U["canonical"](pyroot/Path(rel));hold_original_ancestors(p);begin("stdlib-hold",i);h=stack.enter_context(api.held(p,False))
             begin("stdlib-size",i);size=api.file_identity(h[0],False)[3];trace["observedSize"]=size
+            begin("stdlib-copy",i);p,h=stage.copy("python",rel,h[0],size,h[2]);held_files[p]=h
             begin("stdlib-access",i);access(h[0],False)
             rows.append({"relative":rel,"sha256":h[2],"size":size})
         begin("stdlib-validation");validate_rows(rows)
         for i,(name,pin) in enumerate(policy["sourcePins"].items()):
-            begin("source-path",i);p=U["canonical"](HERE/name)
-            begin("source-hold",i);h=stack.enter_context(api.held(p,False));held_files[p]=h
+            begin("source-path",i);p=U["canonical"](HERE/name);hold_original_ancestors(p)
+            begin("source-hold",i);h=stack.enter_context(api.held(p,False))
             begin("source-hash",i,expectedSha256=pin,observedSha256=h[2]);need(h[2]==pin)
+            size=api.file_identity(h[0],False)[3];begin("source-copy",i);p,h=stage.copy("source",name,h[0],size,pin);held_files[p]=h
             begin("source-access",i);access(h[0],False)
+            source_rows.append({"relative":name,"sha256":pin,"size":size})
         begin("ancestor-inventory");ancestors={p for file in held_files for p in file.parents}
-        need(len(ancestors)<=128)
+        need(len(ancestors)<=256)
         for i,p in enumerate(sorted(ancestors,key=lambda p:str(p).casefold())):
             begin("ancestor-hold",i);need(time.monotonic()<deadline)
-            h=stack.enter_context(api.held(U["canonical"](p),True));held_files[p]=h
-            begin("ancestor-access",i);access(h[0],True)
+            h=stack.enter_context(stage.held_directory(p) if p==stage.root.parent or p.is_relative_to(stage.root) else api.held(U["canonical"](p),True));held_files[p]=h
+            begin("ancestor-access",i);access(h[0],True,p==stage.root or p.is_relative_to(stage.root))
         begin("probe-setup");probe=U["StartupAPIs"](api,R)
         begin("token-state")
         with api.known_sid("S-1-5-32-544") as admin,api.known_sid("S-1-5-32-545") as users:
@@ -240,7 +282,7 @@ def held_runtime(api,primary,policy,pyroot,system):
                 except Exception:
                     begin("file-close",i);raise
         entered=True
-        yield rows
+        yield rows,sorted(source_rows,key=lambda r:r["relative"])
     except Exception as e:
         if entered:raise
         note_error(e)

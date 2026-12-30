@@ -44,7 +44,7 @@ STAGES = frozenset(("gate","dpkg-identity","object-identity","object-alias","own
 OBJECT_TOKENS = {path:("gcc-" if "/gcc/" in path else "glibc-")+Path(path).name for path in PINS}
 REASONS = frozenset(("CRT_ADMISSION","CRT_RUN_IDENTITY","CRT_OWNER_QUERY","CRT_PACKAGE_QUERY",
     "CRT_PACKAGE_OWNER","CRT_PACKAGE_MANIFEST","CRT_PACKAGE_MD5","CRT_FILE_MODE","CRT_PATH",
-    "CRT_PRIOR_SIZE","CRT_PRIOR_HASH","CRT_ELF","CRT_DPKG_SIZE","CRT_DPKG_HASH","CRT_PHYSICAL_ALIAS","CRT_DIAGNOSTIC_STAGE","CRT_QUERY_ARGS",
+    "CRT_PRIOR_SIZE","CRT_PRIOR_HASH","CRT_ELF","CRT_DPKG_SIZE","CRT_DPKG_HASH","CRT_PHYSICAL_ALIAS","CRT_DIAGNOSTIC_STAGE","CRT_QUERY_ARGS","CRT_PROVENANCE_ROWS",
     "CRT_MD5_PATH","CRT_NOTICE_PATH","CRT_NOTICE_CHANGED","CRT_DEADLINE","CRT_RECEIPT_CAP","CRT_OUTPUT_PARENT",
     "DRIVER_PIN","INPUT_CHANGED","INPUT_FILE","NONCANONICAL_PATH","LINUX_DRIVER_LEXICAL","LINUX_DRIVER_PATH_SCOPE",
     "LINUX_DRIVER_EXEC_MODE","LINUX_DRIVER_ELF","LINUX_DRIVER_CHANGED","LINUX_DRIVER_TIMEOUT",
@@ -152,12 +152,39 @@ def crt_query(args, held, deadline):
     out=bytes(result["stdout"]);need(0<len(out)<=CAP,"LINUX_DRIVER_QUERY_EMPTY")
     return out,{"bytes":len(out),"sha256":sha(out)}
 
+def notice_mode(st):
+    # Only bounded mode categories; never emit an arbitrary uid, path or text.
+    return {"uidRoot":st.st_uid==0,"groupWritable":bool(st.st_mode & stat.S_IWGRP),
+            "otherWritable":bool(st.st_mode & stat.S_IWOTH)}
+
+def notice_allowed(mode):
+    return mode["uidRoot"] and not mode["groupWritable"] and not mode["otherWritable"]
+
+def observe_notice(stack,owner):
+    alias=Path("/usr/share/doc")/owner.split(":")[0]/"copyright"
+    real=alias.resolve(strict=True)
+    need(real.is_relative_to(Path("/usr/share/doc")) and real.name=="copyright" and
+         re.fullmatch(NAME,real.parent.name) is not None and real.parent.parent==Path("/usr/share/doc"),"CRT_NOTICE_PATH")
+    # Reject known writable/non-root modes before opening or reading content.
+    initial=real.stat()
+    need(stat.S_ISREG(initial.st_mode),"INPUT_FILE")
+    mode=notice_mode(initial)
+    if not notice_allowed(mode):
+        return {"noticeObserved":False,"mode":mode},None,None
+    notice=Held(stack,real,NOTICE_CAP)
+    mode=notice_mode(os.fstat(notice.file.fileno()))
+    if not notice_allowed(mode):
+        return {"noticeObserved":False,"mode":mode},None,None
+    root_readonly(notice)
+    return {"noticeObserved":True,"mode":mode,"copyrightDocPackage":real.parent.name,
+            "copyrightSha256":notice.digest,"copyrightBytes":notice.size},notice,(alias,real)
+
 def observe(env,progress=None):
     progress=progress or Progress()
     progress.set("gate")
     gate(env,platform.system(),platform.machine())
     deadline=time.monotonic()+CRT_WALL_SECONDS
-    rows=[];notices={}; all_held=[]; aliases=[]
+    rows=[];notices={}; all_held=[]; aliases=[]; notice_observations={}
     with contextlib.ExitStack() as stack:
         progress.set("dpkg-identity")
         tool,dpkg=identity(stack,DPKG,(DPKG,),exact=True);root_readonly(dpkg)
@@ -184,30 +211,38 @@ def observe(env,progress=None):
                 mdpath=Path("/var/lib/dpkg/info")/(owner+".md5sums")
                 need(mdpath.resolve(strict=True)==mdpath,"CRT_MD5_PATH")
                 md=Held(stack,mdpath,NOTICE_CAP);root_readonly(md)
-                progress.set("copyright",path)
-                alias=Path("/usr/share/doc")/owner.split(":")[0]/"copyright"
-                real=alias.resolve(strict=True)
-                need(real.is_relative_to(Path("/usr/share/doc")) and real.name=="copyright" and
-                     re.fullmatch(NAME,real.parent.name) is not None and real.parent.parent==Path("/usr/share/doc"),"CRT_NOTICE_PATH")
-                notice=Held(stack,real,NOTICE_CAP);root_readonly(notice)
-                notices[notice.digest]=notice.read()
-                all_held.extend((md,notice));aliases.append((alias,real))
-                packages[owner]=(pkg,pq,md,notice,real.parent.name)
-            pkg,pq,md,notice,doc_owner=packages[owner]
+                all_held.append(md)
+                packages[owner]=(pkg,pq,md,path)
+            pkg,pq,md,_=packages[owner]
             progress.set("object-md5",path)
             match=md5_record(md.read(),path,b)
             rows.append({"path":path,"bytes":h.size,"sha256":h.digest,"physical":{"device":h.key[0],"inode":h.key[1]},
                          "package":pkg,"ownerQuery":own_query,"packageQuery":pq,"packageManifestSha256":md.digest,
-                         "packageObjectMd5":match,"copyrightDocPackage":doc_owner,
-                         "copyrightSha256":notice.digest,"copyrightBytes":notice.size})
+                         "packageObjectMd5":match})
+        # Complete all five exact package provenance rows and recheck held
+        # inputs before looking at any local documentation.
+        progress.set("final-held")
+        need(len(rows)==5 and {r["path"] for r in rows}==set(PINS),"CRT_PROVENANCE_ROWS")
+        for h in all_held:root_readonly(h)
+        need(time.monotonic()<deadline,"CRT_DEADLINE")
+        for owner,(_,_,_,first_path) in packages.items():
+            progress.set("copyright",first_path)
+            observed,notice,alias=observe_notice(stack,owner)
+            notice_observations[owner]=observed
+            if observed["noticeObserved"]:
+                notices[notice.digest]=notice.read()
+                all_held.append(notice);aliases.append(alias)
         progress.set("final-held")
         for h in all_held:root_readonly(h)
         need(all(alias.resolve(strict=True)==real for alias,real in aliases),"CRT_NOTICE_CHANGED")
         need(time.monotonic()<deadline,"CRT_DEADLINE")
     progress.set("receipt")
-    result={"schema":1,"scope":"LINUX_CRT_EXACT_PACKAGE_PROVENANCE_ONLY","priorRun":RUN,"priorMaterialSha256":MATERIAL,
+    result={"schema":2,"scope":"LINUX_CRT_EXACT_PACKAGE_PROVENANCE_ONLY","priorRun":RUN,"priorMaterialSha256":MATERIAL,
             "run":int(env["GITHUB_RUN_ID"]),"attempt":1,"recipe":env["EXPECTED_HEAD"],"tree":env["EXPECTED_TREE"],
-            "image":IMAGE,"tool":tool,"rows":rows,"noticeObjects":{k:len(v) for k,v in sorted(notices.items())},
+            "image":IMAGE,"tool":tool,"rows":rows,"localNoticeObservations":notice_observations,
+            "noticeObjects":{k:len(v) for k,v in sorted(notices.items())},
+            "allLocalNoticesObserved":all(r["noticeObserved"] for r in notice_observations.values()),
+            "provenanceCandidate":True,"officialSourceArchiveAndNoticeVerified":False,
             "allFiveByteIdentical":True,"allPackageFileMd5Matched":True,"heldPreAndPost":True,
             "compilerBuildInvoked":False,"relink":False,"rightsApproved":False,"releaseAuthorized":False,"defaultAuthorized":False}
     need(len(pack(result))<=32768,"CRT_RECEIPT_CAP")
@@ -225,7 +260,8 @@ def main():
         for name,raw in notices.items():
             with (out/(name+".txt")).open("xb") as f:f.write(raw)
         with (out/"receipt.json").open("xb") as f:f.write(pack(result))
-        print("LINUX_CRT_EXACT_PACKAGE_PROVENANCE_OBSERVED_RELEASE_BLOCKED")
+        print("LINUX_CRT_EXACT_PACKAGE_PROVENANCE_OBSERVED_RELEASE_BLOCKED" if result["allLocalNoticesObserved"]
+              else "LINUX_CRT_EXACT_PACKAGE_PROVENANCE_CANDIDATE_LOCAL_NOTICE_UNVERIFIED_RELEASE_BLOCKED")
     except Exception as exc:
         # No arbitrary exception text, paths or host metadata.
         print(failure_label(exc,progress))

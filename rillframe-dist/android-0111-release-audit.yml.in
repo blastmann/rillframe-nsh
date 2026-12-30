@@ -1,0 +1,73 @@
+# Reviewed template only. Materialize in the existing registered promotion
+# workflow on a dedicated validation-only branch; never as a main replacement.
+name: Android 0.11.1 candidate-only release intake
+on:
+  workflow_dispatch:
+    inputs:
+      candidate:
+        description: Exact read-only candidate intake; never publish
+        type: boolean
+        default: false
+      expected_head:
+        description: Independently reviewed validation commit
+        required: true
+        type: string
+      expected_tree:
+        description: Independently reviewed validation tree
+        required: true
+        type: string
+permissions:
+  actions: read
+  contents: read
+jobs:
+  intake:
+    if: github.repository == 'blastmann/rillframe-nsh' && github.ref == 'refs/heads/dot/android-0111-release-audit' && github.run_attempt == 1 && inputs.candidate == true
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+          sparse-checkout: |
+            rillframe-dist/android_0111_release_gate.py
+            rillframe-dist/test_android_0111_release_gate.py
+            rillframe-dist/android-0111-native-retest-receipt.json
+          sparse-checkout-cone-mode: false
+      - name: Gate exact independently reviewed branch and tree
+        env:
+          EXPECTED_HEAD: ${{ inputs.expected_head }}
+          EXPECTED_TREE: ${{ inputs.expected_tree }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          [[ "$EXPECTED_HEAD" =~ ^[0-9a-f]{40}$ && "$EXPECTED_TREE" =~ ^[0-9a-f]{40}$ ]]
+          [[ "$GITHUB_SHA" = "$EXPECTED_HEAD" && "$(git rev-parse HEAD)" = "$EXPECTED_HEAD" && "$(git rev-parse HEAD^{tree})" = "$EXPECTED_TREE" ]]
+          [[ -z "$(git status --porcelain --untracked-files=no)" ]]
+          cd rillframe-dist
+          python3 -B -m unittest test_android_0111_release_gate -v
+      - name: Exact candidate intake (release remains blocked)
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          umask 077
+          work="$(mktemp -d "$RUNNER_TEMP/android-0111-intake.XXXXXX")"
+          trap 'rm -f -- "$work/android.zip" "$work/cli.zip" "$work/result.json"; rmdir -- "$work"' EXIT
+          # Exact artifact IDs only; checked byte limit and digest before reading.
+          (ulimit -f 80000; timeout 60 gh api repos/blastmann/rillframe-nsh/actions/artifacts/18210143284/zip > "$work/android.zip")
+          (ulimit -f 50000; timeout 60 gh api repos/blastmann/rillframe-nsh/actions/artifacts/18209062158/zip > "$work/cli.zip")
+          set +e
+          python3 -B rillframe-dist/android_0111_release_gate.py --android "$work/android.zip" --cli "$work/cli.zip" --native-receipt rillframe-dist/android-0111-native-retest-receipt.json > "$work/result.json"
+          code=$?
+          set -e
+          [[ "$code" = 2 ]]
+          python3 -B - "$work/result.json" <<'PY'
+          import json, sys
+          with open(sys.argv[1], encoding='utf8') as f: value = json.load(f)
+          assert value['candidateInputStatus'] == value['nativeFixtureStatus'] == 'PASS'
+          assert value['releaseStatus'] == 'BLOCKED' and value['publishAuthorized'] is False
+          assert value['attestationStatus'] == 'NOT_RUN'
+          print(json.dumps(value, sort_keys=True))
+          print('CANDIDATE_INTAKE_PASS_RELEASE_BLOCKED')
+          PY

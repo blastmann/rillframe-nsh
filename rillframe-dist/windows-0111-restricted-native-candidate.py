@@ -168,7 +168,7 @@ def prerequisite_row(role,key,*,identity=None,descriptor=None,mask=None,mandator
     file=role not in ("window-station","desktop")
     return {"role":role,"keySha256":key,"identitySha256":identity,"descriptorSha256":descriptor,"requestedMask":mask,"mandatoryLabelSha256":mandatory,"outcome":outcome,"win32Error":error,"stationVisible":station_visible,"phase":phase or ("complete" if outcome=="PASS" else "planned"),"restrictedOpen":False if file else None,"restrictedRead":None if role=="ancestor" or not file else False,"restrictedNativeIdentity":False if file else None,"normalizedAfterRestore":False if file else None,"handleClosed":False if file else None}
 def validate_prerequisites(report,*,complete=False,module_pins=None):
-    require(type(report) is dict and set(report)=={"schema","rows","tokenIntegritySha256","tokenMandatoryPolicy","tokenIdentitySha256","tokenEffectiveStateSha256","restoredThreadToken","status","tokenInitial","tokenAccess","ownedUI"} and type(report["schema"]) is int and report["schema"]==3,"startup prerequisite report")
+    require(type(report) is dict and set(report)=={"schema","rows","tokenIntegritySha256","tokenMandatoryPolicy","tokenIdentitySha256","tokenEffectiveStateSha256","restoredThreadToken","status","tokenInitial","tokenAccess","ownedUI","stationDiagnostics"} and type(report["schema"]) is int and report["schema"]==4,"startup prerequisite report")
     require(report["status"] in ("PASS","NONPASS") and type(report["restoredThreadToken"]) is bool and all(report[k] is None or digest(report[k]) for k in ("tokenIntegritySha256","tokenIdentitySha256","tokenEffectiveStateSha256")),"startup prerequisite token")
     require(report["tokenMandatoryPolicy"] is None or type(report["tokenMandatoryPolicy"]) is int and 0<=report["tokenMandatoryPolicy"]<=3,"startup mandatory policy")
     validate_token_trace(report["tokenInitial"]);validate_token_trace(report["tokenAccess"]);validate_owned_ui(report["ownedUI"])
@@ -198,6 +198,10 @@ def validate_prerequisites(report,*,complete=False,module_pins=None):
         require(row["outcome"]=="PASS" or row["phase"]!="complete","positive startup phase cannot overclaim")
     station_rows=[r for r in rows if r["role"]=="window-station"];desk_rows=[r for r in rows if r["role"]=="desktop"]
     require(len(station_rows)<=1 and len(desk_rows)<=1 and (not desk_rows or desk_rows[0]["phase"] not in ("restricted-open","complete") or len(station_rows)==1 and station_rows[0]["stationVisible"] is False),"desktop only with noninteractive inherited station")
+    if report["stationDiagnostics"] is not None:
+        require(len(station_rows)==1,"station diagnostic requires exact station row")
+        validate_station_diag(report["stationDiagnostics"],station_rows[0],report)
+        require(report["ownedUI"]["binding"] is not None and report["ownedUI"]["binding"]["window-station"]=={"identitySha256":station_rows[0]["identitySha256"],"descriptorSha256":station_rows[0]["descriptorSha256"]},"station diagnostic bound to actual owned object")
     passed=(report["tokenInitial"]["verified"] is True and report["tokenInitial"]["restoreStage"]=="restored" and report["tokenAccess"]["verified"] is True and report["tokenAccess"]["restoreStage"]=="restored" and report["ownedUI"]["binding"] is not None and report["restoredThreadToken"] is True and all(digest(report[k]) for k in ("tokenIntegritySha256","tokenIdentitySha256","tokenEffectiveStateSha256")) and type(report["tokenMandatoryPolicy"]) is int and counts["module-image"]==78 and len(STARTUP_FILES)<=counts["startup-file"]<=len(STARTUP_FILES)+len(STARTUP_OPTIONAL) and counts["helper-source"]==8 and counts["ancestor"]>0 and counts["window-station"]==counts["desktop"]==1 and all(r["outcome"]=="PASS" for r in rows))
     if passed:
         require(ui_binding(rows)==report["ownedUI"]["binding"],"exact owned UI same-token rows")
@@ -236,6 +240,7 @@ class StartupAPIs:
         H=W.HANDLE;D=W.DWORD;B=W.BOOL;P=C.c_void_p
         self.thread=api_fn(k,"GetCurrentThread",H,[])
         self.tid=api_fn(k,"GetCurrentThreadId",D,[])
+        self.process_session=api_fn(k,"ProcessIdToSessionId",B,[D,C.POINTER(D)])
         self.open_thread=api_fn(adv,"OpenThreadToken",B,[H,D,B,C.POINTER(H)])
         self.set_thread_token=api_fn(adv,"SetThreadToken",B,[C.POINTER(H),H])
         self.revert=api_fn(adv,"RevertToSelf",B,[])
@@ -301,8 +306,8 @@ class StartupAPIs:
         row=self.ns["SID_ATTR"].from_buffer(buf);sid=self.a.sid_hash(row.sid)
         policy=self.a.token_info(token,27);startup_need(len(policy)==4 and W.DWORD.from_buffer(policy).value<=3)
         return sid,int(W.DWORD.from_buffer(policy).value)
-    def descriptor(self,handle,flags):
-        sd=C.c_void_p();err=self.a.security(handle,1,flags,None,None,None,None,C.byref(sd))
+    def descriptor(self,handle,flags,object_type=1):
+        sd=C.c_void_p();err=self.a.security(handle,object_type,flags,None,None,None,None,C.byref(sd))
         startup_need(err==0 and bool(sd),err if err else None)
         try:
             n=self.a.sdlen(sd);startup_need(self.a.validsd(sd) and 0<n<=65536)
@@ -364,6 +369,51 @@ class StartupAPIs:
             startup_need(self.ui_name(actual,2)==name and self.ui_name(actual,3)==kind and sha(bytes(self.ui_dacl(actual)))==descriptor)
         finally:startup_need((self.close_station if role=="window-station" else self.close_desktop)(actual))
         startup_need(self.ui_snapshot(role)==snapshot)
+    def station_sessions(self,primary,imp):
+        def session(token):
+            buf=self.a.token_info(token,12);startup_need(len(buf)==4)
+            return int(W.DWORD.from_buffer(buf).value)
+        with self.a.current_token(query_only=True) as parent:
+            result={"parent":session(parent),"primary":session(primary),"impersonation":session(imp)}
+        value=W.DWORD();C.set_last_error(0)
+        startup_need(self.process_session(os.getpid(),C.byref(value)),startup_error())
+        result["process"]=int(value.value)
+        return result
+    def station_dacl_access(self,descriptor,imp,mask):
+        # Documented noninteractive generic mapping; this is DACL AccessCheck,
+        # not the actual OpenWindowStation or an independent trust decision.
+        mapping=self.ns["MAPPING"](0x20103,0x2000c,0x20060,0xf016f)
+        size=W.DWORD(16384);priv=C.create_string_buffer(size.value);allowed=W.DWORD();status=W.BOOL()
+        C.set_last_error(0);ok=bool(self.a.access(descriptor,imp,mask,C.byref(mapping),priv,C.byref(size),C.byref(allowed),C.byref(status)))
+        err=startup_error() if not ok else None
+        return {"requestedMask":mask,"apiSuccess":ok,"accessStatus":bool(status.value) if ok else None,"grantedMask":int(allowed.value) if ok else None,"win32Error":err}
+    def station_open_diagnostic(self,snapshot,descriptor_sha,mask):
+        # No operational use of a diagnostic handle, regardless of granted
+        # rights; exact owned nonce name, no inheritance, no fallback.
+        require(mask in STATION_MATRIX_MASKS and self.station()==snapshot[0] and not snapshot[3]&1,"owned noninteractive station diagnostic only")
+        row=station_open_row(mask)
+        C.set_last_error(0);h=self.open_station(snapshot[1],False,mask)
+        if not h:
+            row["openErrorCode"]=startup_error();row["openStatus"]="DENIED" if row["openErrorCode"]==5 else "UNVERIFIED"
+            return row
+        row["openStatus"]="OPENED"
+        # Never close a borrowed current station/desktop handle if an
+        # impossible alias is returned; such a row is not a complete probe.
+        if h in (snapshot[0],self.desktop(self.tid())):return row
+        row["ownedHandle"]=True
+        try:
+            # Only probe metadata when the requested mask explicitly allows
+            # it, or MAXIMUM_ALLOWED (which may still deny the metadata).
+            if mask&2 or mask==0x02000000:
+                try:row["identityMatched"]=self.ui_handle_snapshot("window-station",h)[1:]==snapshot[1:]
+                except StartupProbeFailure as e:row["identityErrorCode"]=e.error
+            if mask&0x20000 or mask==0x02000000:
+                try:row["descriptorMatched"]=sha(bytes(self.ui_dacl(h)))==descriptor_sha
+                except StartupProbeFailure as e:row["descriptorErrorCode"]=e.error
+        finally:
+            C.set_last_error(0);row["closed"]=bool(self.close_station(h));row["closeErrorCode"]=startup_error() if not row["closed"] else None
+        require(self.station()==snapshot[0],"station diagnostic changed owner UI")
+        return row
 # Only the existing dedicated GitHub-hosted owner can create these two new
 # noninteractive objects. No owner/group/DACL/mandatory-label edits on any
 # existing object, no interactive desktop open or switch outside this process.
@@ -372,6 +422,60 @@ class StartupAPIs:
 # ACCESSGLOBALATOMS | EXITWINDOWS | ENUMERATE. READ_CONTROL is for this
 # held descriptor proof; no READSCREEN, WRITEATTRIBUTES, WRITE_DAC/OWNER.
 UI_MASKS={"window-station":0x20000|0x1|0x2|0x4|0x8|0x20|0x40|0x100,"desktop":0x201ff}
+# Diagnostic-only ordered masks, on the already owned nonce station after
+# its full 0x2016f actual open was denied. No row can substitute launch proof.
+STATION_MATRIX_MASKS=(1,2,4,8,0x20,0x40,0x100,0x20000,0x20103,0x20123,0x02000000,UI_MASKS["window-station"])
+STATION_ACCESSCHECK_MASKS=(UI_MASKS["window-station"],0x02000000)
+def station_open_row(mask):
+    require(type(mask) is int and mask in STATION_MATRIX_MASKS,"exact station diagnostic mask")
+    return {"requestedMask":mask,"openStatus":"UNVERIFIED","openErrorCode":None,"ownedHandle":False,"identityMatched":None,"identityErrorCode":None,"descriptorMatched":None,"descriptorErrorCode":None,"closed":False,"closeErrorCode":None}
+def station_diag_empty(row,impstate):
+    return {"schema":1,"diagnosticOnly":True,"childLaunchAuthorized":False,"stationIdentitySha256":row["identitySha256"],"stationDescriptorSha256":row["descriptorSha256"],"tokenIdentitySha256":impstate["identitySha256"],"tokenEffectiveStateSha256":impstate["effectiveStateSha256"],"sessionIds":None,"sessionMatch":None,"mandatoryLabelSha256":None,"mandatoryLabelErrorCode":None,"accessChecks":[],"opens":[],"status":"PARTIAL"}
+def validate_station_diag(value,station,report):
+    require(type(value) is dict and set(value)==set(station_diag_empty(station,{"identitySha256":report["tokenIdentitySha256"],"effectiveStateSha256":report["tokenEffectiveStateSha256"]})) and type(value["schema"]) is int and value["schema"]==1 and value["diagnosticOnly"] is True and value["childLaunchAuthorized"] is False and value["status"] in ("PARTIAL","COMPLETE"),"station diagnostic scope")
+    require(station["role"]=="window-station" and station["stationVisible"] is False and station["requestedMask"]==UI_MASKS["window-station"] and station["outcome"]=="DENIED" and station["win32Error"]==5,"station diagnostic only after original full denial")
+    require(value["stationIdentitySha256"]==station["identitySha256"] and value["stationDescriptorSha256"]==station["descriptorSha256"] and value["tokenIdentitySha256"]==report["tokenIdentitySha256"] and value["tokenEffectiveStateSha256"]==report["tokenEffectiveStateSha256"] and all(digest(value[k]) for k in ("stationIdentitySha256","stationDescriptorSha256","tokenIdentitySha256","tokenEffectiveStateSha256")),"station diagnostic actual held identity")
+    sessions=value["sessionIds"]
+    if sessions is None:require(value["sessionMatch"] is None,"unobserved station sessions")
+    else:require(type(sessions) is dict and set(sessions)=={"parent","primary","impersonation","process"} and all(type(v) is int and 0<=v<2**32 for v in sessions.values()) and type(value["sessionMatch"]) is bool and value["sessionMatch"]==(len(set(sessions.values()))==1),"actual station session match")
+    err=lambda v:v is None or type(v) is int and 0<v<2**32
+    require(value["mandatoryLabelSha256"] is None or digest(value["mandatoryLabelSha256"]),"station mandatory label digest")
+    require(err(value["mandatoryLabelErrorCode"]) and (value["mandatoryLabelSha256"] is None or value["mandatoryLabelErrorCode"] is None),"station mandatory label result")
+    ac=value["accessChecks"];opens=value["opens"]
+    require(type(ac) is list and len(ac)<=len(STATION_ACCESSCHECK_MASKS) and type(opens) is list and len(opens)<=len(STATION_MATRIX_MASKS),"bounded station matrix")
+    require([r["requestedMask"] for r in ac]==list(STATION_ACCESSCHECK_MASKS[:len(ac)]) and [r["requestedMask"] for r in opens]==list(STATION_MATRIX_MASKS[:len(opens)]),"exact ordered no-repeat station masks")
+    require(not (ac or opens) or value["sessionMatch"] is True,"station probes only same observed session")
+    require(not opens or len(ac)==len(STATION_ACCESSCHECK_MASKS),"station opens only after exact DACL diagnostic rows")
+    for r in ac:
+        require(type(r) is dict and set(r)=={"requestedMask","apiSuccess","accessStatus","grantedMask","win32Error"} and type(r["requestedMask"]) is int and type(r["apiSuccess"]) is bool and err(r["win32Error"]),"station DACL AccessCheck row")
+        if r["apiSuccess"]:require(type(r["accessStatus"]) is bool and type(r["grantedMask"]) is int and 0<=r["grantedMask"]<2**32 and r["win32Error"] is None,"actual DACL decision")
+        else:require(r["accessStatus"] is None and r["grantedMask"] is None,"no forged DACL decision")
+    for r in opens:
+        require(type(r) is dict and set(r)==set(station_open_row(r["requestedMask"])) and r["openStatus"] in ("OPENED","DENIED","UNVERIFIED") and all(type(r[k]) is bool for k in ("ownedHandle","closed")) and all(r[k] is None or type(r[k]) is bool for k in ("identityMatched","descriptorMatched")) and all(err(r[k]) for k in ("openErrorCode","identityErrorCode","descriptorErrorCode","closeErrorCode")),"station diagnostic open result")
+        if r["openStatus"]=="OPENED":
+            require(r["openErrorCode"] is None and (not r["closed"] or r["ownedHandle"]) and (not r["closed"] or r["closeErrorCode"] is None),"owned diagnostic handle lifecycle")
+            require(all(r[k] is None or r[e] is None for k,e in (("identityMatched","identityErrorCode"),("descriptorMatched","descriptorErrorCode"))),"actual observed metadata cannot have API error")
+            require(r["ownedHandle"] or all(r[k] is None for k in ("identityMatched","identityErrorCode","descriptorMatched","descriptorErrorCode","closeErrorCode")),"borrowed alias no metadata or close")
+            require((r["requestedMask"]&2 or r["requestedMask"]==0x02000000) or r["identityMatched"] is None and r["identityErrorCode"] is None,"identity query only with documented diagnostic mask")
+            require((r["requestedMask"]&0x20000 or r["requestedMask"]==0x02000000) or r["descriptorMatched"] is None and r["descriptorErrorCode"] is None,"descriptor read only with documented diagnostic mask")
+        else:require(not r["ownedHandle"] and not r["closed"] and all(r[k] is None for k in ("identityMatched","descriptorMatched","identityErrorCode","descriptorErrorCode","closeErrorCode")) and ((r["openStatus"]=="DENIED")== (r["openErrorCode"]==5)),"failed station open cannot be used")
+    complete=(value["sessionMatch"] is True and len(ac)==len(STATION_ACCESSCHECK_MASKS) and len(opens)==len(STATION_MATRIX_MASKS) and all(r["openStatus"]!="OPENED" or r["ownedHandle"] and r["closed"] and r["identityMatched"] is not False and r["descriptorMatched"] is not False for r in opens))
+    require((value["status"]=="COMPLETE")==complete,"station matrix complete only actual observed probes")
+    return value
+def run_station_matrix(probe,imp,snapshot,descriptor,diag,deadline):
+    if diag["sessionMatch"] is not True:return
+    require(sha(bytes(descriptor))==diag["stationDescriptorSha256"] and probe.station()==snapshot[0] and not snapshot[3]&1,"same held nonce station diagnostic")
+    for mask in STATION_ACCESSCHECK_MASKS:
+        if time.monotonic()>=deadline:return
+        diag["accessChecks"].append(probe.station_dacl_access(descriptor,imp,mask))
+    for mask in STATION_MATRIX_MASKS:
+        if time.monotonic()>=deadline:return
+        r=probe.station_open_diagnostic(snapshot,diag["stationDescriptorSha256"],mask);diag["opens"].append(r)
+        # Do not proceed if we cannot prove the returned diagnostic handle
+        # closed (or an impossible borrowed/current handle alias).
+        if r["openStatus"]=="OPENED" and not (r["ownedHandle"] and r["closed"] and r["identityMatched"] is not False and r["descriptorMatched"] is not False):return
+    diag["status"]="COMPLETE"
+
 class UI_SECURITY_ATTRIBUTES(C.Structure):
     _fields_=[("length",W.DWORD),("descriptor",C.c_void_p),("inherit",W.BOOL)]
 def station_names(nonce):
@@ -592,18 +696,27 @@ def probe_startup_prerequisites(a,ns,primary,imp,impstate,groups,held_paths,stac
             prepared.append((row,path,held,directory))
         except Exception as e:
             if type(e) is StartupProbeFailure:row["win32Error"]=e.error
-    ui=[];station_noninteractive=False
+    ui=[];station_noninteractive=False;station_preparation=None
     for role,mask in UI_MASKS.items():
         row=prerequisite_row(role,sha(role.encode("ascii")),mask=mask);report["rows"].append(row)
         try:
             row["phase"]="object-identity";snap=probe.ui_snapshot(role);row["identitySha256"]=sha(canonical_json(list(snap[1:])))
             if role=="window-station":row["stationVisible"]=bool(snap[3]&1)
-            row["phase"]="dacl";row["descriptorSha256"]=sha(bytes(probe.ui_dacl(snap[0])))
+            row["phase"]="dacl";descriptor=probe.ui_dacl(snap[0]);row["descriptorSha256"]=sha(bytes(descriptor))
             # Inherited visible station is NOT an isolated baseline target.
             row["phase"]="station-isolation"
             if role=="window-station":station_noninteractive=(row["stationVisible"] is False)
             startup_need(station_noninteractive)
             ui.append((row,snap))
+            if role=="window-station":
+                diag=station_diag_empty(row,impstate)
+                try:
+                    diag["sessionIds"]=probe.station_sessions(primary,imp)
+                    diag["sessionMatch"]=len(set(diag["sessionIds"].values()))==1
+                except Exception:pass
+                try:diag["mandatoryLabelSha256"]=probe.descriptor(snap[0],0x10,7) # SE_WINDOW_OBJECT, LABEL_SECURITY_INFORMATION
+                except StartupProbeFailure as e:diag["mandatoryLabelErrorCode"]=e.error
+                station_preparation=(snap,descriptor,diag)
         except Exception as e:
             if type(e) is StartupProbeFailure:row["win32Error"]=e.error
     acquired=[]
@@ -625,7 +738,14 @@ def probe_startup_prerequisites(a,ns,primary,imp,impstate,groups,held_paths,stac
                     row["phase"]="restricted-open";startup_need(time.monotonic()<deadline);probe.ui_open(row["role"],snapshot,row["requestedMask"],row["descriptorSha256"]);row["outcome"]="PASS";row["phase"]="complete"
                 except StartupProbeFailure as e:
                     row["win32Error"]=e.error;row["outcome"]="DENIED" if e.open_denied else "UNVERIFIED"
+                    if row["role"]=="window-station" and row["outcome"]=="DENIED":
+                        require(station_preparation is not None and station_preparation[0]==snapshot,"exact prepared station diagnostic")
+                        ss,sd,diag=station_preparation;report["stationDiagnostics"]=diag
+                        run_station_matrix(probe,imp,ss,sd,diag,deadline)
         report["restoredThreadToken"]=True
+        if report["stationDiagnostics"] is not None:
+            ss,sd,diag=station_preparation
+            require(probe.ui_snapshot("window-station")==ss and sha(bytes(probe.ui_dacl(ss[0])))==diag["stationDescriptorSha256"],"same held station after diagnostic restoration")
         for row,path,held,directory,h in acquired:
             if not row["restrictedNativeIdentity"]:continue
             try:
@@ -645,7 +765,7 @@ def probe_startup_prerequisites(a,ns,primary,imp,impstate,groups,held_paths,stac
     validate_prerequisites(report,complete=True,module_pins=pins)
     return report
 def empty_startup_prerequisites():
-    return {"schema":3,"rows":[],"tokenIntegritySha256":None,"tokenMandatoryPolicy":None,"tokenIdentitySha256":None,"tokenEffectiveStateSha256":None,"restoredThreadToken":False,"status":"NONPASS","tokenInitial":empty_token_trace(),"tokenAccess":empty_token_trace(),"ownedUI":empty_owned_ui()}
+    return {"schema":4,"rows":[],"tokenIntegritySha256":None,"tokenMandatoryPolicy":None,"tokenIdentitySha256":None,"tokenEffectiveStateSha256":None,"restoredThreadToken":False,"status":"NONPASS","tokenInitial":empty_token_trace(),"tokenAccess":empty_token_trace(),"ownedUI":empty_owned_ui(),"stationDiagnostics":None}
 
 CHILD_BASELINE_STAGES=("owner-admission","inherited-stdio","control-claim","owner-claim-proof","pin-inventory","access-bootstrap","anticipated-imports","control-parent","child-creation","current-token","owned-ui-binding","held-source","held-policy","held-module","loader-search","loader-actctx","candidate-absence","module-enumeration","mapped-path","mapped-backing","child-context-drain","result-output")
 CAPTURE_STAGES=("entry","lease-validation","pre-resume-recheck","single-resume","capture-bindings","control-writer-start","capture-deadline","stdout-peek","stderr-peek","stdout-read","stderr-read","job-accounting","root-wait","root-exit-code","control-write-drain","natural-drain-deadline","root-nonzero-exit","receipt-validation")
@@ -1840,7 +1960,7 @@ def _run_pre_cargo_baseline(work,identity,policy,progress):
             progress["stage"]="owned-context-drain"
         # Only after all token/held file/Job contexts successfully closed.
         validate_owned_ui(prerequisites["ownedUI"],complete=True)
-        result={"schema":4,"startupPrerequisites":prerequisites,"mode":"pre-cargo-restricted-helper-baseline","status":"OWNED_BASELINE_COLLISION" if verdict["collisions"] else "OWNED_BASELINE_COMPATIBLE_PENDING_EXTERNAL_CALLER","recipeHead":identity["recipeHeadSha"],"recipeTree":identity["recipeTree"],"runId":identity["runId"],"runAttempt":1,"proposalSha256":sha(proposal_raw),"ownerAdmissionSha256":owner_sha,"claim":verified,"capture":receipt,"collisionVerdict":verdict,"toolchainObservation":toolchain,"heldToolRows":toolrows,"ownerScope":policy["scope"],"setupActionProbeScope":hmod["SETUP_PROBE_SCOPE"],"actualRestrictedChildCaptured":True,"cargoInvokedBeforeBaseline":False,"nativeLoadAuthorized":False,"candidateLoaded":False,"releaseAuthorized":False,"retentionAuthorized":False}
+        result={"schema":5,"startupPrerequisites":prerequisites,"mode":"pre-cargo-restricted-helper-baseline","status":"OWNED_BASELINE_COLLISION" if verdict["collisions"] else "OWNED_BASELINE_COMPATIBLE_PENDING_EXTERNAL_CALLER","recipeHead":identity["recipeHeadSha"],"recipeTree":identity["recipeTree"],"runId":identity["runId"],"runAttempt":1,"proposalSha256":sha(proposal_raw),"ownerAdmissionSha256":owner_sha,"claim":verified,"capture":receipt,"collisionVerdict":verdict,"toolchainObservation":toolchain,"heldToolRows":toolrows,"ownerScope":policy["scope"],"setupActionProbeScope":hmod["SETUP_PROBE_SCOPE"],"actualRestrictedChildCaptured":True,"cargoInvokedBeforeBaseline":False,"nativeLoadAuthorized":False,"candidateLoaded":False,"releaseAuthorized":False,"retentionAuthorized":False}
     finally:
         if _writer_transferred(scope):handles.discard(cw)
         capture_trace=progress["captureTrace"]

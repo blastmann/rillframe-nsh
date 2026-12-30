@@ -37,6 +37,10 @@ HOST_FIX_BASE="ffed655bf51f0c4187d3727678b1e552485bb5b6"
 HOST_FIX_BASE_TREE="7b690458c1fb0b26ec20173600e85b992bcb0ede"
 HOST_FIX_MATERIAL_FILES={'rillframe-dist/windows-0111-native-host-preflight.py': '0f80a65686acb9928d3ed255f490db98fc22827e6ddc9ab2b925fc2d21fc659b', 'rillframe-dist/test-windows-0111-native-host-preflight.py': '7f645f27af4eb7d16d4de333f00bb16596b7663da265e6d526578e32dadf9745', 'rillframe-dist/windows-0111-native-host-preflight.md': 'cbe597144418a19c9746c8bbc7e46f55d5be83e24ffdf3d20e53b5f41bc2cf95'}
 HOST_FIX_PATHS=set(HOST_FIX_MATERIAL_FILES)|{"rillframe-dist/observe-windows-0111-producer.py"}
+BASELINE_STATION_MATRIX_BASE="29062029cb87211ff70b2623856a5de31d35ac55"
+BASELINE_STATION_MATRIX_BASE_TREE="f3d399b256365dc1a73e8d3e711b030361b9c297"
+BASELINE_STATION_MATRIX_MATERIAL_FILES={'rillframe-dist/producer-evidence-history/52719559185/native-baseline-evidence.json': '1be1cfa0d2f10cb638897673a2821ec490ee2af1018f373ac1920f36bfe336ce', 'rillframe-dist/test-windows-0111-native-host-policy-candidate.py': 'dc298d91cbd229e79b73b39b742939dc610a73b68890486ea5b27e6b13198089', 'rillframe-dist/test-windows-0111-restricted-native-candidate.py': 'b3241d53b0d7a85a63ac224bd86f94028ec612b15aaa7dd2148c6f85b99e50ba', 'rillframe-dist/windows-0111-baseline-owner-admission.md': '6bdaca37e9351793492ae170fcd1990deefd86f75f03e5f7f6169f6b51b516bc', 'rillframe-dist/windows-0111-baseline-owner-admission.py': 'a3ecc4c8762160326abc5544df8aca16d4de0a4eae31a396b6adfe0d20b3ceb5', 'rillframe-dist/windows-0111-baseline-owner-policy-proposal.json': '55af8186634666929cf29e0b886562054c028c49294355d455f9496999700c55', 'rillframe-dist/windows-0111-native-host-policy-candidate.py': 'b86171e0ffb09847df5665e2e5cd397f9b48018af6cda26a24e4b670e4932084', 'rillframe-dist/windows-0111-restricted-native-candidate.py': 'cd6ab33fbb21667b487451c5ebb5db077e41e3c010d97f74d65839ebe05eb403'}
+BASELINE_STATION_MATRIX_PATHS=set(BASELINE_STATION_MATRIX_MATERIAL_FILES)|{"rillframe-dist/observe-windows-0111-producer.py"}
 BASELINE_STATION_MASK_BASE="d0893269e72a3fad8df3320ff330c60ae7f1aa27"
 BASELINE_STATION_MASK_BASE_TREE="b853473267a59d50664e63d70a3323c56a3b4e7c"
 BASELINE_STATION_MASK_MATERIAL_FILES={'rillframe-dist/producer-evidence-history/52718321648/native-baseline-evidence.json': '2c14383e4e959c9656ff4c341a6a0956fda2481bd71284170e1f0d338ecb8241', 'rillframe-dist/test-windows-0111-native-host-policy-candidate.py': '71d8efeda97a8adb8309dbd503c933adda9c892adf3da09356057a6b1a3e657c', 'rillframe-dist/test-windows-0111-restricted-native-candidate.py': '8f133d4ce35365417a0b1d652d77d2aa155c4188f18110e2610b722ba4de67d7', 'rillframe-dist/windows-0111-baseline-owner-admission.md': '4e46ba33b7b5030070271703df6b8b6426c3e9d060bc2556155c1596eb4f2486', 'rillframe-dist/windows-0111-baseline-owner-admission.py': 'b9532c7304d8953a7e0fc8f09265702adfbd53ba8c389e360dd45ccb119a823f', 'rillframe-dist/windows-0111-baseline-owner-policy-proposal.json': 'e916584254a0eca86e75fc174429de8bd97058abb5161e8c03ff403e68cdfde9', 'rillframe-dist/windows-0111-native-host-policy-candidate.py': '282dd6af5e64ff5bd2dbbfb0e41fc9ee805eec48a8dfbf659cc3cec687fc88ff', 'rillframe-dist/windows-0111-restricted-native-candidate.py': '79f02adbdfbf9a802d78d8ed1853c17d7dd8a3a28987773abc701a37f034eef6'}
@@ -228,6 +232,13 @@ def validate_fixture_compiler_version(version, head):
 
 def attest_commit_paths(head):
     need(type(head) is str and COMMIT.fullmatch(head),"Invalid receipt commit identity")
+    if run(["git","rev-parse",head+"^"])==BASELINE_STATION_MATRIX_BASE:
+        attest_commit_paths(BASELINE_STATION_MATRIX_BASE)
+        need(run(["git","rev-parse",BASELINE_STATION_MATRIX_BASE+"^{tree}"])==BASELINE_STATION_MATRIX_BASE_TREE,"Exact baseline station diagnostic predecessor")
+        need(set(run(["git","diff","--name-only",BASELINE_STATION_MATRIX_BASE,head]).splitlines())==BASELINE_STATION_MATRIX_PATHS,"Exact baseline station diagnostic paths")
+        for path,expected in BASELINE_STATION_MATRIX_MATERIAL_FILES.items():
+            need(digest(subprocess.check_output(["git","show",head+":"+path],cwd=ROOT,timeout=30))==expected,"Exact baseline station diagnostic material")
+        return
     if run(["git","rev-parse",head+"^"])==BASELINE_STATION_MASK_BASE:
         attest_commit_paths(BASELINE_STATION_MASK_BASE)
         need(run(["git","rev-parse",BASELINE_STATION_MASK_BASE+"^{tree}"])==BASELINE_STATION_MASK_BASE_TREE,"Exact baseline station mask predecessor")
@@ -351,7 +362,8 @@ def attest_commit_paths(head):
 def attest_source_paths():
     head=run(["git","rev-parse","HEAD"])
     attest_commit_paths(head)
-    baseline_station_mask=(run(["git","rev-parse",head+"^"])==BASELINE_STATION_MASK_BASE)
+    baseline_station_matrix=(run(["git","rev-parse",head+"^"])==BASELINE_STATION_MATRIX_BASE)
+    baseline_station_mask=baseline_station_matrix or (run(["git","rev-parse",head+"^"])==BASELINE_STATION_MASK_BASE)
     baseline_owned_ui=baseline_station_mask or (run(["git","rev-parse",head+"^"])==BASELINE_OWNED_UI_BASE)
     baseline_prereq=baseline_owned_ui or (run(["git","rev-parse",head+"^"])==BASELINE_PREREQ_BASE)
     baseline_capture_diagnostic=baseline_prereq or (run(["git","rev-parse",head+"^"])==BASELINE_CAPTURE_DIAGNOSTIC_BASE)
@@ -366,7 +378,7 @@ def attest_source_paths():
     host=host_fix or (run(["git","rev-parse",head+"^"])==HOST_BASE)
     native=host or (run(["git","rev-parse",head+"^"])==NATIVE_BASE)
     v6=native or (head!=V6_PARENT and run(["git","rev-parse",head+"^"])==V6_RECIPE_PARENT)
-    for path in set(COMBINED_SOURCE_FILES)|set(WIRE_MATERIAL_FILES)|({*V6_PATHS} if v6 else set())|({*NATIVE_PATHS} if native else set())|({*HOST_PATHS} if host else set())|({*HOST_FIX_PATHS} if host_fix else set())|({*HOST_STABLE_PATHS} if host_stable else set())|({*NATIVE_POLICY_PREP_PATHS} if native_policy_prep else set())|({*BASELINE_ONLY_PATHS} if baseline_only_recipe else set())|({*BASELINE_ACTIVATION_PATHS} if baseline_activation else set())|({*BASELINE_ENV_TEST_FIX_PATHS} if baseline_env_test_fix else set())|({*BASELINE_CANONICAL_TEST_FIX_PATHS} if baseline_canonical_test_fix else set())|({*BASELINE_LAUNCH_DIAGNOSTIC_PATHS} if baseline_launch_diagnostic else set())|({*BASELINE_CAPTURE_DIAGNOSTIC_PATHS} if baseline_capture_diagnostic else set())|({*BASELINE_PREREQ_PATHS} if baseline_prereq else set())|({*BASELINE_OWNED_UI_PATHS} if baseline_owned_ui else set())|({*BASELINE_STATION_MASK_PATHS} if baseline_station_mask else set())|{"rillframe-dist/observe-windows-0111-producer.py","rillframe-dist/test-windows-0111-producer-observation.py"}:
+    for path in set(COMBINED_SOURCE_FILES)|set(WIRE_MATERIAL_FILES)|({*V6_PATHS} if v6 else set())|({*NATIVE_PATHS} if native else set())|({*HOST_PATHS} if host else set())|({*HOST_FIX_PATHS} if host_fix else set())|({*HOST_STABLE_PATHS} if host_stable else set())|({*NATIVE_POLICY_PREP_PATHS} if native_policy_prep else set())|({*BASELINE_ONLY_PATHS} if baseline_only_recipe else set())|({*BASELINE_ACTIVATION_PATHS} if baseline_activation else set())|({*BASELINE_ENV_TEST_FIX_PATHS} if baseline_env_test_fix else set())|({*BASELINE_CANONICAL_TEST_FIX_PATHS} if baseline_canonical_test_fix else set())|({*BASELINE_LAUNCH_DIAGNOSTIC_PATHS} if baseline_launch_diagnostic else set())|({*BASELINE_CAPTURE_DIAGNOSTIC_PATHS} if baseline_capture_diagnostic else set())|({*BASELINE_PREREQ_PATHS} if baseline_prereq else set())|({*BASELINE_OWNED_UI_PATHS} if baseline_owned_ui else set())|({*BASELINE_STATION_MASK_PATHS} if baseline_station_mask else set())|({*BASELINE_STATION_MATRIX_PATHS} if baseline_station_matrix else set())|{"rillframe-dist/observe-windows-0111-producer.py","rillframe-dist/test-windows-0111-producer-observation.py"}:
         raw=subprocess.check_output(["git","show",head+":"+path],cwd=ROOT,timeout=30)
         need(digest((ROOT/path).read_bytes().replace(b"\r\n",b"\n"))==digest(raw.replace(b"\r\n",b"\n")),"Combined tracked working source differs")
     need(not run(["git", "status", "--porcelain", "--untracked-files=all"]), "Candidate checkout not clean")
@@ -674,7 +686,7 @@ def native_preflight():
     runpy.run_path(str(HERE/"windows-0111-native-host-policy-candidate.py"))["require_pre_cargo_baseline"](policy)
     return policy
 def baseline_failure_record(identity,policy,restricted,problem,setup_scope):
-    # Schema6 adds exact same open file handle stages and documented noninteractive rights; historical schema1-5
+    # Schema7 adds finite station access diagnostic after combined denial; historical schema1-6
     # NONPASS remains immutable and cannot be reinterpreted as a collision.
     owned=type(problem) is restricted["BaselineNonpass"]
     boundary=problem.stage if owned else "receipt-verification"
@@ -685,7 +697,7 @@ def baseline_failure_record(identity,policy,restricted,problem,setup_scope):
     if diagnostic is not None:restricted["validate_launch_diagnostic"](diagnostic)
     if capture is not None:restricted["validate_capture_diagnostic"](capture)
     need((boundary=="restricted-child-launch")==(diagnostic is not None) and (boundary=="restricted-child-capture")==(capture is not None),"baseline failure diagnostic relation")
-    return {"schema":6,"startupPrerequisites":prerequisites,"status":"PRE_CARGO_RESTRICTED_BASELINE_NONPASS","failureBoundary":boundary,"launchDiagnostic":diagnostic,"captureDiagnostic":capture,"recipeHead":identity["recipeHeadSha"],"recipeTree":identity["recipeTree"],"runId":identity["runId"],"runAttempt":1,"ownerScope":policy["scope"],"setupActionProbeScope":setup_scope,"candidateLoaded":False,"cargoInvoked":False,"nativeLoadAuthorized":False,"releaseAuthorized":False,"retentionAuthorized":False}
+    return {"schema":7,"startupPrerequisites":prerequisites,"status":"PRE_CARGO_RESTRICTED_BASELINE_NONPASS","failureBoundary":boundary,"launchDiagnostic":diagnostic,"captureDiagnostic":capture,"recipeHead":identity["recipeHeadSha"],"recipeTree":identity["recipeTree"],"runId":identity["runId"],"runAttempt":1,"ownerScope":policy["scope"],"setupActionProbeScope":setup_scope,"candidateLoaded":False,"cargoInvoked":False,"nativeLoadAuthorized":False,"releaseAuthorized":False,"retentionAuthorized":False}
 def observe_owned_baseline(work,identity,policy,paths):
     baseline_module=runpy.run_path(str(HERE/"windows-0111-native-host-policy-candidate.py"))
     proposal=baseline_module["require_pre_cargo_baseline"](policy)
@@ -910,7 +922,7 @@ def main():
                         file=(HERE/path).resolve(strict=True)
                         need(file.parent==HERE and file.name==path,"Native held source path")
                         h=held.enter_context(api.held(file,False))
-                        expected=(owner["POLICY_SHA256"] if path=="windows-0111-native-owner-policy.json" else native_policy["restrictedSourcePins"].get(path) or (NATIVE_MATERIAL_FILES|NATIVE_HELD_FILES|NATIVE_POLICY_PREP_MATERIAL_FILES|BASELINE_ONLY_MATERIAL_FILES|BASELINE_ACTIVATION_MATERIAL_FILES|BASELINE_LAUNCH_DIAGNOSTIC_MATERIAL_FILES|BASELINE_CAPTURE_DIAGNOSTIC_MATERIAL_FILES|BASELINE_PREREQ_MATERIAL_FILES|BASELINE_OWNED_UI_MATERIAL_FILES|BASELINE_STATION_MASK_MATERIAL_FILES)["rillframe-dist/"+path])
+                        expected=(owner["POLICY_SHA256"] if path=="windows-0111-native-owner-policy.json" else native_policy["restrictedSourcePins"].get(path) or (NATIVE_MATERIAL_FILES|NATIVE_HELD_FILES|NATIVE_POLICY_PREP_MATERIAL_FILES|BASELINE_ONLY_MATERIAL_FILES|BASELINE_ACTIVATION_MATERIAL_FILES|BASELINE_LAUNCH_DIAGNOSTIC_MATERIAL_FILES|BASELINE_CAPTURE_DIAGNOSTIC_MATERIAL_FILES|BASELINE_PREREQ_MATERIAL_FILES|BASELINE_OWNED_UI_MATERIAL_FILES|BASELINE_STATION_MASK_MATERIAL_FILES|BASELINE_STATION_MATRIX_MATERIAL_FILES)["rillframe-dist/"+path])
                         need(h[2]==expected,"Native held source identity")
                     native_result=native_module["run_same_run_native"](receipt,ordinary(audit,MAX_JSON),native_policy,root=ROOT,work=work,target=target,dll=dll,staged=staged,cli=cli,bundles=bundles,env=env,tool_paths=tool_paths,baseline=native_baseline)
             except (OSError,ValueError,RuntimeError,KeyError,subprocess.SubprocessError):

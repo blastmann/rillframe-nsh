@@ -125,7 +125,7 @@ class CandidateSource(unittest.TestCase):
         O=runpy.run_path(str(HERE/"observe-windows-0111-producer.py"))
         failure=M["BaselineNonpass"]("restricted-child-capture",None,d)
         rec=O["baseline_failure_record"]({"recipeHeadSha":"a"*40,"recipeTree":"b"*40,"runId":123},{"scope":"windows-0111-hosted-restricted-helper-baseline-only"},M,failure,"HOST_PROBE_EXCLUDES_PINNED_SETUP_ACTION_VERSION_PROBES")
-        self.assertEqual(rec["schema"],6);self.assertEqual(rec["captureDiagnostic"],d);self.assertIsNone(rec["launchDiagnostic"])
+        self.assertEqual(rec["schema"],7);self.assertEqual(rec["captureDiagnostic"],d);self.assertIsNone(rec["launchDiagnostic"])
         for key in ("candidateLoaded","cargoInvoked","nativeLoadAuthorized","releaseAuthorized","retentionAuthorized"):self.assertIs(rec[key],False)
         for bad in (dict(d,childStage="private"),dict(d,stderrEof=False),dict(d,stderrBytes=1),dict(d,rootExitCode=True),dict(d,stdoutBytes=(64<<10)+2),dict(d,api="CreateProcessAsUserW",errorCode=5,errorSource="ctypes-last-error"),dict(d,resumeResult=0xffffffff),dict(d,controlWriteState="PENDING"),dict(d,raw="private")):
             with self.assertRaises(ValueError):M["validate_capture_diagnostic"](bad)
@@ -187,7 +187,7 @@ class CandidateSource(unittest.TestCase):
         failure=R["BaselineNonpass"]("startup-prerequisites",prerequisites=bad)
         O=runpy.run_path(str(HERE/"observe-windows-0111-producer.py"))
         rec=O["baseline_failure_record"]({"recipeHeadSha":"a"*40,"recipeTree":"b"*40,"runId":123},{"scope":"windows-0111-hosted-restricted-helper-baseline-only"},R,failure,"HOST_PROBE_EXCLUDES_PINNED_SETUP_ACTION_VERSION_PROBES")
-        self.assertEqual(rec["schema"],6);self.assertEqual(rec["startupPrerequisites"],bad);self.assertFalse(rec["candidateLoaded"]);self.assertFalse(rec["cargoInvoked"])
+        self.assertEqual(rec["schema"],7);self.assertEqual(rec["startupPrerequisites"],bad);self.assertFalse(rec["candidateLoaded"]);self.assertFalse(rec["cargoInvoked"])
         with self.assertRaises(ValueError):R["BaselineNonpass"]("restricted-child-launch",prerequisites=bad)
     def test_startup_prerequisite_actual_owner_flow_mock_denial_and_visible_station(self):
         R=M; P=runpy.run_path(str(HERE/"windows-0111-native-host-policy-candidate.py"))
@@ -213,7 +213,8 @@ class CandidateSource(unittest.TestCase):
             def __init__(self,visible,denial):
                 self.visible=visible;self.denial=denial;self.opened=[]
             def token_integrity(self,token):return "d"*64,1
-            def descriptor(self,handle,flags):return "f"*64
+            def descriptor(self,handle,flags,object_type=1):return "f"*64
+            def station_sessions(self,primary,imp):return dict.fromkeys(("parent","primary","impersonation","process"),1)
             def ui_snapshot(self,role):return (123,role,"WindowStation" if role=="window-station" else "Desktop",int(self.visible) if role=="window-station" else None)
             def ui_dacl(self,h):return b"descriptor"
             @contextmanager
@@ -250,8 +251,18 @@ class CandidateSource(unittest.TestCase):
             def ui_open(self,role,snapshot,mask,descriptor):
                 if not self.active:raise AssertionError("unrestricted UI open")
                 self.opened.append(("ui",role,mask))
+                if self.denial=="station" and role=="window-station":raise R["StartupProbeFailure"](5,True)
+            def station(self):return self.ui_snapshot("window-station")[0]
+            def station_dacl_access(self,descriptor,imp,mask):
+                self.assert_active_phase(True)
+                return {"requestedMask":mask,"apiSuccess":True,"accessStatus":True,"grantedMask":0x2016f,"win32Error":None}
+            def station_open_diagnostic(self,snapshot,descriptor_sha,mask):
+                self.assert_active_phase(True);self.opened.append(("station-diagnostic","window-station",mask))
+                row=R["station_open_row"](mask);row.update(openStatus="DENIED",openErrorCode=5);return row
+            def assert_active_phase(self,expected):
+                if self.active!=expected:raise AssertionError("wrong token phase")
         from contextlib import ExitStack
-        for visible,denial in ((False,None),(False,"open"),(False,"read"),(False,"native-id"),(False,"normalized"),(False,"close"),(False,"restore"),(True,None)):
+        for visible,denial in ((False,None),(False,"open"),(False,"read"),(False,"native-id"),(False,"normalized"),(False,"close"),(False,"restore"),(False,"station"),(True,None)):
             report=R["empty_startup_prerequisites"]();probe=Probe(visible,denial);fn=R["probe_startup_prerequisites"]
             report["tokenInitial"].update(stage="verified",assigned=True,verified=True,restoreStage="restored")
             if not visible:
@@ -266,6 +277,11 @@ class CandidateSource(unittest.TestCase):
                 self.assertEqual(sum(x[0]=="file" for x in probe.opened),sum(x[0]=="close" for x in probe.opened))
                 self.assertEqual(report["tokenAccess"]["restoreStage"],"revert")
                 self.assertTrue(all(r["handleClosed"] for r in report["rows"] if r["role"] not in R["UI_MASKS"]))
+            elif denial=="station":
+                self.assertEqual(report["stationDiagnostics"]["status"],"COMPLETE")
+                self.assertEqual([x[2] for x in probe.opened if x[0]=="station-diagnostic"],list(R["STATION_MATRIX_MASKS"]))
+                self.assertEqual(next(r for r in report["rows"] if r["role"]=="window-station")["outcome"],"DENIED")
+                self.assertTrue(all(r["outcome"]=="PASS" for r in report["rows"] if r["role"]!="window-station"))
             elif denial:
                 d=next(r for r in report["rows"] if r["outcome"]!="PASS")
                 self.assertEqual(d["win32Error"],5)
@@ -279,6 +295,7 @@ class CandidateSource(unittest.TestCase):
                 self.assertEqual(relevant,expected[denial])
             if visible:
                 self.assertFalse(any(x[0]=="ui" for x in probe.opened));self.assertTrue(next(r for r in report["rows"] if r["role"]=="window-station")["stationVisible"])
+            if denial!="station":self.assertIsNone(report["stationDiagnostics"])
             self.assertEqual(report["status"],"NONPASS" if visible or denial else "PASS")
     def test_owned_ui_dacl_names_and_context_restoration_failures(self):
         import os
@@ -399,6 +416,64 @@ class CandidateSource(unittest.TestCase):
             else:self.assertIn("revert",calls)
             if failure in ("preexisting","set","open","mismatch"):self.assertNotIn("body",calls)
             if failure in ("revert","restored-check"):self.assertNotEqual(trace["restoreStage"],"restored")
+    def test_station_matrix_is_diagnostic_after_denial_not_launch_gate(self):
+        R=M;from types import SimpleNamespace
+        import time
+        station=R["prerequisite_row"]("window-station",R["sha"](b"window-station"),identity="a"*64,descriptor=R["sha"](b"descriptor"),mask=R["UI_MASKS"]["window-station"],outcome="DENIED",error=5,station_visible=False,phase="restricted-open")
+        report=R["empty_startup_prerequisites"]();report.update(tokenIdentitySha256="b"*64,tokenEffectiveStateSha256="c"*64,rows=[station]);report["ownedUI"].update(stationDaclVerified=True,desktopDaclVerified=True,binding={"window-station":{"identitySha256":station["identitySha256"],"descriptorSha256":station["descriptorSha256"]},"desktop":{"identitySha256":"d"*64,"descriptorSha256":"e"*64}})
+        state={"identitySha256":report["tokenIdentitySha256"],"effectiveStateSha256":report["tokenEffectiveStateSha256"]}
+        snapshot=(3,"rf0111-"+32*"1","WindowStation",0)
+        diag=R["station_diag_empty"](station,state);diag.update(sessionIds={k:1 for k in ("parent","primary","impersonation","process")},sessionMatch=True,mandatoryLabelSha256="d"*64)
+        masks=R["STATION_MATRIX_MASKS"];self.assertEqual(masks,(1,2,4,8,0x20,0x40,0x100,0x20000,0x20103,0x20123,0x02000000,0x2016f))
+        calls=[]
+        def dacl(descriptor,imp,mask):
+            self.assertEqual((descriptor,imp),(b"descriptor",22));calls.append(("dacl",mask));return {"requestedMask":mask,"apiSuccess":True,"accessStatus":True,"grantedMask":0x2016f,"win32Error":None}
+        def op(snap,digest,mask):
+            self.assertEqual((snap,digest),(snapshot,station["descriptorSha256"]));calls.append(("open",mask));row=R["station_open_row"](mask)
+            if mask==0x2016f:row.update(openStatus="DENIED",openErrorCode=5)
+            else:row.update(openStatus="OPENED",ownedHandle=True,closed=True,identityMatched=True if mask&2 or mask==0x02000000 else None,descriptorMatched=True if mask&0x20000 or mask==0x02000000 else None)
+            return row
+        probe=SimpleNamespace(station=lambda:3,station_dacl_access=dacl,station_open_diagnostic=op)
+        R["run_station_matrix"](probe,22,snapshot,b"descriptor",diag,time.monotonic()+10)
+        self.assertEqual(calls,[("dacl",m) for m in R["STATION_ACCESSCHECK_MASKS"]]+[("open",m) for m in masks]);self.assertEqual(diag["status"],"COMPLETE")
+        report["stationDiagnostics"]=diag
+        self.assertEqual(R["validate_prerequisites"](report),report)
+        with self.assertRaises(ValueError):R["validate_prerequisites"](report,complete=True)
+        for mutate in (lambda x:x["stationDiagnostics"].update(childLaunchAuthorized=True),lambda x:x["stationDiagnostics"]["opens"].reverse(),lambda x:x["stationDiagnostics"]["opens"][0].update(closed=False),lambda x:x["stationDiagnostics"]["opens"][1].update(identityMatched=False),lambda x:x["ownedUI"]["binding"]["window-station"].update(identitySha256="f"*64),lambda x:x["stationDiagnostics"]["opens"][0].update(descriptorMatched=True),lambda x:x["stationDiagnostics"].update(sessionMatch=False),lambda x:x["stationDiagnostics"]["accessChecks"][0].update(apiSuccess=False),lambda x:x["rows"][0].update(outcome="PASS",win32Error=None,phase="complete")):
+            bad=copy.deepcopy(report);mutate(bad)
+            with self.assertRaises((ValueError,KeyError)):R["validate_prerequisites"](bad)
+        # If a limited probe yields an unclosed handle, stop rather than
+        # continuing the matrix or treating remaining masks as observed.
+        partial=R["station_diag_empty"](station,state);partial.update(sessionIds=diag["sessionIds"],sessionMatch=True)
+        def unclosed(snap,digest,mask):
+            row=R["station_open_row"](mask);row.update(openStatus="OPENED",ownedHandle=True,closed=False,closeErrorCode=5);return row
+        probe.station_open_diagnostic=unclosed
+        R["run_station_matrix"](probe,22,snapshot,b"descriptor",partial,time.monotonic()+10)
+        self.assertEqual(partial["status"],"PARTIAL");self.assertEqual(len(partial["opens"]),1)
+        self.assertEqual(R["validate_station_diag"](partial,station,report),partial)
+
+    def test_station_diagnostic_open_owned_handle_and_denial_mock(self):
+        R=M;S=R["StartupAPIs"];probe=S.__new__(S)
+        snapshot=(3,"rf0111-"+32*"1","WindowStation",0);desc=b"descriptor";last=[0];closes=[]
+        probe.station=lambda:3;probe.desktop=lambda _tid:4;probe.tid=lambda:10
+        probe.ui_handle_snapshot=lambda role,h:(h,*snapshot[1:])
+        probe.ui_dacl=lambda h:desc
+        probe.close_station=lambda h:closes.append(h) or True
+        def op(name,inherit,mask):
+            self.assertEqual((name,inherit),(snapshot[1],False))
+            if mask==0x2016f:last[0]=5;return 0
+            if mask==1:return 3 # impossible borrowed alias
+            return 90
+        probe.open_station=op
+        with patch.object(R["C"],"set_last_error",side_effect=lambda x:last.__setitem__(0,x)),patch.object(R["C"],"get_last_error",side_effect=lambda:last[0]):
+            denied=probe.station_open_diagnostic(snapshot,R["sha"](desc),0x2016f)
+            self.assertEqual(denied["openStatus"],"DENIED");self.assertEqual(denied["openErrorCode"],5)
+            alias=probe.station_open_diagnostic(snapshot,R["sha"](desc),1)
+            self.assertFalse(alias["ownedHandle"]);self.assertFalse(alias["closed"]);self.assertFalse(closes)
+            ok=probe.station_open_diagnostic(snapshot,R["sha"](desc),0x20103)
+            self.assertTrue(ok["identityMatched"]);self.assertTrue(ok["descriptorMatched"]);self.assertTrue(ok["closed"]);self.assertEqual(closes,[90])
+            limited=probe.station_open_diagnostic(snapshot,R["sha"](desc),0x40)
+            self.assertIsNone(limited["identityMatched"]);self.assertIsNone(limited["descriptorMatched"]);self.assertEqual(closes,[90,90])
     def test_baseline_failure_record_finite_launch_schema(self):
         O=runpy.run_path(str(HERE/"observe-windows-0111-producer.py"))
         trace=M["LaunchDiagnostic"]();trace.mark("create-process-as-user");trace.fail_return("CreateProcessAsUserW",1314);trace.cleanup="COMPLETED"
@@ -406,7 +481,7 @@ class CandidateSource(unittest.TestCase):
         identity={"recipeHeadSha":"a"*40,"recipeTree":"b"*40,"runId":123}
         policy={"scope":"windows-0111-hosted-restricted-helper-baseline-only"}
         receipt=O["baseline_failure_record"](identity,policy,M,failure,"HOST_PROBE_EXCLUDES_PINNED_SETUP_ACTION_VERSION_PROBES")
-        self.assertEqual(receipt["schema"],6);self.assertEqual(receipt["launchDiagnostic"],trace.receipt());self.assertIsNone(receipt["captureDiagnostic"])
+        self.assertEqual(receipt["schema"],7);self.assertEqual(receipt["launchDiagnostic"],trace.receipt());self.assertIsNone(receipt["captureDiagnostic"])
         for key in ("candidateLoaded","cargoInvoked","nativeLoadAuthorized","releaseAuthorized","retentionAuthorized"):self.assertIs(receipt[key],False)
         other=O["baseline_failure_record"](identity,policy,M,ValueError("private error"),"HOST_PROBE_EXCLUDES_PINNED_SETUP_ACTION_VERSION_PROBES")
         self.assertIsNone(other["launchDiagnostic"]);self.assertEqual(other["failureBoundary"],"receipt-verification");self.assertNotIn("private",str(other))

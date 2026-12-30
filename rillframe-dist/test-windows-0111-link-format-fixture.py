@@ -132,7 +132,7 @@ class Fixture(unittest.TestCase):
         for bad in ({**row,"naturalDrain":True},{**row,"command":"link"},{**row,"rootExitCode":True},{**row,"stderrBytes":65538}):
             with self.assertRaises(ValueError):F["validate_capture_failure"](bad,"guard",C)
         blank=F["sha"](b"")
-        root={"identitySha256":"1"*64,"role":"ROOT","imageSha256":"a"*64,"size":100};job={"root":root,"residualMembers":[],"latestActiveIdentitySha256":[],"latestUnknownCount":0,"unavailableIdentityCount":0,"sampleCount":1,"invalidIdentity":False,"allLifetimeMembersObserved":False}
+        root={"identitySha256":C["identity_token"](1,1),"role":"ROOT","imageSha256":"a"*64,"size":100};job={"root":root,"residualMembers":[],"latestActiveIdentitySha256":[],"latestUnknownCount":0,"unavailableIdentityCount":0,"sampleCount":1,"invalidIdentity":False,"allLifetimeMembersObserved":False}
         obs={"stdoutSha256":blank,"stdoutBytes":0,"stderrSha256":blank,"stderrBytes":0,"diagnosticCodes":{"codes":[],"truncated":False},"stderrClass":"EMPTY","jobObservation":job,"rootPid":1,"rootCreation":"1","rootExitCode":0,"jobTotalProcesses":1,"jobActiveProcesses":0,"stdoutEof":True,"stderrEof":True,"naturalDrain":True,"forcedTermination":False}
         self.assertTrue(F["qualified_command_capture"]("guard",obs,b"","a"*64))
         for bad in ({**obs,"rootExitCode":2},{**obs,"stderrBytes":1},{**obs,"jobActiveProcesses":1},{**obs,"stdoutEof":False},{**obs,"rootPid":0},{**obs,"forcedTermination":True}):
@@ -173,6 +173,7 @@ class Fixture(unittest.TestCase):
         drained={**row,"latestActiveIdentitySha256":[],"unavailableIdentityCount":1,"sampleCount":2}
         self.assertTrue(F["qualified_command_capture"]("guard",{**obs,"jobActiveProcesses":0,"jobObservation":drained},b"","a"*64))
         with self.assertRaises(ValueError):F["qualified_command_capture"]("guard",{**obs,"jobActiveProcesses":0,"jobObservation":{**drained,"latestUnknownCount":1}},b"","a"*64)
+        with self.assertRaises(ValueError):F["validate_command_capture"]({**obs,"jobObservation":{**row,"root":{**root,"identitySha256":"f"*64}}},b"","a"*64)
         self.assertEqual(C["stderr_class"](b"unknown private text"),"UNCLASSIFIED")
         self.assertEqual(C["stderr_class"](b"fatal error C1234"),"MSVC_DIAGNOSTIC_CODE")
         source=__import__("inspect").getsource(C["_capture"]);self.assertIn("root_exit_deadline=deadline",source);self.assertNotIn("now+5",source);self.assertIn("next_sample=now+.1",source)
@@ -193,6 +194,17 @@ class Fixture(unittest.TestCase):
         obs.sample();self.assertEqual(obs.receipt()["latestUnknownCount"],0);self.assertFalse(obs.receipt()["invalidIdentity"])
         with self.assertRaises(ValueError):obs.sample()
         self.assertTrue(obs.receipt()["invalidIdentity"])
+    def test_fresh_deadline_after_held_root_and_residual_observation(self):
+        C=runpy.run_path(str(HERE/"windows-0111-owned-fixture-capture.py"))
+        times=iter((44.9,45.0,45.1))
+        C["require_before_deadline"](45.0,lambda:next(times))
+        for _ in range(2):
+            with self.assertRaises(ValueError):C["require_before_deadline"](45.0,lambda:next(times))
+        source=__import__("inspect").getsource(C["_capture"])
+        root=source.index("observer.bind_root(");resume=source.index("resume(thread)")
+        self.assertLess(root,source.index("require_before_deadline(deadline)",root,resume));self.assertLess(root,resume)
+        sample=source.index("observer.sample()");ready=source.index("complete=True;return result",sample)
+        self.assertLess(sample,source.index("require_before_deadline(deadline)",sample,ready));self.assertLess(sample,ready)
     def test_hardfalse_no_api_or_process(self):
         self.assertEqual(F["POLICY_SHA256"],F["sha"](F["canonical"](F["policy"]())))
         G=F["G"];env={**dict.fromkeys(F["MODES"],"false"),"RF_LINK_FORMAT_FIXTURE_0111":"true","GITHUB_ACTIONS":"true","RUNNER_ENVIRONMENT":"github-hosted","RUNNER_OS":"Windows","GITHUB_REPOSITORY":G["REPO"],"GITHUB_REF":G["REF"],"GITHUB_WORKFLOW_REF":G["WORKFLOW"],"GITHUB_EVENT_NAME":"workflow_dispatch","GITHUB_RUN_ATTEMPT":"1"}

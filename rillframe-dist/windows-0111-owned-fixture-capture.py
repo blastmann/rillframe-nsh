@@ -42,6 +42,8 @@ def capture_fixture_proof(tag,argv,cwd,env,api,expected_root):
         # root exit, Job state, or successful cleanup from the absent result.
         raise FixtureCaptureFailure({"command":tag,"substage":"setup-or-cleanup-unavailable","rootExitCode":None,"jobTotalProcesses":None,"jobActiveProcesses":None,"stdoutBytes":None,"stdoutSha256":None,"stderrBytes":None,"stderrSha256":None,"diagnosticCodes":None,"stderrClass":None,"jobObservation":None,"stdoutEof":None,"stderrEof":None,"jobAssigned":None,"naturalDrain":False,"terminationRequired":None}) from None
 MAX_MEMBERS=8;MAX_ACTIVE_SAMPLES=512
+def require_before_deadline(deadline,clock=None):
+    need((time.monotonic if clock is None else clock)()<deadline,"tiny absolute capture deadline")
 def identity_token(pid,birth):
     need(type(pid) is int and 0<pid<=0xffffffff and type(birth) is int and 0<birth<1<<64,"tiny process identity")
     return hashlib.sha256(f"{pid}:{birth}".encode("ascii")).hexdigest()
@@ -207,6 +209,7 @@ def _capture(argv,cwd,env,*,fixture_tag,api,expected_root):
             root_pid=int(pid);creation=str(stamp[0].dwHighDateTime<<32|stamp[0].dwLowDateTime)
             need(creation!="0","native root creation unavailable")
             stage="job-observer";observer=ActiveJobObserver(kernel,job,api,exe,expected_root);observer.bind_root(process,int(pid),int(creation))
+            stage="deadline";require_before_deadline(deadline)
             stage="resume";need(resume(thread)==1,"cannot resume owned native root")
         stage="pipe-setup";close(thread);thread=None
         for h in duplicates:close(h)
@@ -240,6 +243,7 @@ def _capture(argv,cwd,env,*,fixture_tag,api,expected_root):
                 if now>=next_sample or (info.ActiveProcesses==0 and (observer.latest or observer.latest_unknown)):
                     observer.sample();next_sample=now+.1
                 if eof and erreof and info.ActiveProcesses==0 and not observer.latest and observer.latest_unknown==0:
+                    stage="deadline";require_before_deadline(deadline)
                     need(root_pid is not None and creation is not None and 0<job_total<=4096,"tiny fixture capture ownership")
                     result={"stdout":bytes(raw),"stdoutSha256":hashlib.sha256(raw).hexdigest(),"stdoutBytes":len(raw),"stderrSha256":hashlib.sha256(errraw).hexdigest(),"stderrBytes":len(errraw),
                             "diagnosticCodes":fixture_diagnostic_codes(raw,errraw),"stderrClass":stderr_class(errraw),"jobObservation":observer.receipt(),"rootPid":root_pid,"rootCreation":creation,"rootExitCode":int(root_exit),"jobTotalProcesses":job_total,"jobActiveProcesses":0,"stdoutEof":True,"stderrEof":True,"naturalDrain":True,"forcedTermination":False}

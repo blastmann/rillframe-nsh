@@ -1,6 +1,22 @@
 import importlib.util,json,pathlib,tempfile,unittest,hashlib
 s=importlib.util.spec_from_file_location("r",pathlib.Path(__file__).with_name("run-windows-0111-dom-parser-regression.py"));m=importlib.util.module_from_spec(s);s.loader.exec_module(m)
 class Gate(unittest.TestCase):
+ def lineage(self,mutation=None):
+  head="a"*40
+  answers={ ("rev-parse","HEAD"):head+"\n",("rev-list","--parents","-n","1",head):head+" "+m.PR64_PARENT+"\n",("rev-list","--parents","-n","1",m.PR64_PARENT):m.PR64_PARENT+" "+m.PR64_PRIOR+"\n",("rev-list","--parents","-n","1",m.PR64_PRIOR):m.PR64_PRIOR+" "+m.CANDIDATE+"\n",("rev-parse",m.CANDIDATE+"^{tree}"):m.CANDIDATE_TREE+"\n",("diff","--name-only","-z",m.CANDIDATE,head):"\0".join(sorted(m.EVIDENCE_PATHS))+"\0"}
+  if mutation:mutation(answers,head)
+  m.exact_candidate_lineage(lambda *args:answers[args].encode())
+ def test_pr64_lineage_exact(self):self.lineage()
+ def test_pr64_lineage_wrong_direct_parent(self):
+  with self.assertRaises(ValueError):self.lineage(lambda a,h:a.__setitem__(("rev-list","--parents","-n","1",h),h+" "+m.CANDIDATE))
+ def test_pr64_lineage_merge_parent(self):
+  with self.assertRaises(ValueError):self.lineage(lambda a,h:a.__setitem__(("rev-list","--parents","-n","1",h),h+" "+m.PR64_PARENT+" "+m.CANDIDATE))
+ def test_pr64_lineage_wrong_source_ancestor(self):
+  with self.assertRaises(ValueError):self.lineage(lambda a,h:a.__setitem__(("rev-list","--parents","-n","1",m.PR64_PRIOR),m.PR64_PRIOR+" "+h))
+ def test_pr64_lineage_wrong_candidate_tree(self):
+  with self.assertRaises(ValueError):self.lineage(lambda a,h:a.__setitem__(("rev-parse",m.CANDIDATE+"^{tree}"),h))
+ def test_pr64_lineage_changed_product_source(self):
+  with self.assertRaises(ValueError):self.lineage(lambda a,h:a.__setitem__(("diff","--name-only","-z",m.CANDIDATE,h),a[("diff","--name-only","-z",m.CANDIDATE,h)]+"Cargo.lock\0"))
  def test_exact_inventory(self):
   rows=m.inventory(m.clean_bytes(pathlib.Path(__file__).with_name("dom-parser-test-inventory.json")));self.assertEqual(sum(len(x["expectedExactNamedTests"]) for x in rows),151)
  def test_inventory_mutation(self):

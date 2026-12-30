@@ -3,6 +3,10 @@ import hashlib,json,os,pathlib,re,subprocess,time,sys
 P=pathlib.Path
 BASE="93a456d2eb2feb8f1ce54ea919a60d1b761c484f"
 CANDIDATE="4a4c7f56f46fe8120faf9808c3136a6256db437f"
+PR64_PARENT="dec8d37f09e089d8275b844caa34afb8a0f21fdd"
+PR64_PRIOR="de2da9013006569c4b7febfe0435f21da13d37a7"
+CANDIDATE_TREE="20f37503bfc7fc0629d8e06ca843b7996ed329df"
+EVIDENCE_PATHS={".github/workflows/rillframe-windows-desktop-release-r2.yml","rillframe-dist/WINDOWS-0111-DOM-PARSER-REGRESSION.md","rillframe-dist/dom-parser-followup-prior-evidence.json","rillframe-dist/dom-parser-prior-evidence.json","rillframe-dist/dom-parser-test-inventory.json","rillframe-dist/run-windows-0111-dom-parser-regression.py","rillframe-dist/test-windows-0111-dom-parser-regression.py"}
 OLD="aeb71cf9a224e27cbeefed5c1c8782996916a4b5c858f0b925011596fcf95187"
 NEW="022d1d465766132263c6bbe54d7b9f107d2c9539109c4607e73964ac08874335"
 INVENTORY="b95f58ff6a4757b17f99bfc0e4c5065d000a04ca4e15fa038352416eb49af0bd"
@@ -18,6 +22,13 @@ APPENDS={"crates/nsh-base/src/text_view/html/tests.rs":3,"crates/nsh-base/src/ri
 def sha(b):return hashlib.sha256(b).hexdigest()
 def need(v,m):
  if not v:raise ValueError(m)
+def exact_candidate_lineage(git):
+ head=git("rev-parse","HEAD").decode().strip()
+ for node,parent in ((head,PR64_PARENT),(PR64_PARENT,PR64_PRIOR),(PR64_PRIOR,CANDIDATE)):
+  need(git("rev-list","--parents","-n","1",node).decode().split()==[node,parent],"candidate exact lineage differs")
+ need(git("rev-parse",CANDIDATE+"^{tree}").decode().strip()==CANDIDATE_TREE,"candidate source tree differs")
+ delta=git("diff","--name-only","-z",CANDIDATE,head).decode().split("\0")
+ need(delta[-1]=="" and len(delta)==len(EVIDENCE_PATHS)+1 and set(delta[:-1])==EVIDENCE_PATHS,"candidate evidence-only tree delta differs")
 def clean_bytes(path):return path.read_bytes().replace(b"\r\n",b"\n")
 def inventory(b):
  need(sha(b)==INVENTORY,"inventory bytes differ")
@@ -166,7 +177,7 @@ def main():
  stage="identity";report={"claim":"actual nsh-base parser library regression only; not product binary/native/license/release approval","runId":run,"recipe":git(root,"rev-parse","HEAD").decode().strip(),"tree":git(root,"rev-parse","HEAD^{tree}").decode().strip(),"baselineLockSha256":OLD,"candidateLockSha256":NEW,"inventorySha256":INVENTORY,"result":"NON_PASS","groups":[]}
  try:
   need(not git(root,"status","--porcelain").strip(),"dirty candidate checkout")
-  need(git(root,"rev-parse","HEAD^").decode().strip()==CANDIDATE,"candidate parent differs")
+  exact_candidate_lineage(lambda *args:git(root,*args))
   oldlock=git(root,"show",BASE+":Cargo.lock");newlock=clean_bytes(root/"Cargo.lock")
   need(sha(oldlock)==OLD and sha(newlock)==NEW,"lock identity")
   groups=inventory(clean_bytes(root/"rillframe-dist/dom-parser-test-inventory.json"))

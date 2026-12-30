@@ -12,6 +12,10 @@ on:
         description: Android-only continuation; preserve completed Linux evidence
         type: boolean
         default: false
+      root_codegen_witness:
+        description: Observe exact root driver and temporary object hashes (no relink or release)
+        type: boolean
+        default: false
       expected_head:
         required: true
         type: string
@@ -51,6 +55,10 @@ jobs:
             candidate
             rillframe-dist/compat-0111
             rillframe-dist/android_0111_link_observer.py
+            rillframe-dist/android_0111_root_link_witness.py
+            rillframe-dist/android_0111_root_driver_pins.py
+            rillframe-dist/test_android_0111_root_link_witness.py
+            rillframe-dist/test_android_0111_root_driver_pins.py
             rillframe-dist/android_0111_material_observation.py
             rillframe-dist/test_android_0111_material_observation.py
             rillframe-dist/android_0111_preinstalled_sdk.py
@@ -68,7 +76,7 @@ jobs:
           [[ "$EXPECTED_HEAD" =~ ^[0-9a-f]{40}$ && "$EXPECTED_TREE" =~ ^[0-9a-f]{40}$ ]]
           [[ "$GITHUB_SHA" = "$EXPECTED_HEAD" && "$(git rev-parse HEAD)" = "$EXPECTED_HEAD" && "$(git rev-parse HEAD^{tree})" = "$EXPECTED_TREE" ]]
           [[ -z "$(git status --porcelain --untracked-files=no)" ]]
-          (cd rillframe-dist && python3 -B -m unittest test_android_0111_material_observation test_android_0111_preinstalled_sdk -v)
+          (cd rillframe-dist && python3 -B -m unittest test_android_0111_material_observation test_android_0111_preinstalled_sdk test_android_0111_root_link_witness test_android_0111_root_driver_pins -v)
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           repository: longbridge/nsh
@@ -101,12 +109,21 @@ jobs:
         run: sudo apt-get update && sudo apt-get install -y libgtk-4-dev libasound2-dev libwayland-dev pkg-config clang libclang-dev
       - if: matrix.part == 'android'
         name: Observe exact preinstalled Android SDK and prepare pinned Kotlin
+        env:
+          ROOT_CODEGEN_WITNESS: ${{ inputs.root_codegen_witness }}
         shell: bash
         run: |
           set -euo pipefail
           sdk="$RUNNER_TEMP/android-sdk-view"
           echo 'PREINSTALLED_SDK_CHECK_BEGIN'
           python3 -B rillframe-dist/android_0111_preinstalled_sdk.py --view "$sdk" --receipt evidence/preinstalled-sdk.json
+          if [[ "$ROOT_CODEGEN_WITNESS" == true ]]; then
+            umask 077
+            pins="$RUNNER_TEMP/nsh-0111-root-driver-pins.json"
+            [[ ! -e "$pins" && ! -L "$pins" ]]
+            (set -o noclobber; python3 -B rillframe-dist/android_0111_root_driver_pins.py > "$pins")
+            echo 'ROOT_DRIVER_PINS_PREFLIGHT_PASS'
+          fi
           ndk=/usr/local/lib/android/sdk/ndk/30.0.16248370
           bin="$ndk/toolchains/llvm/prebuilt/linux-x86_64/bin"
           echo "ANDROID_HOME=$sdk" >> "$GITHUB_ENV"
@@ -144,6 +161,8 @@ jobs:
           echo 'b1654ecddebcfddec14f23cce0442e708479602df4f28f6cbdbdf417a68e9cb0  Cargo.lock' | sha256sum -c -
           git diff --exit-code --quiet HEAD
       - name: Build existing exact producer with actual root-link observation
+        env:
+          ROOT_CODEGEN_WITNESS: ${{ inputs.root_codegen_witness }}
         shell: bash
         run: |
           set -euo pipefail
@@ -154,6 +173,15 @@ jobs:
           export NSH_AUDIT_SOURCE="$GITHUB_WORKSPACE/upstream"
           [[ -x rillframe-dist/android_0111_link_observer.py ]]
           export RUSTC_WRAPPER="$GITHUB_WORKSPACE/rillframe-dist/android_0111_link_observer.py"
+          unset NSH_AUDIT_ROOT_WITNESS NSH_AUDIT_ROOT_DRIVER_PINS
+          if [[ "$ROOT_CODEGEN_WITNESS" == true ]]; then
+            pins="$RUNNER_TEMP/nsh-0111-root-driver-pins.json"
+            [[ -f "$pins" && ! -L "$pins" ]]
+            reviewed="$(python3 -B rillframe-dist/android_0111_root_driver_pins.py)"
+            [[ "$(cat "$pins")" == "$reviewed" ]]
+            export NSH_AUDIT_ROOT_DRIVER_PINS="$reviewed"
+            export NSH_AUDIT_ROOT_WITNESS=1
+          fi
           [[ "$NSH_AUDIT_PART" == android ]]
           python3 -B candidate/android.py upstream out/android
           python3 -B rillframe-dist/android_0111_preinstalled_sdk.py --view "$ANDROID_HOME" --receipt evidence/preinstalled-sdk.json --recheck

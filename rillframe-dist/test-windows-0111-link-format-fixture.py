@@ -267,7 +267,7 @@ class Fixture(unittest.TestCase):
         import types
         o=types.SimpleNamespace(root=root,failed=False,latest_unknown=0,latest=[residual["identitySha256"]])
         self.assertTrue(C["control_eligible"]("guard",0,True,True,b"",3,1,o,object()))
-        for args in (("link",0,True,True,b"",3,1),("guard",1,True,True,b"",3,1),("guard",0,False,True,b"",3,1),("guard",0,True,True,b"x",3,1),("guard",0,True,True,b"",3,2)):
+        for args in (("archive",0,True,True,b"",3,1),("guard",1,True,True,b"",3,1),("guard",0,False,True,b"",3,1),("guard",0,True,True,b"x",3,1),("guard",0,True,True,b"",3,2)):
             self.assertFalse(C["control_eligible"](*args,o,object()))
         o.latest_unknown=1;self.assertFalse(C["control_eligible"]("guard",0,True,True,b"",3,1,o,object()))
     def test_controlled_cleanup_mock_exact_before_signal_and_bounded_exit(self):
@@ -302,6 +302,51 @@ class Fixture(unittest.TestCase):
         self.assertEqual(events,[])
         with self.assertRaises(ValueError):obs.controlled_cleanup({**control,"row":{**pin,"signerDerSha256":["f"*64]}},active,lambda:True,time.monotonic()+45)
         self.assertEqual(events,[])
+    def test_link_control_exact_command_and_historical_residual(self):
+        C=runpy.run_path(str(HERE/"windows-0111-owned-fixture-capture.py"))
+        root=HERE/"VC"/"Tools"/"MSVC"/"14.52.37025";bin=root/"bin/Hostx64/x64"
+        sdk=HERE/"Windows Kits/10/Lib/10.0.26100.0/ucrt/x64/ucrt.lib"
+        argv=F["commands"]({n:bin/n for n in F["T"]["TOOLS"]},bin/"lib.exe",HERE,root/"lib/x64",sdk)[3][1]
+        argv=list(map(str,argv));self.assertTrue(C["exact_tiny_link_argv"](argv,HERE))
+        for i,v in ((7,"/VERBOSE"),(8,"/MAP:foreign.map"),(9,"/OUT:foreign.dll"),(11,"foreign.lib"),(14,str(sdk.parent/"wrong.lib"))):
+            bad=argv.copy();bad[i]=v;self.assertFalse(C["exact_tiny_link_argv"](bad,HERE))
+        raw=(HERE/"windows-0111-link-format-actual-nonpass-52800826278.json").read_bytes()
+        self.assertTrue(F["reviewed_link_residual"](raw,C))
+        with self.assertRaises(ValueError):F["reviewed_link_residual"](raw+b" ",C)
+    def test_control_link_pe_map_bound_before_signal(self):
+        import struct,types,time,json
+        C=runpy.run_path(str(HERE/"windows-0111-owned-fixture-capture.py"))
+        dll=bytearray(1024);dll[:2]=b"MZ";struct.pack_into("<I",dll,60,64);dll[64:68]=b"PE\0\0"
+        struct.pack_into("<HHIIIHH",dll,68,0x8664,1,0,0,0,240,0x2000);struct.pack_into("<H",dll,88,0x20b)
+        struct.pack_into("<Q",dll,112,0x180000000);struct.pack_into("<I",dll,144,0x3000)
+        struct.pack_into("<III",dll,196,16,0x1000,32);struct.pack_into("<IIII",dll,336,0x100,0x1000,512,512)
+        mapped=b" fixture\r\n Preferred load address is 0000000180000000\r\n Address Publics by Value Rva+Base Lib:Object\r\n 0001:00000010 rf_fixture_entry 0000000180001010 f fixture_entry.obj\r\n"
+        proof=F["verify_fixture_link_outputs"](bytes(dll),mapped);F["validate_control_output"](proof,"link")
+        for d,m in ((bytes(dll[:80]),mapped),(bytes(dll),b"arbitrary"),(bytes(dll),mapped.replace(b"rf_fixture_entry",b"other")),(bytes(dll),mapped.replace(b"180000000",b"190000000"))):
+            with self.assertRaises(ValueError):F["verify_fixture_link_outputs"](d,m)
+        root_path=HERE/"link.exe";path=HERE/"vctip.exe";row={"identitySha256":C["identity_token"](3,4),"role":"TOOLSET_SIBLING","imageSha256":C["CONTROL_IMAGE"],"size":C["CONTROL_SIZE"]}
+        pin={**json.loads((HERE/"windows-0111-link-format-actual-nonpass-52792781786.json").read_bytes())["observations"]["residualToolCandidate"],"heldIdentitySha256":"d"*64}
+        obs=object.__new__(C["ActiveJobObserver"]);obs.expected_path=root_path;obs.failed=False;obs.latest_unknown=0;obs.latest=[row["identitySha256"]];obs.entries={3:(90,row)};obs.material={3:(path,(None,"d"*64,C["CONTROL_IMAGE"]))};obs.control_attempt=None;obs.root={}
+        events=[];obs.wait=lambda h,t:0 if "signal" in events else 258;obs.birth=lambda h,pid:4
+        obs.sample=lambda:None if "signal" not in events else setattr(obs,"latest",[])
+        obs.open=lambda *a:91;obs.observe=lambda h,pid:row;obs.close_handle=lambda h:True
+        obs.terminate_exact=lambda h,code:(events.append("signal") or True);obs.w=types.SimpleNamespace(DWORD=ctypes.c_uint32)
+        def exit_code(h,p):ctypes.cast(p,ctypes.POINTER(ctypes.c_uint32)).contents.value=C["CONTROL_EXIT"];return True
+        obs.exit_code=exit_code
+        active=lambda:types.SimpleNamespace(TotalProcesses=3,ActiveProcesses=0 if "signal" in events else 1)
+        ctrl={"path":path,"row":pin,"recheckSignature":lambda:pin,"verifyOutput":lambda:proof}
+        self.assertTrue(C["control_eligible"]("link",0,True,True,b"",3,1,obs,ctrl))
+        self.assertFalse(C["control_eligible"]("link",1120,True,True,b"",3,1,obs,ctrl))
+        self.assertFalse(C["control_eligible"]("link",0,True,True,b"x",3,1,obs,ctrl))
+        changed={**proof,"map":{"sha256":"f"*64,"size":proof["map"]["size"]}}
+        seq=iter([proof,changed])
+        with self.assertRaises(ValueError):obs.controlled_cleanup({**ctrl,"verifyOutput":lambda:next(seq)},active,lambda:True,time.monotonic()+45,"link")
+        self.assertEqual(events,[])
+        with self.assertRaises(ValueError):obs.controlled_cleanup({**ctrl,"verifyOutput":lambda:F["verify_fixture_link_outputs"](bytes(dll),b"bad map")},active,lambda:True,time.monotonic()+45,"link")
+        self.assertEqual(events,[])
+        out=obs.controlled_cleanup(ctrl,active,lambda:True,time.monotonic()+45,"link")
+        self.assertEqual(out["scope"],"TINY_LINK_EXACT_VCTIP_ONLY");self.assertEqual(out["output"],proof);self.assertEqual(events,["signal"])
+        with self.assertRaises(ValueError):F["validate_control_output"]({k:v for k,v in proof.items() if k!="map"},"link")
     def test_failed_link_symbol_reference_and_count_redaction(self):
         raw=(b'C:\\Users\\Secret\\fixture_guard.lib(0000000000000000-cxx_guard.o) : error LNK2019: unresolved external symbol "__declspec(dllimport) int __cdecl __std_terminate(void)" (__imp___std_terminate) referenced in function nsh_cxx_guard\r\n'
              b'C:\\Users\\Secret\\fixture_entry.obj : error LNK2001: unresolved external symbol private_unknown_name\r\n'

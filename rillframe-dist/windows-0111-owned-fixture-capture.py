@@ -36,7 +36,7 @@ def capture_fixture_proof(tag,argv,cwd,env,api,expected_root,control=None):
     need(all(env.get(k)==v for k,v in exact.items()) and all(env.get(k,"false")=="false" for k in ("RF_NATIVE_0111","RF_NATIVE_HOST_0111","RF_NATIVE_BASELINE_0111","RF_STANDARD_USER_PREFLIGHT_0111","RF_STANDARD_USER_CPWL_0111","RF_STANDARD_USER_NATIVE_0111")),"tiny fixture exclusive hosted identity")
     need(type(expected_root) is str and re.fullmatch("[0-9a-f]{64}",expected_root),"tiny root expected digest")
     if control is not None:
-        need(tag in ("guard","entry") and validate_control_context(control,Path(argv[0])),"tiny controlled auxiliary scope")
+        need(tag in CONTROL_COMMANDS and validate_control_context(control,Path(argv[0])) and (tag!="link" or exact_tiny_link_argv(argv,cwd)),"tiny controlled auxiliary scope")
     try:return _capture(argv,cwd,env,fixture_tag=tag,api=api,expected_root=expected_root,control=control)
     except FixtureCaptureFailure:raise
     except Exception:
@@ -53,6 +53,12 @@ def same_live_member(prior,current):
     need(prior==current,"tiny PID reuse or changed image")
     return True
 CONTROL_ROLE="TINY_CL_EXACT_VCTIP_ONLY"
+CONTROL_LINK_ROLE="TINY_LINK_EXACT_VCTIP_ONLY"
+CONTROL_COMMANDS=("guard","entry","link")
+def exact_tiny_link_argv(argv,cwd):
+    root=Path(argv[0]);work=Path(cwd);vc=root.parents[3]/"lib/x64"
+    return (len(argv)==15 and argv==[str(root),"/DLL","/NOENTRY","/MACHINE:X64","/NODEFAULTLIB","/INCREMENTAL:NO","/OPT:REF","/VERBOSE:LIB","/MAP:"+str(work/"fixture.map"),"/OUT:"+str(work/"fixture.dll"),str(work/"fixture_entry.obj"),str(work/"fixture_guard.lib"),str(vc/"vcruntime.lib"),str(vc/"msvcrt.lib"),str(Path(argv[-1]))] and Path(argv[-1]).is_absolute() and Path(argv[-1]).parts[-7:]==("Windows Kits","10","Lib","10.0.26100.0","ucrt","x64","ucrt.lib"))
+
 CONTROL_IMAGE="726bdba9ae9c4de7a1085825bed6bdb6daee5d41e117059d634cecd5da0839db"
 CONTROL_SIGNATURE="6924ceb7bf428a0c0a6eb018c13f5e6010ecbfa72fa59deb9a5d7ebf9c6ac895"
 CONTROL_SIZE=521696;CONTROL_EXIT=0xe0000111;CONTROL_GRACE=5.0;CONTROL_WAIT=5.0
@@ -65,7 +71,7 @@ def validate_control_context(control,root_path):
     need(hashlib.sha256(json.dumps(stable,sort_keys=True,separators=(",",":"),ensure_ascii=True,allow_nan=False).encode("ascii")+b"\n").hexdigest()==CONTROL_STABLE_PIN,"tiny exact reviewed stable control row")
     return True
 def control_eligible(tag,root_exit,eof,erreof,errraw,total,active,observer,control):
-    return (control is not None and tag in ("guard","entry") and type(root_exit) is int and root_exit==0 and eof is erreof is True and not errraw and type(total) is int and total==3 and type(active) is int and active==1 and observer.root is not None and not observer.failed and observer.latest_unknown==0 and len(observer.latest)==1)
+    return (control is not None and tag in CONTROL_COMMANDS and type(root_exit) is int and root_exit==0 and eof is erreof is True and not errraw and type(total) is int and total==3 and type(active) is int and active==1 and observer.root is not None and not observer.failed and observer.latest_unknown==0 and len(observer.latest)==1)
 class ActiveJobObserver:
     # Observe only this private Job's still-active residual identities. A
     # naturally exited member before sampling is NOT declared observed.
@@ -160,14 +166,18 @@ class ActiveJobObserver:
         need(self.wait(handle,0)==258,"tiny prior control member not live")
         same_live_member(row["identitySha256"],identity_token(pid,self.birth(handle,pid)))
         return pid,row
-    def controlled_cleanup(self,control,active,root_check,deadline):
+    def controlled_cleanup(self,control,active,root_check,deadline,tag="guard"):
         # Only after the exact root exited zero and both streams reached EOF
         # may the caller reach here. No arbitrary process-name lookup.
         require_before_deadline(deadline)
+        need(tag in CONTROL_COMMANDS and self.expected_path.name==FIXTURE_COMMANDS[tag],"tiny exact command control role")
         pid,row=self.exact_control_member(control)
         need(root_check() and control["recheckSignature"]()==control["row"],"tiny control root/signature changed")
         output=control["verifyOutput"]()
-        need(type(output) is dict and set(output)=={"sha256","size"} and re.fullmatch("[0-9a-f]{64}",output["sha256"]) and type(output["size"]) is int and 0<output["size"]<=16<<20,"tiny exact held object before control")
+        need(tag in CONTROL_COMMANDS and type(output) is dict and set(output)==({"sha256","size","map"} if tag=="link" else {"sha256","size"}),"tiny exact held output before control")
+        def valid_meta(meta,cap):
+            return type(meta) is dict and set(meta)=={"sha256","size"} and type(meta["sha256"]) is str and re.fullmatch("[0-9a-f]{64}",meta["sha256"]) and type(meta["size"]) is int and 0<meta["size"]<=cap
+        need(valid_meta({k:output[k] for k in ("sha256","size")},16<<20) and (tag!="link" or valid_meta(output["map"],256<<10)),"tiny exact held output hashes")
         self.sample();info=active()
         if info.ActiveProcesses==0 and not self.latest and self.latest_unknown==0:return None
         need(info.TotalProcesses==3 and info.ActiveProcesses==1 and self.exact_control_member(control)==(pid,row),"tiny actual sole control member changed")
@@ -195,7 +205,7 @@ class ActiveJobObserver:
                 need(info.TotalProcesses==3 and info.ActiveProcesses<=1,"tiny controlled Job accounting")
                 if info.ActiveProcesses==0:
                     self.sample();require_before_deadline(cleanup_deadline);need(not self.latest and self.latest_unknown==0 and root_check(),"tiny controlled final owned drain")
-                    return {"scope":CONTROL_ROLE,"identitySha256":row["identitySha256"],"imageSha256":CONTROL_IMAGE,"basename":"vctip.exe","size":CONTROL_SIZE,"signatureSha256":CONTROL_SIGNATURE,"exitCode":int(code.value),"output":output,"jobTotalProcesses":3,"jobActiveProcesses":0}
+                    return {"scope":CONTROL_LINK_ROLE if tag=="link" else CONTROL_ROLE,"identitySha256":row["identitySha256"],"imageSha256":CONTROL_IMAGE,"basename":"vctip.exe","size":CONTROL_SIZE,"signatureSha256":CONTROL_SIGNATURE,"exitCode":int(code.value),"output":output,"jobTotalProcesses":3,"jobActiveProcesses":0}
                 time.sleep(.01)
         finally:need(bool(self.close_handle(h)),"tiny terminate handle close")
     def receipt(self):
@@ -311,7 +321,7 @@ def _capture(argv,cwd,env,*,fixture_tag,api,expected_root,control=None):
                     def root_check():
                         stamp=[w.FILETIME() for _ in range(4)]
                         return (_winapi.WaitForSingleObject(process,0)==_winapi.WAIT_OBJECT_0 and _winapi.GetExitCodeProcess(process)==0 and getpid(process)==root_pid and times(process,*[ctypes.byref(t) for t in stamp]) and str(stamp[0].dwHighDateTime<<32|stamp[0].dwLowDateTime)==creation)
-                    controlled=observer.controlled_cleanup(control,active,root_check,deadline)
+                    controlled=observer.controlled_cleanup(control,active,root_check,deadline,fixture_tag)
                     if controlled is not None:job_total=controlled["jobTotalProcesses"];job_active=controlled["jobActiveProcesses"]
                 if eof and erreof and job_active==0 and not observer.latest and observer.latest_unknown==0:
                     if controlled is None:stage="deadline";require_before_deadline(deadline)

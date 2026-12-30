@@ -198,7 +198,50 @@ def verify_fixture_log(log,pair,receipt):
     need(drain[6]=={'stage':'teardown','state':'PASS','forced_kill_count':0,'groups':2,'ports_empty':True,'owner_exit':[-15,0]},'actual final owned drain differs')
 
 
-def verify_fixture(pair,receipt_raw,log,api,fetch_job_log):
+
+RAW_LINE=re.compile(r'(\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2})(?:\.\d+)?Z (.*)')
+def fixture_log_transport(run,job,runner=bounded_output):
+    need(positive(run) and positive(job),'exact fixture transport identity')
+    pref=runner(['gh','run','view',str(run),'--repo',REPO,'--job',str(job),'--log'],limit=8<<20,timeout=90)
+    raw=runner(['gh','api','--allow-escape-sequences',f'repos/{REPO}/actions/jobs/{job}/logs'],limit=8<<20,timeout=60)
+    need(0<len(pref)<=8<<20 and 0<len(raw)<=8<<20,'exact fixture transport cap')
+    return pref,raw
+
+def corroborate_raw_job(prefixed,raw,job):
+    # GitHub's job endpoint returns timestamp-only stdout. The official CLI
+    # attaches the actual job and step labels. The two captures can differ in
+    # subsecond timestamps, but the exact critical payloads, seconds and
+    # order must agree; never manufacture step labels for the raw stream.
+    def critical(body):
+        if body.startswith('OWNER '):
+            row=parse(body.removeprefix('OWNER '))
+            need(type(row) is dict and row.get('state') in ('START','OBSERVE','PASS'),'raw actual native OWNER negative or malformed')
+            return row.get('stage') in ('apk_installed_identity','instrumentation','teardown')
+        return body.startswith('PAIR_INPUTS_OBSERVED ') or body=='EXACT_SDK_LICENSE_RESTORED' or body.startswith('Native nested fixture exact markers observed') or body.startswith('Owned ADB/emulator groups and ports drained')
+    expected=[]
+    for line in prefixed.decode('utf8',errors='strict').splitlines():
+        m=LOG_PREFIX.fullmatch(line)
+        if not m:continue
+        step,body=m.groups()
+        if step not in (PAIR_STEP,SDK_STEP,NATIVE_STEP) or not critical(body):continue
+        row=RAW_LINE.fullmatch(line.split('\t',2)[2]);need(row is not None,'prefixed actual timestamp missing')
+        sec,rawbody=row.groups();need(body==rawbody,'prefixed actual payload mismatch')
+        steps=[x for x in job['steps'] if x.get('name')==step];need(len(steps)==1,'exact actual step missing')
+        lo=steps[0].get('started_at');hi=steps[0].get('completed_at')
+        need(type(lo) is str and type(hi) is str and re.fullmatch(r'\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z',lo) and re.fullmatch(r'\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z',hi) and lo<=sec+'Z'<=hi,'actual critical timestamp outside step')
+        expected.append((sec,body))
+    observed=[];seen=False
+    for line in raw.decode('utf8',errors='strict').splitlines():
+        m=RAW_LINE.fullmatch(line)
+        if not m:continue
+        sec,body=m.groups()
+        if body.startswith('PAIR_INPUTS_OBSERVED '):
+            need(not seen,'duplicate raw pair marker');seen=True
+        if seen and critical(body):observed.append((sec,body))
+    need(seen and expected==observed and len(expected)==20,'actual raw critical marker payload/order/second differs')
+
+
+def verify_fixture(pair,receipt_raw,log,api,fetch_job_logs):
     f=pair['fixture'];need(sha(receipt_raw)==f['receiptSha256'] and file_row(log)=={'bytes':f['logBytes'],'sha256':f['logSha256']},'new paired fixture actual evidence missing')
     receipt=parse(receipt_raw);shape(receipt,'schema scope producerPairSha256 fixture androidAarSha256 linuxCliSha256 hostGuestApkSha256 observedOrderedCases instrumentationReturnCode instrumentationCodes unknownCaseCount retiredAStaleTerms sdk teardown')
     a=pair['producers']['android'];l=pair['producers']['linux'];pair_sha=sha(pack(pair_producers(pair)))
@@ -209,9 +252,11 @@ def verify_fixture(pair,receipt_raw,log,api,fetch_job_log):
     # independent producer archive members. Historical same-run receipts cannot match.
     verify_fixture_log(log,pair,receipt)
     r=api(f'actions/runs/{f["run"]}');j=api(f'actions/jobs/{f["job"]}');commit=api(f'commits/{f["recipe"]}')
-    need(fetch_job_log(f['job'])==log,'reviewed fixture log is not the actual raw GitHub job log')
     need((r.get('id'),r.get('head_sha'),r.get('head_branch'),r.get('workflow_id'),r.get('path'),r.get('event'),r.get('run_attempt'),r.get('status'),r.get('conclusion'))==(f['run'],f['recipe'],FIXTURE_REF.removeprefix('refs/heads/'),FIXTURE_WORKFLOW_ID,FIXTURE_WORKFLOW,'workflow_dispatch',1,'completed','success') and (j.get('id'),j.get('run_id'),j.get('name'),j.get('status'),j.get('conclusion'))==(f['job'],f['run'],'neutral','completed','success') and commit.get('sha')==f['recipe'] and commit.get('commit',{}).get('tree',{}).get('sha')==f['tree'],'actual paired fixture origin differs')
     for step in (PAIR_STEP,SDK_STEP,NATIVE_STEP):job_step(j,step)
+    prefixed,raw=fetch_job_logs(f['run'],f['job'])
+    need(prefixed==log,'reviewed fixture log is not the actual GitHub step-prefixed job log')
+    corroborate_raw_job(prefixed,raw,j)
     return receipt
 
 
@@ -315,8 +360,7 @@ def main():
             pin=pair['producers'][kind];online_identity(kind,pin,api);artifact=artifact_bytes(kind,G.read_file(path,pin['zipBytes']),pin,temp);artifacts[kind]=artifact
             for n in ('product','report'):attest[kind+'-'+n+'-attestation-verification.json']=verify_attestation(artifact[n],pin,artifact['subjects'])
         fixture_raw=G.read_file(a.native_receipt,1<<20)
-        def job_log(job):return bounded_output(['gh','api','--allow-escape-sequences',f'repos/{REPO}/actions/jobs/{job}/logs'],limit=8<<20,timeout=60)
-        verify_fixture(pair,fixture_raw,G.read_file(a.native_log,8<<20),api,job_log)
+        verify_fixture(pair,fixture_raw,G.read_file(a.native_log,8<<20),api,fixture_log_transport)
         d=a.review_directory;need(d.is_dir() and not d.is_symlink() and {x.name for x in d.iterdir()}==REVIEW_FILES|{'review.json','materials'},'exact independent review directory');review_raw=G.read_file(d/'review.json',1<<20);files={n:G.read_file(d/n,32<<20) for n in REVIEW_FILES}
         review=material_review(review_raw,a.review_sha256,pair,artifacts,files,lambda objects:G.verify_material_objects(d/'materials',objects))
         if a.candidate_output:assemble(a.candidate_output,pair,review_raw,fixture_raw,files,d/'materials',review['objects'],artifacts,attest)

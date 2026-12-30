@@ -56,23 +56,36 @@ class CrossRunTests(unittest.TestCase):
         stage='teardown';log+=owner(stage,'START')+owner(stage,'OBSERVE',console_stop='sent',**io_ok)+owner(stage,'OBSERVE',console_stop='leader_exited',returncode=0)+b''.join(owner(stage,'OBSERVE',log=kind,summary={'bytes':100,'labels':[],'sample_sha256':H}) for kind in ('adb','emulator'))+owner(stage,'OBSERVE',adopted_exit_codes=[0],adopted_previously_tracked=0,forced_kill_count=0,group_kinds=[{},{}],group_members=[{},{}],own_children_absent=True,owner_exit=[-15,0],ports={},process_groups=['absent','absent'],reaped_direct_adopted=1,reaped_exit_codes=[0,0],reaped_owned_descendants=2,unscoped_adopted={},unscoped_kinds={})+owner(stage,'PASS',forced_kill_count=0,groups=2,ports_empty=True,owner_exit=[-15,0])+prefix(P.NATIVE_STEP,P.FINAL_DRAIN.encode())
         f.update(receiptSha256=P.sha(raw(receipt)),logSha256=P.sha(log),logBytes=len(log))
         data={f'actions/runs/{f["run"]}':{'id':f['run'],'head_sha':f['recipe'],'head_branch':P.FIXTURE_REF.removeprefix('refs/heads/'),'workflow_id':P.FIXTURE_WORKFLOW_ID,'path':P.FIXTURE_WORKFLOW,'event':'workflow_dispatch','run_attempt':1,'status':'completed','conclusion':'success'},f'actions/jobs/{f["job"]}':{'id':f['job'],'run_id':f['run'],'name':'neutral','status':'completed','conclusion':'success','steps':[{'name':step,'status':'completed','conclusion':'success'} for step in (P.PAIR_STEP,P.SDK_STEP,P.NATIVE_STEP)]},f'commits/{f["recipe"]}':{'sha':f['recipe'],'commit':{'tree':{'sha':f['tree']}}}}
-        self.assertEqual(P.verify_fixture(p,raw(receipt),log,data.__getitem__,lambda _:log),receipt)
+        for step in data[f'actions/jobs/{f["job"]}']['steps']:
+            step.update(started_at='2026-12-30T03:42:12Z',completed_at='2026-12-30T03:42:12Z')
+        def raw_job(log):return b'\n'.join(x.split(b'\t',2)[2] for x in log.splitlines())+b'\n'
+        def transport(log):return lambda run,job:(log,raw_job(log))
+        self.assertEqual(P.verify_fixture(p,raw(receipt),log,data.__getitem__,transport(log)),receipt)
+        for badraw in (raw_job(log).replace(b'PAIR_INPUTS_OBSERVED ',b'WRONG_PAIR ',1),raw_job(log)+raw_job(log),raw_job(log).replace(b'03:42:12.1633035Z',b'03:42:13.1633035Z'),raw_job(log).replace(b'"forced_kill_count":0',b'"forced_kill_count":1'),raw_job(log)+b'2026-12-30T03:42:12Z OWNER {"stage":"teardown","state":"FAIL"}\n'):
+            with self.assertRaises(ValueError):P.verify_fixture(p,raw(receipt),log,data.__getitem__,lambda run,job:(log,badraw))
+        badmeta=copy.deepcopy(data);badmeta[f'actions/jobs/{f["job"]}']['steps'][-1]['completed_at']='2026-12-30T03:42:11Z'
+        with self.assertRaises(ValueError):P.verify_fixture(p,raw(receipt),log,badmeta.__getitem__,transport(log))
         for mut in (lambda r:r.update(linuxCliSha256=P.G.PINS['cli/nsh']),lambda r:r['teardown'].update(forcedKillCount=1),lambda r:r.update(observedOrderedCases=P.CASES[:-1])):
             bad=copy.deepcopy(receipt);mut(bad);q=copy.deepcopy(p);q['fixture']['receiptSha256']=P.sha(raw(bad))
-            with self.assertRaises(ValueError):P.verify_fixture(q,raw(bad),log,data.__getitem__,lambda _:log)
-        with self.assertRaises(ValueError):P.verify_fixture(p,raw(receipt),log,data.__getitem__,lambda _:b'not actual')
+            with self.assertRaises(ValueError):P.verify_fixture(q,raw(bad),log,data.__getitem__,transport(log))
+        with self.assertRaises(ValueError):P.verify_fixture(p,raw(receipt),log,data.__getitem__,lambda run,job:(b'not actual',raw_job(log)))
         badlog=log.replace(b'"forced_kill_count":0',b'"forced_kill_count":1');q=copy.deepcopy(p);q['fixture'].update(logSha256=P.sha(badlog),logBytes=len(badlog))
-        with self.assertRaises(ValueError):P.verify_fixture(q,raw(receipt),badlog,data.__getitem__,lambda _:badlog)
+        with self.assertRaises(ValueError):P.verify_fixture(q,raw(receipt),badlog,data.__getitem__,transport(badlog))
         # Reseal into exact live log mock, including contradictory late FAIL,
         # repeated PASS, late pre-drain, duplicate installed/SDK rows and reordering.
         for badlog in (log+owner('teardown','FAIL',forced_kill_count=1),log+owner('instrumentation','FAIL'),log+owner('apk_installed_identity','FAIL'),log+owner('teardown','PASS',forced_kill_count=0,groups=2,ports_empty=True,owner_exit=[-15,0]),log+prefix(P.NATIVE_STEP,P.PRE_DRAIN.encode()),log+owner('apk_installed_identity','OBSERVE',base_apk_only=False),log+prefix(P.SDK_STEP,b'EXACT_SDK_LICENSE_RESTORED'),log.replace(prefix(P.NATIVE_STEP,P.PRE_DRAIN.encode()),b'')+prefix(P.NATIVE_STEP,P.PRE_DRAIN.encode()),log.replace(b'"own_children_absent":true',b'"own_children_absent":false'),log.replace(b'"ordered_prefix":true',b'"ordered_prefix":false')):
             q=copy.deepcopy(p);q['fixture'].update(logSha256=P.sha(badlog),logBytes=len(badlog))
-            with self.assertRaises(ValueError):P.verify_fixture(q,raw(receipt),badlog,data.__getitem__,lambda _:badlog)
+            with self.assertRaises(ValueError):P.verify_fixture(q,raw(receipt),badlog,data.__getitem__,transport(badlog))
         # Actual step stdout only: source test and command text cannot count as
         # real markers, and do not contradict actual native terminal rows.
         safe=prefix('Gate exact reviewed identity and source tests',b'OWNER {"stage":"teardown","state":"FAIL"}')+prefix(P.NATIVE_STEP,b'\x1b[36mprint("OWNER {}")\x1b[0m')+log
         q=copy.deepcopy(p);q['fixture'].update(logSha256=P.sha(safe),logBytes=len(safe))
-        self.assertEqual(P.verify_fixture(q,raw(receipt),safe,data.__getitem__,lambda _:safe),receipt)
+        self.assertEqual(P.verify_fixture(q,raw(receipt),safe,data.__getitem__,transport(safe)),receipt)
+        calls=[]
+        def runner(args,**kw):calls.append((args,kw));return log if len(calls)==1 else raw_job(log)
+        self.assertEqual(P.fixture_log_transport(f['run'],f['job'],runner),(log,raw_job(log)))
+        self.assertEqual(calls[0][0],['gh','run','view',str(f['run']),'--repo',P.REPO,'--job',str(f['job']),'--log'])
+        self.assertEqual(calls[1][0],['gh','api','--allow-escape-sequences',f'repos/{P.REPO}/actions/jobs/{f["job"]}/logs'])
     def test_live_output_bounded_at_retrieval(self):
         self.assertEqual(P.bounded_output([sys.executable,'-B','-c','print("ok")'],limit=16,timeout=2).strip(),b'ok')
         for code,limit,timeout in [('print("x"*1000)',16,2),('import time;time.sleep(2)',16,0.05),('raise SystemExit(3)',16,2)]:

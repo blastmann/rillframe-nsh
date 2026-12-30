@@ -74,7 +74,9 @@ class R4(unittest.TestCase):
                 expr = expr.replace(f"inputs.package_reviewed_{profile}", str(value))
             # Fixed source expression above, never input or workflow text.
             self.assertEqual(eval(expr.replace("&&", " and ").replace("||", " or ").replace("!", " not "), {"__builtins__": {}}), sum((a,b,c)) == 1)
-        self.assertEqual(wf.count("default: false"), 3)
+        self.assertEqual(wf.count("default: false"), 4)
+        self.assertEqual(wf.count("github.ref == 'refs/heads/main' && !inputs.run_neutral_input_evidence"), 2)
+        self.assertIn("inputs.run_neutral_input_evidence && !inputs.package_reviewed_r2 && !inputs.package_reviewed_r3 && !inputs.package_reviewed_r4", wf)
         select = "inputs.package_reviewed_r4 && 'r4' || inputs.package_reviewed_r3 && 'r3' || 'r2'"
         artifact = "inputs.package_reviewed_r4 && 'nsh-windows-desktop-v1-r4-package-candidate' || inputs.package_reviewed_r3 && 'nsh-windows-desktop-v1-r3-package-candidate' || 'nsh-windows-desktop-v1-r2-package-candidate'"
         self.assertEqual(wf.count(select), 2)

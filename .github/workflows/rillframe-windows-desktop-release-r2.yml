@@ -17,12 +17,27 @@ on:
         type: boolean
         required: true
         default: false
+      run_neutral_input_evidence:
+        description: Run public neutral hidden r4 Input fixture only (no package or release)
+        type: boolean
+        required: false
+        default: false
+      neutral_reviewed_revision:
+        description: Independently reviewed exact evidence branch commit SHA
+        type: string
+        required: false
+        default: ""
+      neutral_reviewed_tree:
+        description: Independently reviewed exact evidence branch tree SHA
+        type: string
+        required: false
+        default: ""
 permissions:
   contents: read
   actions: read
 jobs:
   windows-desktop-release-build:
-    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && ((inputs.package_reviewed_r2 && !inputs.package_reviewed_r3 && !inputs.package_reviewed_r4) || (!inputs.package_reviewed_r2 && inputs.package_reviewed_r3 && !inputs.package_reviewed_r4) || (!inputs.package_reviewed_r2 && !inputs.package_reviewed_r3 && inputs.package_reviewed_r4))
+    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && !inputs.run_neutral_input_evidence && ((inputs.package_reviewed_r2 && !inputs.package_reviewed_r3 && !inputs.package_reviewed_r4) || (!inputs.package_reviewed_r2 && inputs.package_reviewed_r3 && !inputs.package_reviewed_r4) || (!inputs.package_reviewed_r2 && !inputs.package_reviewed_r3 && inputs.package_reviewed_r4))
     runs-on: windows-2025
     timeout-minutes: 60
     env:
@@ -91,7 +106,7 @@ jobs:
           retention-days: 7
   attest-reviewed-package:
     needs: windows-desktop-release-build
-    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && ((inputs.package_reviewed_r2 && !inputs.package_reviewed_r3 && !inputs.package_reviewed_r4) || (!inputs.package_reviewed_r2 && inputs.package_reviewed_r3 && !inputs.package_reviewed_r4) || (!inputs.package_reviewed_r2 && !inputs.package_reviewed_r3 && inputs.package_reviewed_r4)) && needs.windows-desktop-release-build.result == 'success'
+    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && !inputs.run_neutral_input_evidence && ((inputs.package_reviewed_r2 && !inputs.package_reviewed_r3 && !inputs.package_reviewed_r4) || (!inputs.package_reviewed_r2 && inputs.package_reviewed_r3 && !inputs.package_reviewed_r4) || (!inputs.package_reviewed_r2 && !inputs.package_reviewed_r3 && inputs.package_reviewed_r4)) && needs.windows-desktop-release-build.result == 'success'
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     permissions:
@@ -122,3 +137,91 @@ jobs:
           create-storage-record: false
       - name: Recheck immutable downloaded reviewed package after attestation
         run: python -B rillframe-dist/build-windows-desktop-r2-release.py --profile "$NSH_REVIEWED_PROFILE" verify --directory "$RUNNER_TEMP/nsh-reviewed-desktop-candidate" --compare-subjects "$RUNNER_TEMP/nsh-desktop-subjects.sha256"
+  neutral-input:
+    if: github.event_name == 'workflow_dispatch' && github.repository == 'blastmann/rillframe-nsh' && github.ref == 'refs/heads/dot/windows-r4-public-input-evidence-reviewed' && github.run_attempt == 1 && inputs.run_neutral_input_evidence && !inputs.package_reviewed_r2 && !inputs.package_reviewed_r3 && !inputs.package_reviewed_r4
+    runs-on: windows-2025
+    permissions:
+      contents: read
+    timeout-minutes: 12
+    env:
+      REVIEWED_SOURCE_REVISION: ${{ inputs.neutral_reviewed_revision }}
+      REVIEWED_SOURCE_TREE: ${{ inputs.neutral_reviewed_tree }}
+      MANUAL_NEUTRAL_MODE: ${{ inputs.run_neutral_input_evidence }}
+      MANUAL_PACKAGE_R2: ${{ inputs.package_reviewed_r2 }}
+      MANUAL_PACKAGE_R3: ${{ inputs.package_reviewed_r3 }}
+      MANUAL_PACKAGE_R4: ${{ inputs.package_reviewed_r4 }}
+    steps:
+      - name: Refuse unreviewed event, identity, or runner before checkout
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $ref = 'refs/heads/dot/windows-r4-public-input-evidence-reviewed'
+          $wf = "blastmann/rillframe-nsh/.github/workflows/rillframe-windows-desktop-release-r2.yml@$ref"
+          if ($env:GITHUB_EVENT_NAME -cne 'workflow_dispatch' -or $env:GITHUB_REPOSITORY -cne 'blastmann/rillframe-nsh' -or $env:GITHUB_REPOSITORY_ID -cne '1493890331' -or $env:GITHUB_REPOSITORY_OWNER_ID -cne '2032369' -or $env:GITHUB_REF -cne $ref -or $env:GITHUB_WORKFLOW_REF -cne $wf -or $env:GITHUB_RUN_ATTEMPT -cne '1' -or $env:RUNNER_ENVIRONMENT -cne 'github-hosted' -or $env:RUNNER_OS -cne 'Windows' -or $env:RUNNER_ARCH -cne 'X64') { throw 'Wrong neutral hosted event identity' }
+          if ($env:MANUAL_NEUTRAL_MODE -cne 'true' -or $env:MANUAL_PACKAGE_R2 -cne 'false' -or $env:MANUAL_PACKAGE_R3 -cne 'false' -or $env:MANUAL_PACKAGE_R4 -cne 'false') { throw 'Neutral evidence must be the only explicitly selected mode' }
+          if ($env:REVIEWED_SOURCE_REVISION -cnotmatch '^[a-f0-9]{40}$' -or $env:REVIEWED_SOURCE_TREE -cnotmatch '^[a-f0-9]{40}$' -or $env:GITHUB_SHA -cne $env:REVIEWED_SOURCE_REVISION -or $env:GITHUB_WORKFLOW_SHA -cne $env:REVIEWED_SOURCE_REVISION) { throw 'Exact reviewed evidence commit and tree are required' }
+          $event = Get-Content -LiteralPath $env:GITHUB_EVENT_PATH -Raw | ConvertFrom-Json -AsHashtable
+          if ($event.repository.id -ne 1493890331 -or $event.repository.full_name -cne 'blastmann/rillframe-nsh' -or $event.repository.private -isnot [bool] -or $event.repository.private -ne $false -or $event.ref -cnotin @($ref,'dot/windows-r4-public-input-evidence-reviewed') -or [string]$event.inputs.run_neutral_input_evidence -cne 'true' -or [string]$event.inputs.package_reviewed_r2 -cne 'false' -or [string]$event.inputs.package_reviewed_r3 -cne 'false' -or [string]$event.inputs.package_reviewed_r4 -cne 'false' -or $event.inputs.neutral_reviewed_revision -cne $env:REVIEWED_SOURCE_REVISION -or $event.inputs.neutral_reviewed_tree -cne $env:REVIEWED_SOURCE_TREE) { throw 'Dispatch payload differs from reviewed neutral mode' }
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 1
+          persist-credentials: false
+      - name: Verify exact reviewed clean checkout and raw source blobs
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $git = Join-Path $env:ProgramFiles 'Git/mingw64/bin/git.exe'
+          if (-not (Test-Path -LiteralPath $git -PathType Leaf)) { throw 'Hosted Git executable unavailable' }
+          $head = & $git rev-parse HEAD
+          if ($LASTEXITCODE -ne 0 -or $head -cne $env:REVIEWED_SOURCE_REVISION) { throw 'Reviewed evidence revision differs' }
+          $tree = & $git rev-parse 'HEAD^{tree}'
+          if ($LASTEXITCODE -ne 0 -or $tree -cne $env:REVIEWED_SOURCE_TREE) { throw 'Reviewed evidence tree differs' }
+          $status = & $git status --porcelain=v1 --untracked-files=all
+          if ($LASTEXITCODE -ne 0 -or $status) { throw 'Reviewed evidence checkout not clean' }
+          $files = @('.github/workflows/rillframe-windows-desktop-release-r2.yml','rillframe-dist/fixtures/desktop-input-hidden/App.tsx','rillframe-dist/fixtures/desktop-input-hidden/nsh.json','rillframe-dist/test-windows-r4-hidden-input.py','rillframe-dist/windows-r4-input-census.py','rillframe-dist/seal-windows-r4-input-evidence.py','rillframe-dist/test-windows-r4-input-evidence-source.py','rillframe-dist/test-desktop-host-r3.py','rillframe-dist/test-desktop-host-r2.py','rillframe-dist/test-desktop-embed.py','rillframe-dist/windows-desktop-pe.py')
+          foreach ($file in $files) {
+            $raw = & $git hash-object --no-filters -- $file
+            if ($LASTEXITCODE -ne 0 -or $raw -cnotmatch '^[a-f0-9]{40}$') { throw 'Reviewed raw evidence source unavailable' }
+            $blob = & $git rev-parse "HEAD:$file"
+            if ($LASTEXITCODE -ne 0 -or $blob -cnotmatch '^[a-f0-9]{40}$' -or $raw -cne $blob) { throw 'Reviewed raw evidence source differs' }
+          }
+          python -B rillframe-dist/test-windows-r4-input-evidence-source.py
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Verify exact stable public release inputs and compile only neutral fixture
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $work = Join-Path $env:RUNNER_TEMP 'nsh-r4-input-evidence'
+          New-Item -ItemType Directory -Path $work | Out-Null
+          $compiler = Join-Path $work 'compiler.zip'
+          $archive = Join-Path $work 'engine.zip'
+          Invoke-WebRequest 'https://github.com/blastmann/rillframe-nsh/releases/download/nsh-0.9.0-r4/rillframe-nsh-0.9.0-windows-x64.zip' -OutFile $compiler
+          Invoke-WebRequest 'https://github.com/blastmann/rillframe-nsh/releases/download/nsh-windows-desktop-v1-r4/nsh-windows-x64-desktop-v1-d3d11.zip' -OutFile $archive
+          if ((Get-FileHash -LiteralPath $compiler -Algorithm SHA256).Hash.ToLowerInvariant() -ne 'd31c61e49af706d7469c029f2ec8fdfcdd69b78b618ae19ae8939e22de9481d9') { throw 'Wrong compiler archive' }
+          if ((Get-FileHash -LiteralPath $archive -Algorithm SHA256).Hash.ToLowerInvariant() -ne 'd3f329a1c28baa20de07249b0361a8197d1d30e8db6f438f3d57cd163b377a56') { throw 'Wrong engine archive' }
+          Expand-Archive -LiteralPath $compiler -DestinationPath (Join-Path $work 'compiler')
+          $cli = Join-Path $work 'compiler/bin/nsh.exe'
+          if ((Get-FileHash -LiteralPath $cli -Algorithm SHA256).Hash.ToLowerInvariant() -ne '1ff9c19b83dc765628fc8b461cede035677002d6379de7f25f6e82408e931e58') { throw 'Wrong compiler executable' }
+          & $cli build rillframe-dist/fixtures/desktop-input-hidden --release
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Actual normal hidden Input smoke and bounded held image observations
+        shell: pwsh
+        timeout-minutes: 3
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $work = Join-Path $env:RUNNER_TEMP 'nsh-r4-input-evidence'
+          $pending = Join-Path $work 'pending.json'
+          $receipt = Join-Path $work 'receipt.json'
+          $PSNativeCommandUseErrorActionPreference = $false
+          python -B rillframe-dist/test-windows-r4-hidden-input.py --archive (Join-Path $work 'engine.zip') --bundle .nsh/out/bundle.nshc --receipt $pending
+          $actualExit = $LASTEXITCODE
+          python -B rillframe-dist/seal-windows-r4-input-evidence.py --pending $pending --receipt $receipt --actual-exit $actualExit
+          exit $LASTEXITCODE
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+        if: always()
+        with:
+          name: nsh-r4-neutral-input-evidence
+          path: ${{ runner.temp }}/nsh-r4-input-evidence/receipt.json
+          if-no-files-found: warn
+          retention-days: 7

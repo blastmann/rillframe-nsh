@@ -2,10 +2,11 @@
 from pathlib import Path
 import android_0111_cross_run_promotion as P
 
-REVIEWED_PAIR_SHA=None
-NATIVE_PAIR_ADMITTED_SHA=None
-REVIEWED_REPRODUCTION_SHA=None
+REVIEWED_PAIR_SHA="8218d5a7bfef2eb4d0570e283bdaf74afa383ee1c18ef3971bb0f02a19db0b47"
+NATIVE_PAIR_ADMITTED_SHA="8218d5a7bfef2eb4d0570e283bdaf74afa383ee1c18ef3971bb0f02a19db0b47"
+REVIEWED_REPRODUCTION_SHA="2fa11a64f4d7eba6d797b2232b409133ed8ddaa2fb032a1eeb7240d784a3f87a"
 REPRODUCTION_FILE=Path(__file__).resolve().parent/"android-0111-quickjs-native-reproduction-review.json"
+COMPARISON_FILE=Path(__file__).resolve().parent/"android-0111-quickjs-native-comparison-actual-reviewed.json"
 PAIR_FILE=Path(__file__).resolve().parent/"android-0111-quickjs-native-pair-review.json"
 SCOPE="frozen-quickjs-path-android-cli-pair-inputs-not-native-or-release"
 RECIPE="cc4188154fd85b197c5d6bc0685c2fd7953710c6"
@@ -35,3 +36,13 @@ def compare_identity(pair,raw,expected_sha,validate_producer):
     for k in ("run","job","artifactId","zipSha256"):
         P.need(len({x[k] for x in (a,l,b)})==3,"independent producer invocations")
     P.need(a["productSha256"]!=l["productSha256"] and l["productSha256"]==b["productSha256"] and l["productBytes"]==b["productBytes"],"exact reproduced Linux product")
+    return r
+
+def verify_comparison(pair,review,raw):
+    P.need(type(raw) is bytes and 0<len(raw)<=65536 and P.sha(raw)==review["comparisonReceiptSha256"],"exact reviewed comparison bytes")
+    d=P.parse(raw);P.need(P.pack(d)==raw,"canonical actual comparison")
+    P.shape(d,"schema scope baseline compare product directStreamedBinaryComparison attestations nativeStatus rightsApproved releaseAuthorized consumerDefaultAuthorized")
+    base=pair["producers"]["linux"];other=review["compare"];product={"bytes":base["productBytes"],"sha256":base["productSha256"]}
+    P.need(d["schema"]==1 and d["scope"]=="ACTUAL_DETERMINISTIC_LINUX_RAW_BYTE_REPRODUCTION_AND_CRYPTO_ONLY" and d["baseline"]==base and d["compare"]==other and d["product"]==product and d["directStreamedBinaryComparison"]=={"comparedBytes":product["bytes"],"byteIdentical":True,"wholeArtifactZipByteIdentical":False} and d["nativeStatus"]=="NOT_RUN" and all(d[k] is False for k in ("rightsApproved","releaseAuthorized","consumerDefaultAuthorized")),"exact actual reproduction scope")
+    c=d["attestations"];P.need(c["actualVerifiedSubjectCount"]==10 and c["baseline"]["run"]==base["run"] and c["compare"]["run"]==other["run"] and all(c[k]["verifiedSubjects"]==5 and c[k]["callerExit"]==0 and c[k]["stderrBytes"]==0 and c[k]["attempt"]==1 for k in ("baseline","compare")) and c["sharedCliReceipt"]["exactDistinctInvocationRuns"]==[base["run"],other["run"]] and c["sharedCliReceipt"]["verifiedInvocationCount"]==2 and c["exactReviewedRecipeAndTree"] is True and c["exactWorkflowRefHostedSourceAndSigner"] is True,"exact actual comparison crypto scope")
+    return d

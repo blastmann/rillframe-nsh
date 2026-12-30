@@ -31,7 +31,7 @@ class DeterministicProfile(unittest.TestCase):
         p=self.pair();p["producers"]["android"]["subjects"].pop(next(iter(F.ANDROID_RELINK_SIDECARS)))
         with self.assertRaises(ValueError):self.read(p)
     def test_native_gate_before_file_io_and_comparison(self):
-        with patch.dict(os.environ,{"NSH_QUICKJS_NATIVE_PAIR":"true"}),patch.object(P.G,"read_file",side_effect=AssertionError("no IO")):
+        with patch.dict(os.environ,{"NSH_QUICKJS_NATIVE_PAIR":"true"}),patch.object(Q,"NATIVE_PAIR_ADMITTED_SHA",None),patch.object(P.G,"read_file",side_effect=AssertionError("no IO")):
             with self.assertRaisesRegex(ValueError,"admission not reviewed"):F.load_native_pair()
         with patch.dict(os.environ,{"NSH_QUICKJS_NATIVE_PAIR":"invalid"}):
             with self.assertRaises(ValueError):F.load_native_pair()
@@ -72,4 +72,15 @@ class DeterministicProfile(unittest.TestCase):
             with self.assertRaises(ValueError):P.verify_attestation(Path("not-read"),pin,subjects,runner=lambda *x,**k:P.pack(rows))
         bad=copy.deepcopy(a);bad["verificationResult"]["statement"]["predicate"]["buildDefinition"]["resolvedDependencies"][0]["digest"]["gitCommit"]="9"*40
         with self.assertRaises(ValueError):P.verify_attestation(Path("not-read"),pin,subjects,runner=lambda *x,**k:P.pack([bad,b]))
+    def test_exact_actual_admission_pair_and_comparison(self):
+        self.assertEqual(Q.REVIEWED_PAIR_SHA,Q.NATIVE_PAIR_ADMITTED_SHA)
+        self.assertIsNone(F.NATIVE_PAIR_ADMITTED_SHA)
+        with patch.dict(os.environ,{"NSH_QUICKJS_NATIVE_PAIR":"true"}):
+            pair=F.load_native_pair()
+        self.assertEqual(F.pair_marker(pair)["producerPairSha256"],"b782357462fdbce83af48637b21164eaeb6019710d3deba3404ad25d204a9763")
+        raw=Q.REPRODUCTION_FILE.read_bytes();review=Q.compare_identity(pair,raw,Q.REVIEWED_REPRODUCTION_SHA,F.validate_producer)
+        comparison=Q.verify_comparison(pair,review,Q.COMPARISON_FILE.read_bytes());self.assertEqual(comparison["attestations"]["actualVerifiedSubjectCount"],10)
+        with self.assertRaises(ValueError):Q.verify_comparison(pair,review,Q.COMPARISON_FILE.read_bytes()+b" ")
+        with patch.dict(os.environ,{"NSH_QUICKJS_NATIVE_PAIR":"true"}),patch.object(Q,"REVIEWED_REPRODUCTION_SHA",None):
+            with self.assertRaisesRegex(ValueError,"admission not reviewed"):F.load_native_pair()
 if __name__=="__main__":unittest.main()

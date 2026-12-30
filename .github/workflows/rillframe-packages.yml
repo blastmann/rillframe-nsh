@@ -77,7 +77,7 @@ jobs:
           python3 -B test_hosted_runner.py
           python3 -B test_fetch_inputs.py
           (cd .. && python3 -B -m unittest test_android_0111_cross_run_promotion test_android_0111_release_gate -q)
-          (cd .. && python3 -B -m unittest test_android_0111_frozen_pair_inputs test_android_0111_frozen_pair_rebind_draft test_android_0111_quickjs_native_pair_profile -q)
+          (cd .. && NSH_QUICKJS_NATIVE_PAIR=false python3 -B -m unittest test_android_0111_frozen_pair_inputs test_android_0111_frozen_pair_rebind_draft test_android_0111_quickjs_native_pair_profile -q)
           python3 -B test_preflight_hosted.py
           python3 -B test_prepare_sdk.py
           python3 -B test_verify_bundle_output.py

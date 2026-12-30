@@ -73,7 +73,8 @@ def load_native_pair():
         import android_0111_quickjs_native_pair_profile as Q
         need(type(Q.NATIVE_PAIR_ADMITTED_SHA) is str and Q.NATIVE_PAIR_ADMITTED_SHA==Q.REVIEWED_PAIR_SHA and P.hex64(Q.REVIEWED_REPRODUCTION_SHA),"deterministic native pair/reproduction admission not reviewed")
         pair=read_pair(P.G.read_file(Q.PAIR_FILE,65536,Q.NATIVE_PAIR_ADMITTED_SHA),Q.NATIVE_PAIR_ADMITTED_SHA,quickjs_path=True)
-        Q.compare_identity(pair,P.G.read_file(Q.REPRODUCTION_FILE,65536,Q.REVIEWED_REPRODUCTION_SHA),Q.REVIEWED_REPRODUCTION_SHA,validate_producer)
+        review=Q.compare_identity(pair,P.G.read_file(Q.REPRODUCTION_FILE,65536,Q.REVIEWED_REPRODUCTION_SHA),Q.REVIEWED_REPRODUCTION_SHA,validate_producer)
+        Q.verify_comparison(pair,review,P.G.read_file(Q.COMPARISON_FILE,65536,review["comparisonReceiptSha256"]))
         return pair
     # No environment override, historical fixture or present review candidate
     # can authorize a native run. Change this explicit source pin only after

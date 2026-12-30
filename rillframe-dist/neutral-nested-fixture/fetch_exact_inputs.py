@@ -13,9 +13,12 @@ STDLIB_SHA="1bcc74e8ce84e2c25eaafde10f1248349cce3062b6e36978cbeec610db1e930a"
 STDLIB_URL="https://repo.maven.apache.org/maven2/org/jetbrains/kotlin/kotlin-stdlib/2.1.20/kotlin-stdlib-2.1.20.jar"
 WHEEL_SHA="c7e46fcec401dd990405049d2e2f475e2b397779df2519b544b8aab515195282"
 WHEEL_URL="https://files.pythonhosted.org/packages/a0/2d/43c8522a2038e9d0e7dbdf3a61195ecc31ca576fb1527a528c877e87d973/imageio_ffmpeg-0.6.0-py3-none-manylinux2014_x86_64.whl"
+class InputError(ValueError):
+ """Only internal, static validation error codes may reach public logs."""
 def need(ok,label):
- if not ok:raise ValueError(label)
-def sha(p):return hashlib.file_digest(p.open("rb"),"sha256").hexdigest()
+ if not ok:raise InputError(label)
+def sha(p):
+ with p.open("rb") as f:return hashlib.file_digest(f,"sha256").hexdigest()
 class NoRedirect(urllib.request.HTTPRedirectHandler):
  def redirect_request(self,*args,**kwargs):return None
 def auth_read(url,token):
@@ -64,40 +67,88 @@ def extract(z,member,p,limit):
   while chunk:=src.read(1<<20):
    total+=len(chunk);need(total<=limit,"member read cap");out.write(chunk)
  need(total==i.file_size,"member truncated")
+ANDROID_MEMBERS={
+ "android/LICENSE-APACHE":10297,"android/candidate.json":15949,"android/nsh.aar":75718478,
+}
+CLI_MEMBERS={
+ "cli/LICENSE-APACHE":10297,"cli/receipt.json":660,"cli/nsh":146509416,
+}
+CLI_SHA="7d0d050c448547e28d809be49bdca1ea127d5f1d92b1795683b43205ba2ac5a3"
+FFMPEG_MEMBER="imageio_ffmpeg/binaries/ffmpeg-linux-x86_64-v7.0.2"
+FFMPEG_SIZE=79826272
+FFMPEG_SHA="e7e7fb30477f717e6f55f9180a70386c62677ef8a4d4d1a5d948f4098aa3eb99"
+AAR_MEMBERS={
+ "AndroidManifest.xml","R.txt","baseline-prof.txt","classes.jar","proguard.txt",
+ "jni/","jni/arm64-v8a/","jni/armeabi-v7a/","jni/x86_64/",
+ "jni/arm64-v8a/libnsh.so","jni/armeabi-v7a/libnsh.so","jni/x86_64/libnsh.so",
+}
+def exact_zip(z,expected,total,label):
+ need(members(z,total,len(expected))==set(expected),label+" inventory")
+ need(all(z.getinfo(k).file_size==n for k,n in expected.items()),label+" member sizes")
+def exact_file(p,length,digest,label):
+ need(p.is_file() and not p.is_symlink() and p.stat().st_size==length and sha(p)==digest,label+" exact bytes")
+def verify_receipt(info):
+ need(info.get("repository")=="longbridge/nsh" and info.get("tag")=="v0.11.1" and info.get("commit")=="9b9260cd8ce04e797729e424c6188f79715bce85" and info.get("tree")=="e496987694122c944f96afd6172b954a14aa07db" and info.get("recipe")==HEAD and info.get("run")==str(RUN) and info.get("attempt")=="1" and info.get("candidateOnly") is True,"producer inner receipt provenance")
+def safe_error_label(e):
+ return str(e) if isinstance(e,InputError) and re.fullmatch(r"[A-Za-z0-9 /_-]{1,96}",str(e)) else type(e).__name__
+def input_stage(label):print("INPUT_STAGE",label,flush=True)
+def validate_inputs(root,android,cli,kotlin,wheel):
+ input_stage("android_archive")
+ exact_file(android,ARTS["android"][2],ARTS["android"][3],"Android ZIP")
+ with zipfile.ZipFile(android) as z:
+  exact_zip(z,ANDROID_MEMBERS,100<<20,"Android")
+  extract(z,"android/nsh.aar",root/"nsh.aar",ANDROID_MEMBERS["android/nsh.aar"]);info=json.loads(z.read("android/candidate.json"))
+ verify_receipt(info)
+ need(info["minSdk"]==28 and info["abis"]==["arm64-v8a","armeabi-v7a","x86_64"],"AAR receipt ABI")
+ need(sha(root/"nsh.aar")==AAR_SHA and info["aarSha256"]==AAR_SHA and info["externalKotlinStdlib"]=={"version":"2.1.20","sha256":STDLIB_SHA},"AAR/stdlib pin")
+ input_stage("android_aar")
+ with zipfile.ZipFile(root/"nsh.aar") as z:
+  keys=members(z,512<<20,40);need(keys==AAR_MEMBERS,"AAR inventory")
+  for name,output,limit in [("classes.jar","classes.jar",16<<20),("jni/x86_64/libnsh.so","libnsh.so",128<<20)]:
+   extract(z,name,root/output,limit);need(sha(root/output)==info["membersSha256"][name],"AAR member hash")
+ input_stage("linux_cli_archive")
+ exact_file(cli,ARTS["cli"][2],ARTS["cli"][3],"CLI ZIP")
+ with zipfile.ZipFile(cli) as z:
+  exact_zip(z,CLI_MEMBERS,150<<20,"CLI")
+  extract(z,"cli/nsh",root/"nsh",CLI_MEMBERS["cli/nsh"]);info=json.loads(z.read("cli/receipt.json"))
+ verify_receipt(info)
+ need(info.get("target")=="linux" and info["cliVersion"]=="nsh 0.11.1 (9b9260c)" and info["cliSha256"]==CLI_SHA and sha(root/"nsh")==CLI_SHA,"CLI receipt")
+ (root/"nsh").chmod(0o700)
+ input_stage("kotlin_stdlib")
+ exact_file(kotlin,1724057,STDLIB_SHA,"Kotlin stdlib")
+ if kotlin!=root/"kotlin.jar":
+  with kotlin.open("rb") as f,(root/"kotlin.jar").open("xb") as out:out.write(f.read(1724058))
+  exact_file(root/"kotlin.jar",1724057,STDLIB_SHA,"retained Kotlin stdlib")
+ input_stage("ffmpeg_wheel")
+ exact_file(wheel,29498237,WHEEL_SHA,"FFmpeg wheel")
+ with zipfile.ZipFile(wheel) as z:
+  keys=members(z,100<<20,128)
+  bins=[x for x in keys if re.fullmatch(r"imageio_ffmpeg/binaries/ffmpeg-linux-x86_64-v[0-9.]+",x)]
+  need(bins==[FFMPEG_MEMBER] and z.getinfo(FFMPEG_MEMBER).file_size==FFMPEG_SIZE,"wrong ffmpeg binary membership/size")
+  lic=[x for x in keys if "license" in x.lower() or "copying" in x.lower()]
+  need(bool(lic),"missing wheel license")
+  print("FFmpeg wheel notice inventory:",sorted(lic),flush=True)
+  extract(z,FFMPEG_MEMBER,root/"ffmpeg",FFMPEG_SIZE)
+ exact_file(root/"ffmpeg",FFMPEG_SIZE,FFMPEG_SHA,"FFmpeg executable")
+ (root/"ffmpeg").chmod(0o700)
+ print(json.dumps({p.name:sha(p) for p in (root/"nsh",root/"classes.jar",root/"libnsh.so",root/"kotlin.jar",root/"ffmpeg")},sort_keys=True),flush=True)
+ print("EXACT_PUBLIC_INPUTS_PASS",flush=True)
 def main(root):
- need(os.environ.get("GITHUB_ACTIONS")=="true" and os.environ.get("GITHUB_REPOSITORY")=="blastmann/rillframe-nsh","public hosted only")
+ need(os.environ.get("GITHUB_ACTIONS")=="true" and os.environ.get("RUNNER_ENVIRONMENT")=="github-hosted" and os.environ.get("GITHUB_REPOSITORY")=="blastmann/rillframe-nsh","public hosted only")
  token=os.environ["GH_TOKEN"]
+ input_stage("producer_run_metadata")
  run=metadata(f"{BASE}/actions/runs/{RUN}",token)
  need(run["head_sha"]==HEAD and run["run_attempt"]==1 and run["conclusion"]=="success","producer run mismatch")
  root.mkdir(mode=0o700,parents=False,exist_ok=False)
- android=artifact("android",token,root);cli=artifact("cli",token,root)
- with zipfile.ZipFile(android) as z:
-  need(members(z,100<<20,3)=={"nsh.aar","candidate.json","LICENSE-APACHE"},"Android inventory")
-  extract(z,"nsh.aar",root/"nsh.aar",100<<20);info=json.loads(z.read("candidate.json"))
- need(sha(root/"nsh.aar")==AAR_SHA and info["aarSha256"]==AAR_SHA and info["externalKotlinStdlib"]=={"version":"2.1.20","sha256":STDLIB_SHA},"AAR/stdlib pin")
- with zipfile.ZipFile(root/"nsh.aar") as z:
-  keys=members(z,512<<20,40);need({"classes.jar","jni/x86_64/libnsh.so"}.issubset(keys),"missing AAR members")
-  for name,output,limit in [("classes.jar","classes.jar",16<<20),("jni/x86_64/libnsh.so","libnsh.so",128<<20)]:
-   extract(z,name,root/output,limit);need(sha(root/output)==info["membersSha256"][name],"AAR member hash")
- with zipfile.ZipFile(cli) as z:
-  need(members(z,150<<20,3)=={"nsh","receipt.json","LICENSE-APACHE"},"CLI inventory")
-  extract(z,"nsh",root/"nsh",128<<20);info=json.loads(z.read("receipt.json"))
- need(info["cliVersion"]=="nsh 0.11.1 (9b9260c)" and sha(root/"nsh")==info["cliSha256"],"CLI receipt")
- (root/"nsh").chmod(0o700)
- bounded(STDLIB_URL,root/"kotlin.jar",1724057,STDLIB_SHA)
- bounded(WHEEL_URL,root/"ffmpeg.whl",29498237,WHEEL_SHA)
- with zipfile.ZipFile(root/"ffmpeg.whl") as z:
-  keys=members(z,100<<20,128)
-  bins=[x for x in keys if re.fullmatch(r"imageio_ffmpeg/binaries/ffmpeg-linux-x86_64-v[0-9.]+",x)]
-  need(len(bins)==1,"wrong ffmpeg binary membership")
-  lic=[x for x in keys if "license" in x.lower() or "copying" in x.lower()]
-  need(bool(lic),"missing wheel license")
-  print("FFmpeg wheel notice inventory:",sorted(lic))
-  extract(z,bins[0],root/"ffmpeg",80<<20)
- (root/"ffmpeg").chmod(0o700)
- print(json.dumps({p.name:sha(p) for p in (root/"nsh",root/"classes.jar",root/"libnsh.so",root/"kotlin.jar",root/"ffmpeg")},sort_keys=True))
+ input_stage("android_download");android=artifact("android",token,root)
+ input_stage("linux_cli_download");cli=artifact("cli",token,root)
+ input_stage("kotlin_download");kotlin=root/"kotlin.jar";bounded(STDLIB_URL,kotlin,1724057,STDLIB_SHA)
+ input_stage("ffmpeg_download");wheel=root/"ffmpeg.whl";bounded(WHEEL_URL,wheel,29498237,WHEEL_SHA)
+ validate_inputs(root,android,cli,kotlin,wheel)
 if __name__=="__main__":
  try:main(Path(sys.argv[1]))
  except (OSError,ValueError,KeyError,zipfile.BadZipFile,urllib.error.URLError) as e:
-  # Signed redirect URL or auth data must never be in public output.
-  print("Input preflight rejected:",type(e).__name__,file=sys.stderr);sys.exit(2)
+  # Only our own validation labels and exception type names, never raw
+  # urllib errors or signed redirect URL/auth data in the public log.
+  label=safe_error_label(e)
+  print("INPUT_PREFLIGHT_BLOCKED",label,file=sys.stderr);sys.exit(2)

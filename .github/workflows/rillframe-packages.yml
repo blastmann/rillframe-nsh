@@ -50,6 +50,14 @@ jobs:
           python3 -B test_fetch_inputs.py
           python3 -B test_preflight_hosted.py
           python3 -B test_prepare_sdk.py
+      - name: Fetch exact public candidate inputs
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          test "$(df --output=avail -B1 "$RUNNER_TEMP" | tail -1)" -ge 12884901888
+          mkdir "$RUNNER_TEMP/neutral-fixture"
+          cd rillframe-dist/neutral-nested-fixture
+          python3 -B fetch_exact_inputs.py "$RUNNER_TEMP/neutral-fixture/inputs"
       - name: Preflight KVM and official Android prerequisites
         shell: bash
         env:
@@ -73,13 +81,7 @@ jobs:
           cd rillframe-dist/neutral-nested-fixture
           python3 -B preflight_hosted.py
           sha256sum "$ANDROID_HOME/emulator/emulator" "$ANDROID_HOME/platform-tools/adb" "$ANDROID_HOME/system-images/android-35/google_apis/x86_64/package.xml"
-          mkdir "$RUNNER_TEMP/neutral-fixture"
-      - name: Fetch exact public candidate inputs
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          cd rillframe-dist/neutral-nested-fixture
-          python3 -B fetch_exact_inputs.py "$RUNNER_TEMP/neutral-fixture/inputs"
+          test -f "$RUNNER_TEMP/neutral-fixture/inputs/nsh"
       - name: Assemble neutral unsigned-to-test APK and native acceptance
         shell: bash
         run: |

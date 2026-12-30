@@ -89,13 +89,50 @@ class Provenance(unittest.TestCase):
             with self.subTest(uid=uid,mode=mode), \
                     patch.object(c.Path,"resolve",lambda self,strict:self), \
                     patch.object(c.Path,"stat",return_value=SimpleNamespace(st_uid=uid,st_mode=mode)), \
-                    patch.object(c,"Held") as hold:
+                    patch.object(c,"Held") as hold,patch.object(c.os,"open") as opener:
                 result,notice,alias=c.observe_notice(None,"libgcc-13-dev:amd64")
                 self.assertEqual(result,{"noticeObserved":False,"mode":{
                     "uidRoot":uid==0,"groupWritable":bool(mode&stat.S_IWGRP),
                     "otherWritable":bool(mode&stat.S_IWOTH)}})
-                self.assertIsNone(notice);self.assertIsNone(alias);hold.assert_not_called()
+                self.assertIsNone(notice);self.assertIsNone(alias);hold.assert_not_called();opener.assert_not_called()
         self.assertTrue(c.notice_allowed(c.notice_mode(SimpleNamespace(st_uid=0,st_mode=0o100644))))
+    def test_initial_good_open_bad_never_reads_or_hashes(self):
+        initial=SimpleNamespace(st_uid=0,st_mode=0o100644,st_dev=1,st_ino=5,st_size=42,st_mtime_ns=1,st_ctime_ns=1)
+        for opened in (
+            SimpleNamespace(**(vars(initial)|{"st_uid":1000})),
+            SimpleNamespace(**(vars(initial)|{"st_mode":0o100664})),
+            SimpleNamespace(**(vars(initial)|{"st_mode":0o100646})),
+        ):
+            with self.subTest(mode=opened.st_mode,uid=opened.st_uid), \
+                    patch.object(c.Path,"resolve",lambda self,strict:self),patch.object(c.Path,"stat",return_value=initial), \
+                    patch.object(c.os,"O_NOFOLLOW",0x20000,create=True),patch.object(c.os,"open",return_value=7) as opener, \
+                    patch.object(c.os,"fstat",return_value=opened),patch.object(c.os,"fdopen") as fdopen, \
+                    patch.object(c.os,"close") as close,patch.object(c,"sha") as digest,patch.object(c,"Held") as generic:
+                result,notice,alias=c.observe_notice(None,"libgcc-13-dev:amd64")
+                self.assertFalse(result["noticeObserved"]);self.assertIsNone(notice);self.assertIsNone(alias)
+                self.assertEqual(opener.call_args.args[1],c.os.O_RDONLY|c.os.O_NOFOLLOW)
+                fdopen.assert_not_called();digest.assert_not_called();generic.assert_not_called();close.assert_called_once_with(7)
+        changed=SimpleNamespace(**(vars(initial)|{"st_ino":6}))
+        with patch.object(c.Path,"resolve",lambda self,strict:self),patch.object(c.Path,"stat",return_value=initial), \
+             patch.object(c.os,"O_NOFOLLOW",0x20000,create=True),patch.object(c.os,"open",return_value=7), \
+             patch.object(c.os,"fstat",return_value=changed),patch.object(c.os,"fdopen") as fdopen, \
+             patch.object(c.os,"close") as close,patch.object(c,"sha") as digest:
+            with self.assertRaisesRegex(ValueError,"CRT_NOTICE_CHANGED"):c.observe_notice(None,"libgcc-13-dev:amd64")
+            fdopen.assert_not_called();digest.assert_not_called();close.assert_called_once_with(7)
+    def test_notice_descriptor_checks_before_every_read(self):
+        raw=b"verified notice"
+        good=SimpleNamespace(st_uid=0,st_mode=0o100644,st_dev=1,st_ino=5,st_size=len(raw),st_mtime_ns=1,st_ctime_ns=1)
+        file=MagicMock();file.fileno.return_value=7;file.read.return_value=raw
+        path=MagicMock();path.resolve.return_value=path;path.stat.return_value=good
+        with patch.object(c.os,"fstat",return_value=good):
+            held=c.NoticeHeld(path,file,good)
+            self.assertEqual(held.read(),raw)
+            self.assertEqual(held.digest,hashlib.sha256(raw).hexdigest())
+        file.read.reset_mock()
+        bad=SimpleNamespace(**(vars(good)|{"st_mode":0o100664}))
+        with patch.object(c.os,"fstat",return_value=bad):
+            with self.assertRaisesRegex(ValueError,"CRT_FILE_MODE"):held.read()
+            file.read.assert_not_called()
     def test_all_five_md5_before_notice_candidate(self):
         paths=list(c.PINS)
         data={p:("fixture:"+p).encode() for p in paths};objects={}

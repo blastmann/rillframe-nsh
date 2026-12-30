@@ -12,7 +12,7 @@ import struct
 import subprocess
 import time
 
-from android_0111_root_link_witness import Held, need, pack, sha
+from android_0111_root_link_witness import Held, need, pack, sha, identity as stat_identity
 from linux_0111_driver_discovery import identity, CAP, ENV
 
 MATERIAL = "87291acfa42974ec8fdfe0d7341593100fa4f8972ee619767dd51c8e2baf0609"
@@ -160,24 +160,64 @@ def notice_mode(st):
 def notice_allowed(mode):
     return mode["uidRoot"] and not mode["groupWritable"] and not mode["otherWritable"]
 
+class NoticeHeld:
+    # Notice-specific descriptor: enforce mode and identity before any read;
+    # the generic Held constructor is deliberately not used here.
+    def __init__(self,path,file,opened):
+        self.path=path;self.file=file;self.key=stat_identity(opened);self.size=opened.st_size
+        self.digest=sha(self._read_checked())
+        self.recheck()
+    def _check(self):
+        current=os.fstat(self.file.fileno())
+        named=self.path.stat()
+        need(self.path.resolve(strict=True)==self.path and stat.S_ISREG(current.st_mode)
+             and stat.S_ISREG(named.st_mode) and stat_identity(current)==stat_identity(named)==self.key,
+             "CRT_NOTICE_CHANGED")
+        need(notice_allowed(notice_mode(current)) and notice_allowed(notice_mode(named)),"CRT_FILE_MODE")
+    def _read_checked(self):
+        self._check()
+        self.file.seek(0);raw=self.file.read(self.size+1);self.file.seek(0)
+        self._check()
+        need(len(raw)==self.size,"CRT_NOTICE_CHANGED")
+        return raw
+    def read(self):
+        raw=self._read_checked()
+        need(sha(raw)==self.digest,"CRT_NOTICE_CHANGED")
+        return raw
+    def recheck(self):
+        self.read()
+
 def observe_notice(stack,owner):
     alias=Path("/usr/share/doc")/owner.split(":")[0]/"copyright"
     real=alias.resolve(strict=True)
     need(real.is_relative_to(Path("/usr/share/doc")) and real.name=="copyright" and
          re.fullmatch(NAME,real.parent.name) is not None and real.parent.parent==Path("/usr/share/doc"),"CRT_NOTICE_PATH")
-    # Reject known writable/non-root modes before opening or reading content.
     initial=real.stat()
     need(stat.S_ISREG(initial.st_mode),"INPUT_FILE")
     mode=notice_mode(initial)
     if not notice_allowed(mode):
         return {"noticeObserved":False,"mode":mode},None,None
-    notice=Held(stack,real,NOTICE_CAP)
-    mode=notice_mode(os.fstat(notice.file.fileno()))
-    if not notice_allowed(mode):
-        return {"noticeObserved":False,"mode":mode},None,None
-    root_readonly(notice)
-    return {"noticeObserved":True,"mode":mode,"copyrightDocPackage":real.parent.name,
-            "copyrightSha256":notice.digest,"copyrightBytes":notice.size},notice,(alias,real)
+    # Open only the canonical ordinary file. A changed uid/mode is reported
+    # without fdopen, hashing or reading even if the initial stat was good.
+    fd=os.open(real,os.O_RDONLY|os.O_NOFOLLOW)
+    try:
+        opened=os.fstat(fd)
+        need(stat.S_ISREG(opened.st_mode) and 0<opened.st_size<=NOTICE_CAP
+             and (opened.st_dev,opened.st_ino)==(initial.st_dev,initial.st_ino),"CRT_NOTICE_CHANGED")
+        mode=notice_mode(opened)
+        if not notice_allowed(mode):
+            return {"noticeObserved":False,"mode":mode},None,None
+        need(stat_identity(opened)==stat_identity(initial) and real.resolve(strict=True)==real,
+             "CRT_NOTICE_CHANGED")
+        file=os.fdopen(fd,"rb")
+        fd=None
+        file=stack.enter_context(file)
+        notice=NoticeHeld(real,file,opened)
+        root_readonly(notice)
+        return {"noticeObserved":True,"mode":mode,"copyrightDocPackage":real.parent.name,
+                "copyrightSha256":notice.digest,"copyrightBytes":notice.size},notice,(alias,real)
+    finally:
+        if fd is not None:os.close(fd)
 
 def observe(env,progress=None):
     progress=progress or Progress()

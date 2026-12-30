@@ -18,6 +18,50 @@ def relative(kind,name):
     if kind=="python" and parts[0].casefold()=="dlls":parts[0]="DLLs"
     need(not PurePosixPath(name).is_absolute())
     return Path(kind,*parts)
+EMPTY_STDLIB="Lib/urllib/__init__.py"
+EMPTY_SHA=hashlib.sha256(b"").hexdigest()
+def empty_stdlib(name):
+    return type(name) is str and name.casefold()==EMPTY_STDLIB.casefold()
+def empty_file_hash(api,h,name):
+    # Exact admitted zero-byte stdlib marker only, called on an already
+    # held handle: native size=0 and a real one-byte read returns EOF=0.
+    need(empty_stdlib(name));before=api.file_identity(h,False);need(before[3]==0 and api.seek(h,0,None,0))
+    buf=C.create_string_buffer(1);got=D();need(api.read(h,buf,1,C.byref(got),None) and got.value==0)
+    need(api.file_identity(h,False)==before)
+    return EMPTY_SHA
+@contextmanager
+def held_stdlib(api,path,pyroot,name,observe=None):
+    # Scope-specific held stdlib only. Every ordinary file still uses
+    # the existing nonempty file_hash policy; the named package marker
+    # has its own exact empty-byte proof, no generic empty allowance.
+    observing=True
+    def mark(part,size=None,error=None):
+        if observing and observe is not None:observe(part,size,error)
+    mark("path")
+    rel=relative("python",name)
+    need(name.casefold().startswith("lib/") and not name.casefold().startswith("lib/site-packages/") and PurePosixPath(name).suffix.casefold() in (".py",".pyc"))
+    p=U["canonical"](path);root=U["canonical"](pyroot);need(p==root/Path(*rel.parts[1:]))
+    mark("open");C.set_last_error(0);h=api.open(str(p),0x80000000|0x20000,1,None,3,0x200000,None);err=C.get_last_error()&0xffffffff
+    if h in (None,P(-1).value):mark("open",error=err or None)
+    need(h not in (None,P(-1).value))
+    def canonical_path():
+        buf=C.create_unicode_buffer(32768);C.set_last_error(0);n=api.final(h,buf,len(buf),0);err=C.get_last_error()&0xffffffff
+        if not n:mark("canonical",error=err or None)
+        need(0<n<len(buf) and buf.value.casefold()==(chr(92)*2+"?"+chr(92)+str(p)).casefold())
+    def content(size):
+        if empty_stdlib(name):
+            need(size==0);return empty_file_hash(api,h,name)
+        need(size>0);return api.file_hash(h,size)
+    try:
+        mark("canonical");canonical_path()
+        mark("identity");before=api.file_identity(h,False)
+        mark("hash",before[3]);digest=content(before[3]);observing=False
+        yield h,A["canonical_hash"](before),digest
+        mark("rehash",before[3]);canonical_path();need(api.file_identity(h,False)==before and content(before[3])==digest)
+    finally:
+        C.set_last_error(0);ok=api.close(h);err=C.get_last_error()&0xffffffff
+        if not ok:mark("close",error=err or None)
+        need(ok)
 def dacl(parent,user,directory):
     need(all(type(x) is str and re.fullmatch(r"S-1-5-21-(?:[0-9]+-){3}[0-9]+",x) for x in (parent,user)) and parent!=user and type(directory) is bool)
     flags="OICI" if directory else ""
@@ -182,7 +226,7 @@ class RuntimeStage:
         if p!=self.root:self.directories(p.parent)
         self.new_dir(p)
     def copy(self,kind,name,source,size,digest):
-        p=self.root/relative(kind,name);need(G["digest"](digest) and G["uint"](size,CAP) and size>0 and self.files<MAX_FILES and self.bytes+size<=CAP and str(p).casefold() not in self.names)
+        p=self.root/relative(kind,name);empty=kind=="python" and empty_stdlib(name);need(G["digest"](digest) and G["uint"](size,CAP) and (size==0 and digest==EMPTY_SHA if empty else size>0) and self.files<MAX_FILES and self.bytes+size<=CAP and str(p).casefold() not in self.names)
         self.directories(p.parent);need(not p.exists() and not p.is_symlink())
         i=self.files;self.mark("runtime-file-descriptor",i)
         with self.descriptor(False) as (sa,expected):
@@ -192,12 +236,13 @@ class RuntimeStage:
                 self.mark("runtime-file-identity",i);identity=self.identity(h,p,False,expected)[:3]
                 self.mark("runtime-file-copy",i);C.set_last_error(0);ok=self.a.seek(source,0,None,0);self.api_result(ok,C.get_last_error()&0xffffffff)
                 remaining=size;hashing=hashlib.sha256()
+                if empty:need(empty_file_hash(self.a,source,name)==digest)
                 while remaining:
                     n=min(remaining,1<<20);buf=C.create_string_buffer(n);got=D();written=D()
                     C.set_last_error(0);ok=self.a.read(source,buf,n,C.byref(got),None);self.api_result(ok,C.get_last_error()&0xffffffff);need(got.value==n)
                     hashing.update(buf.raw);C.set_last_error(0);ok=self.write(h,buf,n,C.byref(written),None);self.api_result(ok,C.get_last_error()&0xffffffff);need(written.value==n);remaining-=n
                 need(hashing.hexdigest()==digest);C.set_last_error(0);ok=self.flush(h);self.api_result(ok,C.get_last_error()&0xffffffff)
-                actual=self.identity(h,p,False,expected);need(actual[:3]==identity and actual[3]==size and self.a.file_hash(h,size)==digest)
+                actual=self.identity(h,p,False,expected);need(actual[:3]==identity and actual[3]==size and (empty_file_hash(self.a,h,name) if empty else self.a.file_hash(h,size))==digest)
             except Exception as problem:
                 if self.trace is not None:self.trace.capture(problem)
                 raise
@@ -210,7 +255,7 @@ class RuntimeStage:
                 except Exception as problem:
                     if self.trace is not None:self.trace.capture(problem,cleanup=True)
                     raise
-            self.mark("runtime-file-final-hold",i);held=self.holds.enter_context(self.a.held(U["canonical"](p),False))
+            self.mark("runtime-file-final-hold",i);held=self.holds.enter_context(held_stdlib(self.a,p,self.root/"python",name) if empty else self.a.held(U["canonical"](p),False))
             # Last-write metadata may settle only when the write handle is
             # closed. Bind physical ID + exact size/bytes across that boundary,
             # then freeze the final full identity for drain and removal.
@@ -232,7 +277,9 @@ class RuntimeStage:
             try:
                 actual=self.identity(h,p,directory,expected)
                 if directory:need(actual[:3]==identity and not any(p.iterdir()))
-                else:need(actual==identity and self.a.file_hash(h,actual[3])==digest)
+                else:
+                    empty=p==self.root/"python"/Path(EMPTY_STDLIB) and actual[3]==0 and digest==EMPTY_SHA
+                    need(actual==identity and (empty_file_hash(self.a,h,EMPTY_STDLIB) if empty else self.a.file_hash(h,actual[3]))==digest)
                 remove=C.c_ubyte(1);C.set_last_error(0);ok=self.disposition(h,4,C.byref(remove),C.sizeof(remove));self.api_result(ok,C.get_last_error()&0xffffffff)
             finally:need(self.a.close(h))
             need(not p.exists() and not p.is_symlink())

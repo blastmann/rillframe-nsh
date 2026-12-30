@@ -6,6 +6,7 @@ from ctypes import wintypes as W
 HERE=Path(__file__).resolve().parent
 G=runpy.run_path(str(HERE/"windows-0111-standard-user-contract.py"))
 U=runpy.run_path(str(HERE/"windows-0111-restricted-native-candidate.py"))
+STAGE=runpy.run_path(str(HERE/"windows-0111-standard-user-stage.py"))
 MAX_ROWS=512;MAX_BYTES=32<<20
 REQUIRED_STARTUP=U["STARTUP_FILES"]
 OPTIONAL_STARTUP=U["STARTUP_OPTIONAL"]
@@ -46,8 +47,8 @@ def validate_rows(rows):
     need(type(rows) is list and 0<len(rows)<=MAX_ROWS)
     keys=[];total=0
     for r in rows:
-        need(G["exact"](r,"relative sha256 size") and G["digest"](r["sha256"]) and G["uint"](r["size"],MAX_BYTES) and r["size"]>0)
-        key=safe_relative(r["relative"]);need(key.casefold().startswith("lib/") and not key.casefold().startswith("lib/site-packages/") and PurePosixPath(key).suffix.casefold() in (".py",".pyc"))
+        need(G["exact"](r,"relative sha256 size") and G["digest"](r["sha256"]) and G["uint"](r["size"],MAX_BYTES))
+        key=safe_relative(r["relative"]);empty=STAGE["empty_stdlib"](key);need((r["size"]==0 and r["sha256"]==STAGE["EMPTY_SHA"]) if empty else r["size"]>0);need(key.casefold().startswith("lib/") and not key.casefold().startswith("lib/site-packages/") and PurePosixPath(key).suffix.casefold() in (".py",".pyc"))
         keys.append(key.casefold());total+=r["size"]
     need(keys==sorted(set(keys)) and total<=MAX_BYTES and {x.casefold() for x in REQUIRED_STARTUP}<=set(keys))
     return rows
@@ -57,7 +58,7 @@ def actual_child_stdlib(pyroot,api,rows,modules):
     for rel in imported_stdlib(pyroot,modules):
         r=expected.get(rel.casefold());need(r is not None)
         p=U["canonical"](pyroot/Path(rel))
-        with api.held(p,False) as h:
+        with STAGE["held_stdlib"](api,p,pyroot,rel) as h:
             need(h[2]==r["sha256"] and api.file_identity(h[0],False)[3]==r["size"])
         actual.append(r)
     need(len(actual)>0)
@@ -153,15 +154,21 @@ ACCESS_STAGES={"module-access","stdlib-access","source-access","ancestor-access"
 PIN_STAGES={"module-hash","module-size","module-signature","module-staged-signature","source-hash"}
 MATERIAL_LIMITS={"module":78,"stdlib":MAX_ROWS,"source":128,"ancestor":256,"held":974}
 def material_trace(stage="path-scope",index=None):
-    return {"schema":1,"stage":stage,"rowKind":MATERIAL_STAGES[stage],"rowIndex":index,"expectedSha256":None,"observedSha256":None,"expectedSize":None,"observedSize":None,"access":None,"reportedError":None,"openDenied":False}
+    return {"schema":2,"stage":stage,"rowKind":MATERIAL_STAGES[stage],"rowIndex":index,"relativeSha256":None,"stdlibHoldStage":None,"expectedSha256":None,"observedSha256":None,"expectedSize":None,"observedSize":None,"access":None,"reportedError":None,"openDenied":False}
 def validate_material_diagnostic(row):
-    need(G["exact"](row,"schema stage rowKind rowIndex expectedSha256 observedSha256 expectedSize observedSize access reportedError openDenied") and type(row["schema"]) is int and row["schema"]==1 and row["stage"] in MATERIAL_STAGES)
+    need(type(row) is dict and type(row.get("schema")) is int and row["schema"] in (1,2) and G["exact"](row,"schema stage rowKind rowIndex expectedSha256 observedSha256 expectedSize observedSize access reportedError openDenied"+(" relativeSha256 stdlibHoldStage" if row["schema"]==2 else "")) and row["stage"] in MATERIAL_STAGES)
     kind=MATERIAL_STAGES[row["stage"]];need(row["rowKind"]==kind and (row["rowIndex"] is None if kind is None else G["uint"](row["rowIndex"],MATERIAL_LIMITS[kind]-1)))
     for k in ("expectedSha256","observedSha256"):need(row[k] is None or row["stage"] in PIN_STAGES and G["digest"](row[k]))
-    for k in ("expectedSize","observedSize"):need(row[k] is None or row["stage"] in ("module-size","stdlib-size") and G["uint"](row[k],1<<34))
+    for k in ("expectedSize","observedSize"):
+        allowed=row["stage"] in ("module-size","stdlib-size") or (row["schema"]==2 and k=="observedSize" and row["stage"]=="stdlib-hold")
+        need(row[k] is None or allowed and G["uint"](row[k],1<<34))
+    if row["schema"]==2:
+        need(G["digest"](row["relativeSha256"]) if row["rowKind"]=="stdlib" else row["relativeSha256"] is None)
+        need(row["stdlibHoldStage"] is None or row["stage"]=="stdlib-hold" and row["stdlibHoldStage"] in ("path","open","canonical","identity","hash","rehash","close"))
     x=row["access"]
     need(x is None or row["stage"] in ACCESS_STAGES and G["exact"](x,"accessCheckApiSuccess accessStatus maximumAllowedMappedAccess") and type(x["accessCheckApiSuccess"]) is bool and type(x["accessStatus"]) is bool and G["uint"](x["maximumAllowedMappedAccess"]) and (x["accessCheckApiSuccess"] or (not x["accessStatus"] and x["maximumAllowedMappedAccess"]==0)))
-    need(row["reportedError"] is None or row["stage"] in ("duplicate-token","impersonation","file-open","file-read","file-identity","restore","normalized","file-close") and G["uint"](row["reportedError"]) and row["reportedError"]>0)
+    need(row["reportedError"] is None or row["stage"] in ("duplicate-token","impersonation","file-open","file-read","file-identity","restore","normalized","file-close","stdlib-hold") and G["uint"](row["reportedError"]) and row["reportedError"]>0)
+    if row["stage"]=="stdlib-hold" and row["reportedError"] is not None:need(row["schema"]==2 and row["stdlibHoldStage"] in ("open","canonical","close"))
     need(type(row["openDenied"]) is bool and (not row["openDenied"] or row["stage"]=="file-open" and row["reportedError"]==5))
     return row
 class MaterialDiagnosticFailure(ValueError):
@@ -197,7 +204,7 @@ def held_runtime(api,primary,policy,pyroot,system,stage=None):
         ok=api.duplicate(primary,0x8|0x4,None,2,2,C.byref(imp));e=C.get_last_error()&0xffffffff
         if not ok:trace["reportedError"]=e or None
         need(ok and bool(imp.value));duplicated=True
-        rows=[];source_rows=[];module_paths=set();held_files={};original_dirs={};deadline=time.monotonic()+180
+        rows=[];source_rows=[];module_paths=set();held_files={};original_dirs={};empty_paths=set();deadline=time.monotonic()+180
         def hold_original_ancestors(p):
             for q in reversed(p.parents):
                 if q not in original_dirs:
@@ -231,11 +238,17 @@ def held_runtime(api,primary,policy,pyroot,system,stage=None):
         # in the parent, not entire installation or future release provenance.
         begin("stdlib-inventory")
         for i,rel in enumerate(imported_stdlib(pyroot,sys.modules)):
-            begin("stdlib-path",i);need(time.monotonic()<deadline)
-            p=U["canonical"](pyroot/Path(rel));hold_original_ancestors(p);begin("stdlib-hold",i);h=stack.enter_context(api.held(p,False))
-            begin("stdlib-size",i);size=api.file_identity(h[0],False)[3];trace["observedSize"]=size
-            begin("stdlib-copy",i);p,h=stage.copy("python",rel,h[0],size,h[2]);held_files[p]=h
-            begin("stdlib-access",i);access(h[0],False)
+            key=sha(rel.encode("ascii"));begin("stdlib-path",i,relativeSha256=key);need(time.monotonic()<deadline)
+            p=U["canonical"](pyroot/Path(rel));hold_original_ancestors(p);begin("stdlib-hold",i,relativeSha256=key)
+            def observe_hold(part,size,error):
+                trace["stdlibHoldStage"]=part
+                if size is not None:trace["observedSize"]=size
+                if error is not None:trace["reportedError"]=error
+            h=stack.enter_context(STAGE["held_stdlib"](api,p,pyroot,rel,observe_hold))
+            begin("stdlib-size",i,relativeSha256=key);size=api.file_identity(h[0],False)[3];trace["observedSize"]=size
+            begin("stdlib-copy",i,relativeSha256=key);p,h=stage.copy("python",rel,h[0],size,h[2]);held_files[p]=h
+            if STAGE["empty_stdlib"](rel):need(size==0 and h[2]==STAGE["EMPTY_SHA"]);empty_paths.add(p)
+            begin("stdlib-access",i,relativeSha256=key);access(h[0],False)
             rows.append({"relative":rel,"sha256":h[2],"size":size})
         begin("stdlib-validation");validate_rows(rows)
         for i,(name,pin) in enumerate(policy["sourcePins"].items()):
@@ -268,7 +281,9 @@ def held_runtime(api,primary,policy,pyroot,system,stage=None):
                         actual=probe.restricted_file_open(p,directory,0x1000a0 if directory else 0x80000000)
                         opened.append((i,p,h,directory,actual))
                         if not directory:
-                            begin("file-read",i);probe.restricted_file_read(actual)
+                            begin("file-read",i)
+                            if p in empty_paths:need(STAGE["empty_file_hash"](api,actual,STAGE["EMPTY_STDLIB"])==STAGE["EMPTY_SHA"])
+                            else:probe.restricted_file_read(actual)
                         begin("file-identity",i);probe.restricted_file_identity(actual,h,directory)
                     begin("restore")
             except Exception:

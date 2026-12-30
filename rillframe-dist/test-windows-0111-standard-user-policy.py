@@ -302,6 +302,82 @@ class Policy(unittest.TestCase):
         self.assertEqual(report["firstFailure"]["phase"],"runtime-dir-hold");self.assertIsNone(report["cleanupFailure"])
         # A same object presented with a later cleanup phase must not invent a failure.
         trace.begin("runtime-release");trace.capture(primary);self.assertIsNone(trace.cleanup)
+    def test_exact_empty_stdlib_held_read_eof_and_no_other_empty(self):
+        from ctypes import wintypes as W
+        st=runpy.run_path(str(HERE/"windows-0111-standard-user-stage.py"));g=st["held_stdlib"].__wrapped__.__globals__
+        marker=st["EMPTY_STDLIB"];empty_sha=hashlib.sha256(b"").hexdigest();self.assertEqual(st["EMPTY_SHA"],empty_sha)
+        self.assertEqual(P["project"]()["exactEmptyStdlibMarker"],{"relative":marker,"size":0,"sha256":empty_sha,"upstreamGitBlob":"e69de29bb2d1d6434b8b29ae775ad8c2e48c5391","requiredActualEof":True})
+        with self.assertRaises(ValueError):st["empty_file_hash"](None,None,"Lib/other/__init__.py")
+        for name,size,eof,allowed in ((marker,0,0,True),(marker,0,1,False),(marker,1,0,False),("Lib/other/__init__.py",0,0,False)):
+            p=HERE/Path(name);events=[];observed=[]
+            class Api:
+                def open(self,path,mask,share,*args):
+                    self_test.assertEqual((path,mask,share),(str(p),0x80020000,1));events.append("open");return 1
+                def close(self,h):events.append("close");return True
+                def final(self,h,buf,*args):buf.value=chr(92)*2+"?"+chr(92)+str(p);return len(buf.value)
+                def file_identity(self,h,directory):return (1,2,3,size,0,0)
+                def seek(self,h,*args):return True
+                def read(self,h,b,n,got,*args):
+                    self_test.assertEqual(n,1);C.cast(got,C.POINTER(W.DWORD))[0]=eof;events.append("read-eof");return True
+                def file_hash(self,*args):raise AssertionError("generic empty hash")
+            self_test=self
+            with patch.dict(g["U"],{"canonical":lambda p:p}):
+                if allowed:
+                    with st["held_stdlib"](Api(),p,HERE,name,lambda *args:observed.append(args)) as h:self.assertEqual(h[2],empty_sha)
+                    self.assertEqual(events,["open","read-eof","read-eof","close"])
+                else:
+                    with self.assertRaises(ValueError):
+                        with st["held_stdlib"](Api(),p,HERE,name,lambda *args:observed.append(args)):self.fail()
+                    self.assertEqual(events[-1],"close")
+                self.assertIn(("hash",size,None),observed)
+        # Exact marker shape, actual held native size and relative digest.
+        rows=[{"relative":r,"sha256":H(r),"size":100} for r in R["REQUIRED_STARTUP"]]+[{"relative":marker,"sha256":empty_sha,"size":0}]
+        rows.sort(key=lambda r:r["relative"].casefold());self.assertEqual(R["validate_rows"](rows),rows)
+        for name,digest,size in ((marker,H("wrong"),0),(marker,empty_sha,1),("Lib/other/__init__.py",empty_sha,0)):
+            bad=copy.deepcopy(rows);bad=[r for r in bad if r["relative"]!=marker]+[{"relative":name,"sha256":digest,"size":size}];bad.sort(key=lambda r:r["relative"].casefold())
+            with self.assertRaises(ValueError):R["validate_rows"](bad)
+        trace=R["material_trace"]("stdlib-hold",129);trace.update(relativeSha256=H(marker),stdlibHoldStage="hash",observedSize=0)
+        self.assertEqual(R["validate_material_diagnostic"](trace),trace)
+        for k,v in (("relativeSha256",None),("relativeSha256","raw/path"),("stdlibHoldStage","unknown"),("observedSize",-1)):
+            bad=copy.deepcopy(trace);bad[k]=v
+            with self.assertRaises(ValueError):R["validate_material_diagnostic"](bad)
+    def test_owned_empty_marker_copy_and_exact_cleanup_no_write(self):
+        from contextlib import contextmanager,ExitStack
+        st=runpy.run_path(str(HERE/"windows-0111-standard-user-stage.py"));g=st["RuntimeStage"].copy.__globals__;marker=st["EMPTY_STDLIB"];digest=st["EMPTY_SHA"];events=[]
+        class Fake:
+            def open(self,p,mask,share,sa,creation,flags,template):events.append(("open",creation));return 11
+            def close(self,h):events.append(("close",h));return True
+            def seek(self,h,*args):return True
+            def read(self,h,b,n,got,*args):C.cast(got,C.POINTER(st["D"]))[0]=0;events.append(("eof",h));return True
+            def file_identity(self,h,directory):return (1,2,3,0,0,0)
+            def file_hash(self,*args):raise AssertionError("generic hash")
+        obj=object.__new__(st["RuntimeStage"]);obj.a=Fake();obj.trace=None;obj.root=HERE/"not-created";obj.owned=[];obj.names=set();obj.bytes=0;obj.files=0;obj.dirs=set();obj.directories=lambda p:None
+        @contextmanager
+        def descriptor(directory):yield st["S"]["SA"](),b"exact"
+        obj.descriptor=descriptor;obj.identity=lambda *args:(1,2,3,0,0,0)
+        obj.write=lambda *args:self.fail("empty marker must not write bytes");obj.flush=lambda h:True;obj.disposition=lambda *args:events.append(("remove",11)) or True
+        @contextmanager
+        def hold(api,p,root,name):
+            self.assertEqual((root,name),(obj.root/"python",marker));yield 12,None,digest
+        with ExitStack() as held,patch.dict(g["U"],{"canonical":lambda p:p}),patch.dict(g,{"held_stdlib":hold}):
+            obj.holds=held;dest,actual=obj.copy("python",marker,7,0,digest);self.assertEqual(dest,obj.root/"python"/Path(marker));self.assertEqual(actual[2],digest);self.assertEqual(obj.files,1)
+            with self.assertRaises(ValueError):obj.copy("python","Lib/other/__init__.py",7,0,digest)
+            with self.assertRaises(ValueError):obj.copy("source",marker,7,0,digest)
+        with patch.dict(g["U"],{"canonical":lambda p:p}):obj.clean()
+        self.assertEqual(events,[("open",1),("eof",7),("eof",11),("close",11),("open",3),("eof",11),("remove",11),("close",11)])
+    def test_actual_child_stdlib_marker_subset_still_exact(self):
+        from contextlib import contextmanager
+        st=R["STAGE"];marker=st["EMPTY_STDLIB"];rows=[{"relative":n,"sha256":H(n),"size":100} for n in R["REQUIRED_STARTUP"]]+[{"relative":marker,"sha256":st["EMPTY_SHA"],"size":0}]
+        rows.sort(key=lambda r:r["relative"].casefold());by={r["relative"]:r for r in rows};seen=[];g=R["actual_child_stdlib"].__globals__
+        @contextmanager
+        def held(api,p,root,rel):
+            self.assertEqual(p,root/Path(rel));seen.append(rel);yield rel,None,by[rel]["sha256"]
+        class Api:
+            def file_identity(self,h,directory):return (1,2,3,by[h]["size"],0,0)
+        with patch.dict(g["STAGE"],{"held_stdlib":held}),patch.dict(g["U"],{"canonical":lambda p:p}),patch.dict(g,{"imported_stdlib":lambda *_:list(by)}):
+            proof=R["actual_child_stdlib"](HERE,Api(),rows,{})
+        self.assertEqual(seen,list(by));self.assertEqual(proof["count"],len(rows));self.assertEqual(R["verify_subset"](rows,proof),proof)
+        self.assertIn(marker,seen)
     def test_workflow_separate_no_compiler_setup(self):
         raw=(HERE.parent/".github/workflows/rillframe-windows-desktop-release-r2.yml").read_text()
         self.assertIn("observe_0111_standard_user_preflight:\n        description:",raw)

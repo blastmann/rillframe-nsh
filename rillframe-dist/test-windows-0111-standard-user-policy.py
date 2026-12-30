@@ -1,0 +1,46 @@
+import copy,ctypes as C,hashlib,json,os,runpy,unittest
+from pathlib import Path
+from unittest.mock import patch
+HERE=Path(__file__).resolve().parent
+G=runpy.run_path(str(HERE/"windows-0111-standard-user-contract.py"))
+P=runpy.run_path(str(HERE/"windows-0111-standard-user-admission.py"))
+R=runpy.run_path(str(HERE/"windows-0111-standard-user-runtime.py"))
+H=lambda x:hashlib.sha256(x.encode()).hexdigest()
+class Policy(unittest.TestCase):
+    def test_exact_policy_and_prior_nonpass(self):
+        raw=(HERE/"windows-0111-standard-user-policy-proposal.json").read_bytes()
+        doc=P["verify"](raw);self.assertEqual(hashlib.sha256(raw).hexdigest(),P["PROPOSAL_SHA256"])
+        self.assertEqual(doc["restrictedBaseline"]["status"],"NOT_PASS");self.assertEqual(len(doc["modulePins"]),78)
+        for k,v in (("scope","native"),("nativeLoadAuthorized",True),("modulePins",doc["modulePins"][:-1]),("sourcePins",{}),("stdlibProvenance","upstream-approved")):
+            altered=copy.deepcopy(doc);altered[k]=v
+            with self.assertRaises(ValueError):P["verify"](G["canonical"](altered))
+    def test_stdlib_subset_not_resealed_or_vacuous(self):
+        rows=[{"relative":r,"sha256":H(r),"size":100} for r in sorted(R["REQUIRED_STARTUP"],key=str.casefold)]
+        manifest={"schema":1,"stdlib":rows,"modules":R["historical_module_pins"](),"provenance":"CURRENT_HOST_MATERIAL_OBSERVATION_ONLY"}
+        self.assertEqual(R["validate_manifest"](manifest),manifest)
+        for item in ("Lib/site-packages/evil.py","Lib/../x.py","C:/x.py"):
+            q=copy.deepcopy(manifest);q["stdlib"][0]["relative"]=item
+            with self.assertRaises(ValueError):R["validate_manifest"](q)
+        q=copy.deepcopy(manifest);q["modules"][0]["sha256"]=H("wrong")
+        with self.assertRaises(ValueError):R["validate_manifest"](q)
+        proof={"indexes":list(range(len(rows))),"count":len(rows),"sha256":H(G["canonical"](rows).decode("ascii"))}
+        self.assertEqual(R["verify_subset"](rows,proof),proof)
+        q={"indexes":[0],"count":1,"sha256":H(G["canonical"]([rows[0]]).decode("ascii"))}
+        with self.assertRaises(ValueError):R["verify_subset"](rows,q)
+    def test_actual_preflight_still_hardfalse_before_win32(self):
+        e={"RF_STANDARD_USER_PREFLIGHT_0111":"true","RF_NATIVE_HOST_0111":"false","RF_NATIVE_0111":"false","RF_NATIVE_BASELINE_0111":"false","GITHUB_ACTIONS":"true","RUNNER_ENVIRONMENT":"github-hosted","RUNNER_OS":"Windows","GITHUB_REPOSITORY":G["REPO"],"GITHUB_EVENT_NAME":"workflow_dispatch","GITHUB_RUN_ATTEMPT":"1","GITHUB_REF":G["REF"],"GITHUB_WORKFLOW_REF":G["WORKFLOW"],"RF_EXPECTED_RECIPE_SHA":"d"*40,"GITHUB_SHA":"d"*40,"RF_EXPECTED_RECIPE_TREE":"e"*40,"GITHUB_RUN_ID":"123"}
+        with patch.dict(os.environ,e,clear=True),patch.object(C,"WinDLL",side_effect=AssertionError("actual API"),create=True) as w:
+            with self.assertRaisesRegex(ValueError,"NOT_ADMITTED"):G["require_preflight_admission"](os.environ)
+            caller=runpy.run_path(str(HERE/"windows-0111-standard-user-caller.py"))
+            with self.assertRaisesRegex(ValueError,"NOT_ADMITTED"):caller["main"]()
+            obs=runpy.run_path(str(HERE/"observe-windows-0111-producer.py"))
+            with self.assertRaisesRegex(ValueError,"NOT_ADMITTED"):obs["standard_preflight"]()
+            with self.assertRaises(ValueError):obs["dispatch_options"](os.environ)
+            w.assert_not_called()
+    def test_workflow_separate_no_compiler_setup(self):
+        raw=(HERE.parent/".github/workflows/rillframe-windows-desktop-release-r2.yml").read_text()
+        self.assertIn("observe_0111_standard_user_preflight:\n        description:",raw)
+        self.assertIn("run: python -I -S -B rillframe-dist/windows-0111-standard-user-caller.py",raw)
+        self.assertIn("name: Use exact compiler\n        if: '!inputs.observe_0111_standard_user_preflight'",raw)
+        self.assertIn("if: '!inputs.observe_0111_native_host && !inputs.observe_0111_standard_user_preflight'",raw)
+if __name__=="__main__":unittest.main()

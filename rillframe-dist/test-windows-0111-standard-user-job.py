@@ -9,8 +9,8 @@ H=lambda x:hashlib.sha256(x.encode()).hexdigest()
 class Tests(unittest.TestCase):
     def setUp(self):
         token={"userSidSha256":H("user"),"logonSidSha256":H("logon"),"sessionId":2,"tokenType":1,"integrityRid":8192,"elevationType":1,"elevated":False,"administratorsPresent":False,"administratorsEnabled":False,"administratorsDenyOnly":False,"builtinUsersEnabled":True,"restrictingSidCount":0,"privilegeRowsSha256":H("priv"),"privilegePolicyVerified":True}
-        self.claim={"nonce":"a"*32,"token":token,"privilegeNames":[],"profileIdentitySha256":H("profile"),"stationIdentitySha256":H("st"),"desktopIdentitySha256":H("de"),"stationDescriptorSha256":H("std"),"desktopDescriptorSha256":H("ded")}
-        self.proof={k:v for k,v in self.claim.items() if k!="privilegeNames"};self.proof.update(marker="STANDARD_USER_PREFLIGHT_CHILD",profileEnvironmentMatched=True)
+        self.claim={"nonce":"a"*32,"token":token,"privilegeNames":[],"profileIdentitySha256":H("profile"),"stationIdentitySha256":H("st"),"desktopIdentitySha256":H("de"),"stationDescriptorSha256":H("std"),"desktopDescriptorSha256":H("ded"),"runtimeManifestSha256":H("manifest")}
+        self.proof={k:v for k,v in self.claim.items() if k!="privilegeNames"};self.proof.update(marker="STANDARD_USER_PREFLIGHT_CHILD",profileEnvironmentMatched=True,stdlibSubset={"indexes":[0],"count":1,"sha256":H("stdlib")},moduleSubset={"indexes":[0],"count":1,"sha256":H("module")})
     def test_raw_proof_exact(self):self.assertEqual(J["validate_proof"](G["canonical"](self.proof),self.claim),self.proof)
     def test_raw_proof_rejects_resealed_wrong_identity(self):
         for k,v in [("nonce","b"*32),("profileEnvironmentMatched",False),("profileIdentitySha256",H("other")),("stationDescriptorSha256",H("other")),("desktopIdentitySha256",H("other"))]:
@@ -48,8 +48,8 @@ class Tests(unittest.TestCase):
         self.assertNotIn("GITHUB_TOKEN",result);self.assertEqual(result["PATH"],str(Path("C:/Windows/System32")));self.assertEqual(set(result),set(J["HOST_KEYS"])|{"SystemRoot","WINDIR","PATH","USERPROFILE","TEMP","TMP","PYTHONNOUSERSITE"})
     def test_exact_stage_acl(self):
         a,b="S-1-5-21-1-2-3-4","S-1-5-21-1-2-3-5"
-        self.assertEqual(O["stage_sddl"](a,b,False),f"D:P(A;;FA;;;{a})(A;;0x1200a9;;;{b})")
-        self.assertEqual(O["stage_sddl"](a,b,True),f"D:P(A;;FA;;;{a})(A;OICI;0x1301bf;;;{b})")
+        self.assertEqual(O["stage_sddl"](a,b,False),f"D:P(A;OICI;FA;;;{a})(A;OICI;0x1200a9;;;{b})")
+        self.assertEqual(O["stage_sddl"](a,b,True),f"D:P(A;OICI;FA;;;{a})(A;OICI;0x1301bf;;;{b})")
         for x,y in [(a,a),(a,"S-1-5-32-545"),("SY",b)]:
             with self.assertRaises(ValueError):O["stage_sddl"](x,y,False)
 if __name__=="__main__":unittest.main()

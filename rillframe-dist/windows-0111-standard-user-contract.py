@@ -19,7 +19,6 @@ REVIEWED_TREE="29c18151c8d056b18f2da27df736f7b33b5e5d65"
 SOURCE="fdb1e991146ce5cd8cdb0c43b82997183abb104a"
 SOURCE_TREE="0ac582c5ae91db5cd29ac6fc92043eeb9ca89f7c"
 LOCK="4417a2b850fec4fea659715cbe6a492040fde86a2d882fb7d459cb4b383f9a9f"
-PREFLIGHT_POLICY_SHA256=None
 NATIVE_POLICY_SHA256=None
 
 def need(ok,reason):
@@ -35,7 +34,8 @@ def require_context(env):
     need(all(env.get(k)==v for k,v in expect.items()) and commit(env.get("RF_EXPECTED_RECIPE_SHA")) and env.get("RF_EXPECTED_RECIPE_SHA")==env.get("GITHUB_SHA") and commit(env.get("RF_EXPECTED_RECIPE_TREE")) and re.fullmatch("[1-9][0-9]{0,18}",env.get("GITHUB_RUN_ID","")) is not None,"exact independent hosted standard-user context")
 def require_preflight_admission(env):
     require_context(env)
-    need(False,"STANDARD_USER_PREFLIGHT_BACKEND_NOT_ADMITTED")
+    import runpy
+    return runpy.run_path(str(HERE/"windows-0111-standard-user-admission.py"))["require_hosted"](env)
 def require_native_admission(env):
     require_context(env)
     need(False,"STANDARD_USER_NATIVE_BACKEND_NOT_ADMITTED")
@@ -56,7 +56,7 @@ def validate_preflight(row,expected):
     # Pure receipt validation only, not independent verifier of Win32 APIs.
     # A pending result must still bind actual trusted external caller/exit.
     need(exact(expected,"recipeHead recipeTree runId nonce policySha256") and commit(expected["recipeHead"]) and commit(expected["recipeTree"]) and uint(expected["runId"],10**19-1) and expected["runId"]>0 and nonce(expected["nonce"]) and digest(expected["policySha256"]),"expected immutable preflight scope")
-    need(exact(row,"schema status recipeHead recipeTree runId nonce policySha256 restrictedBaseline account token actualChildToken ownedUI profileIdentitySha256 job outputs childProof cleanup externalCallerVerified cargoInvoked candidateLoaded nativeLoadAuthorized releaseAuthorized retentionAuthorized"),"preflight receipt shape")
+    need(exact(row,"schema status recipeHead recipeTree runId nonce policySha256 restrictedBaseline account token actualChildToken ownedUI profileIdentitySha256 runtimeManifest job outputs childProof cleanup externalCallerVerified cargoInvoked candidateLoaded nativeLoadAuthorized releaseAuthorized retentionAuthorized"),"preflight receipt shape")
     need(type(row["schema"]) is int and row["schema"]==1 and all(type(row[k]) is type(v) and row[k]==v for k,v in expected.items()),"preflight receipt exact identity")
     need(row["status"]=="STANDARD_USER_PREFLIGHT_PENDING_EXTERNAL_CALLER" and all(row[k] is False for k in ("externalCallerVerified","cargoInvoked","candidateLoaded","nativeLoadAuthorized","releaseAuthorized","retentionAuthorized")),"preflight only; no authority")
     need(row["restrictedBaseline"]=={"status":"NOT_PASS","runId":RESTRICTED_RUN,"jobId":RESTRICTED_JOB,"artifactId":RESTRICTED_ARTIFACT,"receiptSha256":RESTRICTED_RECEIPT},"immutable restricted history")
@@ -65,7 +65,12 @@ def validate_preflight(row,expected):
     u=row["ownedUI"];need(exact(u,"stationIdentitySha256 desktopIdentitySha256 stationDescriptorSha256 desktopDescriptorSha256 childStationIdentitySha256 childDesktopIdentitySha256 ownedNonceMatched noninteractive explicitDesktop originalUnchanged") and all(digest(u[k]) for k in ("stationIdentitySha256","desktopIdentitySha256","stationDescriptorSha256","desktopDescriptorSha256","childStationIdentitySha256","childDesktopIdentitySha256")) and u["stationIdentitySha256"]==u["childStationIdentitySha256"] and u["desktopIdentitySha256"]==u["childDesktopIdentitySha256"] and all(u[k] is True for k in ("ownedNonceMatched","noninteractive","explicitDesktop","originalUnchanged")),"fresh owned UI only")
     j=row["job"];need(exact(j,"rootIdentitySha256 executableSha256 assignedBeforeResume rootExit totalProcesses activeProcesses naturalDrain timeout forcedTermination stdoutEof stderrEof") and digest(j["rootIdentitySha256"]) and digest(j["executableSha256"]) and j["assignedBeforeResume"] is True and type(j["rootExit"]) is int and j["rootExit"]==0 and type(j["totalProcesses"]) is int and j["totalProcesses"]==1 and type(j["activeProcesses"]) is int and j["activeProcesses"]==0 and all(j[k] is True for k in ("naturalDrain","stdoutEof","stderrEof")) and j["timeout"] is False and j["forcedTermination"] is False,"harmless single child drain")
     proof=row["childProof"]
-    need(exact(proof,"marker nonce token stationIdentitySha256 desktopIdentitySha256 stationDescriptorSha256 desktopDescriptorSha256 profileIdentitySha256 profileEnvironmentMatched") and proof["marker"]=="STANDARD_USER_PREFLIGHT_CHILD" and proof["nonce"]==expected["nonce"] and proof["token"]==child and proof["stationIdentitySha256"]==u["stationIdentitySha256"] and proof["desktopIdentitySha256"]==u["desktopIdentitySha256"] and proof["stationDescriptorSha256"]==u["stationDescriptorSha256"] and proof["desktopDescriptorSha256"]==u["desktopDescriptorSha256"] and digest(row["profileIdentitySha256"]) and proof["profileIdentitySha256"]==row["profileIdentitySha256"] and proof["profileEnvironmentMatched"] is True,"actual child proof")
+    need(exact(proof,"marker nonce token stationIdentitySha256 desktopIdentitySha256 stationDescriptorSha256 desktopDescriptorSha256 profileIdentitySha256 profileEnvironmentMatched runtimeManifestSha256 stdlibSubset moduleSubset") and proof["marker"]=="STANDARD_USER_PREFLIGHT_CHILD" and proof["nonce"]==expected["nonce"] and proof["token"]==child and proof["stationIdentitySha256"]==u["stationIdentitySha256"] and proof["desktopIdentitySha256"]==u["desktopIdentitySha256"] and proof["stationDescriptorSha256"]==u["stationDescriptorSha256"] and proof["desktopDescriptorSha256"]==u["desktopDescriptorSha256"] and digest(row["profileIdentitySha256"]) and proof["profileIdentitySha256"]==row["profileIdentitySha256"] and proof["profileEnvironmentMatched"] is True,"actual child proof")
+    import runpy
+    runtime=runpy.run_path(str(HERE/"windows-0111-standard-user-runtime.py"))
+    manifest=runtime["validate_manifest"](row["runtimeManifest"])
+    need(proof["runtimeManifestSha256"]==hashlib.sha256(canonical(manifest)).hexdigest(),"actual runtime manifest binding")
+    runtime["verify_subset"](manifest["stdlib"],proof["stdlibSubset"]);runtime["verify_subset"](manifest["modules"],proof["moduleSubset"])
     o=row["outputs"];marker=canonical(proof);empty=hashlib.sha256(b"").hexdigest()
     need(len(marker)<=4096,"bounded actual child proof")
     need(exact(o,"stdoutSize stdoutSha256 stderrSize stderrSha256") and type(o["stdoutSize"]) is int and o["stdoutSize"]==len(marker) and o["stdoutSha256"]==hashlib.sha256(marker).hexdigest() and type(o["stderrSize"]) is int and o["stderrSize"]==0 and o["stderrSha256"]==empty,"exact harmless output")

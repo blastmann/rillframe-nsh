@@ -22,6 +22,11 @@ on:
         type: boolean
         default: false
         required: true
+      observe_0111_standard_user_preflight:
+        description: Separate harmless ordinary nonadmin hosted preflight only (no Cargo, DLL, or Release)
+        type: boolean
+        default: false
+        required: true
       expected_recipe_sha:
         description: Exact independently reviewed producer recipe commit
         type: string
@@ -50,6 +55,7 @@ jobs:
       RF_NATIVE_HOST_0111: ${{ inputs.observe_0111_native_host }}
       RF_NATIVE_0111: ${{ inputs.observe_0111_native }}
       RF_NATIVE_BASELINE_0111: ${{ inputs.observe_0111_native_baseline }}
+      RF_STANDARD_USER_PREFLIGHT_0111: ${{ inputs.observe_0111_standard_user_preflight }}
       RF_EXPECTED_RECIPE_SHA: ${{ inputs.expected_recipe_sha }}
       RF_EXPECTED_RECIPE_TREE: ${{ inputs.expected_recipe_tree }}
     steps:
@@ -104,22 +110,47 @@ jobs:
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           python -B rillframe-dist/test-windows-0111-baseline-owner-admission.py
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          python -B -c "import runpy; o=runpy.run_path('rillframe-dist/observe-windows-0111-producer.py'); o['attest_source_paths'](); o['native_preflight'](); o['baseline_only_preflight']()"
+          python -B rillframe-dist/test-windows-0111-standard-user-contract.py
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          python -B rillframe-dist/test-windows-0111-standard-user-account.py
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          python -B rillframe-dist/test-windows-0111-standard-user-scope.py
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          python -B rillframe-dist/test-windows-0111-standard-user-job.py
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          python -B rillframe-dist/test-windows-0111-standard-user-policy.py
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          python -B -c "import runpy,os; o=runpy.run_path('rillframe-dist/observe-windows-0111-producer.py'); o['attest_source_paths'](); o['standard_preflight']() if os.environ.get('RF_STANDARD_USER_PREFLIGHT_0111')=='true' else (o['native_preflight'](),o['baseline_only_preflight']())"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Separate harmless hosted ordinary standard-user preflight
+        if: inputs.observe_0111_standard_user_preflight
+        timeout-minutes: 8
+        id: standard_preflight
+        run: python -I -S -B rillframe-dist/windows-0111-standard-user-caller.py
+      - name: Upload only sanitized standard-user preflight metadata
+        if: always() && inputs.observe_0111_standard_user_preflight && steps.standard_preflight.outputs.standard_preflight_ready == 'true' && steps.standard_preflight.outputs.run_id == github.run_id
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+        with:
+          name: nsh-windows-0111-standard-user-preflight-only
+          path: ${{ runner.temp }}/nsh-0111-standard-preflight-${{ github.run_id }}/standard-user-preflight.json
+          if-no-files-found: error
+          retention-days: 7
       - uses: actions-rust-lang/setup-rust-toolchain@a188e68d0fd2bd36ad51dccb2b07ba6e75105f30
+        if: '!inputs.observe_0111_standard_user_preflight'
         with:
           toolchain: 1.99.1-x86_64-pc-windows-msvc
           cache: false
           override: false
           build-warnings: ''
       - name: Use exact compiler
+        if: '!inputs.observe_0111_standard_user_preflight'
         shell: pwsh
         run: |
           $rustc = rustup which rustc
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           "RUSTC=$rustc" >> $env:GITHUB_ENV
       - name: Observe hosted native tool and module pins only
-        if: inputs.observe_0111_native_host && !inputs.observe_0111_native && !inputs.observe_0111_native_baseline
+        if: inputs.observe_0111_native_host && !inputs.observe_0111_native && !inputs.observe_0111_native_baseline && !inputs.observe_0111_standard_user_preflight
         id: native_host
         timeout-minutes: 8
         run: python -B rillframe-dist/windows-0111-native-host-preflight.py
@@ -132,7 +163,7 @@ jobs:
           if-no-files-found: error
           retention-days: 7
       - name: Observe locked graph, same-source CLI and Windows DLL/ABI evidence
-        if: '!inputs.observe_0111_native_host'
+        if: '!inputs.observe_0111_native_host && !inputs.observe_0111_standard_user_preflight'
         id: observe
         run: python -B rillframe-dist/observe-windows-0111-producer.py
       - name: Upload separate sanitized pre-Cargo restricted helper baseline

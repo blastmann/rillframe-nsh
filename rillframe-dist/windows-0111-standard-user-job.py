@@ -13,7 +13,7 @@ A=runpy.run_path(str(HERE/"windows-0111-standard-user-account.py"))
 U=runpy.run_path(str(HERE/"windows-0111-restricted-native-candidate.py"))
 H=W.HANDLE;D=W.DWORD;P=C.c_void_p;B=W.BOOL
 CAP=4096;DEADLINE=30
-SOURCES=("windows-0111-standard-user-child.py","windows-0111-standard-user-contract.py","windows-0111-standard-user-account.py","windows-0111-restricted-access-observation.py","windows-0111-restricted-native-candidate.py")
+SOURCES=("windows-0111-standard-user-child.py","windows-0111-standard-user-contract.py","windows-0111-standard-user-account.py","windows-0111-restricted-access-observation.py","windows-0111-restricted-native-candidate.py","windows-0111-standard-user-runtime.py","windows-0111-native-owner-policy-proposal.json","windows-0111-standard-user-admission.py","windows-0111-standard-user-policy-proposal.json")
 HOST_KEYS=(*U["HOSTED_KEYS"],"RF_STANDARD_USER_PREFLIGHT_0111")
 class JobError(Exception):
     def __init__(self,stage):super().__init__(stage if stage in STAGES else "unverified")
@@ -31,8 +31,8 @@ def child_environment(host,system,profile,temp):
 def validate_proof(raw,claim):
     need(type(raw) is bytes and 0<len(raw)<=CAP,"proof")
     doc=json.loads(raw)
-    need(raw==G["canonical"](doc) and G["exact"](doc,"marker nonce token stationIdentitySha256 desktopIdentitySha256 stationDescriptorSha256 desktopDescriptorSha256 profileIdentitySha256 profileEnvironmentMatched"),"proof")
-    need(doc["marker"]=="STANDARD_USER_PREFLIGHT_CHILD" and doc["profileEnvironmentMatched"] is True and all(doc[k]==claim[k] for k in ("nonce","token","stationIdentitySha256","desktopIdentitySha256","stationDescriptorSha256","desktopDescriptorSha256","profileIdentitySha256")),"proof")
+    need(raw==G["canonical"](doc) and G["exact"](doc,"marker nonce token stationIdentitySha256 desktopIdentitySha256 stationDescriptorSha256 desktopDescriptorSha256 profileIdentitySha256 profileEnvironmentMatched runtimeManifestSha256 stdlibSubset moduleSubset"),"proof")
+    need(doc["marker"]=="STANDARD_USER_PREFLIGHT_CHILD" and doc["profileEnvironmentMatched"] is True and all(doc[k]==claim[k] for k in ("nonce","token","stationIdentitySha256","desktopIdentitySha256","stationDescriptorSha256","desktopDescriptorSha256","profileIdentitySha256","runtimeManifestSha256")),"proof")
     G["validate_token"](doc["token"],claim["token"]["userSidSha256"])
     return doc
 
@@ -53,7 +53,7 @@ def run_harmless(ledger,account_api,primary,account,expected_token,privileges,de
     G["require_preflight_admission"](os.environ) # hardfalse before all APIs
     need(os.name=="nt" and type(ledger) is JobLedger and threading.current_thread() is threading.main_thread() and threading.active_count()==1,"owner")
     G["validate_token"](expected_token,account[1])
-    need(G["exact"](claim,"nonce token privilegeNames profileIdentitySha256 stationIdentitySha256 desktopIdentitySha256 stationDescriptorSha256 desktopDescriptorSha256") and G["nonce"](claim["nonce"]) and claim["token"]==expected_token and claim["privilegeNames"]==list(privileges) and all(G["digest"](claim[k]) for k in ("profileIdentitySha256","stationIdentitySha256","desktopIdentitySha256","stationDescriptorSha256","desktopDescriptorSha256")),"inputs")
+    need(G["exact"](claim,"nonce token privilegeNames profileIdentitySha256 stationIdentitySha256 desktopIdentitySha256 stationDescriptorSha256 desktopDescriptorSha256 runtimeManifestSha256") and G["nonce"](claim["nonce"]) and claim["token"]==expected_token and claim["privilegeNames"]==list(privileges) and all(G["digest"](claim[k]) for k in ("profileIdentitySha256","stationIdentitySha256","desktopIdentitySha256","stationDescriptorSha256","desktopDescriptorSha256","runtimeManifestSha256")),"inputs")
     need(desktop_name=="RFStd_"+claim["nonce"]+"\\Desk_"+claim["nonce"],"inputs")
     # Future immutable reviewed policy is required; never infer from path
     # or caller-supplied hashes alone. Current preflight cannot admit it.
@@ -111,13 +111,18 @@ def run_harmless(ledger,account_api,primary,account,expected_token,privileges,de
         eh=stack.enter_context(a.held(exe,False));need(eh[2]==policy["pythonSha256"],"inputs")
         for name in SOURCES:
             f=stack.enter_context(a.held(U["canonical"](HERE/name),False));need(f[2]==policy["sourcePins"][name],"inputs")
+        manifest=U["canonical"](work/"runtime-manifest.json");mh=stack.enter_context(a.held(manifest,False));need(mh[2]==claim["runtimeManifestSha256"],"inputs")
         stdin_r,stdin_w=pair();out_r,out_w=pair();err_r,err_w=pair()
         std=(inherit(stdin_r),inherit(out_w),inherit(err_w))
         for h in (stdin_r,out_w,err_w):release(h)
         # Pre-fill bounded private control pipe before process exists.
         # Actual pipe capacity must be sufficient; never start an
         # unbounded synchronous write to an unverified buffer.
-        outsize=D();insize=D();need(pipeinfo(stdin_w,None,C.byref(outsize),C.byref(insize),None) and min(outsize.value,insize.value)>=len(raw_claim),"pipe")
+        server_flags=D();insize=D()
+        # CreatePipe returns the inbound server/read end. Query its actual
+        # incoming capacity, not the minimum of both directions (the unused
+        # outbound buffer may legitimately be zero on a one-way pipe).
+        need(pipeinfo(std[0],C.byref(server_flags),None,C.byref(insize),None) and server_flags.value&1 and insize.value>=len(raw_claim),"pipe")
         body=C.create_string_buffer(raw_claim);written=D();need(write(stdin_w,body,len(raw_claim),C.byref(written),None) and written.value==len(raw_claim),"pipe");release(stdin_w)
         n=C.c_size_t();init(None,1,0,C.byref(n));need(0<n.value<=65536,"attributes")
         attrs=C.create_string_buffer(n.value);attr=C.cast(attrs,P)

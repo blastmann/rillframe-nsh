@@ -174,3 +174,34 @@ tool/privilege/source/physical stage pins and current workflow/DAG changes.
 This source does not implement a dispatch entry or a release/native path.
 Both preflight and native gates remain unconditionally false. Actual runner
 profile/account creation and child behavior are **NOT_RUN**.
+
+## Immutable preflight caller/policy source
+
+Current exact historical restricted schema7 receipt is now retained byte-for-
+byte under producer-evidence-history/52721133852. A separate standard-user
+policy proposal pins its NONPASS, existing exact 78 observed Python/System32
+module size/SHA/signature projections, known signed Python executable,
+source pins and a finite candidate ordinary-user privilege policy (no
+privilege enable). The actual current host toolcache interpreter must match
+the exact known Python byte identity and 3.12 family. Current stdlib/module
+material is observed, not invented or release provenance: isolated -I -S -B,
+exact allowed Python path roots, absent optional path redirectors, finite
+actual parent imported source/pyc and seven startup resources, held files and
+ancestors, actual standard-account effective read-only access plus actual
+same-token opens/read/native identity and restoration. Current signed
+runtime/module observations are checked against exact historical pins.
+The child independently records its actual stdlib and mapped module subset
+with exact current backing identities, validates against the held parent
+runtime manifest, and its sanitized receipt retains subset hashes/indexes
+and manifest. New source or mapped identities fail closed. Harmless-only
+app-local Python runtime behavior is not a candidate DLL search exception.
+
+The existing workflow now has a distinct default-false standard-user
+preflight option, exclusive with legacy host/restricted/native modes.
+When requested, the immutable source-policy gate precedes all setup,
+Cargo or native work; ordinary preflight skips the Rust setup and compiler
+steps altogether. Only a bounded sanitized JSON receipt is eligible for
+upload. The admission SHA remains None and no actual caller is allowed to
+run; future independently reviewed activation must pin only this harmless
+policy, not native or release. Previous actual restricted receipts and
+all product/producer sources/locks/defaults remain unchanged.

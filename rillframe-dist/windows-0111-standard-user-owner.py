@@ -13,6 +13,7 @@ A=runpy.run_path(str(HERE/"windows-0111-standard-user-account.py"))
 S=runpy.run_path(str(HERE/"windows-0111-standard-user-scope.py"))
 J=runpy.run_path(str(HERE/"windows-0111-standard-user-job.py"))
 U=runpy.run_path(str(HERE/"windows-0111-restricted-native-candidate.py"))
+RUNTIME=runpy.run_path(str(HERE/"windows-0111-standard-user-runtime.py"))
 P=C.c_void_p;D=W.DWORD;B=W.BOOL
 def need(ok):
     if not ok:raise ValueError("STANDARD_USER_PREFLIGHT_OWNER_NONPASS")
@@ -42,8 +43,8 @@ def stage_sddl(parent_sid,user_sid,writable):
     # Exact owner can create/delete these fresh resources; new user can
     # read/traverse the scope root and modify only its disposable temp.
     mask="0x1301bf" if writable else "0x1200a9"
-    inheritance="OICI" if writable else ""
-    return f"D:P(A;;FA;;;{parent_sid})(A;{inheritance};{mask};;;{user_sid})"
+    inheritance="OICI"
+    return f"D:P(A;OICI;FA;;;{parent_sid})(A;{inheritance};{mask};;;{user_sid})"
 
 @contextmanager
 def hold_dir(api,p):
@@ -108,39 +109,70 @@ def owned_stage(api,scope,resources,parent_sid,user_sid,nonce):
             finally:need(api.close(h))
             need(not p.exists() and not p.is_symlink())
 
+@contextmanager
+def held_manifest(api,resources,work,manifest):
+    raw=G["canonical"](RUNTIME["validate_manifest"](manifest));need(0<len(raw)<=128<<10)
+    path=work/"runtime-manifest.json"
+    need(not path.exists() and not path.is_symlink())
+    with path.open("xb") as f:f.write(raw);f.flush();os.fsync(f.fileno())
+    physical=None
+    try:
+        with api.held(U["canonical"](path),False) as h:
+            physical=api.file_identity(h[0],False);need(h[2]==hashlib.sha256(raw).hexdigest())
+            yield h[2]
+    finally:
+        resources.no_launch_if_fresh();resources.child_closed();need(physical is not None)
+        k=C.WinDLL("kernel32.dll",winmode=0x800,use_last_error=True)
+        disposition=A["bind"](k,"SetFileInformationByHandle",B,[W.HANDLE,C.c_int,P,D])
+        h=api.open(str(U["canonical"](path)),0x10000|0xa0000000|0x20000,1,None,3,0x200000,None)
+        need(h not in (None,P(-1).value))
+        try:
+            need(api.file_identity(h,False)==physical and api.file_hash(h,physical[3])==hashlib.sha256(raw).hexdigest())
+            remove=C.c_ubyte(1);need(disposition(h,4,C.byref(remove),C.sizeof(remove)))
+        finally:need(api.close(h))
+        need(not path.exists() and not path.is_symlink())
 def run_preflight(policy,expected):
     # Actual immutable activation is absent. Future reviewed successor must
     # bind canonical policy bytes, source pins, exact privilege list, hosted
     # runner temp and interpreter; no caller supplied dict can grant authority.
     G["require_preflight_admission"](os.environ)
-    need(G["exact"](policy,"pythonPath pythonSha256 sourcePins privilegeNames") and type(policy["privilegeNames"]) is list)
-    need(expected["policySha256"]==hashlib.sha256(G["canonical"](policy)).hexdigest())
+    need(G["exact"](policy,"pythonPath pythonSha256 sourcePins privilegeNames modulePins admissionSha256") and type(policy["privilegeNames"]) is list)
+    need(expected["policySha256"]==policy["admissionSha256"])
     nonce=expected["nonce"];priv=tuple(policy["privilegeNames"]);resources=OwnerResources()
     api=AccountOwner(resources);scope=ScopeOwner(api,resources)
     with api.a.current_token(query_only=True) as parent:
         parent_sid=U["token_user"](scope.ui,parent)[0]
     with A["owned_account"](api,nonce,priv) as (name,identity,token,row):
+        dependent_started=False
         try:
-            with S["isolated_profile"](scope,name,identity,token) as (profile,physical):
-                try:
-                    # Hold profile root physical identity through active child;
-                    # writable contents may change, but path/identity may not.
-                    with hold_dir(api.a,profile) as actual:
-                        need(actual==physical)
-                        logon=api.logon_sid_text(token,row)
-                        with S["isolated_ui"](scope,parent_sid,logon,nonce) as (desktop,ui):
-                            try:
-                                with owned_stage(api.a,scope,resources,parent_sid,identity[0],nonce) as (work,temp):
-                                    claim={"nonce":nonce,"token":row,"privilegeNames":list(priv),"profileIdentitySha256":hashlib.sha256(G["canonical"](list(physical))).hexdigest(),"stationIdentitySha256":ui["window-station"]["identitySha256"],"desktopIdentitySha256":ui["desktop"]["identitySha256"],"stationDescriptorSha256":ui["window-station"]["descriptorSha256"],"desktopDescriptorSha256":ui["desktop"]["descriptorSha256"]}
-                                    job=J["run_harmless"](resources._ledger,api,token,identity,row,priv,desktop,profile,temp,work,claim,{k:policy[k] for k in ("pythonPath","pythonSha256","sourcePins")})
-                            finally:resources.no_launch_if_fresh()
-                finally:resources.no_launch_if_fresh()
+            with RUNTIME["held_runtime"](api.a,token,policy,Path(policy["pythonPath"]).parent,api.a.system_root()) as stdlib:
+                manifest={"schema":1,"stdlib":stdlib,"modules":policy["modulePins"],"provenance":"CURRENT_HOST_MATERIAL_OBSERVATION_ONLY"}
+                dependent_started=True
+                with S["isolated_profile"](scope,name,identity,token) as (profile,physical):
+                    try:
+                        # Hold profile root physical identity through active child;
+                        # writable contents may change, but path/identity may not.
+                        with hold_dir(api.a,profile) as actual:
+                            need(actual==physical)
+                            logon=api.logon_sid_text(token,row)
+                            with S["isolated_ui"](scope,parent_sid,logon,nonce) as (desktop,ui):
+                                try:
+                                    with owned_stage(api.a,scope,resources,parent_sid,identity[0],nonce) as (work,temp):
+                                        with held_manifest(api.a,resources,work,manifest) as manifest_sha:
+                                            claim={"runtimeManifestSha256":manifest_sha,"nonce":nonce,"token":row,"privilegeNames":list(priv),"profileIdentitySha256":hashlib.sha256(G["canonical"](list(physical))).hexdigest(),"stationIdentitySha256":ui["window-station"]["identitySha256"],"desktopIdentitySha256":ui["desktop"]["identitySha256"],"stationDescriptorSha256":ui["window-station"]["descriptorSha256"],"desktopDescriptorSha256":ui["desktop"]["descriptorSha256"]}
+                                            job=J["run_harmless"](resources._ledger,api,token,identity,row,priv,desktop,profile,temp,work,claim,{"pythonPath":policy["pythonPath"],"pythonSha256":policy["pythonSha256"],"sourcePins":{n:policy["sourcePins"][n] for n in J["SOURCES"]}})
+                                finally:resources.no_launch_if_fresh()
+                    finally:resources.no_launch_if_fresh()
             # Only reached after owned profile, UI and stage cleanups.
             resources.complete_resources()
-        finally:resources.no_launch_if_fresh()
+        finally:
+            resources.no_launch_if_fresh()
+            if not dependent_started:
+                scope.ui.no_thread_token();resources.complete_resources()
     # Account cleanup already completed: never emit pending receipt earlier.
     proof=job["childProof"]
-    result={"schema":1,"status":"STANDARD_USER_PREFLIGHT_PENDING_EXTERNAL_CALLER",**expected,"restrictedBaseline":{"status":"NOT_PASS","runId":G["RESTRICTED_RUN"],"jobId":G["RESTRICTED_JOB"],"artifactId":G["RESTRICTED_ARTIFACT"],"receiptSha256":G["RESTRICTED_RECEIPT"]},"account":{"newAccount":True,"createdByOwner":True,"userSidSha256":identity[1],"localAccount":True,"nonexistingBefore":True,"builtinUsersOnly":True,"credentialRedacted":True},"token":row,"ownedUI":{"stationIdentitySha256":claim["stationIdentitySha256"],"desktopIdentitySha256":claim["desktopIdentitySha256"],"stationDescriptorSha256":claim["stationDescriptorSha256"],"desktopDescriptorSha256":claim["desktopDescriptorSha256"],"childStationIdentitySha256":proof["stationIdentitySha256"],"childDesktopIdentitySha256":proof["desktopIdentitySha256"],"ownedNonceMatched":True,"noninteractive":True,"explicitDesktop":True,"originalUnchanged":True},"profileIdentitySha256":claim["profileIdentitySha256"],**job,"cleanup":dict.fromkeys("accountDeletedExactSid accountAbsent profileOwned profileRemoved stageOwned stageRemoved stationClosed desktopClosed originalStationRestored originalDesktopRestored allHandlesClosed".split(),True),**dict.fromkeys("externalCallerVerified cargoInvoked candidateLoaded nativeLoadAuthorized releaseAuthorized retentionAuthorized".split(),False)}
+    RUNTIME["verify_subset"](manifest["stdlib"],proof["stdlibSubset"]);RUNTIME["verify_subset"](manifest["modules"],proof["moduleSubset"])
+    result={"schema":1,"status":"STANDARD_USER_PREFLIGHT_PENDING_EXTERNAL_CALLER",**expected,"restrictedBaseline":{"status":"NOT_PASS","runId":G["RESTRICTED_RUN"],"jobId":G["RESTRICTED_JOB"],"artifactId":G["RESTRICTED_ARTIFACT"],"receiptSha256":G["RESTRICTED_RECEIPT"]},"account":{"newAccount":True,"createdByOwner":True,"userSidSha256":identity[1],"localAccount":True,"nonexistingBefore":True,"builtinUsersOnly":True,"credentialRedacted":True},"token":row,"ownedUI":{"stationIdentitySha256":claim["stationIdentitySha256"],"desktopIdentitySha256":claim["desktopIdentitySha256"],"stationDescriptorSha256":claim["stationDescriptorSha256"],"desktopDescriptorSha256":claim["desktopDescriptorSha256"],"childStationIdentitySha256":proof["stationIdentitySha256"],"childDesktopIdentitySha256":proof["desktopIdentitySha256"],"ownedNonceMatched":True,"noninteractive":True,"explicitDesktop":True,"originalUnchanged":True},"profileIdentitySha256":claim["profileIdentitySha256"],"runtimeManifest":manifest,**job,"cleanup":dict.fromkeys("accountDeletedExactSid accountAbsent profileOwned profileRemoved stageOwned stageRemoved stationClosed desktopClosed originalStationRestored originalDesktopRestored allHandlesClosed".split(),True),**dict.fromkeys("externalCallerVerified cargoInvoked candidateLoaded nativeLoadAuthorized releaseAuthorized retentionAuthorized".split(),False)}
     return G["validate_preflight"](result,expected)
 if __name__=="__main__":
     try:G["require_preflight_admission"](os.environ)

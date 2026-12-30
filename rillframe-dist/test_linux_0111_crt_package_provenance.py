@@ -45,6 +45,16 @@ class Provenance(unittest.TestCase):
                 c.md5_record(x,p,b)
         with self.assertRaises(ValueError):
             c.md5_record(raw,p,b"changed")
+    def test_bounded_diagnostic(self):
+        pr=c.Progress()
+        p=next(iter(c.PINS));pr.set("object-identity",p)
+        self.assertEqual(c.failure_label(ValueError("CRT_PRIOR_HASH"),pr),
+                         "LINUX_CRT_PROVENANCE_NONPASS stage=object-identity object=gcc-crtbeginS.o reason=CRT_PRIOR_HASH")
+        self.assertNotIn("secret",c.failure_label(ValueError("/home/secret"),pr))
+        self.assertIn("reason=UNCLASSIFIED",c.failure_label(ValueError("/home/secret"),pr))
+        self.assertIn("reason=OS_ERROR errno=2",c.failure_label(FileNotFoundError(2,"/home/secret"),pr))
+        with self.assertRaises(ValueError):pr.set("secret")
+        with self.assertRaises(ValueError):pr.set("object-identity","/home/secret")
     def test_workflow_exclusive(self):
         root=pathlib.Path(__file__).resolve().parents[1]
         workflow=(root/".github/workflows/rillframe-promote.yml").read_bytes()

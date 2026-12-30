@@ -5,6 +5,7 @@ import pathlib
 import runpy
 import struct
 import tempfile
+from unittest.mock import patch, Mock
 import unittest
 
 HERE = pathlib.Path(__file__).resolve().parent
@@ -100,6 +101,68 @@ class Producer(unittest.TestCase):
                 bad=copy.deepcopy(receipt); bad["runtimeObservation"]["systemRuntime"][field]=value
                 self.seal(root,bad)
                 with self.subTest(field=field),self.assertRaises(ValueError): M["verify_evidence"](root,paths)
+
+        # Source-only mocked system failure: keep exact PE/linked evidence and no native invocation.
+        partial={**doc,"systemRuntime":None}
+        with patch.dict(R["complete_observation"].__globals__,
+                        {"system_observation":Mock(side_effect=ValueError("system unavailable"))}):
+            with self.assertRaises(ValueError):R["complete_observation"](partial,dll)
+        self.assertIsNone(partial["systemRuntime"])
+        R["validate"](partial,dll,allow_partial=True)
+        with self.assertRaises(ValueError):R["validate"](partial,dll)
+        with tempfile.TemporaryDirectory() as scratch:
+            root=pathlib.Path(scratch);receipt=self.fixture(root,"IMPORT_REVIEW_REQUIRED")
+            preflight=copy.deepcopy(doc["systemRuntime"]);preflight["observedMatchingExports"]=[]
+            receipt.update(schema="nsh-windows-0111-producer-observation-v3",
+                           dll=dll,dllSha256=dll["sha256"],runtimePowerShellPreflight=preflight,
+                           runtimeObservationPartial=partial,runtimeObservation=None,
+                           status="PRODUCER_OBSERVATION_FAILED",failedStage="runtime-import-observation",
+                           cHeaderChecks="NOT_RUN")
+            for key in ("foreignAbi","nativeRust"):receipt[key]=dict.fromkeys(receipt[key],"NOT_RUN")
+            paths={"require_no_private_paths":lambda raw:None}
+            self.seal(root,receipt)
+            verified=M["verify_evidence"](root,paths)
+            self.assertEqual(verified["runtimeObservationPartial"],partial)
+            for key,value in (("status","IMPORT_REVIEW_REQUIRED"),("failedStage","same-source-cli"),
+                              ("runtimePowerShellPreflight",None),("nativeRust",{**receipt["nativeRust"],next(iter(receipt["nativeRust"])):"PASS"})):
+                bad={**receipt,key:value};self.seal(root,bad)
+                with self.subTest(key=key),self.assertRaises(ValueError):M["verify_evidence"](root,paths)
+            # A complete v3 observation is still NOT_RUN until new independent import policy.
+            good={**receipt,"runtimeObservation":doc,"status":"IMPORT_REVIEW_REQUIRED","failedStage":None,
+                  "cHeaderChecks":"3/3 passed","foreignAbi":dict.fromkeys(receipt["foreignAbi"],"NOT_RUN_UNREVIEWED_IMPORTS"),
+                  "nativeRust":dict.fromkeys(receipt["nativeRust"],"NOT_RUN_UNREVIEWED_IMPORTS")}
+            self.seal(root,good);self.assertEqual(M["verify_evidence"](root,paths)["status"],"IMPORT_REVIEW_REQUIRED")
+            # Failure before long compile is verifiable only with no CLI/DLL/native outcome.
+            early={**receipt,"runtimePowerShellPreflight":None,"runtimeObservationPartial":None,
+                   "failedStage":"runtime-system-preflight","cli":None,"dll":None,"dllSha256":None}
+            self.seal(root,early);self.assertEqual(M["verify_evidence"](root,paths)["failedStage"],"runtime-system-preflight")
+            self.seal(root,{**early,"cli":receipt["cli"]})
+            with self.assertRaises(ValueError):M["verify_evidence"](root,paths)
+
+    def test_canonical_windows_powershell_child_has_no_ambient_module_search(self):
+        R=runpy.run_path(str(HERE/"windows-0111-runtime-observation.py"))
+        with tempfile.TemporaryDirectory() as scratch:
+            root=pathlib.Path(scratch);p=root/"WindowsPowerShell/v1.0";p.mkdir(parents=True)
+            (p/"powershell.exe").write_bytes(b"fixture")
+            for name in ("Microsoft.PowerShell.Management","Microsoft.PowerShell.Utility","Microsoft.PowerShell.Security"):
+                q=p/"Modules"/name;q.mkdir(parents=True);(q/(name+".psd1")).write_text("fixture")
+            result=Mock(returncode=0,stdout="{}",stderr="")
+            with patch.dict(R["powershell_observation"].__globals__["os"].environ,{"PSModulePath":"private/ambient","GH_TOKEN":"private-token"}), \
+                 patch.dict(R["powershell_observation"].__globals__,{"subprocess":Mock(run=Mock(return_value=result))}):
+                self.assertEqual(R["powershell_observation"](root),{})
+                called=R["powershell_observation"].__globals__["subprocess"].run.call_args
+                self.assertEqual(called.kwargs["env"]["PSModulePath"],str(p/"Modules"))
+                self.assertNotIn("GH_TOKEN",called.kwargs["env"])
+                self.assertEqual(called.args[0][0],str(p/"powershell.exe"))
+                self.assertIn("Import-Module -Name $manifest",called.args[0][-1])
+            with patch.dict(R["powershell_observation"].__globals__,{"subprocess":Mock(run=Mock(return_value=Mock(returncode=1,stdout="",stderr="PRIVATE raw error")))}):
+                with self.assertRaisesRegex(ValueError,"^Canonical Windows PowerShell signature/ACL observation failed$"):
+                    R["powershell_observation"](root)
+
+    def test_system_preflight_precedes_first_long_build(self):
+        source=(HERE/"observe-windows-0111-producer.py").read_text()
+        self.assertLess(source.index('stage = "runtime-system-preflight"'),source.index('["cargo", "build"'))
+        self.assertLess(source.index('receipt["runtimeObservationPartial"] ='),source.index('receipt["runtimeObservation"] = runtime["complete_observation"]'))
 
 
     def test_pe_exact_runtime_int_names_and_malformed_cases(self):

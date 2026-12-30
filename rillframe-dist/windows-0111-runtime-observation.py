@@ -31,22 +31,13 @@ def runtime_delta(observation):
         "required": True, "missingR4": [], "extraR4": [RUNTIME], "delayed": []}
 
 
-def validate(record, dll):
-    need(type(record) is dict and record.get("dllSha256") == dll["sha256"]
-         and record.get("module") == RUNTIME and runtime_delta(dll)
-         and record.get("nativeLoadAuthorized") is False, "Runtime proof identity/authority differs")
-    symbols = record.get("symbols")
-    need(type(symbols) is list and 1 <= len(symbols) <= 512
-         and all(type(x) is str and NAME.fullmatch(x) for x in symbols)
-         and symbols == sorted(set(symbols)), "Runtime symbol observation invalid")
-    need(set(record) == {"module", "dllSha256", "symbols", "nativeLoadAuthorized",
-                         "systemRuntime", "linkProvenance", "processSearch"}, "Unexpected runtime evidence")
-    def shape(value, keys):
-        need(type(value) is dict and set(value)==set(keys.split()), "Runtime evidence fields differ")
-    def hashsize(value, limit):
-        need(type(value["sha256"]) is str and HEX.fullmatch(value["sha256"]) is not None
-             and type(value["size"]) is int and 0<value["size"]<=limit,"Invalid runtime material identity")
-    sysr=record["systemRuntime"]
+def shape(value, keys):
+    need(type(value) is dict and set(value)==set(keys.split()), "Runtime evidence fields differ")
+def hashsize(value, limit):
+    need(type(value["sha256"]) is str and HEX.fullmatch(value["sha256"]) is not None
+         and type(value["size"]) is int and 0<value["size"]<=limit,"Invalid runtime material identity")
+
+def validate_system_runtime(sysr, symbols):
     shape(sysr,"observationOnly canonicalSystem32Handle sha256 size machine observedMatchingExports signature microsoftSignerObservation fileVersion productName acl nonTrustedDangerousAllow effectiveAccessVerified")
     hashsize(sysr,16<<20)
     need(sysr["observationOnly"] is True and sysr["canonicalSystem32Handle"] is True
@@ -71,6 +62,22 @@ def validate(record, dll):
             shape(rule,"sid rights type inherited")
             need(type(rule["sid"]) is str and type(rule["rights"]) is int and rule["type"] in ("Allow","Deny")
                  and type(rule["inherited"]) is bool,"ACL rule differs")
+
+def validate(record, dll, *, allow_partial=False):
+    need(type(record) is dict and record.get("dllSha256") == dll["sha256"]
+         and record.get("module") == RUNTIME and runtime_delta(dll)
+         and record.get("nativeLoadAuthorized") is False, "Runtime proof identity/authority differs")
+    symbols = record.get("symbols")
+    need(type(symbols) is list and 1 <= len(symbols) <= 512
+         and all(type(x) is str and NAME.fullmatch(x) for x in symbols)
+         and symbols == sorted(set(symbols)), "Runtime symbol observation invalid")
+    need(set(record) == {"module", "dllSha256", "symbols", "nativeLoadAuthorized",
+                         "systemRuntime", "linkProvenance", "processSearch"}, "Unexpected runtime evidence")
+    sysr=record["systemRuntime"]
+    if sysr is None:
+        need(allow_partial is True, "Incomplete system runtime observation")
+    else:
+        validate_system_runtime(sysr, symbols)
     link=record["linkProvenance"]
     shape(link,"observationOnly mapSha256 mapSize symbols publicSourceSha256 buildOutput exactCompilerAndLinkerProvenanceVerified")
     need(link["observationOnly"] is True and link["exactCompilerAndLinkerProvenanceVerified"] is False
@@ -193,6 +200,66 @@ def exported_runtime_symbols(raw, symbols):
     return sorted(matched)
 
 
+def powershell_observation(root):
+    ps_root = root / "WindowsPowerShell/v1.0"
+    ps = ps_root / "powershell.exe"
+    module_root = ps_root / "Modules"
+    names = ("Microsoft.PowerShell.Management", "Microsoft.PowerShell.Utility", "Microsoft.PowerShell.Security")
+    paths = [ps, module_root, *(module_root/name/(name+".psd1") for name in names)]
+    for path in paths:
+        for parent in (path, *path.parents):
+            need(not getattr(parent.lstat(), "st_file_attributes", 0) & 0x400, "Canonical PowerShell path contains reparse point")
+    need(ps.is_file() and module_root.is_dir() and all(path.is_file() for path in paths[2:]),
+         "Canonical Windows PowerShell built-ins unavailable")
+    # Do not inherit Core's module paths, GitHub tokens, or profiles.
+    env = {k: v for k, v in os.environ.items() if k.upper() in {"SYSTEMROOT","WINDIR","SYSTEMDRIVE","COMSPEC","TEMP","TMP"}}
+    env["PSModulePath"] = str(module_root)
+    env["PATH"] = os.pathsep.join((str(root), str(ps_root)))
+    script = r"""
+try {
+$ErrorActionPreference='Stop'
+[Console]::OutputEncoding=[System.Text.UTF8Encoding]::new($false)
+$PSModuleAutoloadingPreference='None'
+# Windows PowerShell's built-in manifests only, never inherited pwsh modules.
+$base=[IO.Path]::Combine($PSHOME,'Modules')
+foreach($name in @('Microsoft.PowerShell.Management','Microsoft.PowerShell.Utility','Microsoft.PowerShell.Security')) {
+  $manifest=[IO.Path]::Combine($base,$name,($name+'.psd1'))
+  Import-Module -Name $manifest -ErrorAction Stop
+}
+foreach($entry in @(@('Get-Item','Microsoft.PowerShell.Management'),@('ConvertTo-Json','Microsoft.PowerShell.Utility'),@('Get-AuthenticodeSignature','Microsoft.PowerShell.Security'),@('Get-Acl','Microsoft.PowerShell.Security'))) {
+  $cmd=Get-Command -Name $entry[0] -Module $entry[1] -ErrorAction Stop
+  if ($cmd.ModuleName -cne $entry[1]) { throw 'Canonical built-in command unavailable' }
+}
+
+$p=Join-Path ([Environment]::SystemDirectory) 'vcruntime140_1.dll'
+$s=Get-AuthenticodeSignature -LiteralPath $p
+$vi=(Get-Item -LiteralPath $p).VersionInfo
+$acl=@()
+foreach($q in @($p,[Environment]::SystemDirectory,(Split-Path -Parent ([Environment]::SystemDirectory)))) {
+  $a=Get-Acl -LiteralPath $q
+  $rules=@($a.GetAccessRules($true,$true,[System.Security.Principal.SecurityIdentifier]) | ForEach-Object {
+    @{sid=$_.IdentityReference.Value;rights=[int64]$_.FileSystemRights;type=$_.AccessControlType.ToString();inherited=$_.IsInherited}
+  })
+  $acl+=@{owner=$a.GetOwner([System.Security.Principal.SecurityIdentifier]).Value;areAccessRulesCanonical=$a.AreAccessRulesCanonical;rules=$rules}
+}
+@{status=$s.Status.ToString();signatureType=$s.SignatureType.ToString();subject=$s.SignerCertificate.Subject;issuer=$s.SignerCertificate.Issuer;
+thumbprint=$s.SignerCertificate.Thumbprint;fileVersion=$vi.FileVersion;productName=$vi.ProductName;acl=$acl} | ConvertTo-Json -Depth 7 -Compress
+
+} catch { [Console]::Error.WriteLine('SYSTEM_POWERSHELL_OBSERVATION_FAILED'); exit 1 }
+"""
+    try:
+        result = subprocess.run([str(ps), "-NoProfile", "-NonInteractive", "-Command", script],
+                                env=env, capture_output=True, timeout=45, encoding="utf-8")
+    except subprocess.SubprocessError:
+        raise ValueError("Canonical Windows PowerShell observation timed out") from None
+    need(result.returncode == 0 and 0 < len(result.stdout) <= 128 << 10 and not result.stderr.strip(),
+         "Canonical Windows PowerShell signature/ACL observation failed")
+    try:
+        return json.loads(result.stdout)
+    except ValueError:
+        raise ValueError("Canonical Windows PowerShell malformed observation") from None
+
+
 def system_observation(symbols):
     k = ctypes.WinDLL("kernel32", use_last_error=True)
     k.GetSystemDirectoryW.argtypes = [wintypes.LPWSTR, wintypes.UINT]
@@ -247,26 +314,9 @@ def system_observation(symbols):
              and struct.unpack_from("<H", raw, pe+4)[0] == 0x8664
              and struct.unpack_from("<H", raw, pe+22)[0] & 0x2000
              and struct.unpack_from("<H", raw, pe+24)[0] == 0x20b, "Runtime must be AMD64 PE32+ DLL")
-        # Query only the exact held path, no runtime DLL load. No raw machine paths in the receipt.
-        script = r"""
-$ErrorActionPreference='Stop'
-$p=Join-Path ([Environment]::SystemDirectory) 'vcruntime140_1.dll'
-$s=Get-AuthenticodeSignature -LiteralPath $p
-$vi=(Get-Item -LiteralPath $p).VersionInfo
-$acl=@()
-foreach($q in @($p,[Environment]::SystemDirectory,(Split-Path -Parent ([Environment]::SystemDirectory)))) {
-  $a=Get-Acl -LiteralPath $q
-  $rules=@($a.GetAccessRules($true,$true,[System.Security.Principal.SecurityIdentifier]) | ForEach-Object {
-    @{sid=$_.IdentityReference.Value;rights=[int64]$_.FileSystemRights;type=$_.AccessControlType.ToString();inherited=$_.IsInherited}
-  })
-  $acl+=@{owner=$a.GetOwner([System.Security.Principal.SecurityIdentifier]).Value;areAccessRulesCanonical=$a.AreAccessRulesCanonical;rules=$rules}
-}
-@{status=$s.Status.ToString();signatureType=$s.SignatureType.ToString();subject=$s.SignerCertificate.Subject;issuer=$s.SignerCertificate.Issuer;
-thumbprint=$s.SignerCertificate.Thumbprint;fileVersion=$vi.FileVersion;productName=$vi.ProductName;acl=$acl} | ConvertTo-Json -Depth 7 -Compress
-"""
-        ps = root / "WindowsPowerShell/v1.0/powershell.exe"
-        asset = json.loads(subprocess.check_output([str(ps), "-NoProfile", "-NonInteractive", "-Command", script],
-                                                  timeout=30, encoding="utf-8"))
+        # The held path is queried without a native DLL load. Canonical
+        # Windows PowerShell modules are selected in the child process only.
+        asset = powershell_observation(root)
         need(0 < k.GetFinalPathNameByHandleW(handle,actual,len(actual),0)<len(actual)
              and actual.value.casefold()==("\\\\?\\"+str(path)).casefold()
              and identity()==before and sha(held_bytes(before[3]))==sha(raw),
@@ -301,10 +351,22 @@ def search_observation(dll):
             "candidateDirCollision":(dll.parent/RUNTIME).exists(),"futureChildLoaderSearchVerified":False}
 
 
-def observe(dll, pe_observation, symbols, link_map, target, root):
+def partial_observation(dll, pe_observation, symbols, link_map, target, root):
     need(runtime_delta(pe_observation), "Unexpected import inventory; no runtime observation")
     record={"module":RUNTIME,"dllSha256":pe_observation["sha256"],"symbols":symbols,"nativeLoadAuthorized":False,
-            "systemRuntime":system_observation(symbols),"linkProvenance":link_provenance(link_map,target,root,symbols),
+            "systemRuntime":None,"linkProvenance":link_provenance(link_map,target,root,symbols),
             "processSearch":search_observation(dll)}
+    validate(record,pe_observation,allow_partial=True)
+    return record
+
+
+def complete_observation(partial, pe_observation):
+    validate(partial,pe_observation,allow_partial=True)
+    need(partial["systemRuntime"] is None,"Runtime observation is not partial")
+    record={**partial,"systemRuntime":system_observation(partial["symbols"])}
     validate(record,pe_observation)
     return record
+
+
+def observe(dll, pe_observation, symbols, link_map, target, root):
+    return complete_observation(partial_observation(dll,pe_observation,symbols,link_map,target,root),pe_observation)

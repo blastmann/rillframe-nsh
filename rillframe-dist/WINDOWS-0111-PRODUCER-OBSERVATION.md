@@ -139,3 +139,39 @@ Khronos-generated headers, CRC32C, fonts etc.); build-only scope is not approval
 or automatic exclusion. Do not invent SPDX-only notice material. Where the r4
 graph has the same archive SHA, reuse a notice only with exact bytes and
 provenance. Linked BOM and source/relink completeness remain separate gates.
+
+
+## V3: Windows PowerShell environment preflight and partial evidence
+
+Run 52652903585 (attempt one, job 162942247675) successfully compiled the
+fresh CLI and DLL, then failed at runtime-import-observation because the
+Windows PowerShell process could not autoload Microsoft.PowerShell.Security.
+An actual local read-only A/B reproduced the same CouldNotAutoloadMatchingModule
+with inherited PowerShell Core PSModulePath, and explicit import then produced
+FormatXmlUpdateException. Restricting *only the spawned Windows PowerShell
+process* to the canonical System32 WindowsPowerShell/v1.0/Modules path
+reproduced successful signature inspection. No global profile, policy or
+environment mutation is made.
+
+The v3 evidence recipe explicitly imports only the canonical Management,
+Utility and Security built-in manifests, disables module autoload, checks
+command-module identities, and uses a minimal child environment with no GitHub
+credentials or inherited PowerShell Core module search. The exact held runtime
+file, PE architecture, Authenticode and ACL query are exercised before long
+Cargo compilation. The local read-only fixed query observed a canonical AMD64
+runtime, a valid Catalog signature whose actual subject CN was Microsoft
+Windows, issuer Microsoft Windows Production PCA 2026 RSA2048-SHA256, and all
+three ACL records. The existing conservative exact Microsoft Corporation CN
+observation remained false; no new signer/path/symbol policy approval follows.
+
+A post-build query failure retains a separate, strictly validated partial
+runtime observation binding the exact DLL digest, imported symbol inventory,
+link map/source/compiler evidence candidates and process search observation.
+The systemRuntime field is null until the query completes. A partial-only
+receipt is accepted solely as PRODUCER_OBSERVATION_FAILED at
+runtime-import-observation; all native results remain NOT_RUN. The earlier
+system preflight itself is recorded separately and cannot claim imported symbol
+exports. Both older v1/v2 receipts remain readable and unchanged, and there
+remain only four metadata/checksum upload members. No binary, raw map or runtime
+copy is uploaded. Successful environment preflight is not native admission;
+the strict old 42 import rule and all authority flags remain unchanged.

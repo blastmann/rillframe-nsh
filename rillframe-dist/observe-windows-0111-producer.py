@@ -214,7 +214,7 @@ def verify_evidence(directory, paths):
     sums = "".join(f"{digest(raws[name])}  {name}\n" for name in sorted(raws)).encode("ascii")
     need(ordinary(directory / "SHA256SUMS", 1024) == sums, "Evidence digest differs")
     receipt = exact_json(raws["producer-evidence.json"])
-    need(receipt["schema"] in ("nsh-windows-0111-producer-observation-v1", "nsh-windows-0111-producer-observation-v2")
+    need(receipt["schema"] in ("nsh-windows-0111-producer-observation-v1", "nsh-windows-0111-producer-observation-v2", "nsh-windows-0111-producer-observation-v3")
          and all(receipt[key] is False for key in NEGATIVE)
          and receipt["cargoReviewSha256"] == digest(raws["cargo-review.json"])
          and receipt["workspaceAssetsSha256"] == digest(raws["workspace-asset-candidates.json"]), "Evidence authority/hash differs")
@@ -248,10 +248,35 @@ def verify_evidence(directory, paths):
         need(dll is not None and receipt["cHeaderChecks"] == "3/3 passed", "Incomplete DLL/C header observation")
     runtime = runpy.run_path(str(HERE / "windows-0111-runtime-observation.py"))
     info = receipt.get("runtimeObservation")
+    v3 = receipt["schema"].endswith("-v3")
+    preflight = receipt.get("runtimePowerShellPreflight")
+    partial = receipt.get("runtimeObservationPartial")
+    if v3:
+        need("runtimePowerShellPreflight" in receipt and "runtimeObservationPartial" in receipt, "Incomplete v3 observation fields")
+        if preflight is not None:
+            runtime["validate_system_runtime"](preflight, [])
+        if status in ("IMPORT_REVIEW_REQUIRED", "ABI_TESTS_PASSED_GRAPH_UNAPPROVED") or cli is not None:
+            need(preflight is not None and preflight["signature"]["status"] == "Valid", "Missing successful runtime PowerShell preflight")
+        if partial is not None:
+            need(dll is not None and partial["systemRuntime"] is None, "Runtime partial PE identity differs")
+            runtime["validate"](partial, dll, allow_partial=True)
+            if info is None:
+                need(status == "PRODUCER_OBSERVATION_FAILED" and receipt["failedStage"] == "runtime-import-observation"
+                     and set(receipt["foreignAbi"].values()) == set(receipt["nativeRust"].values()) == {"NOT_RUN"},
+                     "Partial runtime evidence cannot claim native execution")
+            else:
+                need({**info, "systemRuntime": None} == partial, "Complete runtime evidence differs from partial")
+        if receipt["failedStage"] == "runtime-system-preflight":
+            need(status == "PRODUCER_OBSERVATION_FAILED" and cli is None and dll is None and partial is None and info is None
+                 and set(receipt["foreignAbi"].values()) == set(receipt["nativeRust"].values()) == {"NOT_RUN"},
+                 "Runtime PowerShell preflight failure cannot claim build or native execution")
+    else:
+        need(preflight is None and partial is None, "Unexpected older runtime evidence fields")
     if info is not None:
-        need(receipt["schema"].endswith("-v2") and dll is not None, "Runtime evidence schema/PE mismatch")
+        need((v3 or receipt["schema"].endswith("-v2")) and dll is not None, "Runtime evidence schema/PE mismatch")
         runtime["validate"](info, dll)
-    if receipt["schema"].endswith("-v2") and dll is not None and runtime["runtime_delta"](dll) and status == "IMPORT_REVIEW_REQUIRED":
+        if v3:need(partial is not None, "Missing earlier partial runtime observation")
+    if (v3 or receipt["schema"].endswith("-v2")) and dll is not None and runtime["runtime_delta"](dll) and status == "IMPORT_REVIEW_REQUIRED":
         need(info is not None, "Missing exact runtime delta observation")
     if status == "IMPORT_REVIEW_REQUIRED":
         need(receipt["failedStage"] is None and not admitted
@@ -302,7 +327,8 @@ def main():
     need(rust.startswith(f"rustc {RUST} "), "Wrong producer Rust version")
     profile = tomllib.loads((ROOT / "Cargo.toml").read_text(encoding="utf-8"))["profile"]["release"]
     need(profile["lto"] == "fat" and profile["codegen-units"] == 1, "Producer release profile differs")
-    receipt = {"schema": "nsh-windows-0111-producer-observation-v2", "runtimeObservation": None, **identity, **dict.fromkeys(NEGATIVE, False),
+    receipt = {"schema": "nsh-windows-0111-producer-observation-v3", "runtimeObservation": None,
+               "runtimePowerShellPreflight": None, "runtimeObservationPartial": None, **identity, **dict.fromkeys(NEGATIVE, False),
                "r4RecipeReference": R4_RECIPE, "target": TARGET, "features": FEATURES.split(","), "rustc": rust,
                "expectedExports": list(EXPORTS), "headerSha256": HEADERS, "fixtureSourceSha256": FIXTURES,
                "cli": None, "fixtureBundles": {}, "dll": None, "dllSha256": None, "cHeaderChecks": "NOT_RUN", "foreignAbi": {},
@@ -323,8 +349,14 @@ def main():
     receipt["normalCount"] = graph["normalCount"]
     receipt["normalAndBuildCount"] = graph["normalAndBuildCount"]
     failure = None
-    stage = "same-source-cli"
+    stage = "runtime-system-preflight"
     try:
+        runtime = runpy.run_path(str(HERE / "windows-0111-runtime-observation.py"))
+        system_preflight = runtime["system_observation"]([])
+        runtime["validate_system_runtime"](system_preflight, [])
+        receipt["runtimePowerShellPreflight"] = system_preflight
+        need(system_preflight["signature"]["status"] == "Valid", "System runtime preflight signature not valid")
+        stage = "same-source-cli"
         subprocess.run(["cargo", "build", "--locked", "--release", "--target", TARGET, "-p", "nsh-cli", "--bin", "nsh"],
                        cwd=ROOT, env=env, check=True, timeout=2400)
         cli = target / TARGET / "release/nsh.exe"
@@ -361,7 +393,8 @@ def main():
             detailed = pe["inspect"](initial, expected_exports=EXPORTS, observe_imports=True, observe_runtime_symbols=True)
             symbols = detailed.pop("runtimeImportedSymbols")
             need(detailed == receipt["dll"], "Detailed PE identity differs")
-            receipt["runtimeObservation"] = runtime["observe"](dll, detailed, symbols, link_map, target / TARGET, ROOT)
+            receipt["runtimeObservationPartial"] = runtime["partial_observation"](dll, detailed, symbols, link_map, target / TARGET, ROOT)
+            receipt["runtimeObservation"] = runtime["complete_observation"](receipt["runtimeObservationPartial"], detailed)
         stage = "c-header-layouts"
         clang = Path(os.environ["LIBCLANG_PATH"]) / "clang.exe"
         need(clang.is_file(), "Hosted Clang unavailable")

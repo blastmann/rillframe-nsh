@@ -17,6 +17,10 @@ class Tests(unittest.TestCase):
             for k in ("GITHUB_REF","GITHUB_EVENT_NAME","GITHUB_RUN_ATTEMPT","GITHUB_SHA","RUNNER_ENVIRONMENT"):
                 with self.assertRaises(ValueError):D["require_admission"](env|{k:"invalid"})
         with self.assertRaises(ValueError):O["dispatch_options"]({D["MODE"]:"true"})
+    def test_descriptor_activation_exact_isolated_only(self):
+        self.assertEqual(D["POLICY_SHA256"],D["sha"](D["canonical"](D["policy"]())))
+        self.assertIsNone(D["SOURCE_FIRST_POLICY_SHA256"])
+        with self.assertRaises(ValueError):D["require_source_first_admission"]({"RF_STANDARD_USER_NATIVE_0111":"true"})
     def test_command_scope(self):
         p=D["policy"]()
         self.assertEqual(p["command"],["test","--locked","--offline","--release","--target","x86_64-pc-windows-msvc","-p","nsh-platform-windows","--lib","--no-default-features","--features",M["FEATURES"],"--no-run","--message-format=json"])

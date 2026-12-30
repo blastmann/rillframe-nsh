@@ -1,0 +1,1097 @@
+{
+  "cHeaderChecks": "3/3 passed",
+  "cargoLockSha256": "4417a2b850fec4fea659715cbe6a492040fde86a2d882fb7d459cb4b383f9a9f",
+  "cargoReviewSha256": "975e9b34f9def9ff3e6e0cf7a53c391b91665a3106b2caa4f92101e7a0719cff",
+  "cli": {
+    "sha256": "c995755d57bdb85f9fb1ada670a404ecd0aff3ad0d61d76d7ccc07edb9122af3",
+    "size": 95917056,
+    "version": "nsh 0.11.1 (a9ef3e0)"
+  },
+  "combinedGraphCandidates": {
+    "approval": false,
+    "archiveCandidates": 15,
+    "rootNoticeCandidates": 28,
+    "selectedRowsSha256": "2134899a5a050deffa328404b0880d3ce9fc92e43b2d6147616ba164ce026aca"
+  },
+  "combinedResolverReceiptSha256": "607078cd8b5ba2cbedfe30d7175ca630d510e0185664f36d47055a4ccd42fb31",
+  "combinedSourceRevision": "fdb1e991146ce5cd8cdb0c43b82997183abb104a",
+  "combinedSourceTree": "0ac582c5ae91db5cd29ac6fc92043eeb9ca89f7c",
+  "completeToolchainIdentityVerified": false,
+  "dll": {
+    "delayImports": [],
+    "exports": [
+      "nsh_desktop_embed_query_v1",
+      "nsh_desktop_embed_query_v2",
+      "nsh_desktop_embed_query_v3",
+      "nsh_windows_d3d11_target_query_v1",
+      "nsh_windows_d3d11_target_query_v2",
+      "nsh_windows_desktop_host_query_v1"
+    ],
+    "importObservation": {
+      "delayed": [],
+      "extraR4": [
+        "vcruntime140_1.dll"
+      ],
+      "missingR4": [],
+      "required": true
+    },
+    "imports": [
+      "advapi32.dll",
+      "api-ms-win-core-synch-l1-2-0.dll",
+      "api-ms-win-core-winrt-error-l1-1-0.dll",
+      "api-ms-win-core-winrt-l1-1-0.dll",
+      "api-ms-win-crt-convert-l1-1-0.dll",
+      "api-ms-win-crt-heap-l1-1-0.dll",
+      "api-ms-win-crt-math-l1-1-0.dll",
+      "api-ms-win-crt-runtime-l1-1-0.dll",
+      "api-ms-win-crt-stdio-l1-1-0.dll",
+      "api-ms-win-crt-string-l1-1-0.dll",
+      "api-ms-win-shcore-scaling-l1-1-1.dll",
+      "bcrypt.dll",
+      "bcryptprimitives.dll",
+      "combase.dll",
+      "comctl32.dll",
+      "coremessaging.dll",
+      "crypt32.dll",
+      "d2d1.dll",
+      "d3d11.dll",
+      "dcomp.dll",
+      "dwmapi.dll",
+      "dwrite.dll",
+      "dxgi.dll",
+      "gdi32.dll",
+      "imm32.dll",
+      "kernel32.dll",
+      "mfplat.dll",
+      "mfreadwrite.dll",
+      "ntdll.dll",
+      "ole32.dll",
+      "oleaut32.dll",
+      "opengl32.dll",
+      "setupapi.dll",
+      "shell32.dll",
+      "shlwapi.dll",
+      "uiautomationcore.dll",
+      "user32.dll",
+      "vcruntime140.dll",
+      "vcruntime140_1.dll",
+      "windowscodecs.dll",
+      "ws2_32.dll",
+      "wtsapi32.dll",
+      "xaudio2_8.dll"
+    ],
+    "machine": "AMD64",
+    "sha256": "1e04bd34677989a29d57c7fe958c9925fc0e1ae0cc62f2a3b77a5ee091782fad",
+    "size": 49129472
+  },
+  "dllSha256": "1e04bd34677989a29d57c7fe958c9925fc0e1ae0cc62f2a3b77a5ee091782fad",
+  "expectedExports": [
+    "nsh_desktop_embed_query_v1",
+    "nsh_desktop_embed_query_v2",
+    "nsh_desktop_embed_query_v3",
+    "nsh_windows_d3d11_target_query_v1",
+    "nsh_windows_d3d11_target_query_v2",
+    "nsh_windows_desktop_host_query_v1"
+  ],
+  "failedStage": null,
+  "features": [
+    "desktop-d3d11",
+    "net",
+    "websocket",
+    "media",
+    "webp",
+    "svg",
+    "shader",
+    "crypto",
+    "zlib"
+  ],
+  "fixtureBundles": {
+    "d3d11": {
+      "sha256": "d4a7b76c204b27f1e633442f64461325305db8a3481c3e8884fb4fdb4fa1c717",
+      "size": 481
+    },
+    "generic": {
+      "sha256": "6061e4b2ab958b08f6bc4519c4b0dfcf780d009918ed04bd7b62bed46b78cb4c",
+      "size": 680
+    }
+  },
+  "fixtureSourceSha256": {
+    "desktop-embed/App.tsx": "0a0574ba4d9bb3126a7e74b329b507c7cd027d7f0d7c38b39a55c4ae24b95959",
+    "desktop-embed/nsh.json": "a78fb8cfec9a06d3e6cb0e06cf3bbcf199ea5ecd0598bc166396270ee091b17b",
+    "windows-d3d11/App.tsx": "f64918f0f981da23062cdd5c165a97104b59180ba808d6c72f8ca94f0e45f007",
+    "windows-d3d11/nsh.json": "0bdb7ae92eaf377cac95cd0fda4457fc40e80dafba296f6bb3fa404a715cae93"
+  },
+  "foreignAbi": {
+    "test-desktop-embed.py": "NOT_RUN_UNREVIEWED_IMPORTS",
+    "test-desktop-host-r2.py": "NOT_RUN_UNREVIEWED_IMPORTS",
+    "test-desktop-host-r3.py": "NOT_RUN_UNREVIEWED_IMPORTS"
+  },
+  "headerSha256": {
+    "nsh_desktop_embed_v1.h": "2aa2496c586b965a6777c9bb9bba8ffad4e58778b55e005dffe3d380747d60bd",
+    "nsh_desktop_embed_v2.h": "5767af116cc44489cde46ff000271e4cd90205a35faa11121abd295b8f333dd8",
+    "nsh_desktop_embed_v3.h": "108d9a460466fd6ddc8ab3ed3963de7bf895de0d21f7596f01ee2eb48508cce9",
+    "nsh_windows_d3d11_target_v1.h": "3fa57449a1174215bcdde3e885de950dc661c4225fcd25ac043023754dde94e0",
+    "nsh_windows_d3d11_target_v2.h": "57781b9130e290d4279b95042dd494c6580419d55db6e44ac35bc046fa132687",
+    "nsh_windows_desktop_host_v1.h": "3d8d16076e2561732a467a87c24526ed4fb78fd4fb935e51c2e38765d5dbf732"
+  },
+  "heldSignatureObservation": {
+    "receipt": {
+      "completeTrustVerified": false,
+      "nativeLoadAuthorized": false,
+      "recipe": "a9ef3e0599e2c514f23954093611232f81e96a4f",
+      "runId": "52686722349",
+      "runtimeSha256": "a14b4a42a2c6df04d6d53a8340816023d953406f7f3d94996c7cab30c414ff63",
+      "runtimeSize": 50544,
+      "schema": "windows-0111-held-signature-observation-v1",
+      "signature": {
+        "counterSigners": [
+          {
+            "asOfFiletime": 134372401269580000,
+            "certs": [
+              {
+                "chainElementErrorStatus": 0,
+                "chainElementInfoStatus": 258,
+                "derSha256": "b7ca3df122b6f0ff952bc4ba6c6a3e491e384b6092628511532e7a5f683aba92",
+                "eku": [
+                  "1.3.6.1.5.5.7.3.8"
+                ],
+                "issuer": "UNREVIEWED_NAME_SHA256:01e5c6e0187dd17f2670ae1695077fc7ed83427ae211d4251e68503d82c0fbfe",
+                "providerError": 0,
+                "revokedReason": 0,
+                "sha1": "B7BFD8923B6DB1A1BED9C4DE5D5C212AFBD22FFF",
+                "subject": "UNREVIEWED_NAME_SHA256:020a445c7bafce8442e213f89d963c5a0285d94e520e81e0d91ed53421bced53",
+                "trustedRoot": false
+              },
+              {
+                "chainElementErrorStatus": 0,
+                "chainElementInfoStatus": 258,
+                "derSha256": "ebec1edd9e140d9c105cc62b15a915c5443ddc514a35e5773c09afb0274c7ba5",
+                "issuer": "CN=Microsoft Root Certificate Authority 2010, O=Microsoft Corporation, L=Redmond, S=Washington, C=US",
+                "providerError": 0,
+                "revokedReason": 0,
+                "sha1": "36056A5662DCADECF82CC14C8B80EC5E0BCC59A6",
+                "subject": "UNREVIEWED_NAME_SHA256:01e5c6e0187dd17f2670ae1695077fc7ed83427ae211d4251e68503d82c0fbfe",
+                "trustedRoot": false
+              },
+              {
+                "chainElementErrorStatus": 0,
+                "chainElementInfoStatus": 268,
+                "derSha256": "df545bf919a2439c36983b54cdfc903dfa4f37d3996d8d84b4c31eec6f3c163e",
+                "issuer": "CN=Microsoft Root Certificate Authority 2010, O=Microsoft Corporation, L=Redmond, S=Washington, C=US",
+                "providerError": 0,
+                "revokedReason": 0,
+                "sha1": "3B1EFD3A66EA28B16697394703A72CA340A05BD5",
+                "subject": "CN=Microsoft Root Certificate Authority 2010, O=Microsoft Corporation, L=Redmond, S=Washington, C=US",
+                "trustedRoot": true
+              }
+            ],
+            "chainErrorStatus": 0,
+            "chainInfoStatus": 256,
+            "counterSignerCount": 0,
+            "policyApiSuccess": true,
+            "policyError": 0,
+            "providerError": 0,
+            "signerType": 16,
+            "simpleChainCount": 1
+          }
+        ],
+        "noUI": true,
+        "providerFlags": 8320,
+        "signer": {
+          "asOfFiletime": 134372401269580000,
+          "certs": [
+            {
+              "chainElementErrorStatus": 0,
+              "chainElementInfoStatus": 258,
+              "derSha256": "20453e514c4f7183a20945ebc7fb2480e6232b524826a95ad7305c7e0c30db45",
+              "eku": [
+                "1.3.6.1.4.1.311.10.3.26",
+                "1.3.6.1.5.5.7.3.3"
+              ],
+              "issuer": "CN=Microsoft Windows Third Party Component CA 2013, O=Microsoft Corporation, L=Redmond, S=Washington, C=US",
+              "providerError": 0,
+              "revokedReason": 0,
+              "sha1": "FD696F80D310D74E24DCE1F5120B8C00C67DE42A",
+              "subject": "CN=Microsoft Windows Software Compatibility Publisher, O=Microsoft Corporation, L=Redmond, S=Washington, C=US",
+              "trustedRoot": false
+            },
+            {
+              "chainElementErrorStatus": 0,
+              "chainElementInfoStatus": 258,
+              "derSha256": "8ef01bb5e07987053659e039e5a72580c88c444bc1a31ab412ce81a4ad53044e",
+              "issuer": "UNREVIEWED_NAME_SHA256:dc50918f00cdc13a5de16051e4c2cf541bb690fa500c8fe6aa02d790bb92f05c",
+              "providerError": 0,
+              "revokedReason": 0,
+              "sha1": "2F5540201B5799E6A3E2131C3D05753D23879FE0",
+              "subject": "CN=Microsoft Windows Third Party Component CA 2013, O=Microsoft Corporation, L=Redmond, S=Washington, C=US",
+              "trustedRoot": false
+            },
+            {
+              "chainElementErrorStatus": 0,
+              "chainElementInfoStatus": 268,
+              "derSha256": "847df6a78497943f27fc72eb93f9a637320a02b561d0a91b09e87a7807ed7c61",
+              "issuer": "UNREVIEWED_NAME_SHA256:dc50918f00cdc13a5de16051e4c2cf541bb690fa500c8fe6aa02d790bb92f05c",
+              "providerError": 0,
+              "revokedReason": 0,
+              "sha1": "8F43288AD272F3103B6FB1428485EA3014C0BCFE",
+              "subject": "UNREVIEWED_NAME_SHA256:dc50918f00cdc13a5de16051e4c2cf541bb690fa500c8fe6aa02d790bb92f05c",
+              "trustedRoot": true
+            }
+          ],
+          "chainErrorStatus": 0,
+          "chainInfoStatus": 256,
+          "counterSignerCount": 1,
+          "policyApiSuccess": true,
+          "policyError": 0,
+          "providerError": 0,
+          "signerType": 0,
+          "simpleChainCount": 1
+        },
+        "subjectMode": "embedded",
+        "wholeChainRevocationRequested": true,
+        "winVerifyTrustStatus": 0
+      },
+      "stage": "complete",
+      "status": "REVIEW_REQUIRED"
+    },
+    "status": "REVIEW_REQUIRED"
+  },
+  "linkedBomVerified": false,
+  "linkedMaterialObservation": {
+    "receipt": {
+      "completeLinkedClosureVerified": false,
+      "dllSha256": "1e04bd34677989a29d57c7fe958c9925fc0e1ae0cc62f2a3b77a5ee091782fad",
+      "duplicateLoadedRows": 0,
+      "hashedArchiveBytes": 0,
+      "linkLogSha256": "19ff772cab4129994877f392c3cafec153b1abd479144ccdbb545d2528454cdd",
+      "linkLogSize": 169150,
+      "loadedRows": 0,
+      "mapSha256": "a56a853562d4f6128b7fb943124a532364da3b1abd177957bca1389a9b8a543d",
+      "mapSize": 61134817,
+      "mapTokenHashes": [],
+      "mapTokensTruncated": false,
+      "nativeLoadAuthorized": false,
+      "records": [],
+      "rightsApproved": false,
+      "rootObservations": {
+        "build-target": "ORDINARY",
+        "msvc-x64-libraries": "ORDINARY",
+        "rust-target-libraries": "ORDINARY"
+      },
+      "schema": "windows-0111-linked-material-observation-v2",
+      "truncated": false,
+      "unparsedLoadedRows": 0
+    },
+    "status": "REVIEW_REQUIRED"
+  },
+  "nativeRust": {
+    "access::uia::tests::get_focus_and_has_keyboard_focus_are_scoped_per_window": "NOT_RUN_UNREVIEWED_IMPORTS",
+    "access::uia::tests::is_keyboard_focusable_respects_disabled_and_focusable_prop": "NOT_RUN_UNREVIEWED_IMPORTS",
+    "cxx_guard::tests::a_call_that_returns_gives_its_value": "NOT_RUN_UNREVIEWED_IMPORTS",
+    "cxx_guard::tests::a_cxx_exception_fails_the_call_instead_of_the_process": "NOT_RUN_UNREVIEWED_IMPORTS",
+    "desktop_embed::d3d11::tests::d3d_owner_lease": "NOT_RUN_UNREVIEWED_IMPORTS",
+    "desktop_embed::host::tests::evaluation_snapshot_refuses_any_ordinary_shared_draw": "NOT_RUN_UNREVIEWED_IMPORTS",
+    "desktop_embed::host::tests::live_host_window_and_view_scoped_wake": "NOT_RUN_UNREVIEWED_IMPORTS",
+    "desktop_embed::host::tests::native_v3_close_is_owner_control_not_window_destruction": "NOT_RUN_UNREVIEWED_IMPORTS",
+    "desktop_embed::host::tests::query_layout_and_closed_lookup": "NOT_RUN_UNREVIEWED_IMPORTS",
+    "desktop_embed::options_tests::invalid_options_rejected_without_creation": "NOT_RUN_UNREVIEWED_IMPORTS",
+    "desktop_embed::options_tests::options_apply_only_initial_public_configuration": "NOT_RUN_UNREVIEWED_IMPORTS",
+    "desktop_embed::options_tests::v2_invalid_option_buffers_rejected_before_read_or_create": "NOT_RUN_UNREVIEWED_IMPORTS",
+    "desktop_embed::options_tests::v2_invalid_options_leave_no_retired_handle": "NOT_RUN_UNREVIEWED_IMPORTS",
+    "desktop_embed::options_tests::version_queries_keep_v1_and_v2_separate": "NOT_RUN_UNREVIEWED_IMPORTS",
+    "desktop_embed::v3_tests::close_control_coalesces_independent_of_full_queue": "NOT_RUN_UNREVIEWED_IMPORTS",
+    "desktop_embed::v3_tests::snapshot_guard_is_owner_thread_wide_and_resets": "NOT_RUN_UNREVIEWED_IMPORTS",
+    "desktop_embed::v3_tests::v3_separate_query_and_snapshot_bounds": "NOT_RUN_UNREVIEWED_IMPORTS",
+    "image::tests::image_callback_cancellation_during_own_tls_destruction_does_not_panic": "NOT_RUN_UNREVIEWED_IMPORTS",
+    "image::tests::image_callback_cancellation_handles_reentrancy_and_releases_borrow_before_drop": "NOT_RUN_UNREVIEWED_IMPORTS",
+    "keyboard::tests::explicit_focus_waits_for_stable_window_scope": "NOT_RUN_UNREVIEWED_IMPORTS",
+    "keyboard::tests::focus_and_tab_walk_the_focus_stops": "NOT_RUN_UNREVIEWED_IMPORTS",
+    "keyboard::tests::key_release_after_window_focus_loss_never_activates": "NOT_RUN_UNREVIEWED_IMPORTS",
+    "keyboard::tests::modal_or_alert_cancels_the_held_key_even_when_focus_returns": "NOT_RUN_UNREVIEWED_IMPORTS",
+    "keyboard::tests::pointerless_input_remains_a_tab_stop_unless_explicitly_excluded": "NOT_RUN_UNREVIEWED_IMPORTS",
+    "keyboard::tests::return_and_space_press_the_focused_control": "NOT_RUN_UNREVIEWED_IMPORTS",
+    "keyboard::tests::tab_passes_a_stop_at_no_size_and_a_hidden_focus_is_given_up": "NOT_RUN_UNREVIEWED_IMPORTS",
+    "window::tests::a_later_creation_message_keeps_the_windows_data": "NOT_RUN_UNREVIEWED_IMPORTS",
+    "window::tests::data_of_a_window_that_was_not_made_is_released": "NOT_RUN_UNREVIEWED_IMPORTS"
+  },
+  "normalAndBuildCount": 441,
+  "normalCount": 418,
+  "noticePolicyApproved": false,
+  "promotionAuthorized": false,
+  "publishEligible": false,
+  "r4RecipeReference": "490c58c3fc9d7147eb9223cd81ac7964358b586c",
+  "recipeHeadSha": "a9ef3e0599e2c514f23954093611232f81e96a4f",
+  "recipeRef": "refs/heads/dot/windows-0111-notice-candidate-intake",
+  "recipeTree": "88ce77259293e240753fd16d03f275479945b986",
+  "releaseAuthorized": false,
+  "relinkVerified": false,
+  "repository": "blastmann/rillframe-nsh",
+  "restrictedAccessObservation": {
+    "receipt": {
+      "access": [
+        {
+          "accessCheckApiSuccess": true,
+          "accessStatus": true,
+          "heldIdentitySha256": "8dcde1b56275faabc6ed271210176aa363cb144bddf88f384ff0f928c7fe3b93",
+          "impersonationIdentitySha256": "b024a323f339e055007b29bcbbdebda1d4fd66ee5b2cca36351efd709022ac85",
+          "maximumAllowedMappedAccess": 1179817,
+          "readOnlyCandidate": true,
+          "role": "runtime-file",
+          "securityDescriptorSha256": "48a7ec2cb29ee275f35e347e8b4f52fe5f33d746c07936720f4c32b4270d0180"
+        },
+        {
+          "accessCheckApiSuccess": true,
+          "accessStatus": true,
+          "heldIdentitySha256": "ea8fa3c60476b48a19e01bc84a24ff4d5e272996726b72df55b799b0bccd052c",
+          "impersonationIdentitySha256": "b024a323f339e055007b29bcbbdebda1d4fd66ee5b2cca36351efd709022ac85",
+          "maximumAllowedMappedAccess": 1179817,
+          "readOnlyCandidate": true,
+          "role": "system32-directory",
+          "securityDescriptorSha256": "38e086dad0be759e7b2ac3f5e9143e9690f3a4cf60bc8c5da2c3a63f6c0ce72b"
+        },
+        {
+          "accessCheckApiSuccess": true,
+          "accessStatus": true,
+          "heldIdentitySha256": "e8e3690669b6c5ee19bf0a45c2d3d0a162750ea8e26daaeffe9102a7d1b14aca",
+          "impersonationIdentitySha256": "b024a323f339e055007b29bcbbdebda1d4fd66ee5b2cca36351efd709022ac85",
+          "maximumAllowedMappedAccess": 1179817,
+          "readOnlyCandidate": true,
+          "role": "windows-directory",
+          "securityDescriptorSha256": "38e086dad0be759e7b2ac3f5e9143e9690f3a4cf60bc8c5da2c3a63f6c0ce72b"
+        },
+        {
+          "accessCheckApiSuccess": true,
+          "accessStatus": true,
+          "heldIdentitySha256": "17de12e2544cf822ab671e7cbd8c2987a9f957e6b5c978b9997fbc20ad760dec",
+          "impersonationIdentitySha256": "b024a323f339e055007b29bcbbdebda1d4fd66ee5b2cca36351efd709022ac85",
+          "maximumAllowedMappedAccess": 1179817,
+          "readOnlyCandidate": true,
+          "role": "candidate-file",
+          "securityDescriptorSha256": "9689247441e5505f260fe19acbb51764ad52811d43b5436b6fa8ea2d6b4ce123"
+        },
+        {
+          "accessCheckApiSuccess": true,
+          "accessStatus": true,
+          "heldIdentitySha256": "3b86bb5cd2c10dab32e5b0b663a863df08709a803d84b8054c2e42ac1d3ec1f7",
+          "impersonationIdentitySha256": "b024a323f339e055007b29bcbbdebda1d4fd66ee5b2cca36351efd709022ac85",
+          "maximumAllowedMappedAccess": 1179823,
+          "readOnlyCandidate": false,
+          "role": "candidate-directory",
+          "securityDescriptorSha256": "edf5e132cd9ba9ff665e33985342ac3499c423422dd6d350aa3f47529044a7fc"
+        }
+      ],
+      "actualChildCreated": false,
+      "candidateSha256": "1e04bd34677989a29d57c7fe958c9925fc0e1ae0cc62f2a3b77a5ee091782fad",
+      "childSearch": "NOT_RUN",
+      "completeTrustVerified": false,
+      "nativeLoadAuthorized": false,
+      "postLoadModule": "NOT_RUN",
+      "recipe": "a9ef3e0599e2c514f23954093611232f81e96a4f",
+      "runId": "52686722349",
+      "runtimeSha256": "a14b4a42a2c6df04d6d53a8340816023d953406f7f3d94996c7cab30c414ff63",
+      "schema": "windows-0111-restricted-access-observation-v1",
+      "stage": "complete",
+      "status": "REVIEW_REQUIRED",
+      "token": {
+        "impersonation": {
+          "adminEnabled": false,
+          "dangerousPrivilegesAbsent": [
+            "SeAssignPrimaryTokenPrivilege",
+            "SeBackupPrivilege",
+            "SeCreateTokenPrivilege",
+            "SeDebugPrivilege",
+            "SeImpersonatePrivilege",
+            "SeLoadDriverPrivilege",
+            "SeRestorePrivilege",
+            "SeSecurityPrivilege",
+            "SeTakeOwnershipPrivilege",
+            "SeTcbPrivilege"
+          ],
+          "effectiveStateSha256": "0e1e3a25606bb630d2f840c12a7211ff6026d0aed9d271963da196404fb88db8",
+          "identitySha256": "b024a323f339e055007b29bcbbdebda1d4fd66ee5b2cca36351efd709022ac85",
+          "restricted": true,
+          "soleBuiltinUsersRestrictingSid": true,
+          "tokenType": 2
+        },
+        "primary": {
+          "adminEnabled": false,
+          "dangerousPrivilegesAbsent": [
+            "SeAssignPrimaryTokenPrivilege",
+            "SeBackupPrivilege",
+            "SeCreateTokenPrivilege",
+            "SeDebugPrivilege",
+            "SeImpersonatePrivilege",
+            "SeLoadDriverPrivilege",
+            "SeRestorePrivilege",
+            "SeSecurityPrivilege",
+            "SeTakeOwnershipPrivilege",
+            "SeTcbPrivilege"
+          ],
+          "effectiveStateSha256": "0e1e3a25606bb630d2f840c12a7211ff6026d0aed9d271963da196404fb88db8",
+          "identitySha256": "33ad9232756e78baddba4371fb8b479e2cac0a84bb805f7eeb4bdd15e494df97",
+          "restricted": true,
+          "soleBuiltinUsersRestrictingSid": true,
+          "tokenType": 1
+        }
+      }
+    },
+    "status": "REVIEW_REQUIRED"
+  },
+  "runAttempt": 1,
+  "runId": 52686722349,
+  "runtimeObservation": {
+    "dllSha256": "1e04bd34677989a29d57c7fe958c9925fc0e1ae0cc62f2a3b77a5ee091782fad",
+    "linkProvenance": {
+      "buildOutput": [
+        {
+          "mentionsCompiler": true,
+          "mentionsGuard": true,
+          "observedGuardArchives": [
+            {
+              "name": "nsh_platform_windows_cxx_guard.lib",
+              "sha256": "95bce3f74521ce857389f3a65f1f732c1022780486abc41b5fbf38afa69fd35b",
+              "size": 4122
+            }
+          ],
+          "observedGuardCompilerCommands": [
+            {
+              "commandSha256": "ac599501dfd056796e9ae1d4d346d10209c694b7807baa21e856889a38a42156",
+              "guardExceptionFlagsObserved": true,
+              "sha256": "d8c46a127d398eba987caecda686ec54f8563774535d364a784aaffac7daadee",
+              "size": 784232
+            }
+          ],
+          "sha256": "babaa2402fe8d0367f0760602a52f2de8466c4b16ee8d66e9d91a9cbb4ed59c5",
+          "size": 18058
+        }
+      ],
+      "exactCompilerAndLinkerProvenanceVerified": false,
+      "mapSha256": "a56a853562d4f6128b7fb943124a532364da3b1abd177957bca1389a9b8a543d",
+      "mapSize": 61134817,
+      "observationOnly": true,
+      "publicSourceSha256": {
+        "crates/nsh-platform-windows/build.rs": "32d44c5a0cb50f68951beefdc98130e73297dc83f02787ff3b405b161e5b6858",
+        "crates/nsh-platform-windows/src/cxx_guard.cpp": "80ef189f8abea60b17d2bcea028ce9a49a7e23584466f26555d89061a214c666",
+        "crates/nsh-platform-windows/src/cxx_guard.rs": "19fda5a1eacae7d5fc470ff4154be0647e86cf0fd5c0fa611c6e3020c745859f"
+      },
+      "symbols": {
+        "__CxxFrameHandler4": {
+          "matchingRows": 2,
+          "objectTokens": [
+            "VCRUNTIME140_1.dll"
+          ]
+        }
+      }
+    },
+    "module": "vcruntime140_1.dll",
+    "nativeLoadAuthorized": false,
+    "processSearch": {
+      "candidateDirCollision": false,
+      "futureChildLoaderSearchVerified": false,
+      "observationOnly": true,
+      "producerPythonAlreadyLoaded": "not-observed"
+    },
+    "symbols": [
+      "__CxxFrameHandler4"
+    ],
+    "systemRuntime": {
+      "acl": [
+        {
+          "areAccessRulesCanonical": true,
+          "owner": "S-1-5-18",
+          "rules": [
+            {
+              "inherited": true,
+              "rights": 2032127,
+              "sid": "S-1-5-18",
+              "type": "Allow"
+            },
+            {
+              "inherited": true,
+              "rights": 2032127,
+              "sid": "S-1-5-32-544",
+              "type": "Allow"
+            },
+            {
+              "inherited": true,
+              "rights": 1179817,
+              "sid": "S-1-5-32-545",
+              "type": "Allow"
+            },
+            {
+              "inherited": true,
+              "rights": 1179817,
+              "sid": "S-1-15-2-1",
+              "type": "Allow"
+            },
+            {
+              "inherited": true,
+              "rights": 1179817,
+              "sid": "S-1-15-2-2",
+              "type": "Allow"
+            }
+          ]
+        },
+        {
+          "areAccessRulesCanonical": true,
+          "owner": "S-1-5-80-956008885-3418522649-1831038044-1853292631-2271478464",
+          "rules": [
+            {
+              "inherited": false,
+              "rights": 268435456,
+              "sid": "S-1-3-0",
+              "type": "Allow"
+            },
+            {
+              "inherited": false,
+              "rights": 268435456,
+              "sid": "S-1-5-18",
+              "type": "Allow"
+            },
+            {
+              "inherited": false,
+              "rights": 1245631,
+              "sid": "S-1-5-18",
+              "type": "Allow"
+            },
+            {
+              "inherited": false,
+              "rights": 268435456,
+              "sid": "S-1-5-32-544",
+              "type": "Allow"
+            },
+            {
+              "inherited": false,
+              "rights": 1245631,
+              "sid": "S-1-5-32-544",
+              "type": "Allow"
+            },
+            {
+              "inherited": false,
+              "rights": -1610612736,
+              "sid": "S-1-5-32-545",
+              "type": "Allow"
+            },
+            {
+              "inherited": false,
+              "rights": 1179817,
+              "sid": "S-1-5-32-545",
+              "type": "Allow"
+            },
+            {
+              "inherited": false,
+              "rights": 268435456,
+              "sid": "S-1-5-80-956008885-3418522649-1831038044-1853292631-2271478464",
+              "type": "Allow"
+            },
+            {
+              "inherited": false,
+              "rights": 2032127,
+              "sid": "S-1-5-80-956008885-3418522649-1831038044-1853292631-2271478464",
+              "type": "Allow"
+            },
+            {
+              "inherited": false,
+              "rights": 1179817,
+              "sid": "S-1-15-2-1",
+              "type": "Allow"
+            },
+            {
+              "inherited": false,
+              "rights": -1610612736,
+              "sid": "S-1-15-2-1",
+              "type": "Allow"
+            },
+            {
+              "inherited": false,
+              "rights": 1179817,
+              "sid": "S-1-15-2-2",
+              "type": "Allow"
+            },
+            {
+              "inherited": false,
+              "rights": -1610612736,
+              "sid": "S-1-15-2-2",
+              "type": "Allow"
+            }
+          ]
+        },
+        {
+          "areAccessRulesCanonical": true,
+          "owner": "S-1-5-80-956008885-3418522649-1831038044-1853292631-2271478464",
+          "rules": [
+            {
+              "inherited": false,
+              "rights": 268435456,
+              "sid": "S-1-3-0",
+              "type": "Allow"
+            },
+            {
+              "inherited": false,
+              "rights": 268435456,
+              "sid": "S-1-5-18",
+              "type": "Allow"
+            },
+            {
+              "inherited": false,
+              "rights": 1245631,
+              "sid": "S-1-5-18",
+              "type": "Allow"
+            },
+            {
+              "inherited": false,
+              "rights": 268435456,
+              "sid": "S-1-5-32-544",
+              "type": "Allow"
+            },
+            {
+              "inherited": false,
+              "rights": 1245631,
+              "sid": "S-1-5-32-544",
+              "type": "Allow"
+            },
+            {
+              "inherited": false,
+              "rights": -1610612736,
+              "sid": "S-1-5-32-545",
+              "type": "Allow"
+            },
+            {
+              "inherited": false,
+              "rights": 1179817,
+              "sid": "S-1-5-32-545",
+              "type": "Allow"
+            },
+            {
+              "inherited": false,
+              "rights": 268435456,
+              "sid": "S-1-5-80-956008885-3418522649-1831038044-1853292631-2271478464",
+              "type": "Allow"
+            },
+            {
+              "inherited": false,
+              "rights": 2032127,
+              "sid": "S-1-5-80-956008885-3418522649-1831038044-1853292631-2271478464",
+              "type": "Allow"
+            },
+            {
+              "inherited": false,
+              "rights": 1179817,
+              "sid": "S-1-15-2-1",
+              "type": "Allow"
+            },
+            {
+              "inherited": false,
+              "rights": -1610612736,
+              "sid": "S-1-15-2-1",
+              "type": "Allow"
+            },
+            {
+              "inherited": false,
+              "rights": 1179817,
+              "sid": "S-1-15-2-2",
+              "type": "Allow"
+            },
+            {
+              "inherited": false,
+              "rights": -1610612736,
+              "sid": "S-1-15-2-2",
+              "type": "Allow"
+            }
+          ]
+        }
+      ],
+      "canonicalSystem32Handle": true,
+      "effectiveAccessVerified": false,
+      "fileVersion": "14.52.37029.0",
+      "machine": "AMD64",
+      "microsoftSignerObservation": false,
+      "nonTrustedDangerousAllow": [
+        false,
+        false,
+        false
+      ],
+      "observationOnly": true,
+      "observedMatchingExports": [
+        "__CxxFrameHandler4"
+      ],
+      "productName": "Microsoft\u00ae Visual Studio\u00ae",
+      "sha256": "a14b4a42a2c6df04d6d53a8340816023d953406f7f3d94996c7cab30c414ff63",
+      "signature": {
+        "issuer": "CN=Microsoft Windows Third Party Component CA 2013, O=Microsoft Corporation, L=Redmond, S=Washington, C=US",
+        "signatureType": "Authenticode",
+        "status": "Valid",
+        "subject": "CN=Microsoft Windows Software Compatibility Publisher, O=Microsoft Corporation, L=Redmond, S=Washington, C=US",
+        "thumbprint": "FD696F80D310D74E24DCE1F5120B8C00C67DE42A"
+      },
+      "size": 50544
+    }
+  },
+  "runtimeObservationPartial": {
+    "dllSha256": "1e04bd34677989a29d57c7fe958c9925fc0e1ae0cc62f2a3b77a5ee091782fad",
+    "linkProvenance": {
+      "buildOutput": [
+        {
+          "mentionsCompiler": true,
+          "mentionsGuard": true,
+          "observedGuardArchives": [
+            {
+              "name": "nsh_platform_windows_cxx_guard.lib",
+              "sha256": "95bce3f74521ce857389f3a65f1f732c1022780486abc41b5fbf38afa69fd35b",
+              "size": 4122
+            }
+          ],
+          "observedGuardCompilerCommands": [
+            {
+              "commandSha256": "ac599501dfd056796e9ae1d4d346d10209c694b7807baa21e856889a38a42156",
+              "guardExceptionFlagsObserved": true,
+              "sha256": "d8c46a127d398eba987caecda686ec54f8563774535d364a784aaffac7daadee",
+              "size": 784232
+            }
+          ],
+          "sha256": "babaa2402fe8d0367f0760602a52f2de8466c4b16ee8d66e9d91a9cbb4ed59c5",
+          "size": 18058
+        }
+      ],
+      "exactCompilerAndLinkerProvenanceVerified": false,
+      "mapSha256": "a56a853562d4f6128b7fb943124a532364da3b1abd177957bca1389a9b8a543d",
+      "mapSize": 61134817,
+      "observationOnly": true,
+      "publicSourceSha256": {
+        "crates/nsh-platform-windows/build.rs": "32d44c5a0cb50f68951beefdc98130e73297dc83f02787ff3b405b161e5b6858",
+        "crates/nsh-platform-windows/src/cxx_guard.cpp": "80ef189f8abea60b17d2bcea028ce9a49a7e23584466f26555d89061a214c666",
+        "crates/nsh-platform-windows/src/cxx_guard.rs": "19fda5a1eacae7d5fc470ff4154be0647e86cf0fd5c0fa611c6e3020c745859f"
+      },
+      "symbols": {
+        "__CxxFrameHandler4": {
+          "matchingRows": 2,
+          "objectTokens": [
+            "VCRUNTIME140_1.dll"
+          ]
+        }
+      }
+    },
+    "module": "vcruntime140_1.dll",
+    "nativeLoadAuthorized": false,
+    "processSearch": {
+      "candidateDirCollision": false,
+      "futureChildLoaderSearchVerified": false,
+      "observationOnly": true,
+      "producerPythonAlreadyLoaded": "not-observed"
+    },
+    "symbols": [
+      "__CxxFrameHandler4"
+    ],
+    "systemRuntime": null
+  },
+  "runtimePowerShellPreflight": {
+    "acl": [
+      {
+        "areAccessRulesCanonical": true,
+        "owner": "S-1-5-18",
+        "rules": [
+          {
+            "inherited": true,
+            "rights": 2032127,
+            "sid": "S-1-5-18",
+            "type": "Allow"
+          },
+          {
+            "inherited": true,
+            "rights": 2032127,
+            "sid": "S-1-5-32-544",
+            "type": "Allow"
+          },
+          {
+            "inherited": true,
+            "rights": 1179817,
+            "sid": "S-1-5-32-545",
+            "type": "Allow"
+          },
+          {
+            "inherited": true,
+            "rights": 1179817,
+            "sid": "S-1-15-2-1",
+            "type": "Allow"
+          },
+          {
+            "inherited": true,
+            "rights": 1179817,
+            "sid": "S-1-15-2-2",
+            "type": "Allow"
+          }
+        ]
+      },
+      {
+        "areAccessRulesCanonical": true,
+        "owner": "S-1-5-80-956008885-3418522649-1831038044-1853292631-2271478464",
+        "rules": [
+          {
+            "inherited": false,
+            "rights": 268435456,
+            "sid": "S-1-3-0",
+            "type": "Allow"
+          },
+          {
+            "inherited": false,
+            "rights": 268435456,
+            "sid": "S-1-5-18",
+            "type": "Allow"
+          },
+          {
+            "inherited": false,
+            "rights": 1245631,
+            "sid": "S-1-5-18",
+            "type": "Allow"
+          },
+          {
+            "inherited": false,
+            "rights": 268435456,
+            "sid": "S-1-5-32-544",
+            "type": "Allow"
+          },
+          {
+            "inherited": false,
+            "rights": 1245631,
+            "sid": "S-1-5-32-544",
+            "type": "Allow"
+          },
+          {
+            "inherited": false,
+            "rights": -1610612736,
+            "sid": "S-1-5-32-545",
+            "type": "Allow"
+          },
+          {
+            "inherited": false,
+            "rights": 1179817,
+            "sid": "S-1-5-32-545",
+            "type": "Allow"
+          },
+          {
+            "inherited": false,
+            "rights": 268435456,
+            "sid": "S-1-5-80-956008885-3418522649-1831038044-1853292631-2271478464",
+            "type": "Allow"
+          },
+          {
+            "inherited": false,
+            "rights": 2032127,
+            "sid": "S-1-5-80-956008885-3418522649-1831038044-1853292631-2271478464",
+            "type": "Allow"
+          },
+          {
+            "inherited": false,
+            "rights": 1179817,
+            "sid": "S-1-15-2-1",
+            "type": "Allow"
+          },
+          {
+            "inherited": false,
+            "rights": -1610612736,
+            "sid": "S-1-15-2-1",
+            "type": "Allow"
+          },
+          {
+            "inherited": false,
+            "rights": 1179817,
+            "sid": "S-1-15-2-2",
+            "type": "Allow"
+          },
+          {
+            "inherited": false,
+            "rights": -1610612736,
+            "sid": "S-1-15-2-2",
+            "type": "Allow"
+          }
+        ]
+      },
+      {
+        "areAccessRulesCanonical": true,
+        "owner": "S-1-5-80-956008885-3418522649-1831038044-1853292631-2271478464",
+        "rules": [
+          {
+            "inherited": false,
+            "rights": 268435456,
+            "sid": "S-1-3-0",
+            "type": "Allow"
+          },
+          {
+            "inherited": false,
+            "rights": 268435456,
+            "sid": "S-1-5-18",
+            "type": "Allow"
+          },
+          {
+            "inherited": false,
+            "rights": 1245631,
+            "sid": "S-1-5-18",
+            "type": "Allow"
+          },
+          {
+            "inherited": false,
+            "rights": 268435456,
+            "sid": "S-1-5-32-544",
+            "type": "Allow"
+          },
+          {
+            "inherited": false,
+            "rights": 1245631,
+            "sid": "S-1-5-32-544",
+            "type": "Allow"
+          },
+          {
+            "inherited": false,
+            "rights": -1610612736,
+            "sid": "S-1-5-32-545",
+            "type": "Allow"
+          },
+          {
+            "inherited": false,
+            "rights": 1179817,
+            "sid": "S-1-5-32-545",
+            "type": "Allow"
+          },
+          {
+            "inherited": false,
+            "rights": 268435456,
+            "sid": "S-1-5-80-956008885-3418522649-1831038044-1853292631-2271478464",
+            "type": "Allow"
+          },
+          {
+            "inherited": false,
+            "rights": 2032127,
+            "sid": "S-1-5-80-956008885-3418522649-1831038044-1853292631-2271478464",
+            "type": "Allow"
+          },
+          {
+            "inherited": false,
+            "rights": 1179817,
+            "sid": "S-1-15-2-1",
+            "type": "Allow"
+          },
+          {
+            "inherited": false,
+            "rights": -1610612736,
+            "sid": "S-1-15-2-1",
+            "type": "Allow"
+          },
+          {
+            "inherited": false,
+            "rights": 1179817,
+            "sid": "S-1-15-2-2",
+            "type": "Allow"
+          },
+          {
+            "inherited": false,
+            "rights": -1610612736,
+            "sid": "S-1-15-2-2",
+            "type": "Allow"
+          }
+        ]
+      }
+    ],
+    "canonicalSystem32Handle": true,
+    "effectiveAccessVerified": false,
+    "fileVersion": "14.52.37029.0",
+    "machine": "AMD64",
+    "microsoftSignerObservation": false,
+    "nonTrustedDangerousAllow": [
+      false,
+      false,
+      false
+    ],
+    "observationOnly": true,
+    "observedMatchingExports": [],
+    "productName": "Microsoft\u00ae Visual Studio\u00ae",
+    "sha256": "a14b4a42a2c6df04d6d53a8340816023d953406f7f3d94996c7cab30c414ff63",
+    "signature": {
+      "issuer": "CN=Microsoft Windows Third Party Component CA 2013, O=Microsoft Corporation, L=Redmond, S=Washington, C=US",
+      "signatureType": "Authenticode",
+      "status": "Valid",
+      "subject": "CN=Microsoft Windows Software Compatibility Publisher, O=Microsoft Corporation, L=Redmond, S=Washington, C=US",
+      "thumbprint": "FD696F80D310D74E24DCE1F5120B8C00C67DE42A"
+    },
+    "size": 50544
+  },
+  "rustc": "rustc 1.99.1 (58cf8f9c3 2026-10-13)",
+  "schema": "nsh-windows-0111-producer-observation-v5",
+  "sourceCompletenessVerified": false,
+  "sourceCorrespondenceVerified": false,
+  "sourceRunAttempt": 1,
+  "sourceRunId": 52571014046,
+  "status": "IMPORT_REVIEW_REQUIRED",
+  "target": "x86_64-pc-windows-msvc",
+  "toolchainLinkFailure": null,
+  "toolchainObservation": {
+    "actualLinkerInvocationObserved": false,
+    "archiveMemberObserved": true,
+    "archiveUndefinedFh4": true,
+    "completeProvenanceVerified": false,
+    "dumpbinArchiveSymbolsSha256": "749c93ef1321ebdd9998321cf7d650365e972e105a28511eceac52c20efab727",
+    "dumpbinImportsSha256": "524b497294edb48c33d02caa3e147438df8db6629320265cf013295ecee14e9c",
+    "dumpbinObjectSymbolsSha256": "e6bcf371d82ef5ebd3247a74201bad7dc6f571c81c1f44418727be9667a878c0",
+    "finalDumpbinFh4": true,
+    "guard": {
+      "archive": {
+        "sha256": "95bce3f74521ce857389f3a65f1f732c1022780486abc41b5fbf38afa69fd35b",
+        "size": 4122
+      },
+      "archiveMemberName": "0602fb52cb66f316-cxx_guard.o",
+      "archiveMemberSha256": "007a5e871935262fb5c28fc8e25d40313c98a3d571c745145d0fb1e75f27086b",
+      "buildOutputSha256": "babaa2402fe8d0367f0760602a52f2de8466c4b16ee8d66e9d91a9cbb4ed59c5",
+      "commandSha256": "ac599501dfd056796e9ae1d4d346d10209c694b7807baa21e856889a38a42156",
+      "effectiveExceptionFlags": [
+        "/EHs",
+        "/EHc-",
+        "/Gy"
+      ],
+      "explicitFh4OverrideObserved": false,
+      "object": {
+        "sha256": "007a5e871935262fb5c28fc8e25d40313c98a3d571c745145d0fb1e75f27086b",
+        "size": 3518
+      },
+      "objectMachine": "AMD64"
+    },
+    "linkLogSha256": "19ff772cab4129994877f392c3cafec153b1abd479144ccdbb545d2528454cdd",
+    "linkLogSize": 169150,
+    "nativeLoadAuthorized": false,
+    "objectUndefinedFh4": true,
+    "observationOnly": true,
+    "peIntFh4": true,
+    "verboseCausalRows": 0
+  },
+  "toolchainPreflight": {
+    "locatorSha256": "c54f3b7c9164ea9a0db8641e81ecdda80c2664ef5a47c4191406f848cc07c662",
+    "observationOnly": true,
+    "tools": {
+      "cl.exe": {
+        "bannerSha256": "ca01b898fe1f22a5ddcae74b97796987cc86129f9bea3a01723e35a68f78b577",
+        "sha256": "d8c46a127d398eba987caecda686ec54f8563774535d364a784aaffac7daadee",
+        "size": 784232,
+        "version": "19.52.37032"
+      },
+      "dumpbin.exe": {
+        "bannerSha256": "8b1ca43fc1095b8bddfcbf9e623e6605885995da4705e284560aa2b9674d0ad4",
+        "sha256": "91fb8a48a31959b2e27a605615fe20a1fac1293a43d2aa5385a190e02363b4da",
+        "size": 23376,
+        "version": "14.52.37032.0"
+      },
+      "link.exe": {
+        "bannerSha256": "4cb8027159b0054ccf691b14a012428975578ee6567ec2aff35bf2682de70081",
+        "sha256": "5aaf9365fabd86eb2a7f3fccd85c835e1453c462a93d44270058ba583414c276",
+        "size": 3592544,
+        "version": "14.52.37032.0"
+      }
+    },
+    "toolsetConfigSha256": "ffd7b8b8e9100069d8c64df4984d8c6fef2087958dd4b91b7cc71d8468e46e8f",
+    "toolsetVersion": "14.52.37025"
+  },
+  "toolchainPreflightFailure": null,
+  "validatedSourceRevision": "2216608bb9ffe4df3b27f1dce71cb1196ec05aab",
+  "validatedSourceTree": "a8134a857dc4188b8406cdd9de3ff29a8748ede1",
+  "wireParent": "8fe45b0a3a76a084decd85a5bc91c430036db7de",
+  "wireParentTree": "ea58bd32baa7262f761e17b05933f40351df1749",
+  "workflowPath": ".github/workflows/rillframe-windows-desktop-release-r2.yml",
+  "workspaceAssetsSha256": "4172b2c8e3738e1472fa2cfec3dac729e3bf3187d0736d423598ed26cf9c0c2c"
+}

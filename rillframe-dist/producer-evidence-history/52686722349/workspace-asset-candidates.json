@@ -1,0 +1,38 @@
+{
+  "claim": "Public selected workspace tracked asset candidates only; not linked/native inventory",
+  "files": [
+    {
+      "gitBlob": "5049e84223c0d169211944df523ffe863a9a82b2",
+      "path": "crates/nsh-platform-windows/tests/fonts/Inter-Black-Subset.ttf",
+      "size": 1200
+    },
+    {
+      "gitBlob": "360c7de2bf395076b442472d91a0a5a16b3374d0",
+      "path": "crates/nsh-platform-windows/tests/fonts/Inter-Display-Subset.ttf",
+      "size": 1292
+    },
+    {
+      "gitBlob": "78c6fae19d017cdc8c653a486748f65b97910282",
+      "path": "crates/nsh-platform-windows/tests/fonts/Inter-Regular-Subset.ttf",
+      "size": 1196
+    },
+    {
+      "gitBlob": "cc94944a25e005a3afe4a845dec487f24d6811a6",
+      "path": "crates/nsh-platform-windows/tests/fonts/InterVariable-Stat-Subset.ttf",
+      "size": 2848
+    }
+  ],
+  "roots": [
+    "crates/nsh-base",
+    "crates/nsh-core",
+    "crates/nsh-engine",
+    "crates/nsh-gpu",
+    "crates/nsh-i18n",
+    "crates/nsh-js",
+    "crates/nsh-macros",
+    "crates/nsh-package",
+    "crates/nsh-platform-windows",
+    "crates/nsh-updater"
+  ],
+  "unmatchedWorkspacePackages": []
+}

@@ -22,6 +22,13 @@ COMBINED_RESOLVER = "607078cd8b5ba2cbedfe30d7175ca630d510e0185664f36d47055a4ccd4
 COMBINED_REF = "refs/heads/dot/windows-0111-notice-candidate-intake"
 COMBINED_SCHEMA = "nsh-windows-0111-producer-observation-v4"
 WIRE_SCHEMA = "nsh-windows-0111-producer-observation-v5"
+V6_SCHEMA = "nsh-windows-0111-producer-observation-v6"
+V6_PARENT = "a9ef3e0599e2c514f23954093611232f81e96a4f"
+V6_PARENT_TREE = "88ce77259293e240753fd16d03f275479945b986"
+# Filled with exact reviewed non-self material hashes below before sealing.
+V6_MATERIAL_FILES = {'.github/workflows/rillframe-windows-desktop-release-r2.yml': '0a3fe4b7385a43c602e2e557db949bccea2d6375cd6d4492c0c4b660fb4db6d4', 'rillframe-dist/WINDOWS-0111-DIRECT-LINK-AND-STAGE-CANDIDATE.md': '1848c9f1a17b02d0a47ac873e05e9acf858fd3915211f7c73ded54e6e4b55aa6', 'rillframe-dist/observe-windows-desktop-prelink.py': 'cf1c3353b80619d0518ae005333df9ac86a6de1c5d4e2266ecf793bb972f1f1b', 'rillframe-dist/producer-evidence-history/52686722349/SHA256SUMS': '68c4bdc4bca4d5d61bef7ae3fef5c4a50bd27bb31fd9d39d2624577cc7ec922c', 'rillframe-dist/producer-evidence-history/52686722349/cargo-review.json': '975e9b34f9def9ff3e6e0cf7a53c391b91665a3106b2caa4f92101e7a0719cff', 'rillframe-dist/producer-evidence-history/52686722349/producer-evidence.json': 'e433c833bd2229964c0b6f95ae9763bc6fb493710160242aaa5423166bf0519f', 'rillframe-dist/producer-evidence-history/52686722349/workspace-asset-candidates.json': '4172b2c8e3738e1472fa2cfec3dac729e3bf3187d0736d423598ed26cf9c0c2c', 'rillframe-dist/project-windows-desktop-link-witness.py': 'e83459973f6b15a4a3e030d20434c724caeed66c2062aa556d578c24a41310f1', 'rillframe-dist/test-windows-0111-final-link-proof.py': '747045d756db98bdaa5f8cebdcda54ef6d41158095a32fcbd66e977f8c69ab42', 'rillframe-dist/test-windows-0111-v6-validation.py': '2d45a1799f7f2b0c79cefc906878095a9b8f4d27043d112afc4177c05cd15d57', 'rillframe-dist/windows-0111-evidence-trust-wrapper.py': '0ec6ad0b47e5dfdd45b23aef9d70754aed3a4384f36b3a23a1e62cf83b2a4e8f', 'rillframe-dist/windows-0111-final-link-proof.py': '86b7d06c3fc4cf9d5853586bc4197655559f3dbed203f22e277876b829117c34', 'rillframe-dist/windows-0111-restricted-access-observation.py': 'bb508a0fa7e612c0d42be66b704e3ead4a88af5fd4462956b0c811428159813c', 'rillframe-dist/windows-0111-trust-observation-helper.py': '332427644ab2bf71f05f27bb58bf1e06844562b5ce529a94e221cba39b599d9d', 'rillframe-dist/windows-0111-v6-validation.py': '635043f3d54eea621a1ade431ad151d49c8e494400931cf69c6a77d00b47652e', 'rillframe-dist/windows-desktop-prelink-proxy.rs': '12cb60e13db14ca28e66dd5c104e6b4fc4ca92fdf008d1d29a0da07f0af8ae25'}
+V6_PATHS = set(V6_MATERIAL_FILES) | {'rillframe-dist/observe-windows-0111-producer.py'}
+
 FIRST_V4_RECIPE = "10a3c8518c06941464098bf2a3e75c780dad21cb"
 FIRST_V4_TREE = "c337d39c4be46bce58bbffed428f214068c82b76"
 PREVIOUS_RECIPE = "cd460f3c7c8a1dbd3b5e4c5cc5323cd35a042462"
@@ -160,6 +167,14 @@ def validate_fixture_compiler_version(version, head):
 
 def attest_commit_paths(head):
     need(type(head) is str and COMMIT.fullmatch(head),"Invalid receipt commit identity")
+    if head!=V6_PARENT and run(["git","rev-parse",head+"^"])==V6_PARENT:
+        attest_commit_paths(V6_PARENT)
+        need(run(["git","rev-parse",V6_PARENT+"^{tree}"])==V6_PARENT_TREE,"V6 base tree differs")
+        need(set(run(["git","diff","--name-only",V6_PARENT,head]).splitlines())==V6_PATHS,"V6 exact evidence-only paths differ")
+        for path,expected in V6_MATERIAL_FILES.items():
+            raw=subprocess.check_output(["git","show",head+":"+path],cwd=ROOT,timeout=30)
+            need(digest(raw)==expected,"V6 exact reviewed evidence material changed")
+        return
     need(run(["git", "rev-parse", SOURCE + "^{tree}"]) == SOURCE_TREE, "Previously validated source tree differs")
     subprocess.run(["git", "merge-base", "--is-ancestor", SOURCE, head], cwd=ROOT, check=True, timeout=30)
     need(run(["git", "rev-parse", head+"^"]) == WIRE_PARENT and run(["git", "rev-parse", WIRE_PARENT+"^{tree}"]) == WIRE_PARENT_TREE and run(["git", "rev-parse", WIRE_PARENT+"^"]) == WIRE_BASE and run(["git","rev-parse",WIRE_BASE+"^{tree}"])==WIRE_BASE_TREE and run(["git","rev-parse",WIRE_BASE+"^"])==PROOF_PARENT and run(["git", "rev-parse", PROOF_PARENT+"^{tree}"]) == PROOF_PARENT_TREE and run(["git", "rev-parse", PROOF_PARENT+"^"]) == PREVIOUS_RECIPE and run(["git", "rev-parse", PREVIOUS_RECIPE+"^{tree}"]) == PREVIOUS_RECIPE_TREE and run(["git", "rev-parse", PREVIOUS_RECIPE+"^"]) == FIRST_V4_RECIPE and run(["git", "rev-parse", FIRST_V4_RECIPE+"^{tree}"]) == FIRST_V4_TREE and run(["git", "rev-parse", FIRST_V4_RECIPE+"^"]) == COMBINED and run(["git", "rev-parse", COMBINED+"^{tree}"]) == COMBINED_TREE,
@@ -177,7 +192,8 @@ def attest_commit_paths(head):
 def attest_source_paths():
     head=run(["git","rev-parse","HEAD"])
     attest_commit_paths(head)
-    for path in set(COMBINED_SOURCE_FILES)|set(WIRE_MATERIAL_FILES)|{"rillframe-dist/observe-windows-0111-producer.py","rillframe-dist/test-windows-0111-producer-observation.py"}:
+    v6=(head!=V6_PARENT and run(["git","rev-parse",head+"^"])==V6_PARENT)
+    for path in set(COMBINED_SOURCE_FILES)|set(WIRE_MATERIAL_FILES)|({*V6_PATHS} if v6 else set())|{"rillframe-dist/observe-windows-0111-producer.py","rillframe-dist/test-windows-0111-producer-observation.py"}:
         raw=subprocess.check_output(["git","show",head+":"+path],cwd=ROOT,timeout=30)
         need(digest((ROOT/path).read_bytes().replace(b"\r\n",b"\n"))==digest(raw.replace(b"\r\n",b"\n")),"Combined tracked working source differs")
     need(not run(["git", "status", "--porcelain", "--untracked-files=all"]), "Candidate checkout not clean")
@@ -315,13 +331,14 @@ def verify_evidence(directory, paths, *, expected_recipe=None):
     sums = "".join(f"{digest(raws[name])}  {name}\n" for name in sorted(raws)).encode("ascii")
     need(ordinary(directory / "SHA256SUMS", 1024) == sums, "Evidence digest differs")
     receipt = exact_json(raws["producer-evidence.json"])
-    need(receipt["schema"] in ("nsh-windows-0111-producer-observation-v1", "nsh-windows-0111-producer-observation-v2", "nsh-windows-0111-producer-observation-v3", COMBINED_SCHEMA, WIRE_SCHEMA)
+    need(receipt["schema"] in ("nsh-windows-0111-producer-observation-v1", "nsh-windows-0111-producer-observation-v2", "nsh-windows-0111-producer-observation-v3", COMBINED_SCHEMA, WIRE_SCHEMA, V6_SCHEMA)
          and all(receipt[key] is False for key in NEGATIVE)
          and receipt["cargoReviewSha256"] == digest(raws["cargo-review.json"])
          and receipt["workspaceAssetsSha256"] == digest(raws["workspace-asset-candidates.json"]), "Evidence authority/hash differs")
     graph = exact_json(raws["cargo-review.json"])
-    v5 = receipt["schema"] == WIRE_SCHEMA
-    v4 = receipt["schema"] in (COMBINED_SCHEMA,WIRE_SCHEMA)
+    v6 = receipt["schema"] == V6_SCHEMA
+    v5 = receipt["schema"] in (WIRE_SCHEMA,V6_SCHEMA)
+    v4 = receipt["schema"] in (COMBINED_SCHEMA,WIRE_SCHEMA,V6_SCHEMA)
     expected_lock = LOCK if v4 else LEGACY_LOCK
     if v4:
         need(receipt["combinedSourceRevision"]==COMBINED and receipt["combinedSourceTree"]==COMBINED_TREE and receipt["combinedResolverReceiptSha256"]==COMBINED_RESOLVER and receipt["recipeRef"]==COMBINED_REF, "Combined receipt source differs")
@@ -416,7 +433,7 @@ def verify_evidence(directory, paths, *, expected_recipe=None):
              and all(type(x) is str and COMMIT.fullmatch(x) for x in expected_recipe)
              and (receipt["recipeHeadSha"],receipt["recipeTree"])==expected_recipe
              and (run(["git","rev-parse","HEAD"]),run(["git","rev-parse","HEAD^{tree}"]))==expected_recipe
-             and receipt["wireParent"]==WIRE_PARENT and receipt["wireParentTree"]==WIRE_PARENT_TREE,
+             and receipt["wireParent"]==(V6_PARENT if v6 else WIRE_PARENT) and receipt["wireParentTree"]==(V6_PARENT_TREE if v6 else WIRE_PARENT_TREE),
              "Exact reviewed wire receipt head/tree differs")
         # Full same-commit allowlist, independently reviewed evidence blobs,
         # clean checkout and exact product source/lock; a same-parent sibling is
@@ -426,7 +443,7 @@ def verify_evidence(directory, paths, *, expected_recipe=None):
         sig=receipt["heldSignatureObservation"];access=receipt["restrictedAccessObservation"];linked=receipt["linkedMaterialObservation"]
         signature_attempted=preflight is not None and preflight["signature"]["status"]=="Valid"
         pe_attempted=dll is not None
-        for mode,wrapped,attempted in (("signature",sig,signature_attempted),("access",access,pe_attempted),("linked",linked,pe_attempted)):
+        for mode,wrapped,attempted in (("signature",sig,signature_attempted),("access-stage" if v6 else "access",access,pe_attempted),("linked",linked,pe_attempted)):
             wire["validate_envelope"](mode,wrapped,receipt["recipeHeadSha"],str(receipt["runId"]),preflight,receipt["dllSha256"],graph["packages"],attempted=attempted)
         if linked["status"]=="REVIEW_REQUIRED":
             observed=linked["receipt"]
@@ -435,6 +452,9 @@ def verify_evidence(directory, paths, *, expected_recipe=None):
             if partial is not None:need(observed["mapSha256"]==partial["linkProvenance"]["mapSha256"] and observed["mapSize"]==partial["linkProvenance"]["mapSize"],"Linked map differs from runtime observation")
     else:
         need(not any(k in receipt for k in ("heldSignatureObservation","restrictedAccessObservation","linkedMaterialObservation","wireParent","wireParentTree")),"Unexpected historical trust/link fields")
+    if v6:
+        runpy.run_path(str(HERE/"windows-0111-v6-validation.py"))["validate_v6"](receipt)
+    else:need(not any(k in receipt for k in ("directRootLink","stagedCandidate")),"Unexpected v6 observation fields")
     if v4:
         verify_v4_execution(receipt)
         final_tool=receipt["toolchainObservation"]
@@ -496,7 +516,7 @@ def main():
     profile = tomllib.loads((ROOT / "Cargo.toml").read_text(encoding="utf-8"))["profile"]["release"]
     need(profile["lto"] == "fat" and profile["codegen-units"] == 1, "Producer release profile differs")
     wire=runpy.run_path(str(HERE/"windows-0111-evidence-trust-wrapper.py"))
-    receipt = {"schema": WIRE_SCHEMA, "wireParent":WIRE_PARENT,"wireParentTree":WIRE_PARENT_TREE,"heldSignatureObservation":wire["envelope"](),"restrictedAccessObservation":wire["envelope"](),"linkedMaterialObservation":wire["envelope"](), "runtimeObservation": None, "toolchainPreflight": None, "toolchainObservation": None, "toolchainPreflightFailure": None, "toolchainLinkFailure": None,
+    receipt = {"schema": V6_SCHEMA, "wireParent":V6_PARENT,"wireParentTree":V6_PARENT_TREE,"directRootLink":None,"stagedCandidate":None,"heldSignatureObservation":wire["envelope"](),"restrictedAccessObservation":wire["envelope"](),"linkedMaterialObservation":wire["envelope"](), "runtimeObservation": None, "toolchainPreflight": None, "toolchainObservation": None, "toolchainPreflightFailure": None, "toolchainLinkFailure": None,
                "runtimePowerShellPreflight": None, "runtimeObservationPartial": None, **identity, **dict.fromkeys(NEGATIVE, False),
                "r4RecipeReference": R4_RECIPE, "target": TARGET, "features": FEATURES.split(","), "rustc": rust,
                "expectedExports": list(EXPORTS), "headerSha256": HEADERS, "fixtureSourceSha256": FIXTURES,
@@ -557,19 +577,35 @@ def main():
         need(sha_file(cli) == receipt["cli"]["sha256"], "Fixture compiler changed")
         stage = "locked-dll"
         switches = ["--locked", "--release", "--target", TARGET, "-p", "nsh-platform-windows", "--lib", "--no-default-features", "--features", FEATURES]
+        need(not any(key.upper() in {"__CARGO_DEFAULT_LIB_METADATA","CARGO_BUILD_BUILD_DIR","CARGO_UNSTABLE_BUILD_DIR_NEW_LAYOUT"} for key in env),"Unexpected alternate Cargo output layout")
         link_map = work / "desktop-link.map"
-        link_log=work/"desktop-link-output.txt"
-        link_env=dict(env, RUSTC_LOG="rustc_codegen_ssa::back::link=info", CARGO_TERM_COLOR="never")
-        toolchain["bounded_command"](["cargo", "rustc", *switches, "--crate-type", "cdylib", "--", "-C", f"link-arg=/MAP:{link_map}", "-C", "link-arg=/VERBOSE:LIB"], ROOT, link_env, link_log, toolchain["MAX_LOG"], 2400)
+        final_link=runpy.run_path(str(HERE/"windows-0111-final-link-proof.py"))
+        compiler=Path(env["RUSTC"]).resolve(strict=True)
+        need(compiler.is_absolute() and compiler.name.casefold()=="rustc.exe","Exact compiler path absent")
+        compiler_body=ordinary(compiler,64<<20);compiler_meta={"bytes":len(compiler_body),"sha256":digest(compiler_body)}
+        del compiler_body
+        proxy,link_env,real_meta,proxy_meta,compiler_meta,stage_anchor=final_link["prepare"](work,ROOT,target,env,tool_paths["link.exe"],receipt["toolchainPreflight"]["tools"]["link.exe"],compiler,compiler_meta)
+        link_env=dict(link_env,CARGO_TERM_COLOR="never")
+        cargo_log=work/"cargo-root-link-output.txt"
         dll = target / TARGET / "release/nsh_platform_windows.dll"
+        # Root-only override; actual dependencies keep exact real linker. Raw
+        # direct log and argv stay entirely in owned hosted scratch.
+        with final_link["held_compiled_proxy"](work,proxy,proxy_meta,stage_anchor) as proxy_scope:
+            toolchain["bounded_command"](["cargo", "rustc", *switches, "--crate-type", "cdylib", "--", "-C", f"linker={proxy}", "-C", f"link-arg=/MAP:{link_map}", "-C", "link-arg=/VERBOSE:LIB"], ROOT, link_env, cargo_log, toolchain["MAX_LOG"], 2400)
+            direct,link_log=final_link["finish"](work,dll,link_map,real_meta,proxy_meta,proxy_scope=proxy_scope)
+        # Only accept after the actual held proxy context rechecks on exit.
+        receipt["directRootLink"]={**direct,"compilerExecutable":compiler_meta,"compilerVersion":rust}
+        stage = "static-pe"
         initial = ordinary(dll, MAX_DLL)
         paths["require_no_private_paths"](initial, env)
         need(link_map.is_file() and 0 < link_map.stat().st_size <= 64 << 20, "Missing bounded link map")
-        stage = "static-pe"
-        receipt["dll"] = pe["inspect"](initial, expected_exports=EXPORTS, observe_imports=True)
-        receipt["dllSha256"] = digest(initial)
-        need(receipt["dllSha256"] == receipt["dll"]["sha256"], "Static PE digest differs")
-        receipt["restrictedAccessObservation"]=wire["bounded_helper"]("access",head,str(identity["runId"]),system_preflight,env,work,candidate_path=dll,candidate_sha=receipt["dllSha256"])
+        inspected=pe["inspect"](initial, expected_exports=EXPORTS, observe_imports=True)
+        need(digest(initial)==inspected["sha256"]==direct["rootDll"]["sha256"],"Direct/PE DLL identity differs")
+        staged,access=final_link["stage_candidate"](work,dll,inspected["sha256"],env,stage_anchor=stage_anchor,
+            observe=lambda path:wire["bounded_helper"]("access-stage",head,str(identity["runId"]),system_preflight,env,work,candidate_path=path,candidate_sha=inspected["sha256"]))
+        receipt["stagedCandidate"]={"status":"PROTECTED_DACL_STAGED_BYTES_MATCH","sha256":inspected["sha256"],"size":inspected["size"],"nativeLoadAuthorized":False,"completeTrustVerified":False}
+        receipt["dll"]=inspected;receipt["dllSha256"]=inspected["sha256"]
+        receipt["restrictedAccessObservation"]=access
         receipt["linkedMaterialObservation"]=wire["linked_observation"](link_log,link_map,receipt["dllSha256"],graph,target,tool_paths,env,ordinary)
         runtime = runpy.run_path(str(HERE / "windows-0111-runtime-observation.py"))
         symbols=[]
@@ -583,6 +619,10 @@ def main():
         stage = "toolchain-link-observation"
         try:
             receipt["toolchainObservation"] = toolchain["capture"](tool_paths, receipt["toolchainPreflight"], target/TARGET, work, env, dll, link_log, symbols)
+            # Direct root-link receipt is exact actual process evidence, not
+            # a rustc log heuristic. Keep complete provenance authority false.
+            receipt["toolchainObservation"]["actualLinkerInvocationObserved"]=True
+            receipt["toolchainObservation"]["verboseCausalRows"]=direct["verboseProjection"]["fh4AdjacentCausalCandidates"]
         except toolchain["CaptureFailure"] as problem:
             receipt["toolchainLinkFailure"]=problem.observation
             raise
@@ -604,7 +644,7 @@ def main():
             receipt["foreignAbi"] = {name: "NOT_RUN_UNREVIEWED_PROVENANCE" for name, _, _ in FOREIGN}
             receipt["nativeRust"] = {name: "NOT_RUN_UNREVIEWED_PROVENANCE" for name in (*source_tests["TESTS"], source_tests["D3D_FIXTURE_TEST"])}
         stage = "post-observation-integrity"
-        need(sha_file(dll) == receipt["dllSha256"], "Observed DLL changed")
+        need(sha_file(dll) == sha_file(staged) == receipt["dllSha256"], "Observed/staged DLL changed")
         attest_source_paths()
     except (OSError, ValueError, subprocess.SubprocessError, KeyError) as problem:
         failure = problem

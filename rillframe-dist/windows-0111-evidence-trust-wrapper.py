@@ -25,6 +25,9 @@ def validate_body(mode,doc,recipe,runid,runtime,candidate,packages):
         module=runpy.run_path(str(HERE/"windows-0111-restricted-access-observation.py"))
         module["validate_access_observation"](doc,recipe,runid,candidate)
         need(doc["runtimeSha256"] in (None,runtime["sha256"]),"cross-host/runtime identity")
+    elif mode=="access-stage":
+        runpy.run_path(str(HERE/"windows-0111-v6-validation.py"))["validate_stage_access"](doc,recipe,runid,candidate)
+        need(doc["access"]["runtimeSha256"] in (None,runtime["sha256"]),"cross-host/runtime identity")
     else:
         need(mode=="linked","mode")
         module=runpy.run_path(str(HERE/"windows-0111-linked-material-observation.py"))
@@ -85,7 +88,7 @@ def bounded_helper(mode,recipe,runid,runtime,env,work,*,candidate_path=None,cand
         if key in safe and safe[key]!=v:return envelope("UNAVAILABLE_HELPER")
         safe[key]=v
     args=[sys.executable,"-I","-B",str(HERE/"windows-0111-trust-observation-helper.py"),mode,recipe,runid]
-    if mode=="access":args.extend([str(candidate_path),candidate_sha])
+    if mode in ("access","access-stage"):args.extend([str(candidate_path),candidate_sha])
     try:
         proc=runner(args,cwd=work,env=safe,capture_output=True,timeout=120)
     except subprocess.TimeoutExpired:return envelope("UNAVAILABLE_TIMEOUT")

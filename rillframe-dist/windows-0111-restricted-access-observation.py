@@ -192,7 +192,7 @@ class APIs:
             return {"securityDescriptorSha256":policy_hash,"accessCheckApiSuccess":bool(result),"accessStatus":bool(ok) if result else False,
                     "maximumAllowedMappedAccess":int(allowed.value) if result else 0,"readOnlyCandidate":bool(result and ok and mapped_readonly(int(allowed.value)))}
         finally:need(self.free(sd) is None,"descriptor-free")
-def observe_access(candidate_path,candidate_sha,recipe,run_id,apis_factory=APIs):
+def observe_access(candidate_path,candidate_sha,recipe,run_id,apis_factory=APIs,*,parent_observer=None):
     valid=(all(type(x) is str for x in (recipe,run_id,candidate_sha)) and re.fullmatch(r"[0-9a-f]{40}",recipe) and re.fullmatch(r"[1-9][0-9]{0,18}",run_id) and HEX.fullmatch(candidate_sha))
     receipt={"schema":"windows-0111-restricted-access-observation-v1","recipe":recipe if valid else None,"runId":run_id if valid else None,"candidateSha256":candidate_sha if valid else None,"runtimeSha256":None,
              "nativeLoadAuthorized":False,"completeTrustVerified":False,"actualChildCreated":False,"childSearch":"NOT_RUN","postLoadModule":"NOT_RUN","status":"REVIEW_REQUIRED","stage":"identity","token":None,"access":[]}
@@ -214,6 +214,7 @@ def observe_access(candidate_path,candidate_sha,recipe,run_id,apis_factory=APIs)
             for role,(handle,fingerprint,_) in held.items():
                 row=a.effective_access(handle,imp)
                 receipt["access"].append({"role":role,"heldIdentitySha256":fingerprint,"impersonationIdentitySha256":impstate["identitySha256"],**row})
+            if parent_observer is not None:parent_observer(Path(candidate_path),a,imp,impstate,mapped_readonly)
         receipt["stage"]="complete"
     except Stop as ex:receipt["stage"]=ex.stage
     except (OSError,ValueError,TypeError,AttributeError,UnicodeError):receipt["stage"]="api-failure"

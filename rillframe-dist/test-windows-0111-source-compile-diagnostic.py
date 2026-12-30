@@ -20,6 +20,7 @@ class Tests(unittest.TestCase):
         p=D["policy"]()
         self.assertEqual(p["command"],["test","--locked","--offline","--release","--target","x86_64-pc-windows-msvc","-p","nsh-platform-windows","--lib","--no-default-features","--features",M["FEATURES"],"--no-run","--message-format=json"])
         self.assertEqual((p["coldOwnedJobSeconds"],p["cargoChildSeconds"]),(3600,3500))
+        self.assertEqual(set(p["toolPins"]),{"cargoActual","cargoProxy","python","rustc","cl.exe","dumpbin.exe","link.exe"})
         self.assertTrue(all(p[k] is False for k in ("productBuildAuthorized","nativeLoadAuthorized","testExecutionAuthorized","releaseAuthorized")))
     def test_message_redaction(self):
         secret=r"C:\Users\Secret\private-token"
@@ -47,6 +48,20 @@ class Tests(unittest.TestCase):
         self.assertEqual(D["validate_capture"](row,body),row)
         for update in ({"rootExitCode":None},{"jobActiveProcesses":1},{"forcedTermination":True},{"stdoutSha256":"a"*64},{"stderrEof":False}):
             with self.assertRaises(ValueError):D["validate_capture"](row|update,body)
+    def test_post_job_readback_absent_or_invalid(self):
+        raw=D["canonical"]({"reason":"compiler-message","message":{"level":"error","code":{"code":"E0599"},"message":"private path"}})
+        with tempfile.TemporaryDirectory() as td:
+            work=Path(td).resolve(); stage=work/"source-native-compile";stage.mkdir();(stage/"cargo-json.log").write_bytes(raw);(stage/"cargo-stderr.log").write_bytes(b"LNK1120")
+            for body in (b"",b"not-json"):
+                row={"rootExitCode":2,"rootIdentitySha256":"b"*64,"jobAssigned":True,"jobTotalProcesses":5,"jobActiveProcesses":0,"stdoutEof":True,"stderrEof":True,"naturalDrain":True,"forcedTermination":False,"postCleanupActiveProcesses":None,"postCleanupTotalProcesses":None,"failedStage":None,"stdoutBytes":len(body),"stdoutSha256":D["sha"](body),"stderrBytes":0,"stderrSha256":D["sha"](b"")}
+                result,compile=D["post_job_readback"](row,body,work)
+                self.assertIsNone(compile);self.assertEqual(result["drain"],"NATURAL");self.assertEqual(result["childResultStatus"],"INVALID" if body else "ABSENT")
+                self.assertEqual(result["streams"]["cargoMessages"]["errorRows"][0]["rustCode"],"E0599");self.assertNotIn(b"private path",D["canonical"](result))
+                failed=row|{"naturalDrain":False,"jobActiveProcesses":1,"failedStage":"deadline"}
+                with patch.dict(D["post_job_readback"].__globals__,{"file_summary":lambda *a: self.fail("live readback")}):
+                    result,compile=D["post_job_readback"](failed,body,work);self.assertIsNone(result["streams"]);self.assertIsNone(compile)
+                result,compile=D["post_job_readback"](failed|{"forcedTermination":True,"postCleanupActiveProcesses":0,"postCleanupTotalProcesses":5},body,work)
+                self.assertEqual(result["drain"],"CONTROLLED_FAILURE_CLEANUP");self.assertIsNone(compile);self.assertEqual(result["streams"]["cargoStderr"]["sha256"],D["sha"](b"LNK1120"))
     def test_workflow(self):
         w=(H.parent/".github/workflows/rillframe-windows-desktop-release-r2.yml").read_text()
         self.assertIn("observe_0111_source_compile_diagnostic:",w);self.assertIn("!inputs.observe_0111_source_compile_diagnostic",w)

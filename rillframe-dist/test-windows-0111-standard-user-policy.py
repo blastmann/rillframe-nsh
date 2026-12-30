@@ -414,5 +414,5 @@ class Policy(unittest.TestCase):
         self.assertIn("test-windows-0111-standard-user-cpwl.py",raw)
         self.assertIn("run: python -I -S -B rillframe-dist/windows-0111-standard-user-cpwl-caller.py",raw)
         self.assertIn("name: Use exact compiler\n        if: '!inputs.observe_0111_standard_user_preflight && !inputs.observe_0111_standard_user_cpwl && !inputs.observe_0111_link_format_fixture'",raw)
-        self.assertIn("if: '!inputs.observe_0111_native_host && !inputs.observe_0111_standard_user_preflight && !inputs.observe_0111_standard_user_cpwl && !inputs.observe_0111_link_format_fixture'",raw)
+        self.assertIn("if: '!inputs.observe_0111_native_host && !inputs.observe_0111_standard_user_preflight && !inputs.observe_0111_standard_user_cpwl && !inputs.observe_0111_link_format_fixture && !inputs.observe_0111_source_compile_diagnostic'",raw)
 if __name__=="__main__":unittest.main()

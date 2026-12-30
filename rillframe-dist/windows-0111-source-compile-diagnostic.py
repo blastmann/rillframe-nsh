@@ -16,7 +16,7 @@ def sha(b):return hashlib.sha256(b).hexdigest()
 def canonical(x):return M["canonical"](x)
 def policy():
     n=N["native_policy"]();tools=n["tools"]
-    return {"schema":1,"scope":"HOSTED_SOURCE_TEST_COMPILE_ONLY","source":M["SOURCE"],"tree":M["TREE"],"lockSha256":M["LOCK"],"features":M["FEATURES"].split(","),"target":M["TARGET"],"rustc":M["RUST"],"coldOwnedJobSeconds":3600,"cargoChildSeconds":3500,"cargoJsonCap":M["MAX_CARGO_JSON"],"cargoStderrCap":CARGO_STDERR_MAX,"pkgidRequired":True,"toolPins":{k:{"sha256":tools[k]["sha256"],"size":tools[k]["size"]} for k in ("cargoProxy","python","rustc","link.exe")},"stableToolchain":n["stableToolchain"],"command":M["source_commands"]("cargo.exe")[1:],"productBuildAuthorized":False,"nativeLoadAuthorized":False,"testExecutionAuthorized":False,"releaseAuthorized":False}
+    return {"schema":1,"scope":"HOSTED_SOURCE_TEST_COMPILE_ONLY","source":M["SOURCE"],"tree":M["TREE"],"lockSha256":M["LOCK"],"features":M["FEATURES"].split(","),"target":M["TARGET"],"rustc":M["RUST"],"coldOwnedJobSeconds":3600,"cargoChildSeconds":3500,"cargoJsonCap":M["MAX_CARGO_JSON"],"cargoStderrCap":CARGO_STDERR_MAX,"pkgidRequired":True,"toolPins":{k:{"sha256":tools[k]["sha256"],"size":tools[k]["size"]} for k in ("cargoProxy","cargoActual","python","rustc","cl.exe","dumpbin.exe","link.exe")},"stableToolchain":n["stableToolchain"],"command":M["source_commands"]("cargo.exe")[1:],"productBuildAuthorized":False,"nativeLoadAuthorized":False,"testExecutionAuthorized":False,"releaseAuthorized":False}
 def require_admission(env):
     need(POLICY_SHA256 is not None and sha(canonical(policy()))==POLICY_SHA256 and env.get(MODE)=="true" and all(env.get(k,"false")=="false" for k in OTHERS))
     need(env.get("GITHUB_ACTIONS")=="true" and env.get("RUNNER_ENVIRONMENT")=="github-hosted" and env.get("RUNNER_OS")=="Windows" and env.get("GITHUB_REPOSITORY")==O["REPO"] and env.get("GITHUB_REF")==O["COMBINED_REF"] and env.get("GITHUB_WORKFLOW_REF")==O["REPO"]+"/"+O["WORKFLOW"]+"@"+O["COMBINED_REF"] and env.get("GITHUB_EVENT_NAME")=="workflow_dispatch" and env.get("GITHUB_RUN_ATTEMPT")=="1" and env.get("GITHUB_SHA")==env.get("RF_EXPECTED_RECIPE_SHA") and re.fullmatch("[0-9a-f]{40}",env.get("GITHUB_SHA","")) and re.fullmatch("[0-9a-f]{40}",env.get("RF_EXPECTED_RECIPE_TREE","")) and re.fullmatch("[1-9][0-9]{0,18}",env.get("GITHUB_RUN_ID","")))
@@ -44,7 +44,9 @@ def cargo_messages(raw,full):
         total+=1
         code=m.get("code");code=code.get("code") if type(code) is dict else None
         if type(code) is not str or not re.fullmatch(r"E[0-9]{4}",code):code=None
-        text=m.get("message");need(type(text) is str and len(text)<=1<<20)
+        text=m.get("message")
+        if type(text) is not str or len(text)>1<<20:
+            malformed+=1;total-=1;continue
         if len(errors)<64:errors.append({"level":m["level"],"rustCode":code,"messageSha256":sha(text.encode("utf8")),"messageBytes":len(text.encode("utf8"))})
     return {"completeInput":full,"malformedLines":malformed,"errorCount":total,"errorRows":errors,"errorRowsTruncated":total>len(errors),"buildFinished":finished[:8],"buildFinishedTruncated":len(finished)>8}
 def finite_stderr(raw):
@@ -81,10 +83,33 @@ def validate_capture(row,body):
     need(integer(row["stdoutBytes"],0,65537) and row["stdoutBytes"]==len(body) and row["stdoutSha256"]==sha(body) and integer(row["stderrBytes"],0,65537) and digest(row["stderrSha256"]) and (row["stderrBytes"]>0 or row["stderrSha256"]==sha(b"")))
     if row["naturalDrain"]:need(row["jobAssigned"] and row["rootExitCode"] is not None and digest(row["rootIdentitySha256"]) and integer(row["jobTotalProcesses"],1,2**32-1) and row["jobActiveProcesses"]==0 and row["stdoutEof"] and row["stderrEof"] and not row["forcedTermination"] and row["failedStage"] is None)
     return row
+def post_job_readback(obs,body,work):
+    # Diagnose even a missing/malformed child result. Actual owned Job
+    # natural zero or explicit owned failure cleanup with actual zero is
+    # required before reading the private raw files. Neither failure cleanup
+    # nor a raw stream observation grants compile success.
+    validate_capture(obs,body)
+    drain="NATURAL" if obs["naturalDrain"] else ("CONTROLLED_FAILURE_CLEANUP" if obs["jobAssigned"] and obs["forcedTermination"] and obs["postCleanupActiveProcesses"]==0 and integer(obs["postCleanupTotalProcesses"],1,2**32-1) else None)
+    result={"drain":drain,"childResultStatus":"ABSENT" if not body else "UNVERIFIED","streams":None,"childStreamMatch":None}
+    if drain is None:return result,None
+    child=None
+    if body:
+        try:
+            candidate=M["strict_json"](body);need(body==canonical(candidate));child=validate_child(candidate);result["childResultStatus"]="VALID"
+        except (OSError,ValueError,UnicodeError,TypeError,KeyError):result["childResultStatus"]="INVALID"
+    try:
+        a,raw=file_summary(work/"source-native-compile/cargo-json.log",M["MAX_CARGO_JSON"]); b,err=file_summary(work/"source-native-compile/cargo-stderr.log",CARGO_STDERR_MAX)
+        result["streams"]={"cargoJson":a,"cargoStderr":b,"cargoMessages":cargo_messages(raw,a["full"]),"stderrDiagnostic":finite_stderr(err)}
+        if child is not None:
+            result["childStreamMatch"]=all(child[k]==v for k,v in result["streams"].items())
+    except (OSError,ValueError,UnicodeError,TypeError,KeyError):
+        return result,None
+    return result,child if result["childStreamMatch"] is True else None
 def child(root,work,cargo):
     p=require_admission(os.environ);root=Path(root);work=Path(work);cargo=M["recipe_file"](Path(cargo))
     need(root==ROOT and Path(os.environ["CARGO_TARGET_DIR"])==work/"cargo" and M["file_meta"](cargo)=={"sha256":p["toolPins"]["cargoProxy"]["sha256"],"bytes":p["toolPins"]["cargoProxy"]["size"]})
     need(sha((root/"Cargo.lock").read_bytes().replace(b"\r\n",b"\n"))==M["LOCK"])
+    actual=M["recipe_file"](Path(os.environ["RUSTC"]).parent/"cargo.exe");need(M["file_meta"](actual)=={"sha256":p["toolPins"]["cargoActual"]["sha256"],"bytes":p["toolPins"]["cargoActual"]["size"]})
     stage=work/"source-native-compile";stage.mkdir(exist_ok=False);stdout=stage/"cargo-json.log";stderr=stage/"cargo-stderr.log"
     result={"cargoExit":None,"childBoundary":"cargo-start","actualTestExe":None}
     try:
@@ -116,37 +141,36 @@ def parent():
     paths=runpy.run_path(str(HERE/"windows-desktop-source-paths.py"));paths["checked_hosted_paths"](env,ROOT,work)
     rm,cm=paths["mapping_arguments"]([(work,"/build/nsh-win-desktop"),(home,"/build/cargo"),(Path.home(),"/build/host"),(runner,"/build/runner"),(ROOT,"/build/recipe")])
     env["CARGO_ENCODED_RUSTFLAGS"]="\x1f".join(rm+["-C","link-arg=/PDBALTPATH:nsh_platform_windows.pdb","-C","link-arg=/Brepro"]);env["CL"]=" ".join(cm);env["CC_ENABLE_DEBUG_OUTPUT"]="1"
-    receipt={"schema":1,"scope":"HOSTED_SOURCE_TEST_COMPILE_ONLY",**identity,"status":"NONPASS","failedStage":"toolchain","policySha256":POLICY_SHA256,"toolchain":None,"graphSha256":None,"pkgid":None,"capture":None,"compile":None,"productBuildAuthorized":False,"nativeLoadAuthorized":False,"testExecutionAuthorized":False,"releaseAuthorized":False}
+    receipt={"schema":1,"scope":"HOSTED_SOURCE_TEST_COMPILE_ONLY",**identity,"status":"NONPASS","failedStage":"toolchain","policySha256":POLICY_SHA256,"toolchain":None,"graphSha256":None,"pkgid":None,"capture":None,"postJobReadback":None,"compile":None,"productBuildAuthorized":False,"nativeLoadAuthorized":False,"testExecutionAuthorized":False,"releaseAuthorized":False}
     try:
         tools,tc=T["discover"](work,env);H=runpy.run_path(str(HERE/"windows-0111-native-host-preflight.py"));need(H["stable_toolchain_projection"](tc)==p["stableToolchain"]);receipt["toolchain"]=tc
         cargo=M["recipe_file"](Path(shutil.which("cargo",path=env["PATH"])));python=M["recipe_file"](Path(sys.executable));rust=M["recipe_file"](Path(env["RUSTC"]));link=tools["link.exe"]
-        exact={"cargoProxy":cargo,"python":python,"rustc":rust,"link.exe":link}
+        exact={"cargoProxy":cargo,"cargoActual":M["recipe_file"](rust.parent/"cargo.exe"),"python":python,"rustc":rust,**tools};need(set(exact)==set(p["toolPins"]))
         for role,fp in exact.items():need(M["file_meta"](fp)=={"sha256":p["toolPins"][role]["sha256"],"bytes":p["toolPins"][role]["size"]})
         need(O["run"](["rustc","--version"],env=env).startswith(f"rustc {M['RUST']} "))
         profile=tomllib.loads((ROOT/"Cargo.toml").read_text(encoding="utf8"))["profile"]["release"];need(profile["lto"]=="fat" and profile["codegen-units"]==1)
         env["CARGO_TARGET_X86_64_PC_WINDOWS_MSVC_LINKER"]=str(link)
-        receipt["failedStage"]="locked-metadata"
-        graph=work/"cargo-review.json";subprocess.run([str(python),"-B",str(HERE/"audit-windows-counted-license-bom.py"),str(ROOT),str(graph),"--prepare-locked"],cwd=ROOT,env=env,check=True,timeout=900)
-        raw=O["ordinary"](graph,O["MAX_JSON"]);g=O["exact_json"](raw);need(g["sourceRevision"]==head and g["sourceTree"]==tree and g["cargoLockSha256"]==M["LOCK"])
-        resolver=O["ordinary"](HERE/"unified-windows-0111-resolver-actual-receipt.json",O["MAX_JSON"]);need(sha(resolver.replace(b"\r\n",b"\n"))==O["COMBINED_RESOLVER"]);O["combined_graph"](g,O["exact_json"](resolver));M["verify_graph"](raw,{"cargoReviewSha256":sha(raw)})
-        receipt["graphSha256"]=sha(raw);receipt["failedStage"]="cargo-pkgid"
-        # No compile invocation: exact actual Cargo package URI format.
-        pkg=work/"pkgid.log"
-        text=T["bounded_command"]([cargo,"pkgid","--offline","--locked","-p","nsh-platform-windows"],ROOT,env,pkg,4096,30)
-        raw=pkg.read_bytes();value=raw.decode("utf8").strip()
-        need(M["source_package_id"](value,ROOT));receipt["pkgid"]={"combinedSha256":sha(raw),"combinedBytes":len(raw),"form":"COMPACT_VERSION" if value.endswith("#0.11.1") else "EXACT_NAMED_VERSION"}
-        receipt["failedStage"]="source-compile-owned-job"
         F=runpy.run_path(str(HERE/"windows-0111-final-link-proof.py"));api=F["api_scope"]();C=runpy.run_path(str(HERE/"windows-0111-source-compile-diagnostic-capture.py"))
         with ExitStack() as held:
             for role,fp in exact.items():
                 h=held.enter_context(F["held_identity"](api,fp,limit=64<<20));need(h["meta"]=={"sha256":p["toolPins"][role]["sha256"],"bytes":p["toolPins"][role]["size"]})
             for fp in (HERE/"windows-0111-source-compile-diagnostic.py",HERE/"windows-0111-source-compile-diagnostic-capture.py",HERE/"windows-0111-same-run-native.py",ROOT/"Cargo.lock"):
                 h=held.enter_context(F["held_identity"](api,fp,limit=4<<20));need(h["meta"]["sha256"]==sha(fp.read_bytes()))
+            receipt["failedStage"]="locked-metadata"
+            graph=work/"cargo-review.json";subprocess.run([str(python),"-B",str(HERE/"audit-windows-counted-license-bom.py"),str(ROOT),str(graph),"--prepare-locked"],cwd=ROOT,env=env,check=True,timeout=900)
+            raw=O["ordinary"](graph,O["MAX_JSON"]);g=O["exact_json"](raw);need(g["sourceRevision"]==head and g["sourceTree"]==tree and g["cargoLockSha256"]==M["LOCK"])
+            resolver=O["ordinary"](HERE/"unified-windows-0111-resolver-actual-receipt.json",O["MAX_JSON"]);need(sha(resolver.replace(b"\r\n",b"\n"))==O["COMBINED_RESOLVER"]);O["combined_graph"](g,O["exact_json"](resolver));M["verify_graph"](raw,{"cargoReviewSha256":sha(raw)})
+            receipt["graphSha256"]=sha(raw);receipt["failedStage"]="cargo-pkgid"
+            # No compile invocation: exact actual Cargo package URI format.
+            pkg=work/"pkgid.log"
+            text=T["bounded_command"]([cargo,"pkgid","--offline","--locked","-p","nsh-platform-windows"],ROOT,env,pkg,4096,30)
+            raw=pkg.read_bytes();value=raw.decode("utf8").strip()
+            need(M["source_package_id"](value,ROOT));receipt["pkgid"]={"combinedSha256":sha(raw),"combinedBytes":len(raw),"form":"COMPACT_VERSION" if value.endswith("#0.11.1") else "EXACT_NAMED_VERSION"}
+            receipt["failedStage"]="source-compile-owned-job"
             obs,body=C["capture_source_diagnostic"]([str(python),"-I","-S","-B",str(HERE/"windows-0111-source-compile-diagnostic.py"),"--child",str(ROOT),str(work),str(cargo)],work,env)
-        receipt["capture"]=validate_capture(obs,body)
-        if body:
-            row=M["strict_json"](body);need(body==canonical(row));receipt["compile"]=validate_child(row)
-        need(obs["rootExitCode"]==0 and obs["naturalDrain"] is True and obs["forcedTermination"] is False and obs["jobActiveProcesses"]==0 and obs["stdoutEof"] is obs["stderrEof"] is True and obs["stderrBytes"]==0 and receipt["compile"]["childBoundary"]=="test-executable-observed" and receipt["compile"]["cargoExit"]==0 and M["exact_meta"](receipt["compile"]["actualTestExe"]))
+            receipt["capture"]=validate_capture(obs,body)
+            receipt["postJobReadback"],receipt["compile"]=post_job_readback(obs,body,work)
+        need(obs["rootExitCode"]==0 and obs["naturalDrain"] is True and obs["forcedTermination"] is False and obs["jobActiveProcesses"]==0 and obs["stdoutEof"] is obs["stderrEof"] is True and obs["stderrBytes"]==0 and receipt["compile"] is not None and receipt["compile"]["childBoundary"]=="test-executable-observed" and receipt["compile"]["cargoExit"]==0 and M["exact_meta"](receipt["compile"]["actualTestExe"]))
         # After natural Job drain, independently parse the same full retained Cargo JSON and hold the exact test executable.
         a,raw=file_summary(work/"source-native-compile/cargo-json.log",M["MAX_CARGO_JSON"]); b,err=file_summary(work/"source-native-compile/cargo-stderr.log",CARGO_STDERR_MAX)
         need(a==receipt["compile"]["cargoJson"] and b==receipt["compile"]["cargoStderr"] and cargo_messages(raw,a["full"])==receipt["compile"]["cargoMessages"] and finite_stderr(err)==receipt["compile"]["stderrDiagnostic"])

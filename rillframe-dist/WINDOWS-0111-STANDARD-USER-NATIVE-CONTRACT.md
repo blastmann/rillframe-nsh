@@ -144,3 +144,33 @@ must connect the private actual owned Job ledger, held source/executable
 and exact profile and UI lifetimes. Current code cannot start or complete
 the harmless child and cannot be activated. Explicitly no workflow wiring,
 candidate load, source27, WARP, foreign fixture, build or dispatch yet.
+
+## Prospective final harmless owner, still hard-blocked
+
+The new child is a read-only Python process with exact private bounded claim,
+actual own token and profile/desktop observation, and one canonical sanitized
+marker. The actual suspended process token is also queried from the parent
+retained process handle before resume, separately from that marker. The
+launcher uses CreateProcessAsUserW, explicit inherited private pipe list,
+absolute held Python + exact five child-source files, anonymous one-member
+KILL_ON_JOB_CLOSE Job, exact birth/image/token/Job recheck before single
+resume, 30s/4KiB capture, root0/Job1/0/natural EOF and exact after-drain
+held inputs. No process if the immutable admission gate is blocked.
+Potential failure leaves pending/nonpass; never infer a successful result
+from the child's marker.
+
+The dedicated owner integrates exact profile registry key/HKU checks,
+physical profile no-delete handle through active Job, new nonce-owned stage
+with explicit two-ACE ACL, and exact held-handle deletion of the two fresh
+empty stage directories only. Profile and owned UI teardown depend on the
+private actual Job ledger, not external booleans; account deletion also
+requires successful return of all scoped cleanup. If any owned lifecycle
+cleanup is unverified, leave that scope NONPASS, do not guess or clean
+an unverified account/profile/directory, and the disposable VM ends.
+No actual account/token/desktop/Job APIs have been invoked.
+
+Independent review must precede immutable policy construction, exact runner
+tool/privilege/source/physical stage pins and current workflow/DAG changes.
+This source does not implement a dispatch entry or a release/native path.
+Both preflight and native gates remain unconditionally false. Actual runner
+profile/account creation and child behavior are **NOT_RUN**.

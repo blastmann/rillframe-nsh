@@ -1,0 +1,148 @@
+"""Prospective one-use owner for harmless disposable-hosted standard-user proof.
+
+No workflow wiring, fixed immutable admission policy, or actual execution.
+Both current lifecycle entry gates remain hardfalse.
+"""
+import ctypes as C,hashlib,os,re,runpy,threading
+from contextlib import contextmanager,ExitStack
+from ctypes import wintypes as W
+from pathlib import Path
+HERE=Path(__file__).resolve().parent
+G=runpy.run_path(str(HERE/"windows-0111-standard-user-contract.py"))
+A=runpy.run_path(str(HERE/"windows-0111-standard-user-account.py"))
+S=runpy.run_path(str(HERE/"windows-0111-standard-user-scope.py"))
+J=runpy.run_path(str(HERE/"windows-0111-standard-user-job.py"))
+U=runpy.run_path(str(HERE/"windows-0111-restricted-native-candidate.py"))
+P=C.c_void_p;D=W.DWORD;B=W.BOOL
+def need(ok):
+    if not ok:raise ValueError("STANDARD_USER_PREFLIGHT_OWNER_NONPASS")
+class OwnerResources:
+    def __init__(self):
+        self._ledger=J["JobLedger"](J["_MINT"]);self._complete=False;self._thread=threading.current_thread()
+    def _check(self):need(self._thread is threading.current_thread())
+    def child_closed(self):self._check();self._ledger.require_closed()
+    def account_closed_ready(self):self.child_closed();need(self._complete)
+    def no_launch_if_fresh(self):
+        self._check()
+        if self._ledger._state=="fresh":self._ledger._no_launch()
+    def complete_resources(self):self.child_closed();need(not self._complete);self._complete=True
+class AccountOwner(A["AccountAPIs"]):
+    def __init__(self,resources):
+        G["require_preflight_admission"](os.environ);need(type(resources) is OwnerResources)
+        self._resources=resources;super().__init__()
+    def require_dependents_closed(self):self._resources.account_closed_ready()
+class ScopeOwner(S["ScopeAPIs"]):
+    def __init__(self,api,resources):
+        G["require_preflight_admission"](os.environ);need(type(resources) is OwnerResources)
+        self._resources=resources;super().__init__(api)
+    def require_dependents_closed(self):self._resources.child_closed()
+
+def stage_sddl(parent_sid,user_sid,writable):
+    need(re.fullmatch(r"S-1-5-21-(?:[0-9]+-){3}[0-9]+",parent_sid) and re.fullmatch(r"S-1-5-21-(?:[0-9]+-){3}[0-9]+",user_sid) and type(writable) is bool and parent_sid!=user_sid)
+    # Exact owner can create/delete these fresh resources; new user can
+    # read/traverse the scope root and modify only its disposable temp.
+    mask="0x1301bf" if writable else "0x1200a9"
+    inheritance="OICI" if writable else ""
+    return f"D:P(A;;FA;;;{parent_sid})(A;{inheritance};{mask};;;{user_sid})"
+
+@contextmanager
+def hold_dir(api,p):
+    p=U["canonical"](p);need(p.is_dir())
+    h=api.open(str(p),0x20000,3,None,3,0x200000|0x2000000,None)
+    need(h not in (None,P(-1).value))
+    def identity():
+        b=C.create_unicode_buffer(32768)
+        need(0<api.final(h,b,len(b),0)<len(b) and b.value.casefold()==("\\\\?\\"+str(p)).casefold())
+        return api.file_identity(h,True)[:3]
+    try:
+        initial=identity();yield initial
+        need(identity()==initial)
+    finally:need(api.close(h))
+
+@contextmanager
+def owned_stage(api,scope,resources,parent_sid,user_sid,nonce):
+    G["require_preflight_admission"](os.environ)
+    root=U["canonical"](Path(os.environ["RUNNER_TEMP"]));need(root.is_dir() and G["nonce"](nonce))
+    work=root/("rf-standard-preflight-"+nonce);temp=work/"temp"
+    need(not work.exists() and not work.is_symlink())
+    bind=A["bind"];k=C.WinDLL("kernel32.dll",winmode=0x800,use_last_error=True)
+    create=bind(k,"CreateDirectoryW",B,[W.LPCWSTR,C.POINTER(S["SA"])])
+    disposition=bind(k,"SetFileInformationByHandle",B,[W.HANDLE,C.c_int,P,D])
+    probe=scope.ui
+    owned=[]
+    def create_checked(p,writable):
+        sd=P();n=D()
+        need(probe.sddl(stage_sddl(parent_sid,user_sid,writable),1,C.byref(sd),C.byref(n)) and bool(sd.value) and 0<n.value<=2048)
+        try:
+            expected=S["dacl_bytes"](probe,sd)
+            sa=S["SA"](C.sizeof(S["SA"]),sd,False)
+            need(not p.exists() and not p.is_symlink() and create(str(p),C.byref(sa)))
+            # Record only successful newly created ordinary physical dir.
+            with hold_dir(api,p) as identity:
+                h=api.open(str(p),0x20000,3,None,3,0x200000|0x2000000,None)
+                need(h not in (None,P(-1).value));actual=P()
+                try:
+                    need(api.file_identity(h,True)[:3]==identity and api.security(h,1,4,None,None,None,None,C.byref(actual))==0 and bool(actual.value))
+                    need(S["dacl_bytes"](probe,actual)==expected)
+                finally:
+                    if actual.value:need(api.free(actual) is None)
+                    need(api.close(h))
+                owned.append((p,identity))
+        finally:need(api.free(sd) is None)
+    try:
+        create_checked(work,False);create_checked(temp,True)
+        with ExitStack() as held:
+            for p,identity in owned:need(held.enter_context(hold_dir(api,p))==identity)
+            yield work,temp
+    finally:
+        resources.no_launch_if_fresh();resources.child_closed()
+        # Only exact two owned empty directories, no recursive deletion.
+        for p,identity in reversed(owned):
+            p=U["canonical"](p)
+            h=api.open(str(p),0x10000|0x20000,3,None,3,0x200000|0x2000000,None)
+            need(h not in (None,P(-1).value))
+            try:
+                b=C.create_unicode_buffer(32768)
+                need(0<api.final(h,b,len(b),0)<len(b) and b.value.casefold()==("\\\\?\\"+str(p)).casefold() and api.file_identity(h,True)[:3]==identity and not any(p.iterdir()))
+                remove=C.c_ubyte(1);need(disposition(h,4,C.byref(remove),C.sizeof(remove)))
+            finally:need(api.close(h))
+            need(not p.exists() and not p.is_symlink())
+
+def run_preflight(policy,expected):
+    # Actual immutable activation is absent. Future reviewed successor must
+    # bind canonical policy bytes, source pins, exact privilege list, hosted
+    # runner temp and interpreter; no caller supplied dict can grant authority.
+    G["require_preflight_admission"](os.environ)
+    need(G["exact"](policy,"pythonPath pythonSha256 sourcePins privilegeNames") and type(policy["privilegeNames"]) is list)
+    need(expected["policySha256"]==hashlib.sha256(G["canonical"](policy)).hexdigest())
+    nonce=expected["nonce"];priv=tuple(policy["privilegeNames"]);resources=OwnerResources()
+    api=AccountOwner(resources);scope=ScopeOwner(api,resources)
+    with api.a.current_token(query_only=True) as parent:
+        parent_sid=U["token_user"](scope.ui,parent)[0]
+    with A["owned_account"](api,nonce,priv) as (name,identity,token,row):
+        try:
+            with S["isolated_profile"](scope,name,identity,token) as (profile,physical):
+                try:
+                    # Hold profile root physical identity through active child;
+                    # writable contents may change, but path/identity may not.
+                    with hold_dir(api.a,profile) as actual:
+                        need(actual==physical)
+                        logon=api.logon_sid_text(token,row)
+                        with S["isolated_ui"](scope,parent_sid,logon,nonce) as (desktop,ui):
+                            try:
+                                with owned_stage(api.a,scope,resources,parent_sid,identity[0],nonce) as (work,temp):
+                                    claim={"nonce":nonce,"token":row,"privilegeNames":list(priv),"profileIdentitySha256":hashlib.sha256(G["canonical"](list(physical))).hexdigest(),"stationIdentitySha256":ui["window-station"]["identitySha256"],"desktopIdentitySha256":ui["desktop"]["identitySha256"],"stationDescriptorSha256":ui["window-station"]["descriptorSha256"],"desktopDescriptorSha256":ui["desktop"]["descriptorSha256"]}
+                                    job=J["run_harmless"](resources._ledger,api,token,identity,row,priv,desktop,profile,temp,work,claim,{k:policy[k] for k in ("pythonPath","pythonSha256","sourcePins")})
+                            finally:resources.no_launch_if_fresh()
+                finally:resources.no_launch_if_fresh()
+            # Only reached after owned profile, UI and stage cleanups.
+            resources.complete_resources()
+        finally:resources.no_launch_if_fresh()
+    # Account cleanup already completed: never emit pending receipt earlier.
+    proof=job["childProof"]
+    result={"schema":1,"status":"STANDARD_USER_PREFLIGHT_PENDING_EXTERNAL_CALLER",**expected,"restrictedBaseline":{"status":"NOT_PASS","runId":G["RESTRICTED_RUN"],"jobId":G["RESTRICTED_JOB"],"artifactId":G["RESTRICTED_ARTIFACT"],"receiptSha256":G["RESTRICTED_RECEIPT"]},"account":{"newAccount":True,"createdByOwner":True,"userSidSha256":identity[1],"localAccount":True,"nonexistingBefore":True,"builtinUsersOnly":True,"credentialRedacted":True},"token":row,"ownedUI":{"stationIdentitySha256":claim["stationIdentitySha256"],"desktopIdentitySha256":claim["desktopIdentitySha256"],"stationDescriptorSha256":claim["stationDescriptorSha256"],"desktopDescriptorSha256":claim["desktopDescriptorSha256"],"childStationIdentitySha256":proof["stationIdentitySha256"],"childDesktopIdentitySha256":proof["desktopIdentitySha256"],"ownedNonceMatched":True,"noninteractive":True,"explicitDesktop":True,"originalUnchanged":True},"profileIdentitySha256":claim["profileIdentitySha256"],**job,"cleanup":dict.fromkeys("accountDeletedExactSid accountAbsent profileOwned profileRemoved stageOwned stageRemoved stationClosed desktopClosed originalStationRestored originalDesktopRestored allHandlesClosed".split(),True),**dict.fromkeys("externalCallerVerified cargoInvoked candidateLoaded nativeLoadAuthorized releaseAuthorized retentionAuthorized".split(),False)}
+    return G["validate_preflight"](result,expected)
+if __name__=="__main__":
+    try:G["require_preflight_admission"](os.environ)
+    except Exception:print("STANDARD_USER_PREFLIGHT_BACKEND_NOT_ADMITTED");raise SystemExit(2)
+    raise SystemExit(2)

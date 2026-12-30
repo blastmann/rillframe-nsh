@@ -49,6 +49,28 @@ class ScopeAPIs:
         # Private actual Job ledger not implemented. Never accept caller data
         # as proof that dependent actors have departed.
         raise ScopeError("ui-drain")
+    def profile_reg(self,identity):
+        import winreg
+        sid=identity[0]
+        check(re.fullmatch(r"S-1-5-21-(?:[0-9]+-){3}[0-9]+",sid) is not None,"profile-identity")
+        key="SOFTWARE\\Microsoft\\Windows NT\\CurrentVersion\\ProfileList\\"+sid
+        path=None
+        try:handle=winreg.OpenKey(winreg.HKEY_LOCAL_MACHINE,key,0,winreg.KEY_READ|winreg.KEY_WOW64_64KEY)
+        except FileNotFoundError:handle=None
+        if handle is not None:
+            with handle:
+                # A present key with missing/malformed value is not absence.
+                value,kind=winreg.QueryValueEx(handle,"ProfileImagePath")
+                check(type(value) is str and kind in (winreg.REG_SZ,winreg.REG_EXPAND_SZ),"profile-identity")
+                if kind==winreg.REG_EXPAND_SZ:
+                    check(value.startswith("%SystemDrive%\\") and "%" not in value[len("%SystemDrive%"):],"profile-identity")
+                    value=self.a.system_root().drive+value[len("%SystemDrive%"):]
+                path=Path(value)
+        loaded=False
+        try:
+            with winreg.OpenKey(winreg.HKEY_USERS,sid,0,winreg.KEY_READ):loaded=True
+        except FileNotFoundError:pass
+        return path,loaded
     def profile_root(self):
         b=C.create_unicode_buffer(32768);n=D(len(b))
         check(self.profiles(b,C.byref(n)) and 0<n.value<=len(b),"profile-identity")
@@ -78,12 +100,12 @@ def isolated_profile(api,name,identity,token):
     # Demand exact fresh account profile name; refuse fallback suffix or
     # an existing path, and never delete by name alone. No privilege changes.
     root=api.profile_root();expected=root/name
-    check(not expected.exists() and not expected.is_symlink(),"profile-existing")
+    check(not expected.exists() and not expected.is_symlink() and api.profile_reg(identity)==(None,False),"profile-existing")
     profile=None;physical=None;fresh_path=None;yielded=False
     try:
         profile=api.load(token,name)
         fresh_path=api.profile_path(token)
-        check(fresh_path==expected and fresh_path.parent==root,"profile-identity")
+        check(fresh_path==expected and fresh_path.parent==root and api.profile_reg(identity)==(expected,True),"profile-identity")
         physical=api.profile_identity(fresh_path)
         yielded=True
         yield fresh_path,physical
@@ -92,9 +114,14 @@ def isolated_profile(api,name,identity,token):
             # Actual future caller also must prove owned Job drain before
             # entering this cleanup. Until implemented, no yielded backend
             # path can be admitted.
-            if yielded:api.require_dependents_closed()
+            if yielded:
+                api.require_dependents_closed()
+                check(api.profile_identity(fresh_path)==physical and api.profile_reg(identity)==(fresh_path,True),"profile-unload")
             api.unload(token,profile)
-            if physical is not None:api.delete_exact(identity,fresh_path,physical)
+            if physical is not None:
+                check(api.profile_reg(identity)==(fresh_path,False),"profile-unload")
+                api.delete_exact(identity,fresh_path,physical)
+                check(api.profile_reg(identity)==(None,False),"profile-absent")
             else:raise ScopeError("profile-identity")
 
 def dacl_bytes(probe,descriptor):

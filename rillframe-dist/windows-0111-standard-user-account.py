@@ -60,6 +60,36 @@ def password_buffer():
         yield C.cast(buf,P)
     finally:C.memset(C.addressof(buf),0,C.sizeof(buf))
 
+def read_token_row(a,ns,lookup_priv,sid_text,token,account,privilege_names,expected_session):
+    # Every scalar from GetTokenInformation of that actual handle.
+    def scalar(cls):
+        raw=a.token_info(token,cls);need(len(raw)==4,"token")
+        return int(D.from_buffer(raw).value)
+    def sid_row(cls):
+        raw=a.token_info(token,cls);need(len(raw)>=C.sizeof(ns["SID_ATTR"]),"token")
+        return sid_text(ns["SID_ATTR"].from_buffer(raw).sid)
+    user=sid_row(1);need(user==account,"token")
+    integrity=sid_row(25);need(integrity[0]=="S-1-16-8192","token")
+    groups=a.group_rows(token,2);restrictions=a.group_rows(token,11)
+    need(not restrictions and not a.isRestricted(token),"token")
+    with a.known_sid(GROUP_ADMIN) as admin,a.known_sid(GROUP_USERS) as users:
+        ah=a.sid_hash(admin);uh=a.sid_hash(users)
+    adminrows=[flags for h,flags in groups if h==ah]
+    usersrows=[flags for h,flags in groups if h==uh]
+    logon=[h for h,flags in groups if flags&0xc0000000==0xc0000000]
+    need(len(logon)==1 and len(usersrows)==1 and usersrows[0]&4 and not usersrows[0]&0x10,"token")
+    need(type(privilege_names) is tuple and privilege_names==tuple(sorted(set(privilege_names))) and set(privilege_names)<=set(PRIVILEGE_NAMES),"token")
+    allowed={}
+    for p in privilege_names:
+        luid=ns["LUID"]();need(lookup_priv(None,p,C.byref(luid)),"token")
+        allowed[ns["luid_key"](luid)]=p
+    raw_priv=a.privilege_rows(token)
+    need(len(raw_priv)==len(allowed) and len({key for key,_ in raw_priv})==len(raw_priv) and set(key for key,_ in raw_priv)==set(allowed) and all(flags&~3==0 for _,flags in raw_priv),"token")
+    privilege_rows=sorted((allowed[key],flags) for key,flags in raw_priv)
+    session=scalar(12);need(session==expected_session,"token")
+    row={"userSidSha256":user[1],"logonSidSha256":logon[0],"sessionId":session,"tokenType":scalar(8),"integrityRid":8192,"elevationType":scalar(18),"elevated":bool(scalar(20)),"administratorsPresent":bool(adminrows),"administratorsEnabled":any(f&4 for f in adminrows),"administratorsDenyOnly":any(f&0x10 for f in adminrows),"builtinUsersEnabled":True,"restrictingSidCount":len(restrictions),"privilegeRowsSha256":sha(G["canonical"](privilege_rows)),"privilegePolicyVerified":True}
+    return G["validate_token"](row,account[1])
+
 class AccountAPIs:
     def __init__(self):
         # Unconditional hardfalse before even loading Win32 APIs or inspecting
@@ -145,35 +175,14 @@ class AccountAPIs:
         need(self.user_del(None,name)==SUCCESS,"account-delete")
         need(self.get(name) is None,"account-absent")
     def token_row(self,token,account,privilege_names,expected_session):
-        # Every scalar from GetTokenInformation of that actual handle.
-        a=self.a;ns=self.A
-        def scalar(cls):
-            raw=a.token_info(token,cls);need(len(raw)==4,"token")
-            return int(D.from_buffer(raw).value)
-        def sid_row(cls):
-            raw=a.token_info(token,cls);need(len(raw)>=C.sizeof(ns["SID_ATTR"]),"token")
-            return self._sid_text(ns["SID_ATTR"].from_buffer(raw).sid)
-        user=sid_row(1);need(user==account,"token")
-        integrity=sid_row(25);need(integrity[0]=="S-1-16-8192","token")
-        groups=a.group_rows(token,2);restrictions=a.group_rows(token,11)
-        need(not restrictions and not a.isRestricted(token),"token")
-        with a.known_sid(GROUP_ADMIN) as admin,a.known_sid(GROUP_USERS) as users:
-            ah=a.sid_hash(admin);uh=a.sid_hash(users)
-        adminrows=[flags for h,flags in groups if h==ah]
-        usersrows=[flags for h,flags in groups if h==uh]
-        logon=[h for h,flags in groups if flags&0xc0000000==0xc0000000]
-        need(len(logon)==1 and len(usersrows)==1 and usersrows[0]&4 and not usersrows[0]&0x10,"token")
-        need(type(privilege_names) is tuple and privilege_names==tuple(sorted(set(privilege_names))) and set(privilege_names)<=set(PRIVILEGE_NAMES),"token")
-        allowed={}
-        for p in privilege_names:
-            luid=ns["LUID"]();need(self.lookup_priv(None,p,C.byref(luid)),"token")
-            allowed[ns["luid_key"](luid)]=p
-        raw_priv=a.privilege_rows(token)
-        need(len(raw_priv)==len(allowed) and len({key for key,_ in raw_priv})==len(raw_priv) and set(key for key,_ in raw_priv)==set(allowed) and all(flags&~3==0 for _,flags in raw_priv),"token")
-        privilege_rows=sorted((allowed[key],flags) for key,flags in raw_priv)
-        session=scalar(12);need(session==expected_session,"token")
-        row={"userSidSha256":user[1],"logonSidSha256":logon[0],"sessionId":session,"tokenType":scalar(8),"integrityRid":8192,"elevationType":scalar(18),"elevated":bool(scalar(20)),"administratorsPresent":bool(adminrows),"administratorsEnabled":any(f&4 for f in adminrows),"administratorsDenyOnly":any(f&0x10 for f in adminrows),"builtinUsersEnabled":True,"restrictingSidCount":len(restrictions),"privilegeRowsSha256":sha(G["canonical"](privilege_rows)),"privilegePolicyVerified":True}
-        return G["validate_token"](row,account[1])
+        return read_token_row(self.a,self.A,self.lookup_priv,self._sid_text,token,account,privilege_names,expected_session)
+    def logon_sid_text(self,token,row):
+        raw=self.a.token_info(token,2);ns=self.A;n=D.from_buffer(raw).value
+        need(n<=256 and len(raw)>=ns["GROUPS1"].entries.offset+n*C.sizeof(ns["SID_ATTR"]),"token")
+        rows=(ns["SID_ATTR"]*n).from_buffer(raw,ns["GROUPS1"].entries.offset)
+        logon=[self._sid_text(x.sid) for x in rows if x.attributes&0xc0000000==0xc0000000]
+        need(len(logon)==1 and logon[0][1]==row["logonSidSha256"] and bool(re.fullmatch(r"S-1-5-5-[0-9]+-[0-9]+",logon[0][0])),"token")
+        return logon[0][0]
     def require_dependents_closed(self):
         # No profile/UI/Job integration exists in this tranche. Never accept
         # a caller Boolean or a synthetic drain witness. The future exact

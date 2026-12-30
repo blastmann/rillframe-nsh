@@ -1,0 +1,55 @@
+import ctypes as C,copy,hashlib,runpy,unittest
+from pathlib import Path
+from unittest.mock import patch
+HERE=Path(__file__).resolve().parent
+J=runpy.run_path(str(HERE/"windows-0111-standard-user-job.py"))
+O=runpy.run_path(str(HERE/"windows-0111-standard-user-owner.py"))
+G=J["G"]
+H=lambda x:hashlib.sha256(x.encode()).hexdigest()
+class Tests(unittest.TestCase):
+    def setUp(self):
+        token={"userSidSha256":H("user"),"logonSidSha256":H("logon"),"sessionId":2,"tokenType":1,"integrityRid":8192,"elevationType":1,"elevated":False,"administratorsPresent":False,"administratorsEnabled":False,"administratorsDenyOnly":False,"builtinUsersEnabled":True,"restrictingSidCount":0,"privilegeRowsSha256":H("priv"),"privilegePolicyVerified":True}
+        self.claim={"nonce":"a"*32,"token":token,"privilegeNames":[],"profileIdentitySha256":H("profile"),"stationIdentitySha256":H("st"),"desktopIdentitySha256":H("de"),"stationDescriptorSha256":H("std"),"desktopDescriptorSha256":H("ded")}
+        self.proof={k:v for k,v in self.claim.items() if k!="privilegeNames"};self.proof.update(marker="STANDARD_USER_PREFLIGHT_CHILD",profileEnvironmentMatched=True)
+    def test_raw_proof_exact(self):self.assertEqual(J["validate_proof"](G["canonical"](self.proof),self.claim),self.proof)
+    def test_raw_proof_rejects_resealed_wrong_identity(self):
+        for k,v in [("nonce","b"*32),("profileEnvironmentMatched",False),("profileIdentitySha256",H("other")),("stationDescriptorSha256",H("other")),("desktopIdentitySha256",H("other"))]:
+            q=copy.deepcopy(self.proof);q[k]=v
+            with self.assertRaises(J["JobError"]):J["validate_proof"](G["canonical"](q),self.claim)
+        q=copy.deepcopy(self.proof);q["token"]["administratorsPresent"]=True
+        with self.assertRaises(J["JobError"]):J["validate_proof"](G["canonical"](q),self.claim)
+        with self.assertRaises(J["JobError"]):J["validate_proof"](G["canonical"](self.proof)+b"\n",self.claim)
+    def test_actual_apis_hardfalse(self):
+        with patch.object(C,"WinDLL",side_effect=AssertionError("no actual APIs"),create=True) as w:
+            for f,args in [(J["run_harmless"],(None,)*12),(O["run_preflight"],(None,None))]:
+                with self.assertRaises(ValueError):f(*args)
+            child=runpy.run_path(str(HERE/"windows-0111-standard-user-child.py"))
+            with self.assertRaises(ValueError):child["main"]()
+            w.assert_not_called()
+    def test_job_ledger_fail_closed(self):
+        with self.assertRaises(J["JobError"]):J["JobLedger"](object())
+        l=J["JobLedger"](J["_MINT"])
+        with self.assertRaises(J["JobError"]):l.require_closed()
+        l._start()
+        with self.assertRaises(J["JobError"]):l._no_launch()
+        with self.assertRaises(J["JobError"]):l.require_closed()
+        l._close();l.require_closed()
+        with self.assertRaises(J["JobError"]):l._start()
+    def test_account_cleanup_needs_actual_private_scope_completion(self):
+        x=O["OwnerResources"]()
+        with self.assertRaises(Exception):x.account_closed_ready()
+        x.no_launch_if_fresh()
+        with self.assertRaises(ValueError):x.account_closed_ready()
+        x.complete_resources();x.account_closed_ready()
+        with self.assertRaises(ValueError):x.complete_resources()
+    def test_minimal_env(self):
+        e={"RF_STANDARD_USER_PREFLIGHT_0111":"true","RF_NATIVE_HOST_0111":"false","RF_NATIVE_0111":"false","RF_NATIVE_BASELINE_0111":"false","GITHUB_ACTIONS":"true","RUNNER_ENVIRONMENT":"github-hosted","RUNNER_OS":"Windows","GITHUB_REPOSITORY":G["REPO"],"GITHUB_EVENT_NAME":"workflow_dispatch","GITHUB_RUN_ATTEMPT":"1","GITHUB_REF":G["REF"],"GITHUB_WORKFLOW_REF":G["WORKFLOW"],"RF_EXPECTED_RECIPE_SHA":"d"*40,"GITHUB_SHA":"d"*40,"RF_EXPECTED_RECIPE_TREE":"e"*40,"GITHUB_RUN_ID":"123","GITHUB_TOKEN":"not forwarded","PATH":"not forwarded"}
+        result=J["child_environment"](e,Path("C:/Windows"),Path("C:/Users/rf"),Path("D:/scope/temp"))
+        self.assertNotIn("GITHUB_TOKEN",result);self.assertEqual(result["PATH"],str(Path("C:/Windows/System32")));self.assertEqual(set(result),set(J["HOST_KEYS"])|{"SystemRoot","WINDIR","PATH","USERPROFILE","TEMP","TMP","PYTHONNOUSERSITE"})
+    def test_exact_stage_acl(self):
+        a,b="S-1-5-21-1-2-3-4","S-1-5-21-1-2-3-5"
+        self.assertEqual(O["stage_sddl"](a,b,False),f"D:P(A;;FA;;;{a})(A;;0x1200a9;;;{b})")
+        self.assertEqual(O["stage_sddl"](a,b,True),f"D:P(A;;FA;;;{a})(A;OICI;0x1301bf;;;{b})")
+        for x,y in [(a,a),(a,"S-1-5-32-545"),("SY",b)]:
+            with self.assertRaises(ValueError):O["stage_sddl"](x,y,False)
+if __name__=="__main__":unittest.main()

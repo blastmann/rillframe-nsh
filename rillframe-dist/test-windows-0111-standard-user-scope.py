@@ -5,16 +5,17 @@ from unittest.mock import patch
 M=runpy.run_path(str(Path(__file__).with_name("windows-0111-standard-user-scope.py")));E=M["ScopeError"]
 N="a"*32;PS="S-1-5-21-1-2-3-4";LS="S-1-5-5-1-2";I=(PS,"a"*64)
 class Profile:
-    def __init__(self,root):self.root=root;self.path=root/"rfstd";self.events=[];self.drained=True
+    def __init__(self,root):self.root=root;self.path=root/"rfstd";self.events=[];self.drained=True;self.reg=(None,False)
+    def profile_reg(self,i):return self.reg
     def profile_root(self):return self.root
-    def load(self,t,n):self.events.append("load");return 1
+    def load(self,t,n):self.events.append("load");self.reg=(self.path,True);return 1
     def profile_path(self,t):return self.path
     def profile_identity(self,p):self.events.append("identity");return (1,2,3)
     def require_dependents_closed(self):
         self.events.append("drain")
         if not self.drained:raise E("ui-drain")
-    def unload(self,t,p):self.events.append("unload")
-    def delete_exact(self,*args):self.events.append("delete")
+    def unload(self,t,p):self.events.append("unload");self.reg=(self.path,False)
+    def delete_exact(self,*args):self.events.append("delete");self.reg=(None,False)
 class UI:
     def __init__(self):
         self.st=1;self.de=2;self.events=[];self.fail=False;self.existing=False
@@ -55,7 +56,7 @@ class Tests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as t:
             api=Profile(Path(t))
             with M["isolated_profile"](api,"rfstd",I,1):pass
-            self.assertEqual(api.events,["load","identity","drain","unload","delete"])
+            self.assertEqual(api.events,["load","identity","drain","identity","unload","delete"])
             api=Profile(Path(t));api.drained=False
             with self.assertRaises(E):
                 with M["isolated_profile"](api,"rfstd",I,1):pass

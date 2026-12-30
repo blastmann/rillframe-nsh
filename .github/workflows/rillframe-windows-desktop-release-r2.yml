@@ -100,7 +100,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           ref: ${{ github.sha }}
-          fetch-depth: 4
+          fetch-depth: 8
           persist-credentials: false
       - name: Require exact independently reviewed DOM regression recipe
         shell: pwsh

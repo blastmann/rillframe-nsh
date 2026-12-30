@@ -3,7 +3,7 @@ s=importlib.util.spec_from_file_location("r",pathlib.Path(__file__).with_name("r
 class Gate(unittest.TestCase):
  def lineage(self,mutation=None):
   head="a"*40
-  answers={ ("rev-parse","HEAD"):head+"\n",("rev-list","--parents","-n","1",head):head+" "+m.PR64_PARENT+"\n",("rev-list","--parents","-n","1",m.PR64_PARENT):m.PR64_PARENT+" "+m.PR64_PRIOR+"\n",("rev-list","--parents","-n","1",m.PR64_PRIOR):m.PR64_PRIOR+" "+m.CANDIDATE+"\n",("rev-parse",m.CANDIDATE+"^{tree}"):m.CANDIDATE_TREE+"\n",("diff","--name-only","-z",m.CANDIDATE,head):"\0".join(sorted(m.EVIDENCE_PATHS))+"\0"}
+  answers={ ("rev-parse","HEAD"):head+"\n",("rev-list","--parents","-n","1",head):head+" "+m.PR64_PARENT+"\n",("rev-list","--parents","-n","1",m.PR64_PARENT):m.PR64_PARENT+" "+m.PR64_TIMING+"\n",("rev-list","--parents","-n","1",m.PR64_TIMING):m.PR64_TIMING+" "+m.PR64_PRIOR+"\n",("rev-list","--parents","-n","1",m.PR64_PRIOR):m.PR64_PRIOR+" "+m.CANDIDATE+"\n",("rev-parse",m.CANDIDATE+"^{tree}"):m.CANDIDATE_TREE+"\n",("diff","--name-only","-z",m.CANDIDATE,head):"\0".join(sorted(m.EVIDENCE_PATHS))+"\0"}
   if mutation:mutation(answers,head)
   m.exact_candidate_lineage(lambda *args:answers[args].encode())
  def test_pr64_lineage_exact(self):self.lineage()
@@ -62,6 +62,7 @@ class Gate(unittest.TestCase):
   self.assertIn("inputs.run_0111_dom_parser_regression && !inputs.observe_0111_producer",y)
   lane=y.split("  run-0111-dom-parser-regression:",1)[1]
   self.assertIn("refs/heads/dot/windows-0111-dom-parser-regression-followup",lane);self.assertIn("contents: read",lane)
+  self.assertIn("fetch-depth: 8",lane);self.assertNotIn("fetch-depth: 0",lane)
   self.assertNotIn("cargo build",lane);self.assertNotIn("gh release",lane);self.assertEqual(lane.count("/evidence/"),2)
  def test_actual_markdown_split_discovery(self):
   rows=m.inventory(m.clean_bytes(pathlib.Path(__file__).with_name("dom-parser-test-inventory.json")))

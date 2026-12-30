@@ -3,7 +3,8 @@ import hashlib,json,os,pathlib,re,subprocess,time,sys
 P=pathlib.Path
 BASE="93a456d2eb2feb8f1ce54ea919a60d1b761c484f"
 CANDIDATE="4a4c7f56f46fe8120faf9808c3136a6256db437f"
-PR64_PARENT="dec8d37f09e089d8275b844caa34afb8a0f21fdd"
+PR64_PARENT="a0c4854ac4908bbad0eaa8874ebadd824dc5f467"
+PR64_TIMING="dec8d37f09e089d8275b844caa34afb8a0f21fdd"
 PR64_PRIOR="de2da9013006569c4b7febfe0435f21da13d37a7"
 CANDIDATE_TREE="20f37503bfc7fc0629d8e06ca843b7996ed329df"
 EVIDENCE_PATHS={".github/workflows/rillframe-windows-desktop-release-r2.yml","rillframe-dist/WINDOWS-0111-DOM-PARSER-REGRESSION.md","rillframe-dist/dom-parser-followup-prior-evidence.json","rillframe-dist/dom-parser-prior-evidence.json","rillframe-dist/dom-parser-test-inventory.json","rillframe-dist/run-windows-0111-dom-parser-regression.py","rillframe-dist/test-windows-0111-dom-parser-regression.py"}
@@ -24,7 +25,7 @@ def need(v,m):
  if not v:raise ValueError(m)
 def exact_candidate_lineage(git):
  head=git("rev-parse","HEAD").decode().strip()
- for node,parent in ((head,PR64_PARENT),(PR64_PARENT,PR64_PRIOR),(PR64_PRIOR,CANDIDATE)):
+ for node,parent in ((head,PR64_PARENT),(PR64_PARENT,PR64_TIMING),(PR64_TIMING,PR64_PRIOR),(PR64_PRIOR,CANDIDATE)):
   need(git("rev-list","--parents","-n","1",node).decode().split()==[node,parent],"candidate exact lineage differs")
  need(git("rev-parse",CANDIDATE+"^{tree}").decode().strip()==CANDIDATE_TREE,"candidate source tree differs")
  delta=git("diff","--name-only","-z",CANDIDATE,head).decode().split("\0")
@@ -176,21 +177,36 @@ def main():
  git=lambda p,*a:subprocess.check_output(["git",*a],cwd=p,stderr=subprocess.DEVNULL)
  stage="identity";report={"claim":"actual nsh-base parser library regression only; not product binary/native/license/release approval","runId":run,"recipe":git(root,"rev-parse","HEAD").decode().strip(),"tree":git(root,"rev-parse","HEAD^{tree}").decode().strip(),"baselineLockSha256":OLD,"candidateLockSha256":NEW,"inventorySha256":INVENTORY,"result":"NON_PASS","groups":[]}
  try:
+  stage="identity:clean-checkout"
   need(not git(root,"status","--porcelain").strip(),"dirty candidate checkout")
+  stage="identity:exact-lineage"
   exact_candidate_lineage(lambda *args:git(root,*args))
-  oldlock=git(root,"show",BASE+":Cargo.lock");newlock=clean_bytes(root/"Cargo.lock")
-  need(sha(oldlock)==OLD and sha(newlock)==NEW,"lock identity")
-  groups=inventory(clean_bytes(root/"rillframe-dist/dom-parser-test-inventory.json"))
+  stage="identity:baseline-lock-blob"
+  oldlock=git(root,"show",BASE+":Cargo.lock");report["observedBaselineLockSha256"]=sha(oldlock)
+  need(sha(oldlock)==OLD,"baseline lock identity")
+  stage="identity:candidate-lock-bytes"
+  newlock=clean_bytes(root/"Cargo.lock");report["observedCandidateLockSha256"]=sha(newlock)
+  need(sha(newlock)==NEW,"candidate lock identity")
+  stage="identity:inventory"
+  inventory_bytes=clean_bytes(root/"rillframe-dist/dom-parser-test-inventory.json");report["observedInventorySha256"]=sha(inventory_bytes)
+  groups=inventory(inventory_bytes)
+  stage="identity:timing-annotation"
   markdown=clean_bytes(root/"crates/nsh-base/src/rich_editor/formats/markdown.rs");need(re.search(rb'\#\[test\]\s*\#\[ignore = "timing: cargo test --release -- --ignored --nocapture"\]\s*fn reading_time\(\)',markdown) is not None,"timing ignore source annotation differs")
   known={n for g in groups for n in g["expectedExactNamedTests"]}
+  stage="identity:prior-evidence"
   report["groups"]=complete_prior_groups(clean_bytes(root/"rillframe-dist/dom-parser-prior-evidence.json"),clean_bytes(root/"rillframe-dist/dom-parser-followup-prior-evidence.json"),groups);report["priorEvidence"]={"first":{"runId":"52666014820","artifactId":"18204274781","receiptSha256":PRIOR_SHA,"reusedOldCases":74},"second":{"runId":"52667340132","artifactId":"18206012984","receiptSha256":FOLLOWUP_SHA,"reusedOldCases":76,"twoDerivedExactSetDifference":True},"oldFunctionalCases":150,"oldTimingDiagnostic":"NOT_RUN intentionally ignored"}
+  stage="identity:baseline-checkout"
   old=work/"baseline";git(root,"worktree","add","--detach",str(old),BASE)
+  stage="identity:baseline-checkout-lock"
   need(sha(clean_bytes(old/"Cargo.lock"))==OLD,"baseline checkout lock")
+  stage="identity:fixture-prefixes"
   for group in groups:append_verified(old,root,group)
   expected_changes=set(APPENDS)
   def baseline_status():
    return {l[3:].replace("\\","/") for l in git(old,"status","--porcelain").decode().splitlines()}
+  stage="identity:fixture-scope"
   need(baseline_status()==expected_changes,"baseline fixture scope")
+  stage="identity:cargo-version"
   version=command(root,work,env,["--version"]).decode().strip();need(version=="cargo 1.99.1 (5f94df478 2026-08-27)","wrong cargo toolchain");report["cargoVersion"]=version
   for mode,d,want_lock in (("new",root,NEW),):
    for g in groups:

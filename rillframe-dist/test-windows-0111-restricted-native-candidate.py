@@ -111,6 +111,56 @@ class CandidateSource(unittest.TestCase):
             result=M["launch_call"](trace,"pre-resume-pipe-type","GetFileType",real_pipe)
             self.assertEqual(result,3);self.assertIsNone(trace.receipt()["api"]);self.assertIsNone(trace.receipt()["win32LastError"])
         with self.assertRaises(ValueError):M["validate_launch_diagnostic"](dict(trace.receipt(),api="GetFileType",win32LastError=0))
+    def test_capture_child_marker_bounded_complete_and_schema(self):
+        trace=M["CaptureDiagnostic"]();launch=M["LaunchDiagnostic"]()
+        trace.mark("root-nonzero-exit");trace.resume_result=1;trace.root_exit=2;trace.job_total=1;trace.job_active=0
+        trace.write_state="PENDING";trace.observe_writer([(True,123,0)])
+        marker=M["child_baseline_marker"]("control-parent")
+        trace.observe_io({"stdout":b"","stderr":marker},{"stdout":True,"stderr":False})
+        self.assertIsNone(trace.receipt(launch)["childStage"])
+        self.assertEqual(trace.receipt(launch)["childMarkerStatus"],"UNRECOGNIZED_OR_PARTIAL")
+        trace.observe_io({"stdout":b"","stderr":marker},{"stdout":True,"stderr":True})
+        d=trace.receipt(launch);self.assertEqual(d["childStage"],"control-parent");self.assertEqual(d["childMarkerStatus"],"VALID_COMPLETE")
+        self.assertEqual(d["rootExitCode"],2);self.assertEqual(d["controlWriteBytes"],123)
+        O=runpy.run_path(str(HERE/"observe-windows-0111-producer.py"))
+        failure=M["BaselineNonpass"]("restricted-child-capture",None,d)
+        rec=O["baseline_failure_record"]({"recipeHeadSha":"a"*40,"recipeTree":"b"*40,"runId":123},{"scope":"windows-0111-hosted-restricted-helper-baseline-only"},M,failure,"HOST_PROBE_EXCLUDES_PINNED_SETUP_ACTION_VERSION_PROBES")
+        self.assertEqual(rec["schema"],3);self.assertEqual(rec["captureDiagnostic"],d);self.assertIsNone(rec["launchDiagnostic"])
+        for key in ("candidateLoaded","cargoInvoked","nativeLoadAuthorized","releaseAuthorized","retentionAuthorized"):self.assertIs(rec[key],False)
+        for bad in (dict(d,childStage="private"),dict(d,stderrEof=False),dict(d,stderrBytes=1),dict(d,rootExitCode=True),dict(d,stdoutBytes=(64<<10)+2),dict(d,api="CreateProcessAsUserW",errorCode=5,errorSource="ctypes-last-error"),dict(d,resumeResult=0xffffffff),dict(d,controlWriteState="PENDING"),dict(d,raw="private")):
+            with self.assertRaises(ValueError):M["validate_capture_diagnostic"](bad)
+        trace.observe_io({"stdout":b"x","stderr":b"private raw error"+marker},{"stdout":True,"stderr":True})
+        unknown=trace.receipt(launch);self.assertIsNone(unknown["childStage"]);self.assertNotIn("private",str(unknown))
+        with self.assertRaises(ValueError):M["BaselineNonpass"]("restricted-child-capture")
+    def test_capture_mock_nonzero_root_drains_bounded_marker_never_passes(self):
+        # Source-only mock of exact owned capture I/O, no real process or API.
+        from types import SimpleNamespace
+        from unittest.mock import patch
+        marker=M["child_baseline_marker"]("mapped-path");trace=M["CaptureDiagnostic"]();launch=M["LaunchDiagnostic"]()
+        state={"last":0,"stderrRead":False}
+        scope=M["_LiveRestrictedChild"](M["_SCOPE_MINT"])
+        # Register exact fake live row so the existing writer-transfer check is
+        # exercised; the mock lease below yields that very row.
+        row={"mode":"baseline","controlWriter":10,"readers":{"stdout":11,"stderr":12},"job":13,"process":14,"claimRaw":M["canonical_json"]({"mock":True}),"resumed":True,"writer":None}
+        @contextmanager
+        def owned(_scope,_claim,**kwargs):
+            self.assertTrue(kwargs["baseline"]);trace.resume_result=1;yield row
+        def peek(h,_a,_b,_c,n,_d):
+            if h==12 and not state["stderrRead"]:n._obj.value=len(marker);return 1
+            state["last"]=109;return 0
+        def read(h,size):
+            self.assertEqual(h,12);self.assertGreaterEqual(size,len(marker));state["stderrRead"]=True;return marker,0
+        def query(_job,_kind,info,_size,_unused):info._obj.total=1;info._obj.active=0;return 1
+        fake=SimpleNamespace(WriteFile=lambda _h,raw:(len(raw),0),CloseHandle=lambda _h:None,ReadFile=read,WaitForSingleObject=lambda _p,_timeout:0,WAIT_OBJECT_0=0,GetExitCodeProcess=lambda _p:2)
+        fn=M["_capture_scoped_raw"];g=fn.__globals__;g["_LIVE_SCOPES"][scope]=row
+        try:
+            with patch.dict(sys.modules,{"_winapi":fake}),patch.dict(g,{"require_baseline_admission":lambda:None,"_capture_lease":owned,"api_fn":lambda _dll,name,*_:{"QueryInformationJobObject":query,"PeekNamedPipe":peek}[name]}),patch.object(M["C"],"WinDLL",return_value=object(),create=True),patch.object(M["C"],"set_last_error",side_effect=lambda v:state.update(last=v),create=True),patch.object(M["C"],"get_last_error",side_effect=lambda:state["last"],create=True):
+                with self.assertRaisesRegex(ValueError,"nonzero exit"):fn(scope,{},timeout=2,baseline=True,capture_trace=trace)
+            d=trace.receipt(launch)
+            self.assertEqual(d["rootExitCode"],2);self.assertEqual(d["jobTotalProcesses"],1);self.assertEqual(d["jobActiveProcesses"],0)
+            self.assertTrue(d["stdoutEof"]);self.assertTrue(d["stderrEof"]);self.assertEqual(d["childStage"],"mapped-path")
+            self.assertEqual(d["substage"],"root-nonzero-exit");self.assertEqual(d["controlWriteState"],"COMPLETE")
+        finally:g["_LIVE_SCOPES"].pop(scope,None);g["_WRITER_TRANSFERRED"].discard(scope)
     def test_baseline_failure_record_finite_launch_schema(self):
         O=runpy.run_path(str(HERE/"observe-windows-0111-producer.py"))
         trace=M["LaunchDiagnostic"]();trace.mark("create-process-as-user");trace.fail_return("CreateProcessAsUserW",1314);trace.cleanup="COMPLETED"
@@ -118,7 +168,7 @@ class CandidateSource(unittest.TestCase):
         identity={"recipeHeadSha":"a"*40,"recipeTree":"b"*40,"runId":123}
         policy={"scope":"windows-0111-hosted-restricted-helper-baseline-only"}
         receipt=O["baseline_failure_record"](identity,policy,M,failure,"HOST_PROBE_EXCLUDES_PINNED_SETUP_ACTION_VERSION_PROBES")
-        self.assertEqual(receipt["schema"],2);self.assertEqual(receipt["launchDiagnostic"],trace.receipt())
+        self.assertEqual(receipt["schema"],3);self.assertEqual(receipt["launchDiagnostic"],trace.receipt());self.assertIsNone(receipt["captureDiagnostic"])
         for key in ("candidateLoaded","cargoInvoked","nativeLoadAuthorized","releaseAuthorized","retentionAuthorized"):self.assertIs(receipt[key],False)
         other=O["baseline_failure_record"](identity,policy,M,ValueError("private error"),"HOST_PROBE_EXCLUDES_PINNED_SETUP_ACTION_VERSION_PROBES")
         self.assertIsNone(other["launchDiagnostic"]);self.assertEqual(other["failureBoundary"],"receipt-verification");self.assertNotIn("private",str(other))

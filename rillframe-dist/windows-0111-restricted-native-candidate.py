@@ -155,8 +155,89 @@ def _bind_scope_stage(scope,held):
         row=_registered_scope(scope)
         require(row["mode"]=="foreign" and row["ownerThread"] is threading.current_thread() and not row["closing"] and not row["captureActive"] and not row["resumed"] and "candidateIdentitySha256" not in row,"duplicate/foreign child stage binding")
         row.update(candidateIdentitySha256=held["candidate-file"][1],runtimeIdentitySha256=held["runtime-file"][1],runtimeSha256=held["runtime-file"][2])
+CHILD_BASELINE_STAGES=("owner-admission","inherited-stdio","control-claim","owner-claim-proof","pin-inventory","access-bootstrap","anticipated-imports","control-parent","child-creation","current-token","held-source","held-policy","held-module","loader-search","loader-actctx","candidate-absence","module-enumeration","mapped-path","mapped-backing","child-context-drain","result-output")
+CAPTURE_STAGES=("entry","lease-validation","pre-resume-recheck","single-resume","capture-bindings","control-writer-start","capture-deadline","stdout-peek","stderr-peek","stdout-read","stderr-read","job-accounting","root-wait","root-exit-code","control-write-drain","natural-drain-deadline","root-nonzero-exit","receipt-validation")
+CAPTURE_APIS={
+    "stdout-peek":"PeekNamedPipe","stderr-peek":"PeekNamedPipe",
+    "stdout-read":"ReadFile","stderr-read":"ReadFile",
+    "job-accounting":"QueryInformationJobObject","root-wait":"WaitForSingleObject",
+    "root-exit-code":"GetExitCodeProcess",
+}
+def child_baseline_marker(stage):
+    require(type(stage) is str and stage in CHILD_BASELINE_STAGES,"finite baseline child stage")
+    return ("WINDOWS_0111_RESTRICTED_BASELINE_NONPASS:"+stage+"\n").encode("ascii")
+def mark_child_baseline(stage_trace,stage):
+    if stage_trace is not None:
+        require(stage in CHILD_BASELINE_STAGES,"finite baseline child stage")
+        stage_trace["stage"]=stage
+def uint32_or_none(v):return v is None or type(v) is int and 0<=v<=0xffffffff
+def validate_capture_diagnostic(value):
+    keys={"substage","api","errorCode","errorSource","resumeResult","resumeLastError","rootExitCode","jobTotalProcesses","jobActiveProcesses","stdoutBytes","stderrBytes","stdoutEof","stderrEof","controlWriteState","controlWriteBytes","controlWriteError","childStage","childMarkerStatus","ownedCleanup","ownedTerminationAttempted","parentPipeCleanup","preResumeDiagnostic"}
+    require(type(value) is dict and set(value)==keys and type(value["substage"]) is str and value["substage"] in CAPTURE_STAGES,"finite capture diagnostic shape")
+    for k in ("resumeResult","resumeLastError","rootExitCode","jobTotalProcesses","jobActiveProcesses","errorCode","controlWriteError"):require(uint32_or_none(value[k]),"bounded capture diagnostic numeric result")
+    for k in ("stdoutBytes","stderrBytes"):require(type(value[k]) is int and 0<=value[k]<=MAX_CAPTURE+1,"bounded capture diagnostic bytes")
+    require(value["controlWriteBytes"] is None or type(value["controlWriteBytes"]) is int and 0<=value["controlWriteBytes"]<=MAX_CONTROL,"bounded control write bytes")
+    require(type(value["stdoutEof"]) is bool and type(value["stderrEof"]) is bool and value["controlWriteState"] in ("NOT_STARTED","PENDING","COMPLETE","FAILED_OR_UNVERIFIED") and value["childMarkerStatus"] in ("NOT_OBSERVED","VALID_COMPLETE","UNRECOGNIZED_OR_PARTIAL") and value["ownedCleanup"] in ("NOT_REACHED","FAILED_OR_UNVERIFIED","COMPLETED") and type(value["ownedTerminationAttempted"]) is bool and value["parentPipeCleanup"] in ("NOT_REACHED","FAILED_OR_UNVERIFIED","COMPLETED"),"finite capture diagnostic states")
+    require((value["resumeResult"]==0xffffffff)==(value["resumeLastError"] is not None),"resume API error relation")
+    require((value["jobTotalProcesses"] is None)==(value["jobActiveProcesses"] is None),"capture Job observation pair")
+    if value["controlWriteState"] in ("NOT_STARTED","PENDING"):require(value["controlWriteBytes"] is None and value["controlWriteError"] is None,"unobserved control write result")
+    if value["controlWriteState"]=="COMPLETE":require(type(value["controlWriteBytes"]) is int and value["controlWriteBytes"]>0 and value["controlWriteError"]==0,"complete control write result")
+    if value["ownedTerminationAttempted"]:require(value["ownedCleanup"]!="NOT_REACHED","owned cleanup termination relation")
+    if value["api"] is None:require(value["errorCode"] is None and value["errorSource"] is None,"no capture error without actual API observation")
+    else:
+        require(type(value["api"]) is str and CAPTURE_APIS.get(value["substage"])==value["api"] and value["errorCode"] is not None and value["errorSource"] in ("ctypes-last-error","winapi-return-code","winerror"),"finite capture API error source")
+        require(value["errorSource"]=="ctypes-last-error" if value["api"] in ("PeekNamedPipe","QueryInformationJobObject") else value["errorSource"] in ("winapi-return-code","winerror"),"exact capture API error source")
+    # Preserve even anomalous observed Job counts as diagnostic data; the
+    # actual capture gate independently rejects any non-1/nonzero drain.
+    if value["childMarkerStatus"]=="VALID_COMPLETE":
+        require(value["stderrEof"] is True and type(value["childStage"]) is str and value["childStage"] in CHILD_BASELINE_STAGES and value["stderrBytes"]==len(child_baseline_marker(value["childStage"])),"complete exact child marker")
+    else:require(value["childStage"] is None,"unknown/partial child marker cannot report stage")
+    if value["childMarkerStatus"]=="NOT_OBSERVED":require(value["stderrBytes"]==0,"absent child marker bytes")
+    else:require(value["stderrBytes"]>0,"observed child marker bytes")
+    if value["preResumeDiagnostic"] is not None:
+        require(value["substage"]=="pre-resume-recheck","pre-resume capture diagnostic relation")
+        d=validate_launch_diagnostic(value["preResumeDiagnostic"]);require(d["substage"].startswith("pre-resume-"),"exact pre-resume launch substage")
+    return value
+class CaptureDiagnostic:
+    def __init__(self):
+        self.substage="entry";self.api=None;self.error_code=None;self.error_source=None
+        self.resume_result=None;self.resume_error=None;self.root_exit=None;self.job_total=None;self.job_active=None
+        self.stdout_bytes=0;self.stderr_bytes=0;self.stdout_eof=False;self.stderr_eof=False
+        self.write_state="NOT_STARTED";self.write_bytes=None;self.write_error=None
+        self.child_stage=None;self.marker_status="NOT_OBSERVED";self.writer_rows=None;self.parent_pipe_cleanup="NOT_REACHED"
+    def mark(self,stage):
+        require(stage in CAPTURE_STAGES,"finite capture stage")
+        self.substage=stage;self.api=None;self.error_code=None;self.error_source=None
+    def api_error(self,name,code,source):
+        require(CAPTURE_APIS.get(self.substage)==name and type(code) is int and 0<=code<=0xffffffff,"bounded capture API result")
+        self.api=name;self.error_code=code;self.error_source=source
+    def observe_io(self,buffers,eof):
+        self.stdout_bytes=len(buffers["stdout"]);self.stderr_bytes=len(buffers["stderr"])
+        self.stdout_eof=eof["stdout"];self.stderr_eof=eof["stderr"]
+        self.child_stage=None;self.marker_status="NOT_OBSERVED" if not self.stderr_bytes else "UNRECOGNIZED_OR_PARTIAL"
+        if self.stderr_eof and self.stderr_bytes:
+            for stage in CHILD_BASELINE_STAGES:
+                if bytes(buffers["stderr"])==child_baseline_marker(stage):
+                    self.child_stage=stage;self.marker_status="VALID_COMPLETE";break
+    def observe_writer(self,rows):
+        if rows:
+            require(len(rows)==1,"exact one control writer outcome")
+            good,count,error=rows[0];self.write_state="COMPLETE" if good else "FAILED_OR_UNVERIFIED"
+            self.write_bytes=count;self.write_error=error
+    def receipt(self,launch_trace):
+        if self.writer_rows is not None:self.observe_writer(self.writer_rows)
+        pre=None
+        if self.substage=="pre-resume-recheck" and launch_trace.substage.startswith("pre-resume-"):pre=launch_trace.receipt()
+        return validate_capture_diagnostic({"substage":self.substage,"api":self.api,"errorCode":self.error_code,"errorSource":self.error_source,"resumeResult":self.resume_result,"resumeLastError":self.resume_error,"rootExitCode":self.root_exit,"jobTotalProcesses":self.job_total,"jobActiveProcesses":self.job_active,"stdoutBytes":self.stdout_bytes,"stderrBytes":self.stderr_bytes,"stdoutEof":self.stdout_eof,"stderrEof":self.stderr_eof,"controlWriteState":self.write_state,"controlWriteBytes":self.write_bytes,"controlWriteError":self.write_error,"childStage":self.child_stage,"childMarkerStatus":self.marker_status,"ownedCleanup":launch_trace.cleanup,"ownedTerminationAttempted":launch_trace.termination_attempted,"parentPipeCleanup":self.parent_pipe_cleanup,"preResumeDiagnostic":pre})
+def capture_mark(trace,stage):
+    if trace is not None:trace.mark(stage)
+def capture_winerror(trace,name,problem):
+    code=getattr(problem,"winerror",None)
+    if trace is not None and type(code) is int and 0<=code<=0xffffffff:trace.api_error(name,code,"winerror")
+
 @contextmanager
-def _capture_lease(scope,claim,*,baseline=False):
+def _capture_lease(scope,claim,*,baseline=False,capture_trace=None):
+    capture_mark(capture_trace,"lease-validation")
     _require_scope_owner(scope)
     with _SCOPE_LOCK:
         row=_registered_scope(scope)
@@ -169,8 +250,17 @@ def _capture_lease(scope,claim,*,baseline=False):
         # while calling Windows or any launcher-minted callback.
         row["resumed"]=True;row["captureActive"]=True;row["claimRaw"]=raw
     try:
+        capture_mark(capture_trace,"pre-resume-recheck")
         row["recheck"]()
-        require(row["resume"]()==1,"owned restricted child resume refused")
+        capture_mark(capture_trace,"single-resume")
+        if capture_trace is not None:
+            C.set_last_error(0)
+            resumed=row["resume"]()
+            error=C.get_last_error()&0xffffffff
+            capture_trace.resume_result=resumed
+            if resumed==0xffffffff:capture_trace.resume_error=error
+        else:resumed=row["resume"]()
+        require(resumed==1,"owned restricted child resume refused")
         yield row
     finally:
         # Last possible use of numeric pipe/Job/process handles happens before
@@ -246,7 +336,7 @@ def validate_launch_diagnostic(value):
     return value
 class LaunchDiagnostic:
     def __init__(self):
-        self.substage="entry";self.api=None;self.last_error=None;self.cleanup="NOT_REACHED"
+        self.substage="entry";self.api=None;self.last_error=None;self.cleanup="NOT_REACHED";self.termination_attempted=False
     def mark(self,stage):
         require(stage in LAUNCH_DIAGNOSTIC_APIS,"finite launch stage")
         self.substage=stage;self.api=None;self.last_error=None
@@ -427,8 +517,11 @@ def launch_suspended(primary,argv,env,cwd,stdio,expected_exe,token_state,imp_sta
                     counts=JOB_ACCOUNTING()
                     queried=bool(query_job(job,1,C.byref(counts),C.sizeof(counts),None))
                     if not queried or counts.active!=0 or wait(proc,0)!=0:
+                        if launch_trace is not None:launch_trace.termination_attempted=True
                         cleanup_ok=bool(killjob(job,1)) and cleanup_ok
-                elif wait(proc,0)!=0:cleanup_ok=bool(terminate(proc,1)) and cleanup_ok
+                elif wait(proc,0)!=0:
+                    if launch_trace is not None:launch_trace.termination_attempted=True
+                    cleanup_ok=bool(terminate(proc,1)) and cleanup_ok
                 cleanup_ok=(wait(proc,5000)==0) and cleanup_ok
             for h in (thread,proc,job):
                 if h:cleanup_ok=bool(close(h)) and cleanup_ok
@@ -778,55 +871,117 @@ def capture_own_restricted_child(scope,claim,*,timeout=90):
     raw,err,job,verified=_capture_scoped_raw(scope,claim,timeout=timeout)
     return verify_capture(raw,err,verified,job)
 
-def _capture_scoped_raw(scope,claim,*,timeout=90,baseline=False):
-    if baseline:require_baseline_admission()
-    else:require_admission()
+def _capture_scoped_raw(scope,claim,*,timeout=90,baseline=False,capture_trace=None):
+    if baseline:
+        require(type(capture_trace) is CaptureDiagnostic,"exact parent capture diagnostic")
+        require_baseline_admission()
+    else:
+        require(capture_trace is None,"foreign capture has no baseline diagnostic")
+        require_admission()
     require(type(timeout) is int and 0<timeout<=90,"owned bounded child capture")
-    with _capture_lease(scope,claim,baseline=baseline) as child:
+    with _capture_lease(scope,claim,baseline=baseline,capture_trace=capture_trace) as child:
+        capture_mark(capture_trace,"capture-bindings")
         control_writer=child["controlWriter"];readers=child["readers"]
         import _winapi
         k=C.WinDLL("kernel32.dll",winmode=0x800,use_last_error=True);H=W.HANDLE;D=W.DWORD;B=W.BOOL;P=C.c_void_p
         query=api_fn(k,"QueryInformationJobObject",B,[H,C.c_int,P,D,C.POINTER(D)])
         peek=api_fn(k,"PeekNamedPipe",B,[H,P,D,P,C.POINTER(D),P])
-        buffers={n:bytearray() for n in readers};eof={n:False for n in readers};write_ok=[];writer=None
+        buffers={n:bytearray() for n in readers};eof={n:False for n in readers};write_ok=[];write_rows=[];writer=None
         deadline=time.monotonic()+timeout;root_exit_at=None
-        # Only the immutable canonical bytes bound before the atomic resume;
-        # never reread mutable caller-owned claim fields after execution starts.
+        # Only immutable canonical bytes bound before the one-use resume.
         control=child["claimRaw"];claim=exact_json(control)
         def write_control():
+            if capture_trace is None:
+                # Original foreign capture path unchanged.
+                try:
+                    count,code=_winapi.WriteFile(control_writer,control)
+                    write_ok.append(code==0 and count==len(control))
+                except OSError:write_ok.append(False)
+                finally:_winapi.CloseHandle(control_writer)
+                return
+            # Baseline-only: retain bounded numeric result, never emit thread
+            # traceback, path, claim bytes or raw exception text.
+            count=None;code=None;good=False
             try:
                 count,code=_winapi.WriteFile(control_writer,control)
-                write_ok.append(code==0 and count==len(control))
-            except OSError:write_ok.append(False)
-            finally:_winapi.CloseHandle(control_writer)
-        # The live minted scope exclusively owns the writer transition; parent
-        # closes control only if no thread started. Context closure joins writer.
+                good=code==0 and count==len(control)
+            except Exception as problem:
+                e=getattr(problem,"winerror",None);code=e if type(e) is int and 0<=e<=0xffffffff else None
+            finally:
+                try:_winapi.CloseHandle(control_writer)
+                except Exception as problem:
+                    good=False;e=getattr(problem,"winerror",None);code=e if type(e) is int and 0<=e<=0xffffffff else None
+            count=count if type(count) is int and 0<=count<=MAX_CONTROL else None
+            code=code if type(code) is int and 0<=code<=0xffffffff else None
+            write_ok.append(good);write_rows.append((good,count,code))
+        capture_mark(capture_trace,"control-writer-start")
         with _SCOPE_LOCK:
             require(_registered_scope(scope) is child and child["resumed"] and child["writer"] is None,"scope closed before control writer")
             writer=threading.Thread(target=write_control,daemon=True);writer.start()
             child["writer"]=writer;_WRITER_TRANSFERRED.add(scope)
-        while True:
-            now=time.monotonic();require(now<deadline,"restricted child capture deadline")
-            for key,h in readers.items():
-                if eof[key]:continue
-                n=D()
-                if not peek(h,None,0,None,C.byref(n),None):
-                    require(C.get_last_error() in (109,232),"restricted output pipe failed");eof[key]=True
-                elif n.value:
-                    chunk,code=_winapi.ReadFile(h,min(n.value,MAX_CAPTURE-len(buffers[key])+1,65536))
-                    require(code==0 and bool(chunk),"restricted output read failed")
-                    buffers[key].extend(chunk);require(len(buffers[key])<=MAX_CAPTURE,"restricted output cap")
-            info=JOB_ACCOUNTING();require(query(child["job"],1,C.byref(info),C.sizeof(info),None),"restricted Job accounting unavailable")
-            require(info.total==1,"unexpected extra process in restricted candidate Job")
-            if _winapi.WaitForSingleObject(child["process"],0)==_winapi.WAIT_OBJECT_0:
-                rc=_winapi.GetExitCodeProcess(child["process"]);require(rc==0,"restricted child nonzero exit")
-                if root_exit_at is None:root_exit_at=min(deadline,now+5)
-                if all(eof.values()) and info.active==0:
-                    writer.join(timeout=max(0,min(1,deadline-time.monotonic())))
-                    require(not writer.is_alive() and write_ok==[True],"control pipe write incomplete")
-                    return bytes(buffers["stdout"]),bytes(buffers["stderr"]),{"rootExitCode":rc,"jobTotalProcesses":int(info.total),"jobActiveProcesses":int(info.active),"stdoutEof":True,"stderrEof":True,"naturalDrain":True,"forcedTermination":False},claim
-                require(now<root_exit_at,"restricted child exited without natural Job and pipe drain")
-            time.sleep(.01)
+            if capture_trace is not None:capture_trace.write_state="PENDING";capture_trace.writer_rows=write_rows
+        try:
+            while True:
+                now=time.monotonic()
+                if now>=deadline:capture_mark(capture_trace,"capture-deadline")
+                require(now<deadline,"restricted child capture deadline")
+                for key,h in readers.items():
+                    if eof[key]:continue
+                    n=D();capture_mark(capture_trace,key+"-peek")
+                    if capture_trace is not None:C.set_last_error(0)
+                    ok=peek(h,None,0,None,C.byref(n),None)
+                    if not ok:
+                        error=C.get_last_error()&0xffffffff
+                        if capture_trace is not None and error not in (109,232):capture_trace.api_error("PeekNamedPipe",error,"ctypes-last-error")
+                        require(error in (109,232),"restricted output pipe failed");eof[key]=True
+                    elif n.value:
+                        capture_mark(capture_trace,key+"-read")
+                        try:chunk,code=_winapi.ReadFile(h,min(n.value,MAX_CAPTURE-len(buffers[key])+1,65536))
+                        except OSError as problem:
+                            capture_winerror(capture_trace,"ReadFile",problem);raise
+                        if capture_trace is not None and type(code) is int and 0<code<=0xffffffff:capture_trace.api_error("ReadFile",code,"winapi-return-code")
+                        require(code==0 and bool(chunk),"restricted output read failed")
+                        buffers[key].extend(chunk);require(len(buffers[key])<=MAX_CAPTURE,"restricted output cap")
+                    if capture_trace is not None:capture_trace.observe_io(buffers,eof)
+                capture_mark(capture_trace,"job-accounting")
+                info=JOB_ACCOUNTING()
+                if capture_trace is not None:C.set_last_error(0)
+                queried=query(child["job"],1,C.byref(info),C.sizeof(info),None)
+                if capture_trace is not None:
+                    if queried:capture_trace.job_total=int(info.total);capture_trace.job_active=int(info.active)
+                    else:capture_trace.api_error("QueryInformationJobObject",C.get_last_error()&0xffffffff,"ctypes-last-error")
+                require(queried,"restricted Job accounting unavailable")
+                require(info.total==1,"unexpected extra process in restricted candidate Job")
+                capture_mark(capture_trace,"root-wait")
+                try:waited=_winapi.WaitForSingleObject(child["process"],0)
+                except OSError as problem:
+                    capture_winerror(capture_trace,"WaitForSingleObject",problem);raise
+                if capture_trace is not None:require(waited in (_winapi.WAIT_OBJECT_0,258),"baseline owned root wait result")
+                if waited==_winapi.WAIT_OBJECT_0:
+                    capture_mark(capture_trace,"root-exit-code")
+                    try:rc=_winapi.GetExitCodeProcess(child["process"])
+                    except OSError as problem:
+                        capture_winerror(capture_trace,"GetExitCodeProcess",problem);raise
+                    if capture_trace is not None:capture_trace.root_exit=rc
+                    else:require(rc==0,"restricted child nonzero exit")
+                    # A failed baseline root may emit a finite stage marker
+                    # just before exit. Use only the already existing bounded
+                    # tail drain; it can NEVER convert a nonzero exit to PASS.
+                    if root_exit_at is None:root_exit_at=min(deadline,now+5)
+                    if all(eof.values()) and info.active==0:
+                        capture_mark(capture_trace,"control-write-drain")
+                        writer.join(timeout=max(0,min(1,deadline-time.monotonic())))
+                        require(not writer.is_alive() and write_ok==[True],"control pipe write incomplete")
+                        capture_mark(capture_trace,"root-nonzero-exit")
+                        require(rc==0,"restricted child nonzero exit")
+                        return bytes(buffers["stdout"]),bytes(buffers["stderr"]),{"rootExitCode":rc,"jobTotalProcesses":int(info.total),"jobActiveProcesses":int(info.active),"stdoutEof":True,"stderrEof":True,"naturalDrain":True,"forcedTermination":False},claim
+                    if now>=root_exit_at:capture_mark(capture_trace,"natural-drain-deadline")
+                    require(now<root_exit_at,"restricted child exited without natural Job and pipe drain")
+                time.sleep(.01)
+        finally:
+            if capture_trace is not None:
+                capture_trace.observe_io(buffers,eof);capture_trace.observe_writer(write_rows)
+
 
 def run_one_candidate(template,expected_exe,exe_sha,exe_identity,env,cwd,owned_profile,owned_temp,*,baseline_effective=None,baseline_access_raw=None):
     """Candidate-only parent entry, source review scaffold; no actual execution."""
@@ -947,59 +1102,79 @@ def baseline_pin_match(proposal,rows):
     for r in rows:
         p=pins.get((r["base"],r["relative"]))
         require(p is not None and all(type(r[k]) is type(p[k]) and r[k]==p[k] for k in ("sha256","size","signatureSha256","accessMask")),"fresh static baseline pin differs")
-def baseline_child_bootstrap(nonce):
+def baseline_child_bootstrap(nonce,*,child_trace=None):
     # Exact same interpreter/bootstrap dependencies as candidate mode; no
     # candidate DLL path, fixture bundle, candidate load or external process.
+    mark_child_baseline(child_trace,"owner-admission")
     proposal_raw,proposal=require_baseline_admission()
     owner_sha,policy,owner_path=require_baseline_owner()
+    mark_child_baseline(child_trace,"inherited-stdio")
     kernel=C.WinDLL("kernel32.dll",winmode=0x800,use_last_error=True)
     getstd=api_fn(kernel,"GetStdHandle",W.HANDLE,[W.DWORD]);ft=api_fn(kernel,"GetFileType",W.DWORD,[W.HANDLE])
     stdio=[getstd(n) for n in (0xfffffff6,0xfffffff5,0xfffffff4)]
     require(len(set(stdio))==3 and all(h and ft(h)==3 for h in stdio),"baseline inherited pipe scope")
+    mark_child_baseline(child_trace,"control-claim")
     claim=validate_baseline_claim(sys.stdin.buffer.read(MAX_CONTROL+1),nonce,consume=True)
+    mark_child_baseline(child_trace,"owner-claim-proof")
     require(claim["proposalSha256"]==sha(proposal_raw) and claim["ownerAdmissionSha256"]==owner_sha and claim["sourcePins"]==policy["restrictedSourcePins"] and claim["recipeHead"]==os.environ["RF_EXPECTED_RECIPE_SHA"] and claim["recipeTree"]==os.environ["RF_EXPECTED_RECIPE_TREE"] and str(claim["runId"])==os.environ["GITHUB_RUN_ID"],"baseline owner/run proof")
+    mark_child_baseline(child_trace,"pin-inventory")
     baseline_pin_match(proposal,claim["modulePins"])
+    mark_child_baseline(child_trace,"access-bootstrap")
     ns=runpy.run_path(str(HERE/"windows-0111-restricted-access-observation.py"));api=ns["APIs"]()
     pe=runpy.run_path(str(HERE/"windows-0111-pe-review.py"))
+    mark_child_baseline(child_trace,"anticipated-imports")
     require(sorted(set(pe["IMPORTS"])|{"vcruntime140_1.dll"})==sorted(proposal["directConcrete"]+proposal["directVirtual"]),"baseline exact anticipated direct imports")
+    mark_child_baseline(child_trace,"control-parent")
     actual_control_parent(claim,api,kernel)
+    mark_child_baseline(child_trace,"child-creation")
     stamps=[W.FILETIME() for _ in range(4)]
     require(api_fn(kernel,"GetProcessTimes",W.BOOL,[W.HANDLE,*([C.POINTER(W.FILETIME)]*4)])(api.process(),*[C.byref(x) for x in stamps]),"baseline actual child creation")
     creation=str(stamps[0].dwHighDateTime<<32|stamps[0].dwLowDateTime)
+    mark_child_baseline(child_trace,"current-token")
     with api.current_token(query_only=True) as token,api.known_sid("S-1-5-32-544") as admin,api.known_sid("S-1-5-32-545") as users:
         tokenrow=api.token_state(token,api.sid_hash(admin),api.sid_hash(users),api.dangerous_ids())
         ns["validate_token"](tokenrow,1);require(ns["token_candidate"](tokenrow),"baseline actual child not restricted")
         verify_child_identity(claim,os.getpid(),creation,tokenrow)
     with ExitStack() as stack:
+        mark_child_baseline(child_trace,"held-source")
         for n,h in claim["sourcePins"].items():
             item=stack.enter_context(api.held(canonical(HERE/n),False));require(item[2]==h,"baseline held source")
+        mark_child_baseline(child_trace,"held-policy")
         pr=stack.enter_context(api.held(canonical(HERE/"windows-0111-native-owner-policy-proposal.json"),False));require(pr[2]==claim["proposalSha256"],"held baseline proposal")
         op=stack.enter_context(api.held(canonical(owner_path),False));require(op[2]==claim["ownerAdmissionSha256"],"held baseline owner policy")
         paths={"system32":api.system_root(),"python":canonical(Path(sys.executable)).parent}
         pinmap={};held={}
+        mark_child_baseline(child_trace,"held-module")
         for r in claim["modulePins"]:
             path=canonical(paths[r["base"]]/Path(r["relative"]));key=str(path).casefold()
             require(key not in pinmap,"baseline canonical path collision")
             pinmap[key]=r;h=stack.enter_context(api.held(path,False));require(h[1]==r["identitySha256"] and h[2]==r["sha256"] and api.file_identity(h[0],False)[3]==r["size"],"baseline actual held module identity")
             held[key]=h
         H=W.HANDLE;D=W.DWORD;B=W.BOOL;P=C.c_void_p
+        mark_child_baseline(child_trace,"loader-search")
         require(api_fn(kernel,"SetDefaultDllDirectories",B,[D])(0x800),"baseline System32 search")
         find=api_fn(kernel,"FindActCtxSectionStringW",B,[D,P,W.ULONG,W.LPCWSTR,C.POINTER(ACTCTX_DATA)])
+        mark_child_baseline(child_trace,"loader-actctx")
         check_actctx_absent(find,[DLL,*proposal["directConcrete"],*proposal["directVirtual"]])
+        mark_child_baseline(child_trace,"candidate-absence")
         getmod=api_fn(kernel,"GetModuleHandleW",H,[W.LPCWSTR]);require(not getmod(DLL),"unexpected candidate mapping")
         enum=api_fn(kernel,"K32EnumProcessModules",B,[H,C.POINTER(H),D,C.POINTER(D)])
         filename=api_fn(kernel,"GetModuleFileNameW",D,[H,W.LPWSTR,D])
         backing=api_fn(kernel,"K32GetMappedFileNameW",D,[H,P,W.LPWSTR,D])
+        mark_child_baseline(child_trace,"module-enumeration")
         modules=(H*192)();size=D();require(enum(api.process(),modules,C.sizeof(modules),C.byref(size)) and 0<size.value<=C.sizeof(modules) and size.value%C.sizeof(H)==0,"baseline bounded module census")
         result=[];seen=set()
         for h in modules[:size.value//C.sizeof(H)]:
+            mark_child_baseline(child_trace,"mapped-path")
             b=C.create_unicode_buffer(32768);n=filename(h,b,len(b));require(0<n<len(b)-1,"baseline mapped path")
             key=str(canonical(Path(b.value))).casefold();require(key not in seen and key in pinmap,"unknown or duplicate baseline mapping")
             seen.add(key);hh=held[key];m=C.create_unicode_buffer(32768);f=C.create_unicode_buffer(32768)
+            mark_child_baseline(child_trace,"mapped-backing")
             mn=backing(api.process(),P(h),m,len(m));fn=api.final(hh[0],f,len(f),2)
             require(0<mn<len(m)-1 and 0<fn<len(f)-1 and m.value.casefold()==f.value.casefold(),"baseline mapped NT backing")
             result.append({**pinmap[key],"mappedBackingVerified":True})
         result.sort(key=lambda r:(r["base"],r["relative"]))
+        mark_child_baseline(child_trace,"child-context-drain")
     return {"schema":1,"mode":"pre-cargo-baseline","nonce":nonce,"claimSha256":sha(canonical_json(claim)),"pid":os.getpid(),"creation":creation,"childTokenIdentitySha256":tokenrow["identitySha256"],"modules":result,"noCandidateMapped":True}
 def verify_baseline_capture(raw,stderr,job,claim):
     require(type(raw) is bytes and 0<len(raw)<=MAX_CAPTURE and stderr==b"" and type(stderr) is bytes,"bounded baseline output")
@@ -1018,18 +1193,21 @@ def verify_baseline_capture(raw,stderr,job,claim):
     return {"schema":1,"status":"RESTRICTED_BASELINE_PENDING_OWNER_COMPLETION","child":r,"job":job,"stdoutSha256":sha(raw),"stdoutBytes":len(raw),"stderrSha256":sha(stderr),"stderrBytes":len(stderr),"candidateLoaded":False,"releaseAuthorized":False}
 BASELINE_STAGES=("owner-preflight","fresh-scratch","static-tool-probes","held-inputs","fresh-module-trust","restricted-child-launch","restricted-child-capture","candidate-collision-verdict","owned-context-drain")
 class BaselineNonpass(ValueError):
-    def __init__(self,stage,launch_diagnostic=None):
+    def __init__(self,stage,launch_diagnostic=None,capture_diagnostic=None):
         require(stage in BASELINE_STAGES,"baseline finite stage")
         require((stage=="restricted-child-launch")==(launch_diagnostic is not None),"baseline launch diagnostic stage")
+        require((stage=="restricted-child-capture")==(capture_diagnostic is not None),"baseline capture diagnostic stage")
         self.stage=stage;self.launch_diagnostic=validate_launch_diagnostic(launch_diagnostic) if launch_diagnostic is not None else None
+        self.capture_diagnostic=validate_capture_diagnostic(capture_diagnostic) if capture_diagnostic is not None else None
         super().__init__("RESTRICTED_BASELINE_NONPASS_"+stage)
 def run_pre_cargo_baseline(work,identity,policy):
     # No mutable failure text leaves the boundary; exact finite stage only.
-    progress={"stage":"owner-preflight","launchTrace":None}
+    progress={"stage":"owner-preflight","launchTrace":None,"captureTrace":None}
     try:return _run_pre_cargo_baseline(work,identity,policy,progress)
     except Exception:
         diagnostic=progress["launchTrace"].receipt() if progress["stage"]=="restricted-child-launch" else None
-        raise BaselineNonpass(progress["stage"],diagnostic) from None
+        capture_diagnostic=progress["captureTrace"].receipt(progress["launchTrace"]) if progress["stage"]=="restricted-child-capture" else None
+        raise BaselineNonpass(progress["stage"],diagnostic,capture_diagnostic) from None
 def _run_pre_cargo_baseline(work,identity,policy,progress):
     """Prospective separate owned baseline. No Cargo, fixture or candidate DLL.
     Caller must persist the returned sanitized receipt AFTER all contexts drain.
@@ -1128,8 +1306,10 @@ def _run_pre_cargo_baseline(work,identity,policy,progress):
                 for h in stdio:close(h)
                 claim={"schema":1,"mode":"pre-cargo-baseline","nonce":nonce,"recipeHead":identity["recipeHeadSha"],"recipeTree":identity["recipeTree"],"runId":identity["runId"],"childPid":child["pid"],"childCreation":child["creation"],"childTokenIdentitySha256":child["childTokenIdentitySha256"],"childEffectiveStateSha256":child["childEffectiveStateSha256"],"parentPid":os.getpid(),"parentCreation":parent_creation,"parentImageSha256":py["sha256"],"ownerAdmissionSha256":owner_sha,**binding,"modulePins":pins,"sourcePins":source}
                 validate_baseline_claim(canonical_json(claim),nonce)
+                capture_trace=CaptureDiagnostic();progress["captureTrace"]=capture_trace
                 progress["stage"]="restricted-child-capture"
-                raw,err,job,verified=_capture_scoped_raw(scope,claim,timeout=60,baseline=True)
+                raw,err,job,verified=_capture_scoped_raw(scope,claim,timeout=60,baseline=True,capture_trace=capture_trace)
+                capture_mark(capture_trace,"receipt-validation")
                 receipt=verify_baseline_capture(raw,err,job,verified)
                 require(_writer_transferred(scope),"baseline writer not transferred")
             progress["stage"]="candidate-collision-verdict"
@@ -1139,20 +1319,31 @@ def _run_pre_cargo_baseline(work,identity,policy,progress):
         result={"schema":1,"mode":"pre-cargo-restricted-helper-baseline","status":"OWNED_BASELINE_COLLISION" if verdict["collisions"] else "OWNED_BASELINE_COMPATIBLE_PENDING_EXTERNAL_CALLER","recipeHead":identity["recipeHeadSha"],"recipeTree":identity["recipeTree"],"runId":identity["runId"],"runAttempt":1,"proposalSha256":sha(proposal_raw),"ownerAdmissionSha256":owner_sha,"claim":verified,"capture":receipt,"collisionVerdict":verdict,"toolchainObservation":toolchain,"heldToolRows":toolrows,"ownerScope":policy["scope"],"setupActionProbeScope":hmod["SETUP_PROBE_SCOPE"],"actualRestrictedChildCaptured":True,"cargoInvokedBeforeBaseline":False,"nativeLoadAuthorized":False,"candidateLoaded":False,"releaseAuthorized":False,"retentionAuthorized":False}
     finally:
         if _writer_transferred(scope):handles.discard(cw)
+        capture_trace=progress["captureTrace"]
+        if capture_trace is not None:capture_trace.parent_pipe_cleanup="FAILED_OR_UNVERIFIED"
         cleanup_ok=True
         for h in list(handles):
             try:close(h)
             except OSError:cleanup_ok=False
         require(cleanup_ok,"baseline owned pipe cleanup")
+        if capture_trace is not None:capture_trace.parent_pipe_cleanup="COMPLETED"
     return result
 if __name__=="__main__":
+    child_trace=None
     try:
         require(len(sys.argv)==3 and sys.argv[1] in ("--child","--baseline-child"),"exact dedicated child invocation")
-        if sys.argv[1]=="--baseline-child":require_baseline_admission()
-        else:require_admission()
-        result=(baseline_child_bootstrap if sys.argv[1]=="--baseline-child" else child_bootstrap)(sys.argv[2])
+        if sys.argv[1]=="--baseline-child":
+            child_trace={"stage":"owner-admission"};require_baseline_admission()
+            result=baseline_child_bootstrap(sys.argv[2],child_trace=child_trace)
+            mark_child_baseline(child_trace,"result-output")
+        else:
+            require_admission();result=child_bootstrap(sys.argv[2])
         sys.stdout.buffer.write(canonical_json(result));sys.stdout.buffer.flush()
     except Exception:
-        # Never emit control data, raw paths or untrusted exception messages.
-        print("WINDOWS_0111_RESTRICTED_CHILD_NONPASS",file=sys.stderr)
+        # Exact whitelist-only phase marker for baseline mode, never
+        # exception data, paths, credentials, control or raw stderr.
+        if child_trace is not None:
+            try:sys.stderr.buffer.write(child_baseline_marker(child_trace["stage"]));sys.stderr.buffer.flush()
+            except Exception:pass
+        else:print("WINDOWS_0111_RESTRICTED_CHILD_NONPASS",file=sys.stderr)
         sys.exit(2)

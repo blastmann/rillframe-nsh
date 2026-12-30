@@ -110,6 +110,22 @@ class Tests(unittest.TestCase):
         for bad in (r[:-1],r+[r[0]],list(reversed(r)),[dict(r[0],identitySha256="d"*64),*r[1:]],[dict(r[0],accessMask=True),*r[1:]],[{**rows[0],"accessMask":0x1200a9},*r[1:]]):
             with self.assertRaises(ValueError):R["validate_parent_baseline_access"](rows,P["canon"](bad))
         with self.assertRaises(ValueError):R["validate_parent_baseline_access"](rows,raw+b" ")
+    def test_baseline_single_resume_failure_preserves_numeric_error_and_consumes_lease(self):
+        R=P["N"]["RESTRICT"];result,_,_=self.mock_owned();claim=result["claim"]
+        scope=R["_LiveRestrictedChild"](R["_SCOPE_MINT"]);resume=Mock(return_value=0xffffffff);recheck=Mock()
+        row={"mode":"baseline","nonce":claim["nonce"],"pid":claim["childPid"],"creation":claim["childCreation"],"childTokenIdentitySha256":claim["childTokenIdentitySha256"],"childEffectiveStateSha256":claim["childEffectiveStateSha256"],"proposalSha256":claim["proposalSha256"],"modulePinsSha256":claim["modulePinsSha256"],"writer":None,"resumed":False,"captureActive":False,"closing":False,"ownerThread":threading.current_thread(),"recheck":recheck,"resume":resume}
+        trace=R["CaptureDiagnostic"]();launch=R["LaunchDiagnostic"]();R["_LIVE_SCOPES"][scope]=row
+        try:
+            with patch.object(R["C"],"set_last_error",return_value=None,create=True) as clear,patch.object(R["C"],"get_last_error",return_value=5,create=True):
+                with self.assertRaisesRegex(ValueError,"resume refused"):
+                    with R["_capture_lease"](scope,claim,baseline=True,capture_trace=trace):self.fail("failed resume yielded")
+                clear.assert_called_once_with(0)
+            d=trace.receipt(launch);self.assertEqual(d["substage"],"single-resume");self.assertEqual(d["resumeResult"],0xffffffff);self.assertEqual(d["resumeLastError"],5)
+            self.assertTrue(row["resumed"]);self.assertFalse(row["captureActive"]);resume.assert_called_once();recheck.assert_called_once()
+            with self.assertRaises(ValueError):
+                with R["_capture_lease"](scope,claim,baseline=True,capture_trace=trace):self.fail("second resume yielded")
+            resume.assert_called_once()
+        finally:R["_LIVE_SCOPES"].pop(scope,None)
     def test_actual_route_hardblocked_before_path_or_api(self):
         R=P["N"]["RESTRICT"]
         # Source tests also run inside the admitted baseline-only workflow.
@@ -130,7 +146,7 @@ class Tests(unittest.TestCase):
         R=P["N"]["RESTRICT"]
         with patch.dict(os.environ,env,clear=True),patch.object(R["C"],"WinDLL",side_effect=AssertionError("pure baseline preflight cannot call Win32"),create=True) as api:
             owner_sha,policy,_=R["require_baseline_owner"]()
-            self.assertEqual(owner_sha,"b07834966648427e3d37dedb14e1278a2ede3fe3ad16fc7c7536d149717d28c8")
+            self.assertEqual(owner_sha,"d8c8557f0ea7922d6f89f9603ce1d80782463edc75ce33e17cb3ee668ece7651")
             self.assertIs(policy["cargoAuthorized"],False);self.assertIs(policy["nativeLoadAuthorized"],False)
             self.assertEqual(P["require_pre_cargo_baseline"](policy),self.proposal)
             self.assertFalse(self.proposal["restrictedHelperBaselineExecuted"])

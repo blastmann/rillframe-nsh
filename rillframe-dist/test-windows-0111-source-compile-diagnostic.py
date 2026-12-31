@@ -145,7 +145,7 @@ class Tests(unittest.TestCase):
             work=Path(td).resolve();target=work/"cargo";target.mkdir();exe=target/"test.exe";exe.write_bytes(b"exact executable")
             physical=(1,2,3,16,4,5);meta=M["file_meta"](exe);imports=["kernel32.dll"]
             identity={"recipeHeadSha":"a"*40,"recipeTree":"b"*40,"runId":12,"runAttempt":1};layout=b"layout";step={"x":"step"}
-            row={**identity,"layoutReceiptSha256":D["sha"](layout),"layoutStepSha256":D["sha"](D["canonical"](step)),"compile":{"actualTestExe":meta},"postCompileProgress":{"peImports":{"count":1,"canonicalSha256":D["sha"](D["canonical"](imports))}}};rp=work/"standard-source-first.json";rp.write_bytes(D["canonical"](row))
+            row={"schema":2,**identity,"layoutReceiptSha256":D["sha"](layout),"layoutStepSha256":D["sha"](D["canonical"](step)),"compile":{"actualTestExe":meta},"postCompileProgress":{"peImports":{"count":1,"canonicalSha256":D["sha"](D["canonical"](imports))}}};rp=work/"standard-source-first.json";rp.write_bytes(D["canonical"](row))
             hold={"handle":3,"identity":physical,"path":exe,"meta":meta,"chunks":lambda:iter((exe.read_bytes(),))}
             da={"handle":1,"identity":(1,1,1),"path":work};db={"handle":2,"identity":(1,2,2),"path":target}
             class API:
@@ -400,6 +400,57 @@ class Tests(unittest.TestCase):
         self.assertEqual(L["exact_inventory"](baseline,baseline),baseline)
         with self.assertRaises(ValueError):L["exact_inventory"](baseline,changed)
         self.assertIn('exact_inventory(baseline["moduleSubset"],runtime["module_subset"]',actual)
+
+    def test_composite_retains_exact_prior_and_exclusive_dormant_gate(self):
+        F=runpy.run_path(str(H/"windows-0111-source-first-composite.py"));G=runpy.run_path(str(H/"windows-0111-standard-user-contract.py"))
+        self.assertIsNone(F["POLICY_SHA256"])
+        self.assertEqual(F["policy"]()["historicalLocaleRawSha256"],F["LOCALE_PRIOR_SHA"])
+        env={"GITHUB_ACTIONS":"true","RUNNER_ENVIRONMENT":"github-hosted","RUNNER_OS":"Windows","GITHUB_REPOSITORY":O["REPO"],"GITHUB_REF":O["COMBINED_REF"],"GITHUB_WORKFLOW_REF":O["REPO"]+"/"+O["WORKFLOW"]+"@"+O["COMBINED_REF"],"GITHUB_EVENT_NAME":"workflow_dispatch","GITHUB_RUN_ATTEMPT":"1","GITHUB_SHA":"a"*40,"RF_EXPECTED_RECIPE_SHA":"a"*40,"RF_EXPECTED_RECIPE_TREE":"b"*40,"GITHUB_RUN_ID":"123",F["MODE"]:"true",**{k:"false" for k in F["OTHERS"]}}
+        with self.assertRaises(ValueError):F["require"](env)
+        with patch.dict(F["require"].__globals__,{"POLICY_SHA256":F["sha"](F["canonical"](F["policy"]()))}):
+            F["require"](env)
+            for k in (*F["OTHERS"],F["LOCALE"],F["INTERNAL"]):
+                with self.assertRaises(ValueError):F["require"]({**env,k:"true"})
+            F["require"]({**env,F["LOCALE"]:"true",F["INTERNAL"]:"true"},internal=True)
+            for k in (F["MODE"],F["LOCALE"],F["INTERNAL"]):
+                with self.assertRaises(ValueError):F["require"]({**env,F["LOCALE"]:"true",F["INTERNAL"]:"true",k:"false"},internal=True)
+            import os
+            with patch.dict(os.environ,env,clear=True):
+                with F["locale_context"]():
+                    self.assertEqual(os.environ[F["LOCALE"]],"true");self.assertEqual(os.environ[F["INTERNAL"]],"true")
+                    with self.assertRaises(ValueError):F["require"](os.environ)
+                self.assertNotIn(F["LOCALE"],os.environ);self.assertNotIn(F["INTERNAL"],os.environ)
+        self.assertFalse(F["policy"]()["nativeLoadAuthorizedByThisGate"])
+
+    def test_composite_exact_static_receipt_and_mutations(self):
+        A=runpy.run_path(str(H/"windows-0111-source-import-exact-acceptance.py"));p=json.loads((H/A["PRIOR"]).read_bytes())["postCompileProgress"];diag,proof=p["peDescriptorDiagnostic"],p["peThunkProof"]
+        exe="a"*64;ob={"schema":1,"scope":"EXACT_SOURCE_IMPORT_STATIC_ONLY","status":"STATIC_EXACT_STRUCTURE_REVIEW_REQUIRED","exeSha256":exe,"descriptorProjectionSha256":A["sha"](A["canonical"](A["historical_projection"]())),"currentStructuralProofSha256":A["sha"](A["canonical"](proof)),"runtimeTrustAuthorized":False,"nativeLoadAuthorized":False,"testExecutionAuthorized":False,"productBuildAuthorized":False,"releaseAuthorized":False}
+        with patch.dict(A["validate_current"].__globals__,{"POLICY_SHA256":A["sha"](A["canonical"](A["policy"]()))}):
+            imports=A["validate_current"](diag,proof,ob,exe);self.assertEqual(len(imports),47);self.assertTrue({"oleacc.dll","propsys.dll","api-ms-win-crt-locale-l1-1-0.dll"}<=set(imports))
+            for k,v in (("exeSha256","b"*64),("currentStructuralProofSha256","0"*64),("runtimeTrustAuthorized",True)):
+                with self.assertRaises(ValueError):A["validate_current"](diag,proof,{**ob,k:v},exe)
+            for index,k,v in ((35,"duplicateOf",10),(28,"nameSha256","0"*64),(48,"classification","KNOWN_ALLOWED")):
+                bad=copy.deepcopy(diag);bad["rows"][index][k]=v
+                with self.assertRaises(ValueError):A["exact_imports"](bad,proof)
+            bad=copy.deepcopy(proof);bad["rows"][0]["importSymbolProjectionSha256"]="0"*64
+            with self.assertRaises(ValueError):A["exact_imports"](diag,bad)
+
+    def test_composite_direct_and_live_relevant_proof(self):
+        F=runpy.run_path(str(H/"windows-0111-source-first-composite.py"));G=runpy.run_path(str(H/"windows-0111-standard-user-contract.py"));prior=json.loads((H/F["LOCALE_PRIOR"]).read_bytes())["owned"]
+        actual=prior["actualChildToken"];row={"schema":1,"scope":"EXACT_SUSPENDED_ORDINARY_SOURCE_SYSTEM_FILES_ONLY","tokenSha256":F["sha"](G["canonical"](actual)),"rows":[{**pin,"identitySha256":"a"*64,"maximumAllowedMappedAccess":0x1200a9} for pin in F["DIRECT_PINS"].values()],"sameTokenNonmutatingOpenVerified":True,"normalizedAfterRestoreVerified":True,"postDrainRechecked":True,"targetModuleLoaded":False,"runtimeTrustAuthorized":False}
+        self.assertEqual(F["validate_direct"](row,actual),row)
+        for k,v in (("postDrainRechecked",False),("targetModuleLoaded",True),("tokenSha256","f"*64)):
+            with self.assertRaises(ValueError):F["validate_direct"]({**row,k:v},actual)
+        for k,v in (("sha256","b"*64),("signatureSha256","b"*64),("maximumAllowedMappedAccess",0x1301bf)):
+            bad=copy.deepcopy(row);bad["rows"][0][k]=v
+            with self.assertRaises(ValueError):F["validate_direct"](bad,actual)
+        L=runpy.run_path(str(H/"windows-0111-source-locale-loader-probe.py"));pins={**F["DIRECT_PINS"],"ucrtbase.dll":L["policy"]()["expectedExistingSystemHost"]}
+        obs={"schema":1,"scope":"OWNED_SOURCE_ROOT_RELEVANT_SYSTEM_MODULES_ONLY","rootIdentitySha256":"c"*64,"rows":[{"relative":n,"sha256":p["sha256"],"size":p["size"],"identitySha256":"a"*64} for n,p in sorted(pins.items())],"completeRelevantSubsetObserved":True,"completeModuleInventoryClaimed":False,"candidateLoaded":False,"runtimeTrustAuthorized":False}
+        self.assertEqual(F["validate_source_runtime"](obs,"c"*64),obs)
+        for change in ({"rootIdentitySha256":"d"*64},{"rows":obs["rows"][:-1]},{"candidateLoaded":True},{"completeModuleInventoryClaimed":True}):
+            with self.assertRaises(ValueError):F["validate_source_runtime"]({**obs,**change},"c"*64)
+        self.assertIn("root_observer(process,root_pid,creation)",(H/"windows-0111-owned-native.py").read_text())
+        self.assertIn("sourceRuntimePins",(H/"windows-0111-standard-user-native-plan.py").read_text())
 
     def test_workflow(self):
         w=(H.parent/".github/workflows/rillframe-windows-desktop-release-r2.yml").read_text()

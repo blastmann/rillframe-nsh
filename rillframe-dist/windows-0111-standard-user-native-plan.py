@@ -74,22 +74,30 @@ def bind_current_layout(plan,raw,step):
     need(type(raw) is bytes and 0<len(raw)<=128<<10,"bounded current layout receipt")
     row=M["strict_json"](raw);need(raw==G["canonical"](row),"current layout canonical")
     scope={"recipeHead":p["recipeHead"],"recipeTree":p["recipeTree"],"runId":p["runId"],"nonce":row["nonce"],"policySha256":row["policySha256"]}
-    P["validate_pending"](row,scope,native_layout=True)
+    extra={}
+    if row["schema"]==8:
+        F=runpy.run_path(str(HERE/"windows-0111-source-first-composite.py"));F["validate_layout"](row,scope)
+        L=runpy.run_path(str(HERE/"windows-0111-source-locale-loader-probe.py"));pin=L["policy"]()["expectedExistingSystemHost"]
+        relevant={r["relative"]:{k:r[k] for k in ("sha256","size","identitySha256")} for r in row["sourceDirectSystemProof"]["rows"]}
+        relevant["ucrtbase.dll"]={**{k:pin[k] for k in ("sha256","size")},"identitySha256":row["localeLoader"]["hostIdentitySha256"]}
+        extra={"sourceRuntimePins":relevant}
+    else:P["validate_pending"](row,scope,native_layout=True)
     need(G["exact"](step,"recipeHead recipeTree runId runAttempt jobName stepName outcome receiptSha256") and all(step[k]==scope[k] for k in ("recipeHead","recipeTree","runId")) and type(step["runAttempt"]) is int and step["runAttempt"]==1 and step["jobName"]=="observe-windows-0111-producer" and step["stepName"]=="Separate current CPWL native-layout preflight" and step["outcome"]=="success" and step["receiptSha256"]==sha(raw),"separate exact same-job external step evidence")
     need(not row["externalCallerVerified"] and not row["candidateLoaded"] and not row["cargoInvoked"] and not row["nativeLoadAuthorized"],"layout proof harmless-only")
     # Immutable structural binding; the future actual workflow independently
     # proves step ownership and checks this before build and native execution.
-    return {**plan,"currentSameRun":{**c,"preflightReceiptVerified":True,"currentLayoutReceiptSha256":sha(raw),"currentLayoutExternalStepSha256":sha(G["canonical"](step)),"currentLayoutProofNonce":row["nonce"],"currentLayoutExternalStepVerified":False}}
+    return {**plan,"currentSameRun":{**c,"preflightReceiptVerified":True,"currentLayoutReceiptSha256":sha(raw),"currentLayoutExternalStepSha256":sha(G["canonical"](step)),"currentLayoutProofNonce":row["nonce"],"currentLayoutExternalStepVerified":False,**extra}}
 def standard_source_policy():
     N=runpy.run_path(str(HERE/"windows-0111-standard-user-native-runtime.py"));p=N["native_policy"]();tools=p["tools"]
     d3d=next(r for r in N["layout_pins"]() if r["base"]=="system32" and r["relative"]=="d3d11.dll")
-    return {"scope":"STANDARD_USER_NATIVE_SOURCE_FIXTURE_ONLY","cargoSha256":tools["cargoProxy"]["sha256"],"pythonSha256":tools["python"]["sha256"],"linkerSha256":tools["link.exe"]["sha256"],"d3d11Sha256":d3d["sha256"],"sourceExeAllowedImports":p["sourceExeAllowedImports"],"allowHostedD3dFixture":True,"releaseAuthorized":False,"retentionAuthorized":False}
+    return {"scope":"STANDARD_USER_NATIVE_SOURCE_FIXTURE_ONLY","cargoSha256":tools["cargoProxy"]["sha256"],"pythonSha256":tools["python"]["sha256"],"linkerSha256":tools["link.exe"]["sha256"],"d3d11Sha256":d3d["sha256"],"sourceExeAllowedImports":sorted(set(p["sourceExeAllowedImports"])|{"oleacc.dll","propsys.dll","api-ms-win-crt-locale-l1-1-0.dll"}),"allowHostedD3dFixture":True,"releaseAuthorized":False,"retentionAuthorized":False}
 def validate_source_observation(row,plan):
     E=runpy.run_path(str(HERE/"windows-0111-native-evidence.py"));policy=standard_source_policy()
-    need(G["exact"](row,"schema status planSha256 source hardwareAcceptance releaseAuthorized externalCallerVerified") and type(row["schema"]) is int and row["schema"] in (1,2) and row["status"]=="SOURCE_FIXTURES_PENDING_EXTERNAL_CALLER" and row["planSha256"]==sha(G["canonical"](plan)) and all(row[k] is False for k in ("hardwareAcceptance","releaseAuthorized","externalCallerVerified")),"exact source observation scope")
+    need(G["exact"](row,"schema status planSha256 source hardwareAcceptance releaseAuthorized externalCallerVerified") and type(row["schema"]) is int and row["schema"] in (1,2,3) and row["status"]=="SOURCE_FIXTURES_PENDING_EXTERNAL_CALLER" and row["planSha256"]==sha(G["canonical"](plan)) and all(row[k] is False for k in ("hardwareAcceptance","releaseAuthorized","externalCallerVerified")),"exact source observation scope")
     N=runpy.run_path(str(HERE/"windows-0111-standard-user-native-runtime.py"));N["require_current_map"](plan["currentSameRun"]["candidatePlan"]);need(not N["ordinary_stage_gate"](plan)["remainingNonstageBlockers"],"current map and ordinary plan guard")
-    s=row["source"];need(G["exact"](s,"sourceCompile actualTestExe sourceImports listing sourceCapture sourceTests d3d nativeCandidateDllUsedBySourceTests") and M["exact_meta"](s["actualTestExe"]) and type(s["sourceImports"]) is list and s["sourceImports"]==sorted(set(s["sourceImports"])) and set(s["sourceImports"])<=set(policy["sourceExeAllowedImports"]) and s["nativeCandidateDllUsedBySourceTests"] is False,"actual source-only test executable")
-    if row["schema"]==2:
+    allowed=policy["sourceExeAllowedImports"] if row["schema"]==3 else N["native_policy"]()["sourceExeAllowedImports"]
+    s=row["source"];need(G["exact"](s,"sourceCompile actualTestExe sourceImports listing sourceCapture sourceTests d3d nativeCandidateDllUsedBySourceTests"+(" sourceRuntimeObservation" if row["schema"]==3 else "")) and M["exact_meta"](s["actualTestExe"]) and type(s["sourceImports"]) is list and s["sourceImports"]==sorted(set(s["sourceImports"])) and set(s["sourceImports"])<=set(allowed) and s["nativeCandidateDllUsedBySourceTests"] is False,"actual source-only test executable")
+    if row["schema"] in (2,3):
         D=runpy.run_path(str(HERE/"windows-0111-source-compile-diagnostic.py"));D["validate_source_first_receipt"](s["sourceCompile"],plan)
         need(s["sourceCompile"]["compile"]["actualTestExe"]==s["actualTestExe"] and s["sourceCompile"]["postCompileProgress"]["peImports"]=={"count":len(s["sourceImports"]),"canonicalSha256":sha(M["canonical"](s["sourceImports"]))},"same-job exact source-first test executable and imports")
     else:E["source_capture"](s["sourceCompile"],False)
@@ -97,7 +105,14 @@ def validate_source_observation(row,plan):
     d=s["d3d"];need(G["exact"](d,"status driverKind hardwareAcceptance capability capabilityCapture capture result") and d["status"]=="ACTUAL_SOURCE_D3D_FIXTURE_PENDING_CALLER" and d["driverKind"]=="unknown" and d["hardwareAcceptance"] is False,"actual D3D source fixture")
     c=d["capability"];need(G["exact"](c,"status featureLevel windowStationObserved hardwareAcceptance") and c["status"]=="ACTUAL_HOSTED_WARP_CAPABILITY" and type(c["featureLevel"]) is int and c["featureLevel"]>0 and c["windowStationObserved"] is True and c["hardwareAcceptance"] is False,"actual WARP capability")
     E["source_capture"](d["capabilityCapture"]);need(sha(M["canonical"](c))==d["capabilityCapture"]["stdoutSha256"],"actual capability stdout digest")
-    E["source_capture"](d["capture"]);E["test_result"](d["result"],[M["D3D"]],d["capture"]);return row
+    E["source_capture"](d["capture"]);E["test_result"](d["result"],[M["D3D"]],d["capture"])
+    if row["schema"]==3:
+        need(s["sourceCompile"]["schema"]==2 and G["exact"](s["sourceRuntimeObservation"],"source27 warp"),"exact current source runtime proof")
+        F=runpy.run_path(str(HERE/"windows-0111-source-first-composite.py"));pins=plan["currentSameRun"]["sourceRuntimePins"]
+        for role,capture in (("source27",s["sourceCapture"]),("warp",d["capture"])):
+            observed=F["validate_source_runtime"](s["sourceRuntimeObservation"][role],sha(G["canonical"]([capture["rootPid"],capture["rootCreation"]])))
+            need({r["relative"]:{k:r[k] for k in ("sha256","size","identitySha256")} for r in observed["rows"]}==pins,"same current source layout backing")
+    return row
 def require_native_admission(*_args,**_kwargs):
     # No environment flag, historical pass, caller boolean or plan can activate.
     raise ValueError("STANDARD_USER_NATIVE_BACKEND_NOT_ADMITTED")

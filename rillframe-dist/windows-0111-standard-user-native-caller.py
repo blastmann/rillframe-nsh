@@ -38,7 +38,9 @@ def baseline():
     observer,base,runner=identity();policy=G["require_native_admission"](os.environ);scope=expected(base,policy)
     dest=runner/f"nsh-0111-standard-native-layout-{base['runId']}";need(not dest.exists() and not (runner/"nsh-desktop-cargo").exists() and not (runner/f"nsh-0111-producer-{base['runId']}").exists());dest.mkdir(exist_ok=False)
     try:
-        row=P["run_preflight"](effective_policy(policy,base["recipeHead"]),scope,native_layout=True);P["validate_pending"](row,scope,native_layout=True)
+        F=runpy.run_path(str(HERE/"windows-0111-source-first-composite.py"))
+        with F["locale_context"]():row=P["run_preflight"](effective_policy(policy,base["recipeHead"]),scope,native_layout=True)
+        F["validate_layout"](row,scope)
         N["validate_collision_free_baseline"](row["runtimeManifest"]["modules"],row["childProof"]["moduleSubset"])
         observer["attest_source_paths"]();need(not (runner/"nsh-desktop-cargo").exists() and not (runner/("rf-standard-preflight-"+scope["nonce"])).exists());status=0
     except Exception as problem:
@@ -73,7 +75,7 @@ def locale_only():
 def layout_step(base,runner,env):
     need(env.get("RF_STANDARD_LAYOUT_OUTCOME")=="success" and env.get("RF_STANDARD_LAYOUT_RUN_ID")==str(base["runId"]) and G["digest"](env.get("RF_STANDARD_LAYOUT_RECEIPT_SHA")))
     raw=read_raw(runner/f"nsh-0111-standard-native-layout-{base['runId']}"/"native-layout.json",128<<10);need(sha(raw)==env["RF_STANDARD_LAYOUT_RECEIPT_SHA"])
-    row=json.loads(raw);need(raw==G["canonical"](row));scope={**base,"nonce":row["nonce"],"policySha256":sha(G["canonical"](G["require_native_admission"](env)))};P["validate_pending"](row,scope,native_layout=True);N["validate_collision_free_baseline"](row["runtimeManifest"]["modules"],row["childProof"]["moduleSubset"])
+    row=json.loads(raw);need(raw==G["canonical"](row));scope={**base,"nonce":row["nonce"],"policySha256":sha(G["canonical"](G["require_native_admission"](env)))};runpy.run_path(str(HERE/"windows-0111-source-first-composite.py"))["validate_layout"](row,scope);N["validate_collision_free_baseline"](row["runtimeManifest"]["modules"],row["childProof"]["moduleSubset"])
     step={**base,"runAttempt":1,"jobName":"observe-windows-0111-producer","stepName":"Separate current CPWL native-layout preflight","outcome":"success","receiptSha256":sha(raw)}
     return raw,step
 def foreign_series():
@@ -92,7 +94,7 @@ def foreign_series():
     MP=runpy.run_path(str(HERE/"windows-0111-map-member-proof.py"));bound=MP["bind_current_work"](work,Q["M"]["strict_json"](receipt));recomputed=N["bind_current_map"](recomputed,bound);need(recomputed==plan)
     # Producer must have completed exact independent source27 and WARP
     # evidence; never continue to a candidate mapping after source nonpass.
-    source_raw=read_raw(work/"standard-user-source-evidence.json",128<<10);source=json.loads(source_raw);need(source_raw==G["canonical"](source));Q["validate_source_observation"](source,plan);need(source["schema"]==2 and read_raw(work/"standard-source-first.json",256<<10)==G["canonical"](source["source"]["sourceCompile"]))
+    source_raw=read_raw(work/"standard-user-source-evidence.json",128<<10);source=json.loads(source_raw);need(source_raw==G["canonical"](source));Q["validate_source_observation"](source,plan);need(source["schema"]==3 and read_raw(work/"standard-source-first.json",256<<10)==G["canonical"](source["source"]["sourceCompile"]))
     dest=work/"standard-user-foreign-evidence";need(not dest.exists());dest.mkdir(exist_ok=False);effective=effective_policy(policy,base["recipeHead"]);results=[];seen=set();roots=set();users=set()
     for case in N["CASES"]:
         scope=expected(base,policy);need(scope["nonce"] not in seen);seen.add(scope["nonce"])

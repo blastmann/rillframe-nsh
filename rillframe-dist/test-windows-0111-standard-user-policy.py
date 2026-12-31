@@ -13,11 +13,13 @@ class Policy(unittest.TestCase):
         # Exact historical proposal remains immutable; new shared typed source
         # deliberately cannot be admitted by that old material projection.
         with self.assertRaises(ValueError):P["verify"](raw)
-        L=runpy.run_path(str(HERE/"windows-0111-source-locale-loader-probe.py"));current=P["project"]();self.assertEqual(current,{**doc,"sourcePins":{**doc["sourcePins"],**L["SHARED_PINS"]}})
+        L=runpy.run_path(str(HERE/"windows-0111-source-locale-loader-probe.py"));F=runpy.run_path(str(HERE/"windows-0111-source-first-composite.py"));current=P["project"]();self.assertEqual(current,{**doc,"sourcePins":{**doc["sourcePins"],**F["SHARED_PINS"]}})
         with patch.dict(L["material"].__globals__,{"require_admission":lambda env,**kw:None}):
-            self.assertEqual(L["material"](raw,current,{}),current)
+            with self.assertRaises(ValueError):L["material"](raw,current,{})
+        with patch.dict(F["material"].__globals__,{"require":lambda env,**kw:None}):
+            self.assertEqual(F["material"](raw,current,{}),current)
             for bad in ({**current,"nativeLoadAuthorized":True},{**current,"sourcePins":{**current["sourcePins"],"windows-0111-standard-user-cpwl.py":"0"*64}}):
-                with self.assertRaises(ValueError):L["material"](raw,bad,{})
+                with self.assertRaises(ValueError):F["material"](raw,bad,{})
         self.assertEqual(doc["restrictedBaseline"]["status"],"NOT_PASS");self.assertEqual(len(doc["modulePins"]),79)
         self.assertEqual(doc["privilegeRows"],[{"name":"SeChangeNotifyPrivilege","attributes":3},{"name":"SeIncreaseWorkingSetPrivilege","attributes":0}])
         self.assertEqual(doc["previousExactPrivilegeNonpass"]["status"],"NOT_PASS")

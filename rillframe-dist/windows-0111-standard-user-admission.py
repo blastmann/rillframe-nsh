@@ -129,6 +129,8 @@ def require_cpwl_material():
     G["need"](CPWL_POLICY_SHA256 is not None,"STANDARD_USER_CPWL_BACKEND_NOT_ADMITTED")
     raw=ordinary(HERE/"windows-0111-standard-user-policy-proposal.json")
     need(POLICY_SHA256 is None and CPWL_POLICY_SHA256==PROPOSAL_SHA256==sha(raw))
+    if os.environ.get("RF_STANDARD_USER_NATIVE_0111")=="true" and (os.environ.get("RF_EXACT_SOURCE_FIRST_LAYOUT_0111")=="true" or os.environ.get("RF_STANDARD_USER_LOCALE_LOADER_PROBE_0111","false")=="false"):
+        return runpy.run_path(str(HERE/"windows-0111-source-first-composite.py"))["material"](raw,project(),os.environ)
     if os.environ.get("RF_STANDARD_USER_LOCALE_LOADER_PROBE_0111")=="true" and os.environ.get("RF_STANDARD_USER_NATIVE_0111")=="true":
         return runpy.run_path(str(HERE/"windows-0111-source-locale-loader-probe.py"))["material"](raw,project(),os.environ)
     policy=verify(raw);need(policy["scope"]=="windows-0111-hosted-standard-user-cpwl-harmless-preflight-only" and policy["cpwlProposal"]["admitted"] is True and policy["cpwlProposal"]["sourceOnly"] is False and all(policy[k] is False for k in ("cargoAuthorized","nativeLoadAuthorized","releaseAuthorized","retentionAuthorized")))

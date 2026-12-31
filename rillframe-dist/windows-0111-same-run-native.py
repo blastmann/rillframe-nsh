@@ -175,6 +175,10 @@ def read_canonical(path,cap=1<<20):
 def exclusive_json(path,value):
     with Path(path).open("xb") as f:f.write(canonical(value))
 
+def approved_source_vocabulary():
+    N=runpy.run_path(str(HERE/"windows-0111-standard-user-native-runtime.py"))
+    return N["native_policy"]()["sourceExeAllowedImports"]
+
 def require_standard_source_policy(policy,plan):
     need(os.environ.get("RF_STANDARD_USER_LOCALE_LOADER_PROBE_0111","false")=="false", "Separate locale loader cannot run source fixtures")
     # Distinct dormant standard-user owner admission; never reactivate the
@@ -182,7 +186,7 @@ def require_standard_source_policy(policy,plan):
     N=runpy.run_path(str(HERE/"windows-0111-standard-user-native-runtime.py"));approved=N["require_admission"]();N["require_current_map"](plan)
     need(plan["status"]=="PLAN_ONLY_NOT_ADMITTED" and N["standard_nonstage_blockers"](plan)==[] and all(plan[k]==approved[k] for k in ("source","tree","lockSha256")),"exact same-source standard native plan")
     tools=approved["tools"];d3d=next(r for r in N["layout_pins"]() if r["base"]=="system32" and r["relative"]=="d3d11.dll")
-    expected={"scope":"STANDARD_USER_NATIVE_SOURCE_FIXTURE_ONLY","cargoSha256":tools["cargoProxy"]["sha256"],"pythonSha256":tools["python"]["sha256"],"linkerSha256":tools["link.exe"]["sha256"],"d3d11Sha256":d3d["sha256"],"sourceExeAllowedImports":approved["sourceExeAllowedImports"],"allowHostedD3dFixture":approved["sourceFixtureRequired"],"releaseAuthorized":False,"retentionAuthorized":False}
+    expected={"scope":"STANDARD_USER_NATIVE_SOURCE_FIXTURE_ONLY","cargoSha256":tools["cargoProxy"]["sha256"],"pythonSha256":tools["python"]["sha256"],"linkerSha256":tools["link.exe"]["sha256"],"d3d11Sha256":d3d["sha256"],"sourceExeAllowedImports":sorted(set(approved["sourceExeAllowedImports"])|{"oleacc.dll","propsys.dll","api-ms-win-crt-locale-l1-1-0.dll"}),"allowHostedD3dFixture":approved["sourceFixtureRequired"],"releaseAuthorized":False,"retentionAuthorized":False}
     need(policy==expected and plan["recipeHead"]==os.environ["GITHUB_SHA"]==os.environ["RF_EXPECTED_RECIPE_SHA"] and plan["recipeTree"]==os.environ["RF_EXPECTED_RECIPE_TREE"] and plan["runId"]==int(os.environ["GITHUB_RUN_ID"]),"exact current standard source policy")
     return expected
 def compile_source_child(plan_path,policy_path,root,target,cargo,work,*,standard=False):
@@ -440,8 +444,12 @@ def _source_capture_commands(policy,plan,root,target,work,env,tool_paths,progres
     rel=PureWindowsPath(result["relativeExe"]);need(not rel.is_absolute() and ".." not in rel.parts,"source executable path")
     exe=recipe_file(target/Path(result["relativeExe"]));need(file_meta(exe)==result["testExe"],"actual source executable metadata")
     with exe.open("rb") as f:raw=f.read(MAX_EXE+1)
-    imports=source_exe_imports(raw);allowed=policy["sourceExeAllowedImports"]
-    if standard:need(imports==source_first_imports,"same-job source-first PE imports changed")
+    if standard:
+        A=runpy.run_path(str(HERE/"windows-0111-source-import-exact-acceptance.py"))
+        _,_,_,imports=A["current_details"](raw,approved_source_vocabulary(),result["testExe"]["sha256"])
+        need(imports==source_first_imports,"same-job source-first PE imports changed")
+    else:imports=source_exe_imports(raw)
+    allowed=policy["sourceExeAllowedImports"]
     need(type(allowed) is list and allowed==sorted(set(allowed)) and all(re.fullmatch(r"[a-z0-9_.-]+\.dll",x) for x in allowed) and set(imports)<=set(allowed),"source test executable unreviewed imports")
     testroot=work/"source-native-tests";testexe=copy_exact_source_exe(exe,testroot,result["testExe"],standard=standard)
     progress["completed"]["actualTestExe"]=result["testExe"];progress["completed"]["sourceImports"]=imports
@@ -456,7 +464,14 @@ def _source_capture_commands(policy,plan,root,target,work,env,tool_paths,progres
         progress["stage"]="source-test-listing"
         listed=capture(listcmd,testroot,testenv,timeout=90,observed=True);listing=validate_owned_capture(listed,single=True);verify_listing(listed["stdout"])
         progress["completed"]["listing"]=listing;progress["stage"]="source-native-27"
-        tested=capture(testcmd,testroot,testenv,timeout=180,observed=True);tests=validate_owned_capture(tested,single=True);source=verify_source_results(tested["stdout"],CASES)
+        source_runtime={}
+        def run_source_root(cmd,e,timeout,role):
+            if not standard:return capture(cmd,testroot,e,timeout=timeout,observed=True)
+            D=runpy.run_path(str(HERE/"windows-0111-source-compile-diagnostic.py"));_,_,layout_raw,_=D["require_source_first_admission"](env)
+            layout=strict_json(layout_raw);F=runpy.run_path(str(HERE/"windows-0111-source-first-composite.py"))
+            sample,finish=F["source_runtime_observer"](api,layout,held)
+            obs=capture(cmd,testroot,e,timeout=timeout,observed=True,root_observer=sample);source_runtime[role]=finish(obs);return obs
+        tested=run_source_root(testcmd,testenv,180,"source27");tests=validate_owned_capture(tested,single=True);source=verify_source_results(tested["stdout"],CASES)
         progress["completed"]["sourceCapture"]=tests;progress["completed"]["sourceTests"]=source
         # Conditional actual native fixture; policy permits only an actual hosted
         # D3D capability, not software/hardware performance. An unavailable or
@@ -473,14 +488,14 @@ def _source_capture_commands(policy,plan,root,target,work,env,tool_paths,progres
                 need(set(capability)=={"status","featureLevel","windowStationObserved","hardwareAcceptance"} and capability["status"]=="ACTUAL_HOSTED_WARP_CAPABILITY" and type(capability["featureLevel"]) is int and capability["featureLevel"]>0 and capability["windowStationObserved"] is True and capability["hardwareAcceptance"] is False,"actual hosted WARP capability missing")
                 progress["completed"]["d3dCapability"]=capability;progress["completed"]["d3dCapabilityCapture"]=capability_capture;progress["stage"]="source-native-d3d-fixture"
                 denv=dict(testenv,NSH_D3D11_FIXTURE_BUNDLE=str(work/"d3d11/bundle.nshc"),NSH_D3D11_FIXTURE_DATA=str(testroot/"d3d-data"))
-                dtested=capture(d3dcmd,testroot,denv,timeout=120,observed=True)
+                dtested=run_source_root(d3dcmd,denv,120,"warp")
                 dproof=validate_owned_capture(dtested,single=True);dr=verify_source_results(dtested["stdout"],[D3D])
                 d3d={"status":"ACTUAL_SOURCE_D3D_FIXTURE_PENDING_CALLER","driverKind":"unknown","hardwareAcceptance":False,"capability":capability,"capabilityCapture":capability_capture,"capture":dproof,"result":dr}
             except (OSError,ValueError,RuntimeError,subprocess.SubprocessError):
                 d3d={"status":"NONPASS_HOSTED_D3D_FIXTURE","hardwareAcceptance":False}
         need(file_meta(testexe)==result["testExe"]==file_meta(exe),"source test executable bytes changed")
         if standard:need(precompiled.verify(full_plan,root,target,work,env)==(exe,compile_capture,imports),"same-job source-first live lease final recheck")
-        return {"sourceCompile":compile_capture,"actualTestExe":result["testExe"],"sourceImports":imports,"listing":listing,"sourceCapture":tests,"sourceTests":source,"d3d":d3d,"nativeCandidateDllUsedBySourceTests":False}
+        return {"sourceCompile":compile_capture,"actualTestExe":result["testExe"],"sourceImports":imports,"listing":listing,"sourceCapture":tests,"sourceTests":source,"d3d":d3d,"nativeCandidateDllUsedBySourceTests":False,**({"sourceRuntimeObservation":source_runtime} if standard else {})}
 
 def run_same_run_native(receipt,graph_raw,policy,*,root,work,target,dll,staged,cli,bundles,env,tool_paths,baseline=None):
     """Prospective exact insertion in same existing observer; no second DLL link."""

@@ -32,7 +32,7 @@ def policy():
     return {"schema":1,"scope":"EXACT_SOURCE_IMPORT_STATIC_ONLY","priorReceiptSha256":PRIOR_SHA256,"exactProjectionSha256":sha(canonical(historical_projection())),"relocationIndependent":True,"descriptorCount":49,"totalThunks":612,"iatBytes":5288,"nativeLoadAuthorized":False,"testExecutionAuthorized":False,"productBuildAuthorized":False,"runtimeTrustAuthorized":False,"releaseAuthorized":False}
 def require_admission():
     need(POLICY_SHA256 is not None and sha(canonical(policy()))==POLICY_SHA256)
-def current_proof(raw,allowed_imports,expected_sha):
+def current_details(raw,allowed_imports,expected_sha):
     require_admission()
     need(type(raw) is bytes and sha(raw)==expected_sha)
     diag={}
@@ -40,4 +40,24 @@ def current_proof(raw,allowed_imports,expected_sha):
     except ValueError as e:need(str(e)=="test PE duplicate DLL import name")
     else:need(False)
     proof=S["observe"](raw,diag);p=projection(diag,proof);need(p==historical_projection())
-    return {"schema":1,"scope":"EXACT_SOURCE_IMPORT_STATIC_ONLY","status":"STATIC_EXACT_STRUCTURE_REVIEW_REQUIRED","exeSha256":expected_sha,"descriptorProjectionSha256":sha(canonical(p)),"currentStructuralProofSha256":sha(canonical(proof)),"runtimeTrustAuthorized":False,"nativeLoadAuthorized":False,"testExecutionAuthorized":False,"productBuildAuthorized":False,"releaseAuthorized":False}
+    observation={"schema":1,"scope":"EXACT_SOURCE_IMPORT_STATIC_ONLY","status":"STATIC_EXACT_STRUCTURE_REVIEW_REQUIRED","exeSha256":expected_sha,"descriptorProjectionSha256":sha(canonical(p)),"currentStructuralProofSha256":sha(canonical(proof)),"runtimeTrustAuthorized":False,"nativeLoadAuthorized":False,"testExecutionAuthorized":False,"productBuildAuthorized":False,"releaseAuthorized":False}
+    return diag,proof,observation,exact_imports(diag,proof)
+
+def exact_imports(diag,proof):
+    # Reconstruct canonical imports only from the exact independently reviewed
+    # raw ordered descriptors and the complete bounded INT/IAT projection.
+    p=projection(diag,proof);need(p==historical_projection())
+    known={r["knownAllowedName"] for r in p["rows"] if r["knownAllowedName"] is not None}
+    candidates={r["publicName"] for r in p["candidateNames"]}
+    need(candidates=={"oleacc.dll","propsys.dll","api-ms-win-crt-locale-l1-1-0.dll"} and len(known)==44 and not known&candidates)
+    return sorted(known|candidates)
+
+def current_proof(raw,allowed_imports,expected_sha):
+    return current_details(raw,allowed_imports,expected_sha)[2]
+
+def validate_current(diag,proof,observation,expected_sha):
+    require_admission()
+    imports=exact_imports(diag,proof)
+    expected={"schema":1,"scope":"EXACT_SOURCE_IMPORT_STATIC_ONLY","status":"STATIC_EXACT_STRUCTURE_REVIEW_REQUIRED","exeSha256":expected_sha,"descriptorProjectionSha256":sha(canonical(historical_projection())),"currentStructuralProofSha256":sha(canonical(proof)),"runtimeTrustAuthorized":False,"nativeLoadAuthorized":False,"testExecutionAuthorized":False,"productBuildAuthorized":False,"releaseAuthorized":False}
+    need(observation==expected)
+    return imports

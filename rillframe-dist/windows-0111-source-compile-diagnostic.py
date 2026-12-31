@@ -24,7 +24,8 @@ def require_admission(env):
     return policy()
 def source_first_policy():
     native=N["native_policy"]()
-    return {"schema":1,"scope":"STANDARD_NATIVE_SOURCE_FIRST_ONLY","compilePolicy":policy(),"nativePolicySha256":N["POLICY_SHA256"],"layoutRequired":True,"sameTargetOneCompile":True,"noAmbientWrappersOrAlternateBuildLayout":True,"sourceExeAllowedImports":native["sourceExeAllowedImports"],"heldThroughProduct":True,"productBuildAuthorizedByThisGate":False,"testExecutionAuthorizedByThisGate":False,"nativeLoadAuthorized":False,"releaseAuthorized":False}
+    A=runpy.run_path(str(HERE/"windows-0111-source-import-exact-acceptance.py"));F=runpy.run_path(str(HERE/"windows-0111-source-first-composite.py"))
+    return {"schema":1,"scope":"STANDARD_NATIVE_SOURCE_FIRST_ONLY","compilePolicy":policy(),"nativePolicySha256":N["POLICY_SHA256"],"layoutRequired":True,"sameTargetOneCompile":True,"noAmbientWrappersOrAlternateBuildLayout":True,"sourceExeAllowedImports":sorted(set(native["sourceExeAllowedImports"])|{"oleacc.dll","propsys.dll","api-ms-win-crt-locale-l1-1-0.dll"}),"exactStaticImportPolicy":A["policy"](),"compositePolicySha256":F["sha"](F["canonical"](F["policy"]())),"heldThroughProduct":True,"productBuildAuthorizedByThisGate":False,"testExecutionAuthorizedByThisGate":False,"nativeLoadAuthorized":False,"releaseAuthorized":False}
 def reject_ambient_source_first(env):
     # Keep exact real toolchain and canonical layout. Empty/alias keys
     # are rejected too: environment names on Windows are case-insensitive.
@@ -175,7 +176,7 @@ def finite_failure(exc):
     if isinstance(exc,KeyError):return "MISSING_FIELD"
     if isinstance(exc,RuntimeError):return "RUNTIME_ERROR"
     return "UNCLASSIFIED_VALIDATION"
-def final_source_postflight(receipt,work,source,target,api,F,*,allowed_imports=None):
+def final_source_postflight(receipt,work,source,target,api,F,*,allowed_imports=None,exact_alias=False):
     # Separate current validated compile result from independently checked
     # PE and final source. Each stage is set before the operation and only
     # a successfully returned operation marks its own completion.
@@ -195,10 +196,17 @@ def final_source_postflight(receipt,work,source,target,api,F,*,allowed_imports=N
         progress["peDescriptorDiagnostic"]=descriptor_observation
         report_vocabulary=allowed_imports if allowed_imports is not None else N["native_policy"]()["sourceExeAllowedImports"]
         raw_pe=b"".join(h["chunks"]());need({"sha256":sha(raw_pe),"bytes":len(raw_pe)}==h["meta"])
-        try:imports=M["source_exe_imports"](raw_pe,diagnostic=descriptor_observation,allowed_imports=report_vocabulary)
-        finally:
-            structure=runpy.run_path(str(HERE/"windows-0111-source-pe-structural-proof.py"))
-            progress["peThunkProof"]=structure["observe"](raw_pe,descriptor_observation)
+        if exact_alias:
+            # Retain original diagnostic vocabulary and full strict classification;
+            # the new exact route is never the old diagnostic's success path.
+            A=runpy.run_path(str(HERE/"windows-0111-source-import-exact-acceptance.py"))
+            diag,proof,observation,imports=A["current_details"](raw_pe,N["native_policy"]()["sourceExeAllowedImports"],h["meta"]["sha256"])
+            progress["peDescriptorDiagnostic"]=diag;progress["peThunkProof"]=proof;progress["exactImportObservation"]=observation
+        else:
+            try:imports=M["source_exe_imports"](raw_pe,diagnostic=descriptor_observation,allowed_imports=report_vocabulary)
+            finally:
+                structure=runpy.run_path(str(HERE/"windows-0111-source-pe-structural-proof.py"))
+                progress["peThunkProof"]=structure["observe"](raw_pe,descriptor_observation)
         progress["peImports"]={"count":len(imports),"canonicalSha256":sha(canonical(imports))}
         if allowed_imports is not None:
             receipt["failedStage"]="source-compile-executable-import-policy"
@@ -222,7 +230,7 @@ class HeldSourceFirst:
         # a path or metadata-only substitute from another invocation.
         approved,identity,layout,step=require_source_first_admission(env)
         need(all(self.receipt[k]==identity[k] for k in ("recipeHeadSha","recipeTree","runId","runAttempt")) and self.receipt["layoutReceiptSha256"]==sha(layout) and self.receipt["layoutStepSha256"]==sha(canonical(step)))
-        validate_source_first_receipt(self.receipt,plan)
+        need(self.receipt["schema"]==2);validate_source_first_receipt(self.receipt,plan)
         need(self.receipt_path==work/"standard-source-first.json" and self.receipt_path.read_bytes()==canonical(self.receipt))
         return self._verify_live(root,target,work)
     def _verify_live(self,root,target,work):
@@ -242,20 +250,27 @@ def validate_source_first_receipt(row,plan):
     expected=source_first_policy();need(SOURCE_FIRST_POLICY_SHA256 is not None and sha(canonical(expected))==SOURCE_FIRST_POLICY_SHA256)
     need(keys(row,"schema scope repository recipeRef recipeHeadSha recipeTree validatedSourceRevision validatedSourceTree sourceRunId sourceRunAttempt combinedSourceRevision combinedSourceTree combinedResolverReceiptSha256 cargoLockSha256 workflowPath runId runAttempt status failedStage policySha256 sourceFirstPolicySha256 toolchain graphSha256 layoutReceiptSha256 layoutStepSha256 pkgid capture postJobReadback compile failureReason postCompileProgress liveHoldEstablishedForProduct productBuildAuthorized nativeLoadAuthorized testExecutionAuthorized releaseAuthorized"))
     H=runpy.run_path(str(HERE/"windows-0111-native-host-preflight.py"));need(H["stable_toolchain_projection"](row["toolchain"])==expected["compilePolicy"]["stableToolchain"])
-    need(type(row["schema"]) is int and row["schema"]==1 and row["scope"]=="STANDARD_NATIVE_SOURCE_FIRST_ONLY" and row["status"]=="ACTUAL_SOURCE_COMPILE_ONLY_REVIEW_REQUIRED" and row["failedStage"] is None and row["failureReason"] is None and row["sourceFirstPolicySha256"]==SOURCE_FIRST_POLICY_SHA256 and row["policySha256"]==POLICY_SHA256)
+    need(type(row["schema"]) is int and row["schema"] in (1,2) and row["scope"]=="STANDARD_NATIVE_SOURCE_FIRST_ONLY" and row["status"]=="ACTUAL_SOURCE_COMPILE_ONLY_REVIEW_REQUIRED" and row["failedStage"] is None and row["failureReason"] is None and row["sourceFirstPolicySha256"]==SOURCE_FIRST_POLICY_SHA256 and row["policySha256"]==POLICY_SHA256)
     c=plan["currentSameRun"];p=c["candidatePlan"]
     need(row["repository"]==O["REPO"] and row["recipeRef"]==O["COMBINED_REF"] and row["workflowPath"]==O["WORKFLOW"] and row["combinedSourceRevision"]==p["source"]==M["SOURCE"] and row["combinedSourceTree"]==p["tree"]==M["TREE"] and row["cargoLockSha256"]==p["lockSha256"]==M["LOCK"] and row["combinedResolverReceiptSha256"]==O["COMBINED_RESOLVER"] and row["validatedSourceRevision"]==O["SOURCE"] and row["validatedSourceTree"]==O["SOURCE_TREE"] and row["sourceRunId"]==52571014046 and row["sourceRunAttempt"]==1)
     need(row["recipeHeadSha"]==p["recipeHead"] and row["recipeTree"]==p["recipeTree"] and row["runId"]==p["runId"] and row["graphSha256"]==c["exactGraphSha256"] and row["layoutReceiptSha256"]==c["currentLayoutReceiptSha256"] and row["layoutStepSha256"]==c["currentLayoutExternalStepSha256"] and type(row["runAttempt"]) is int and row["runAttempt"]==1 and integer(row["runId"],1))
     need(all(row[k] is False for k in ("productBuildAuthorized","nativeLoadAuthorized","testExecutionAuthorized","releaseAuthorized")) and row["liveHoldEstablishedForProduct"] is True)
     child=validate_child(row["compile"]);validate_capture(row["capture"],canonical(child));qualify_compile(row["capture"],child)
     readback=row["postJobReadback"];need(keys(readback,"drain childResultStatus streams childStreamMatch") and readback["drain"]=="NATURAL" and readback["childResultStatus"]=="VALID" and readback["childStreamMatch"] is True and readback["streams"]=={k:child[k] for k in ("cargoJson","cargoStderr","cargoMessages","stderrDiagnostic")})
-    progress=row["postCompileProgress"];need(set(progress)==set(progress_template()) and all(progress[k] is True for k in progress if k not in ("peImports","peDescriptorDiagnostic","peThunkProof")) and keys(progress["peImports"],"count canonicalSha256") and integer(progress["peImports"]["count"],1,512) and digest(progress["peImports"]["canonicalSha256"]))
-    diag=progress["peDescriptorDiagnostic"];need(keys(diag,"rows terminated firstFailure") and diag["terminated"] is True and diag["firstFailure"] is None and type(diag["rows"]) is list and len(diag["rows"])==progress["peImports"]["count"])
-    allowed=expected["sourceExeAllowedImports"];observed=[]
-    for i,r in enumerate(diag["rows"]):
-        need(keys(r,"descriptorIndex nameBytes nameSha256 knownAllowedName classification duplicateOf lookupRva timeDateStamp forwarderChain nameRva addressRva") and type(r["descriptorIndex"]) is int and r["descriptorIndex"]==i and integer(r["nameBytes"],1,250) and digest(r["nameSha256"]) and r["classification"]=="KNOWN_ALLOWED" and r["duplicateOf"] is None and r["knownAllowedName"] in allowed and all(integer(r[k],0,2**32-1) for k in ("lookupRva","timeDateStamp","forwarderChain","nameRva","addressRva")))
-        observed.append(r["knownAllowedName"])
-    need(len(observed)==len(set(observed)) and sha(canonical(sorted(observed)))==progress["peImports"]["canonicalSha256"])
+    progress=row["postCompileProgress"]
+    if row["schema"]==2:
+        A=runpy.run_path(str(HERE/"windows-0111-source-import-exact-acceptance.py"))
+        need(set(progress)==set(progress_template())|{"exactImportObservation"} and all(progress[k] is True for k in progress_template() if k not in ("peImports","peDescriptorDiagnostic","peThunkProof")))
+        observed=A["validate_current"](progress["peDescriptorDiagnostic"],progress["peThunkProof"],progress["exactImportObservation"],child["actualTestExe"]["sha256"])
+        need(progress["peImports"]=={"count":len(observed),"canonicalSha256":sha(canonical(observed))} and set(observed)<=set(expected["sourceExeAllowedImports"]))
+    else:
+        progress=row["postCompileProgress"];need(set(progress)==set(progress_template()) and all(progress[k] is True for k in progress if k not in ("peImports","peDescriptorDiagnostic","peThunkProof")) and keys(progress["peImports"],"count canonicalSha256") and integer(progress["peImports"]["count"],1,512) and digest(progress["peImports"]["canonicalSha256"]))
+        diag=progress["peDescriptorDiagnostic"];need(keys(diag,"rows terminated firstFailure") and diag["terminated"] is True and diag["firstFailure"] is None and type(diag["rows"]) is list and len(diag["rows"])==progress["peImports"]["count"])
+        allowed=N["native_policy"]()["sourceExeAllowedImports"];observed=[]
+        for i,r in enumerate(diag["rows"]):
+            need(keys(r,"descriptorIndex nameBytes nameSha256 knownAllowedName classification duplicateOf lookupRva timeDateStamp forwarderChain nameRva addressRva") and type(r["descriptorIndex"]) is int and r["descriptorIndex"]==i and integer(r["nameBytes"],1,250) and digest(r["nameSha256"]) and r["classification"]=="KNOWN_ALLOWED" and r["duplicateOf"] is None and r["knownAllowedName"] in allowed and all(integer(r[k],0,2**32-1) for k in ("lookupRva","timeDateStamp","forwarderChain","nameRva","addressRva")))
+            observed.append(r["knownAllowedName"])
+        need(len(observed)==len(set(observed)) and sha(canonical(sorted(observed)))==progress["peImports"]["canonicalSha256"])
     need(keys(row["pkgid"],"combinedSha256 combinedBytes form") and digest(row["pkgid"]["combinedSha256"]) and integer(row["pkgid"]["combinedBytes"],1,4096) and row["pkgid"]["form"] in ("COMPACT_VERSION","EXACT_NAMED_VERSION"))
     return row
 def run_source_first(identity,root,work,target,env,tool_paths,toolchain_observation,graph_path,layout_raw,layout_step,lease_stack):
@@ -264,7 +279,7 @@ def run_source_first(identity,root,work,target,env,tool_paths,toolchain_observat
     p,actual,raw,step=require_source_first_admission(env);cp=p["compilePolicy"]
     need(actual==identity and raw==layout_raw and step==layout_step and env["CARGO_TARGET_X86_64_PC_WINDOWS_MSVC_LINKER"]==str(tool_paths["link.exe"]) and root==ROOT and target==work/"cargo" and Path(env["CARGO_TARGET_DIR"])==target and work==Path(env["RUNNER_TEMP"]).resolve()/f"nsh-0111-producer-{identity['runId']}")
     H=runpy.run_path(str(HERE/"windows-0111-native-host-preflight.py"));need(H["stable_toolchain_projection"](toolchain_observation)==cp["stableToolchain"])
-    receipt={"schema":1,"scope":"STANDARD_NATIVE_SOURCE_FIRST_ONLY",**identity,"status":"NONPASS","failedStage":"source-first-current-graph","policySha256":POLICY_SHA256,"sourceFirstPolicySha256":SOURCE_FIRST_POLICY_SHA256,"toolchain":toolchain_observation,"graphSha256":None,"layoutReceiptSha256":sha(raw),"layoutStepSha256":sha(canonical(step)),"pkgid":None,"capture":None,"postJobReadback":None,"compile":None,"failureReason":None,"postCompileProgress":progress_template(),"liveHoldEstablishedForProduct":False,"productBuildAuthorized":False,"nativeLoadAuthorized":False,"testExecutionAuthorized":False,"releaseAuthorized":False}
+    receipt={"schema":2,"scope":"STANDARD_NATIVE_SOURCE_FIRST_ONLY",**identity,"status":"NONPASS","failedStage":"source-first-current-graph","policySha256":POLICY_SHA256,"sourceFirstPolicySha256":SOURCE_FIRST_POLICY_SHA256,"toolchain":toolchain_observation,"graphSha256":None,"layoutReceiptSha256":sha(raw),"layoutStepSha256":sha(canonical(step)),"pkgid":None,"capture":None,"postJobReadback":None,"compile":None,"failureReason":None,"postCompileProgress":progress_template(),"liveHoldEstablishedForProduct":False,"productBuildAuthorized":False,"nativeLoadAuthorized":False,"testExecutionAuthorized":False,"releaseAuthorized":False}
     F=runpy.run_path(str(HERE/"windows-0111-final-link-proof.py"));api=F["api_scope"]();C=runpy.run_path(str(HERE/"windows-0111-source-compile-diagnostic-capture.py"));lease=None
     try:
         graph_raw=O["ordinary"](graph_path,O["MAX_JSON"]);graph=O["exact_json"](graph_raw);need(graph["sourceRevision"]==identity["recipeHeadSha"] and graph["sourceTree"]==identity["recipeTree"] and graph["cargoLockSha256"]==M["LOCK"]);M["verify_graph"](graph_raw,{"cargoReviewSha256":sha(graph_raw)});receipt["graphSha256"]=sha(graph_raw)
@@ -283,7 +298,7 @@ def run_source_first(identity,root,work,target,env,tool_paths,toolchain_observat
             receipt["failedStage"]="source-compile-held-input-release"
         receipt["postCompileProgress"]["heldInputsReleased"]=True;receipt["failedStage"]="source-compile-capture-qualification"
         qualify_compile(obs,receipt["compile"]);receipt["postCompileProgress"]["captureQualified"]=True
-        exe,physical,imports=final_source_postflight(receipt,work,root,target,api,F,allowed_imports=p["sourceExeAllowedImports"])
+        exe,physical,imports=final_source_postflight(receipt,work,root,target,api,F,allowed_imports=p["sourceExeAllowedImports"],exact_alias=True)
         receipt["status"]="NONPASS";receipt["failedStage"]="source-first-live-executable-hold"
         ancestors=[lease_stack.enter_context(F["held_identity"](api,path,directory=True)) for path in reversed(tuple(p for p in exe.parents if p.is_relative_to(work)))]
         need(ancestors and ancestors[0]["path"]==work)

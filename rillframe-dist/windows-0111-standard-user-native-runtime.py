@@ -27,7 +27,10 @@ def require_admission(env=None):
     G["need"](POLICY_SHA256 is not None,"STANDARD_USER_NATIVE_BACKEND_NOT_ADMITTED")
     env=os.environ if env is None else env;G["require_context"](env)
     need(env.get("RF_STANDARD_USER_NATIVE_0111")=="true" and env.get("RF_STANDARD_USER_CPWL_0111")=="false" and env.get("RF_STANDARD_USER_PREFLIGHT_0111")=="false")
-    if env.get("RF_STANDARD_USER_LOCALE_LOADER_PROBE_0111")=="true":runpy.run_path(str(HERE/"windows-0111-source-locale-loader-probe.py"))["require_admission"](env,internal=True)
+    if env.get("RF_STANDARD_USER_LOCALE_LOADER_PROBE_0111")=="true":
+        runpy.run_path(str(HERE/"windows-0111-source-locale-loader-probe.py"))["require_admission"](env,internal=True)
+        if env.get("RF_EXACT_SOURCE_FIRST_LAYOUT_0111")=="true":runpy.run_path(str(HERE/"windows-0111-source-first-composite.py"))["require"](env,internal=True)
+    else:runpy.run_path(str(HERE/"windows-0111-source-first-composite.py"))["require"](env)
     raw=(HERE/"windows-0111-standard-user-native-policy.json").read_bytes();need(sha(raw)==POLICY_SHA256 and raw==G["canonical"](native_policy()))
     return json.loads(raw)
 def native_policy():
@@ -43,7 +46,9 @@ def layout_pins():
     need(len(pins)==78 and sum(r["base"]=="python" for r in pins)==10 and len({(r["base"],r["relative"]) for r in pins})==78 and all(not(r["base"]=="python" and Path(r["relative"]).name.casefold() in ("vcruntime140.dll","vcruntime140_1.dll")) for r in pins))
     return pins
 def layout_extra_source_names():
-    return EXTRA_SOURCE_NAMES+(("windows-0111-source-locale-loader-probe.py",) if os.environ.get("RF_STANDARD_USER_LOCALE_LOADER_PROBE_0111")=="true" and os.environ.get("RF_STANDARD_USER_NATIVE_0111")=="true" else ())
+    locale=os.environ.get("RF_STANDARD_USER_LOCALE_LOADER_PROBE_0111")=="true"
+    composite=os.environ.get("RF_STANDARD_USER_NATIVE_0111")=="true" and (not locale or os.environ.get("RF_EXACT_SOURCE_FIRST_LAYOUT_0111")=="true")
+    return EXTRA_SOURCE_NAMES+(("windows-0111-source-locale-loader-probe.py",) if locale or composite else ())+(("windows-0111-source-first-composite.py","windows-0111-locale-loader-actual-pass-52885954049.json","windows-0111-locale-loader-official-witness-52885954049.json") if composite else ())
 def layout_source_names():
     old=runtime()["source_inventory_names"]();extra=layout_extra_source_names()
     need(not set(old)&set(extra))

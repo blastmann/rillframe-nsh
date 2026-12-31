@@ -240,11 +240,13 @@ def _run_cpwl(ledger,api,stage,credential,name,identity,old,privileges,desktop,p
     need(exe==work/"runtime"/"python"/"python.exe" and source==work/"runtime"/"source")
     entry=U["canonical"](source/("windows-0111-standard-user-native-child.py" if native_layout else "windows-0111-standard-user-cpwl-child.py"))
     locale=os.environ.get("RF_STANDARD_USER_LOCALE_LOADER_PROBE_0111","false")=="true"
-    L=None
+    L=None;composite=os.environ.get("RF_EXACT_SOURCE_FIRST_LAYOUT_0111","false")=="true"
+    if composite:need(locale and native_layout and native_intent is None)
     if locale:
         need(native_layout and native_intent is None);L=runpy.run_path(str(HERE/"windows-0111-source-locale-loader-probe.py"));L["require_admission"](os.environ,internal=True)
     env=J["child_environment"](os.environ,U["canonical"](a.system_root()).parent,U["canonical"](profile),U["canonical"](temp))
     if locale:env["RF_STANDARD_USER_LOCALE_LOADER_PROBE_0111"]="true"
+    if composite:env["RF_EXACT_SOURCE_FIRST_LAYOUT_0111"]="true"
     cmd=C.create_unicode_buffer(subprocess.list2cmdline([str(exe),"-I","-S","-B",str(entry),*(["locale" if locale else "foreign" if native_intent else "baseline"] if native_layout else []),claim["nonce"]]))
     envbuf=C.create_unicode_buffer("\0".join(f"{k}={v}" for k,v in sorted(env.items(),key=lambda r:r[0].casefold()))+"\0\0")
     k=C.WinDLL("kernel32.dll",winmode=0x800,use_last_error=True);adv=C.WinDLL("advapi32.dll",winmode=0x800,use_last_error=True);bind=A["bind"]
@@ -304,6 +306,13 @@ def _run_cpwl(ledger,api,stage,credential,name,identity,old,privileges,desktop,p
         trace.begin("birth");pb,tb=birth(birthp,proc),birth(birtht,thread);actual=token();verify_identity(pi,pb,tb,actual)
         observer.bind_root(proc,int(pi.pid),pb,eh[2],actual['sessionId']);observer.poll()
         trace.begin("claim-bind");bound={**claim,"token":actual}
+        direct_recheck=None
+        if composite:
+            F=runpy.run_path(str(HERE/"windows-0111-source-first-composite.py"))
+            F["require"](os.environ,internal=True)
+            direct_primary=H();need(api.open_token(proc,0x8|0x2,C.byref(direct_primary)) and direct_primary.value);stack.callback(lambda:need(close(direct_primary)))
+            need(api.token_row(direct_primary,identity,privileges,old["sessionId"])==actual)
+            direct_recheck=F["held_direct"](a,direct_primary,actual,stack)
         if native_intent is not None:
             N=runpy.run_path(str(HERE/"windows-0111-standard-user-native-runtime.py"));intent,expected,module_sha=native_intent
             # Only the actual still-suspended CPWL process token, never the
@@ -363,6 +372,8 @@ def _run_cpwl(ledger,api,stage,credential,name,identity,old,privileges,desktop,p
         validate_capture_receipt(receipt,raw,claim_raw,locale=locale,**({"native_plan":intent["plan"]} if native_intent is not None else {}))
         result={"actualChildToken":actual,"childProof":proof,"fileCapture":receipt,"memberDiagnostic":trace.memberDiagnostic,"job":{"rootIdentitySha256":sha(G["canonical"]([int(pi.pid),str(pb)])),"executableSha256":eh[2],"assignedBeforeResume":True,"rootExit":0,"totalProcesses":2,"activeProcesses":0,"naturalDrain":True,"timeout":False,"forcedTermination":False}}
         if locale:result["localeLoader"]=locale_row["localeLoader"]
+        if composite:
+            need(api.token_row(direct_primary,identity,privileges,old["sessionId"])==actual and direct_recheck is not None);result["sourceDirectSystemProof"]=direct_recheck()
         if foreign is not None:result["typedForeign"]={"claim":bound["nativeClaim"],"result":foreign,"ordinaryStageAccess":access_proof,"ordinaryStagePostDrainVerified":True}
     except Exception as problem:
         trace.capture(problem)
@@ -408,10 +419,11 @@ def validate_pending(row,expected,*,native_layout=False):
 def validate_locale_pending(row,expected):
     return _validate_pending_common(row,expected,native_layout=True,locale=True)
 def _validate_pending_common(row,expected,*,native_layout=False,foreign=False,locale=False):
+    composite=locale and os.environ.get("RF_EXACT_SOURCE_FIRST_LAYOUT_0111","false")=="true"
     need(type(native_layout) is bool and type(foreign) is bool and type(locale) is bool and (not foreign or native_layout) and (not locale or native_layout and not foreign))
     need(G["exact"](expected,"recipeHead recipeTree runId nonce policySha256") and G["commit"](expected["recipeHead"]) and G["commit"](expected["recipeTree"]) and G["uint"](expected["runId"],10**19-1) and expected["runId"]>0 and G["nonce"](expected["nonce"]) and G["digest"](expected["policySha256"]))
-    need(G["exact"](row,"schema memberDiagnostic userenvObservation status recipeHead recipeTree runId nonce policySha256 restrictedBaseline previousCpasNonpass account token actualChildToken membershipProvisioning ownedUI profileIdentitySha256 runtimeManifest job fileCapture childProof cleanup externalCallerVerified cargoInvoked candidateLoaded nativeLoadAuthorized releaseAuthorized retentionAuthorized"+(" typedForeign" if foreign else " localeLoader" if locale else "")) and type(row["schema"]) is int and row["schema"]==(7 if locale else 6 if foreign else 4 if native_layout else 3) and all(type(row[k]) is type(v) and row[k]==v for k,v in expected.items()))
-    need(row["status"]==("STANDARD_USER_LOCALE_LOADER_PENDING_EXTERNAL_CALLER" if locale else "STANDARD_USER_NATIVE_FOREIGN_PENDING_EXTERNAL_CALLER" if foreign else "STANDARD_USER_NATIVE_LAYOUT_PENDING_EXTERNAL_CALLER" if native_layout else "STANDARD_USER_CPWL_PENDING_EXTERNAL_CALLER") and row["candidateLoaded"] is foreign and all(row[k] is False for k in ("externalCallerVerified","cargoInvoked","nativeLoadAuthorized","releaseAuthorized","retentionAuthorized")))
+    need(G["exact"](row,"schema memberDiagnostic userenvObservation status recipeHead recipeTree runId nonce policySha256 restrictedBaseline previousCpasNonpass account token actualChildToken membershipProvisioning ownedUI profileIdentitySha256 runtimeManifest job fileCapture childProof cleanup externalCallerVerified cargoInvoked candidateLoaded nativeLoadAuthorized releaseAuthorized retentionAuthorized"+(" typedForeign" if foreign else " localeLoader sourceDirectSystemProof" if composite else " localeLoader" if locale else "")) and type(row["schema"]) is int and row["schema"]==(8 if composite else 7 if locale else 6 if foreign else 4 if native_layout else 3) and all(type(row[k]) is type(v) and row[k]==v for k,v in expected.items()))
+    need(row["status"]==("STANDARD_USER_SOURCE_FIRST_LAYOUT_PENDING_EXTERNAL_CALLER" if composite else "STANDARD_USER_LOCALE_LOADER_PENDING_EXTERNAL_CALLER" if locale else "STANDARD_USER_NATIVE_FOREIGN_PENDING_EXTERNAL_CALLER" if foreign else "STANDARD_USER_NATIVE_LAYOUT_PENDING_EXTERNAL_CALLER" if native_layout else "STANDARD_USER_CPWL_PENDING_EXTERNAL_CALLER") and row["candidateLoaded"] is foreign and all(row[k] is False for k in ("externalCallerVerified","cargoInvoked","nativeLoadAuthorized","releaseAuthorized","retentionAuthorized")))
     need(row["restrictedBaseline"]=={"status":"NOT_PASS","runId":G["RESTRICTED_RUN"],"jobId":G["RESTRICTED_JOB"],"artifactId":G["RESTRICTED_ARTIFACT"],"receiptSha256":G["RESTRICTED_RECEIPT"]})
     need(row["previousCpasNonpass"]=={"runId":52746097448,"status":"NOT_PASS","win32Error":1314,"receiptSha256":"1771d3ba6592c088359985a3837c89c2e0be3230b93ced9b2877bda25d38fde6"})
     account=row["account"];need(G["exact"](account,"newAccount createdByOwner userSidSha256 localAccount nonexistingBefore builtinUsersOnly credentialRedacted") and all(account[k] is True for k in account if k!="userSidSha256") and G["digest"](account["userSidSha256"]))
@@ -431,6 +443,7 @@ def _validate_pending_common(row,expected,*,native_layout=False,foreign=False,lo
     runtime["verify_subset"](manifest["stdlib"],proof["stdlibSubset"]);runtime["verify_subset"](manifest["modules"],proof["moduleSubset"],native_layout=native_layout)
     if not foreign:
         c=row["fileCapture"];env={"schema":1,"claim":claim,"claimIdentitySha256":c["claimIdentitySha256"],"resultIdentitySha256":c["resultIdentitySha256"]};validate_capture_receipt(c,G["canonical"]({"baselineProof":proof,"localeLoader":row["localeLoader"]}) if locale else raw,G["canonical"](env),locale=locale)
+    if composite:runpy.run_path(str(HERE/"windows-0111-source-first-composite.py"))["validate_direct"](row["sourceDirectSystemProof"],actual)
     clean=row["cleanup"];need(G["exact"](clean,"accountDeletedExactSid accountAbsent profileOwned profileRemoved stageOwned stageRemoved stationClosed desktopClosed originalStationRestored originalDesktopRestored allHandlesClosed captureRemoved credentialWiped") and all(v is True for v in clean.values()))
     return row
 def validate_detail(row):
@@ -579,7 +592,7 @@ def _run_preflight(policy,expected,cpwl_trace,details,*,native_layout=False,nati
         result.update(schema=6,status="STANDARD_USER_NATIVE_FOREIGN_PENDING_EXTERNAL_CALLER",candidateLoaded=True)
         return validate_typed_foreign_pending(result,expected,native_intent)
     if os.environ.get("RF_STANDARD_USER_LOCALE_LOADER_PROBE_0111","false")=="true":
-        need(native_layout and native_intent is None);result.update(schema=7,status="STANDARD_USER_LOCALE_LOADER_PENDING_EXTERNAL_CALLER");return validate_locale_pending(result,expected)
+        need(native_layout and native_intent is None);composite=os.environ.get("RF_EXACT_SOURCE_FIRST_LAYOUT_0111","false")=="true";result.update(schema=8 if composite else 7,status="STANDARD_USER_SOURCE_FIRST_LAYOUT_PENDING_EXTERNAL_CALLER" if composite else "STANDARD_USER_LOCALE_LOADER_PENDING_EXTERNAL_CALLER");return validate_locale_pending(result,expected)
     return validate_pending(result,expected,native_layout=native_layout)
 def validate_typed_foreign_pending(row,expected,intent):
     N=runpy.run_path(str(HERE/"windows-0111-standard-user-native-runtime.py"));need("typedForeign" in row)

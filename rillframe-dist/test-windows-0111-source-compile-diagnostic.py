@@ -591,17 +591,18 @@ class Tests(unittest.TestCase):
                 self_test.assertFalse(d);row=byname[path.name];events.append(("hold",path.name));yield path.name,row["identitySha256"],row["sha256"]
             def file_identity(self,key,d):return (0,0,0,byname[key]["size"])
             def file_hash(self,key,size):events.append(("read",key));return byname[key]["sha256"]
-            def effective_access(self,key,imp):self_test.assertEqual(imp.value,102);return {"maximumAllowedMappedAccess":0x120089}
+            def effective_access(self,key,imp):self_test.assertEqual(imp.value,102);return {"accessCheckApiSuccess":True,"accessStatus":True,"maximumAllowedMappedAccess":0x120089}
         self_test=self
         class LoaderFailure(ValueError):pass
         def locale(*a):events.append("locale");return prior["localeLoader"]
+        read_only=runpy.run_path(str(H/"windows-0111-standard-user-runtime.py"))["read_only_mask"]
         real=runpy.run_path
         def mocked(path):
             n=Path(path).name
             if n=="windows-0111-source-locale-loader-probe.py":return {"current_token_matches":lambda *_:True,"actual_child":locale,"ProbeFailure":LoaderFailure}
             if n=="windows-0111-restricted-native-candidate.py":return {"canonical":lambda p:p,"StartupAPIs":Probe}
             if n=="windows-0111-restricted-access-observation.py":return {"api":lambda *a:times}
-            if n=="windows-0111-standard-user-runtime.py":return {"read_only_mask":lambda row,d:row["maximumAllowedMappedAccess"]==0x120089}
+            if n=="windows-0111-standard-user-runtime.py":return {"read_only_mask":read_only}
             return real(path)
         with patch.dict(F["self_child"].__globals__,{"require":lambda *_a,**_k:None}),patch.object(runpy,"run_path",side_effect=mocked),patch.object(ctypes,"WinDLL",return_value=object(),create=True):
             api=Fake();locale_row,proof=F["self_child"](api,claim,parent,baseline)
@@ -611,10 +612,14 @@ class Tests(unittest.TestCase):
                 with self.assertRaises(F["SelfFailure"]) as e:F["self_child"](api,claim,{**parent,"rootIdentitySha256":wrong},baseline)
                 self.assertEqual(e.exception.code,F["SELF_EXIT"]["child-own-root"])
             class Denied(Fake):
-                def effective_access(self,*a):return {"maximumAllowedMappedAccess":0x1301bf}
+                def effective_access(self,*a):return {"accessCheckApiSuccess":True,"accessStatus":True,"maximumAllowedMappedAccess":0x1301bf}
             before=events.count("locale")
             with self.assertRaises(F["SelfFailure"]) as e:F["self_child"](Denied(),claim,parent,baseline)
             self.assertEqual(e.exception.code,F["SELF_EXIT"]["child-own-pre-read"]);self.assertEqual(events.count("locale"),before)
+            diagnostic=F["validate_read_failure"](e.exception.diagnostic,F["read_binding"](claim,parent))
+            self.assertEqual(diagnostic["firstFailure"]["phase"],"access-mask");self.assertEqual(diagnostic["firstFailure"]["role"],"oleacc.dll")
+            self.assertEqual({k:diagnostic["rows"]["oleacc.dll"][k] for k in ("accessCheckApiSuccess","accessStatus","maximumAllowedMappedAccess")},{"accessCheckApiSuccess":True,"accessStatus":True,"maximumAllowedMappedAccess":0x1301bf})
+            self.assertFalse(diagnostic["authority"])
         packed=F["canonical"]({"baselineProof":baseline,"localeLoader":locale_row,"directChildProof":proof});self.assertLessEqual(len(packed),4096)
     def test_claim_diagnostic_exact_prior_and_first_subphase(self):
         F=runpy.run_path(str(H/"windows-0111-source-first-composite.py"));raw=(H/F["CLAIM_NONPASS"]).read_bytes();self.assertEqual(F["sha"](raw),F["CLAIM_NONPASS_SHA"])

@@ -25,7 +25,7 @@ def main():
             raw,failed=C["collect_bound"](env,nonce,lambda raw,n,**kw:collect(raw,n,native_layout=True,**kw))
             if not failed:
                 harmless=json.loads(raw)
-                try:probe=L["actual_child"](api,env["claim"],harmless,collect)
+                try:probe=L["actual_child"](api,env["claim"],harmless)
                 except L["ProbeFailure"] as problem:raise SystemExit(problem.code) from None
                 except Exception:raise SystemExit(L["EXIT_CODES"]["pre-probe"]) from None
                 raw=G["canonical"]({"baselineProof":harmless,"localeLoader":probe})

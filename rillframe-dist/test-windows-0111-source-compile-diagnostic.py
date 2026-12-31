@@ -314,7 +314,7 @@ class Tests(unittest.TestCase):
             def release(self,h):calls.append(("release",h));return self.released
         def run(fake=Fake(),inv=lambda:{"exact":1},token=lambda:True,clock=lambda:0):
             return L["observe_exact"](fake,Path("C:/Windows/System32/ucrtbase.dll"),{},42,inv,token,clock,{})
-        self.assertEqual(L["POLICY_SHA256"],L["sha"](L["canonical"](L["policy"]())))
+        self.assertIsNone(L["POLICY_SHA256"])
         with self.assertRaises(ValueError):run()
         self.assertEqual(calls,[])
         with patch.dict(L["observe_exact"].__globals__,{"require_admission":lambda env,**kw:None}):
@@ -364,6 +364,34 @@ class Tests(unittest.TestCase):
             bad={**row,k:v}
             with self.assertRaises(ValueError):L["validate_result"](bad,claim,baseline)
         self.assertIn("locale_result(raw,env",inspect.getsource(runpy.run_path(str(H/"windows-0111-standard-user-cpwl.py"))["validate_capture_receipt"]))
+    def test_locale_capture_first_failure_no_cleanup_reclassification(self):
+        L=runpy.run_path(str(H/"windows-0111-source-locale-loader-probe.py"))
+        oldraw=(H/"windows-0111-locale-loader-actual-nonpass-52881565993.json").read_bytes();self.assertEqual(D["sha"](oldraw),L["PREVIOUS_NONPASS_SHA256"])
+        old=json.loads(oldraw)["owned"];j=old["jobDiagnostic"];self.assertEqual(j["firstFailure"]["phase"],"capture");self.assertIsNone(j["rootExit"]);self.assertIsNone(j["memberDiagnostic"]);self.assertFalse(j["cleanupDrainVerified"])
+        row=L["capture_start"]("a"*64);L["capture_mark"](row,"deadline",30.01);L["capture_failure"](row,ValueError("private ignored"),30.01,None)
+        row["beforeCleanup"]=L["capture_snapshot"](lambda:258,lambda:0,lambda:(2,1),None);row["forcedCleanupAttempted"]=True
+        row["afterCleanup"]=L["capture_snapshot"](lambda:0,lambda:141,lambda:(2,0),None);self.assertEqual(L["finish_capture_diagnostic"](row),row)
+        self.assertEqual(row["firstFailure"],{"phase":"deadline","kind":"VALIDATION","win32Error":None});self.assertIsNone(row["childPhase"]);self.assertFalse(row["authority"])
+        self.assertNotIn(b"private",L["canonical"](row));self.assertEqual(row["elapsedMs"],30010)
+        forged={**row,"childPhase":"load-null"}
+        with self.assertRaises(ValueError):L["validate_capture_diagnostic"](forged)
+        # Actual owned pre-force root exit only may decode the existing finite
+        # source stage; it remains a diagnostic, never a cleanup proof.
+        row=L["capture_start"]("a"*64);L["capture_mark"](row,"completion-poll",5);L["capture_failure"](row,OSError("unknown"),5,5)
+        row["beforeCleanup"]=L["capture_snapshot"](lambda:0,lambda:141,lambda:(2,0),None)
+        self.assertEqual(L["finish_capture_diagnostic"](row)["childPhase"],"load-null");self.assertFalse(row["authority"])
+        bad={**row,"beforeCleanup":{**row["beforeCleanup"],"rootWait":258}}
+        with self.assertRaises(ValueError):L["validate_capture_diagnostic"](bad)
+        self.assertFalse(j["cleanupDrainVerified"])
+    def test_locale_current_token_exact_baseline_equivalence(self):
+        L=runpy.run_path(str(H/"windows-0111-source-locale-loader-probe.py"))
+        previous=json.loads((H/"producer-evidence-history/52759534341/standard-user-cpwl-preflight.json").read_bytes())
+        token=previous["childProof"]["token"];self.assertTrue(L["exact_token"](token,token))
+        self.assertFalse(L["exact_token"](token,{**token,"sessionId":token["sessionId"]+1}))
+        for k,v in (("administratorsEnabled",True),("elevated",True),("privilegeRowsSha256","0"*64),("restrictingSidCount",1)):
+            with self.assertRaises(ValueError):L["exact_token"](token,{**token,k:v})
+        direct=inspect.getsource(L["current_token_matches"]);self.assertIn('A["read_token_row"]',direct);self.assertIn('api.current_token(query_only=True)',direct);self.assertIn('no_thread_token()',direct)
+        actual=inspect.getsource(L["actual_child"]);self.assertNotIn("collect(",actual);self.assertIn("current_token_matches(api,claim)",actual)
     def test_workflow(self):
         w=(H.parent/".github/workflows/rillframe-windows-desktop-release-r2.yml").read_text()
         self.assertIn("observe_0111_source_compile_diagnostic:",w);self.assertIn("!inputs.observe_0111_source_compile_diagnostic",w)

@@ -174,7 +174,7 @@ FLAGS=("ledgerStarted","jobCreated","processCreated","processHandlePresent","thr
 class Trace:
     def __init__(self):
         self.row={**dict.fromkeys(FLAGS,False),**dict.fromkeys(("rootExit","totalProcesses","activeProcesses"),None)}
-        self.phase="admission";self.errorCode=None;self.first=None;self.rollback=None;self.childDiagnostic=None;self.childCapture=None;self.memberDiagnostic=None;self.entryDiagnostic=None
+        self.phase="admission";self.errorCode=None;self.first=None;self.rollback=None;self.childDiagnostic=None;self.childCapture=None;self.memberDiagnostic=None;self.entryDiagnostic=None;self.localeCapture=None
     def begin(self,phase):need(phase in PHASES);self.phase=phase;self.errorCode=None
     def error(self,error):
         if type(error) is int and 0<error<=0xffffffff:self.errorCode=error
@@ -240,8 +240,9 @@ def _run_cpwl(ledger,api,stage,credential,name,identity,old,privileges,desktop,p
     need(exe==work/"runtime"/"python"/"python.exe" and source==work/"runtime"/"source")
     entry=U["canonical"](source/("windows-0111-standard-user-native-child.py" if native_layout else "windows-0111-standard-user-cpwl-child.py"))
     locale=os.environ.get("RF_STANDARD_USER_LOCALE_LOADER_PROBE_0111","false")=="true"
+    L=None
     if locale:
-        need(native_layout and native_intent is None);runpy.run_path(str(HERE/"windows-0111-source-locale-loader-probe.py"))["require_admission"](os.environ,internal=True)
+        need(native_layout and native_intent is None);L=runpy.run_path(str(HERE/"windows-0111-source-locale-loader-probe.py"));L["require_admission"](os.environ,internal=True)
     env=J["child_environment"](os.environ,U["canonical"](a.system_root()).parent,U["canonical"](profile),U["canonical"](temp))
     if locale:env["RF_STANDARD_USER_LOCALE_LOADER_PROBE_0111"]="true"
     cmd=C.create_unicode_buffer(subprocess.list2cmdline([str(exe),"-I","-S","-B",str(entry),*(["locale" if locale else "foreign" if native_intent else "baseline"] if native_layout else []),claim["nonce"]]))
@@ -251,6 +252,15 @@ def _run_cpwl(ledger,api,stage,credential,name,identity,old,privileges,desktop,p
     member=bind(k,"IsProcessInJob",B,[H,H,C.POINTER(B)]);wait=bind(k,"WaitForSingleObject",D,[H,D]);resume=bind(k,"ResumeThread",D,[H]);getpid=bind(k,"GetProcessId",D,[H]);gettid=bind(k,"GetThreadId",D,[H]);thread_owner=bind(k,"GetProcessIdOfThread",D,[H]);birthp=bind(k,"GetProcessTimes",B,[H,*([C.POINTER(W.FILETIME)]*4)]);birtht=bind(k,"GetThreadTimes",B,[H,*([C.POINTER(W.FILETIME)]*4)]);image=bind(k,"QueryFullProcessImageNameW",B,[H,D,W.LPWSTR,C.POINTER(D)])
     exitcode=bind(k,"GetExitCodeProcess",B,[H,C.POINTER(D)]);close=bind(k,"CloseHandle",B,[H]);kill=bind(k,"TerminateJobObject",B,[H,W.UINT]);killroot=bind(k,"TerminateProcess",B,[H,W.UINT])
     cap=OwnedCapture(stage,work,parent,identity[0]);stack=ExitStack();job=proc=thread=observer=None;created=assigned=natural=False;ledger._start();trace.row["ledgerStarted"]=True
+    capture_started=None
+    def capture_mark(phase):
+        if trace.localeCapture is not None:L["capture_mark"](trace.localeCapture,phase,time.monotonic()-capture_started)
+    def locale_snapshot():
+        def ec():
+            value=D();return int(value.value) if exitcode(proc,C.byref(value)) else None
+        def current_counts():
+            z=U["JOB_ACCOUNTING"]();need(assigned and query(job,1,C.byref(z),C.sizeof(z),None));return int(z.total),int(z.active)
+        return L["capture_snapshot"](lambda:int(wait(proc,0)),ec,current_counts,observer)
     def close_observer():
         nonlocal observer
         if observer is None:return
@@ -306,13 +316,22 @@ def _run_cpwl(ledger,api,stage,credential,name,identity,old,privileges,desktop,p
         claim_raw=cap.bind_claim(bound)
         verify_identity(pi,pb,tb,actual)
         trace.begin("resume");need(resume(thread)==1);trace.row["resumed"]=True
-        trace.begin("capture");deadline=time.monotonic()+DEADLINE
+        trace.begin("capture");capture_started=time.monotonic();deadline=capture_started+DEADLINE
+        if locale:trace.localeCapture=L["capture_start"](sha(G["canonical"]([int(pi.pid),str(pb)])))
         while True:
-            need(time.monotonic()<deadline);cap.poll_size();observer.poll()
+            capture_mark("deadline");need(time.monotonic()<deadline)
+            capture_mark("result-size");observed_size=cap.poll_size()
+            if trace.localeCapture is not None:trace.localeCapture["lastResultSize"]=observed_size
+            capture_mark("completion-poll");observer.poll()
+            capture_mark("root-wait")
             if wait(proc,0)==0:
-                trace.row["rootSignaled"]=True;z=counts();ec=D();need(exitcode(proc,C.byref(ec)));trace.row["rootExit"]=int(ec.value)
+                trace.row["rootSignaled"]=True;capture_mark("root-count");z=counts();ec=D();capture_mark("root-exit")
+                if locale:C.set_last_error(0)
+                ok=exitcode(proc,C.byref(ec))
+                if locale and not ok:trace.error(C.get_last_error())
+                need(ok);trace.row["rootExit"]=int(ec.value)
                 if z.active==0:
-                    trace.memberDiagnostic=observer.finish(int(z.total),int(z.active))
+                    capture_mark("completion-finish");trace.memberDiagnostic=observer.finish(int(z.total),int(z.active))
                     roots=[m for m in trace.memberDiagnostic["members"] if m["role"]=="ROOT" and m["newObserved"] and m["exitCode"]==int(ec.value)]
                     if len(roots)==1:trace.entryDiagnostic=M["entry_diagnostic"](int(ec.value))
                     if ec.value==2:
@@ -325,7 +344,7 @@ def _run_cpwl(ledger,api,stage,credential,name,identity,old,privileges,desktop,p
                                 diag=M["validate_child"](json.loads(first));need(first==G["canonical"](diag) and diag["nonce"]==claim["nonce"])
                                 trace.childDiagnostic={"proof":diag,"size":len(first),"sha256":sha(first)};trace.childCapture={"status":"VALID","size":size}
                         except Exception:pass
-                    M["exact_two_drained"](trace.memberDiagnostic,int(ec.value),actual["sessionId"])
+                    capture_mark("root-qualified");M["exact_two_drained"](trace.memberDiagnostic,int(ec.value),actual["sessionId"])
                     need(ec.value==0)
                     break
                 # Diagnostic-only bounded wait for the already-owned Job to
@@ -333,7 +352,7 @@ def _run_cpwl(ledger,api,stage,credential,name,identity,old,privileges,desktop,p
             time.sleep(.02)
         natural=True
         # No stdout/stderr claim. Actual owned files are the only output.
-        trace.begin("result");raw,again=cap.finish();need(again==claim_raw and getpid(proc)==pi.pid and birth(birthp,proc)==pb)
+        trace.begin("result");capture_mark("owned-result");raw,again=cap.finish();need(again==claim_raw and getpid(proc)==pi.pid and birth(birthp,proc)==pb)
         foreign=None;locale_row=None
         if locale:locale_row=locale_result(raw,bound);proof=locale_row["baselineProof"]
         elif native_intent is None:proof=validate_file_proof(raw,bound)
@@ -345,13 +364,20 @@ def _run_cpwl(ledger,api,stage,credential,name,identity,old,privileges,desktop,p
         result={"actualChildToken":actual,"childProof":proof,"fileCapture":receipt,"memberDiagnostic":trace.memberDiagnostic,"job":{"rootIdentitySha256":sha(G["canonical"]([int(pi.pid),str(pb)])),"executableSha256":eh[2],"assignedBeforeResume":True,"rootExit":0,"totalProcesses":2,"activeProcesses":0,"naturalDrain":True,"timeout":False,"forcedTermination":False}}
         if locale:result["localeLoader"]=locale_row["localeLoader"]
         if foreign is not None:result["typedForeign"]={"claim":bound["nativeClaim"],"result":foreign,"ordinaryStageAccess":access_proof,"ordinaryStagePostDrainVerified":True}
-    except Exception as problem:trace.capture(problem);raise
+    except Exception as problem:
+        trace.capture(problem)
+        if trace.localeCapture is not None:L["capture_failure"](trace.localeCapture,problem,time.monotonic()-capture_started,trace.errorCode)
+        raise
     finally:
         try:
+            if trace.localeCapture is not None and trace.localeCapture["firstFailure"] is not None and proc:trace.localeCapture["beforeCleanup"]=locale_snapshot()
             trace.begin("cleanup");drained=not created and proc is None
             if proc:
-                if not natural and wait(proc,0)!=0:need(kill(job,125) if assigned else killroot(proc,125))
+                if not natural and wait(proc,0)!=0:
+                    if trace.localeCapture is not None:trace.localeCapture["forcedCleanupAttempted"]=True
+                    need(kill(job,125) if assigned else killroot(proc,125))
                 need(wait(proc,5000)==0);trace.row["rootSignaled"]=True
+                if trace.localeCapture is not None and trace.localeCapture["firstFailure"] is not None:trace.localeCapture["afterCleanup"]=locale_snapshot()
                 if assigned:
                     z=counts()
                     close_observer()
@@ -454,10 +480,13 @@ def run_preflight(policy,expected,*,native_layout=False,native_intent=None):
         if cpwl_trace.first is None and cpwl_trace.rollback is None:cpwl_trace.capture(problem)
         # Keep the original finite material/owner/profile/UI facts even if
         # outer account cleanup refuses. No inferred cleanup from a Job flag.
-        raise PreflightFailure(cpwl_trace.report(),failure_detail(details,problem)) from None
+        diagnostic=cpwl_trace.localeCapture
+        if diagnostic is not None and diagnostic["firstFailure"] is not None:diagnostic=runpy.run_path(str(HERE/"windows-0111-source-locale-loader-probe.py"))["finish_capture_diagnostic"](diagnostic)
+        else:diagnostic=None
+        raise PreflightFailure(cpwl_trace.report(),failure_detail(details,problem),diagnostic) from None
 class PreflightFailure(Exception):
-    def __init__(self,diagnostic,detail=None):
-        self.diagnostic=validate_trace(diagnostic)
+    def __init__(self,diagnostic,detail=None,locale_capture=None):
+        self.diagnostic=validate_trace(diagnostic);self.localeCapture=locale_capture
         self.detail=validate_detail(detail if detail is not None else dict.fromkeys(("ownerDiagnostic","materialDiagnostic","profileDiagnostic","uiDiagnostic","membershipProvisioning","userenvObservation"),None))
         super().__init__("STANDARD_USER_CPWL_NONPASS")
 def defer_exact_failed_root(problem,cpwl_trace,resources,owner_trace,credential):

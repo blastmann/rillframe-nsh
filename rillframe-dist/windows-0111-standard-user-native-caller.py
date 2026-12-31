@@ -53,12 +53,21 @@ def locale_only():
     try:
         L["require_admission"](os.environ,internal=True);observer,base,runner=identity();policy=G["require_native_admission"](os.environ);scope=expected(base,policy)
         dest=runner/f"nsh-0111-locale-loader-{base['runId']}";need(not dest.exists() and not (runner/"nsh-desktop-cargo").exists() and not (runner/f"nsh-0111-producer-{base['runId']}").exists());dest.mkdir(exist_ok=False)
+        capture_diagnostic=None
         try:
             row=P["run_preflight"](effective_policy(policy,base["recipeHead"]),scope,native_layout=True);P["validate_locale_pending"](row,scope)
             observer["attest_source_paths"]();need(not (runner/"nsh-desktop-cargo").exists() and not (runner/( "rf-standard-preflight-"+scope["nonce"])).exists() and not (runner/f"nsh-0111-producer-{base['runId']}").exists());status=0
         except Exception as problem:
             row=P["failure"](scope,problem);P["validate_failure"](row,scope);status=2
-        report={"schema":1,"scope":"EXACT_CPWL_SYSTEM_LOADER_ONLY","status":"PENDING_EXTERNAL_CALLER" if status==0 else "NONPASS","recipe":base,"localePolicySha256":L["POLICY_SHA256"],"owned":row,"externalCallerVerified":False,"cargoInvoked":False,"candidateLoaded":False,"nativeProductAuthorized":False,"releaseAuthorized":False}
+            if type(problem) is P["PreflightFailure"] and problem.localeCapture is not None:
+                capture_diagnostic=L["validate_capture_diagnostic"](problem.localeCapture)
+                members=row["jobDiagnostic"]["memberDiagnostic"]
+                if members is not None:
+                    roots=[r for r in members["members"] if r["role"]=="ROOT"]
+                    need(len(roots)==1 and roots[0]["identitySha256"]==capture_diagnostic["rootIdentitySha256"])
+                root_exit=row["jobDiagnostic"]["rootExit"];before=capture_diagnostic["beforeCleanup"]
+                if root_exit is not None and before is not None and before["rootExit"] is not None:need(root_exit==before["rootExit"])
+        report={"schema":2,"captureDiagnostic":capture_diagnostic,"scope":"EXACT_CPWL_SYSTEM_LOADER_ONLY","status":"PENDING_EXTERNAL_CALLER" if status==0 else "NONPASS","recipe":base,"localePolicySha256":L["POLICY_SHA256"],"owned":row,"externalCallerVerified":False,"cargoInvoked":False,"candidateLoaded":False,"nativeProductAuthorized":False,"releaseAuthorized":False}
         digest=save(dest/"locale-loader.json",report);workflow_output(runner,{"locale_evidence_ready":"true","run_id":base["runId"],"locale_receipt_sha":digest});return status
     finally:os.environ["RF_STANDARD_USER_NATIVE_0111"]="false"
 def layout_step(base,runner,env):

@@ -225,6 +225,8 @@ def preflight_linker(linker,expected):
     return actual
 
 def prepare(work,source,target,env,linker,expected,compiler,compiler_meta,apis_factory=api_scope):
+    if env.get("RF_PRODUCT_FULLPATH_REPLAY_0111","false")=="true":
+        runpy.run_path(str(HERE/"windows-0111-product-root-route.py"))["admit_route"](env)
     # Compiler is the exact absolute OS/pinned toolchain path from independently
     # reviewed rustup/toolchain preflight, not a PATH lookup or shim.
     work=canonical(work);target=canonical(target);linker=canonical(linker);compiler=canonical(compiler)
@@ -244,7 +246,12 @@ def prepare(work,source,target,env,linker,expected,compiler,compiler_meta,apis_f
 
 
 def invoke(args):
-    e=os.environ;linker=canonical(Path(e["NSH_PRELINK_LINKER"]));scratch=canonical(Path(e["NSH_PRELINK_SCRATCH"]));target=canonical(Path(e["NSH_PRELINK_TARGET"]));receipt=Path(e["NSH_PRELINK_RECEIPT"]);mapped=Path(e["NSH_PRELINK_MAP"])
+    e=os.environ
+    product_route=None
+    if e.get("RF_PRODUCT_FULLPATH_REPLAY_0111","false")=="true":
+        product_route=runpy.run_path(str(HERE/"windows-0111-product-root-route.py"))
+        product_route["admit_route"](e)
+    linker=canonical(Path(e["NSH_PRELINK_LINKER"]));scratch=canonical(Path(e["NSH_PRELINK_SCRATCH"]));target=canonical(Path(e["NSH_PRELINK_TARGET"]));receipt=Path(e["NSH_PRELINK_RECEIPT"]);mapped=Path(e["NSH_PRELINK_MAP"])
     need(receipt.parent==canonical(receipt.parent) and receipt.name=="receipt.json" and receipt.parent.parent==scratch.parent==mapped.parent,"receipt-location")
     api=api_scope()
     with held_identity(api,linker,limit=CAP) as tool:
@@ -274,7 +281,11 @@ def invoke(args):
             # linker reads use the still-held names and no-delete ancestors.
             for path,size,digest in responses:need(path in held and held[path]["meta"]=={"bytes":size,"sha256":digest},"response-changed")
             with receipt.with_suffix(".intent").open("xb") as f:f.write(b"one final root DLL link\n")
-            log=bounded_link(linker,args,receipt.parent/"linker-output.txt")
+            product_proof=None
+            if product_route is None:
+                log=bounded_link(linker,args,receipt.parent/"linker-output.txt")
+            else:
+                log,product_proof=product_route["run_product_root"](e,args,linker,scratch,target,actual,mapped,receipt,api,held)
             deadline=time.monotonic()+180
             output=W["file_hash"](target,canonical(actual),128<<20,deadline)
             map_meta=W["file_hash"](mapped.parent,canonical(mapped),CAP,deadline)
@@ -290,7 +301,14 @@ def invoke(args):
                 proof_raw=map_module["canonical"](proof);need(0<len(proof_raw)<=64<<10,"bounded MAP proof")
         if standard_map:
             with (receipt.parent/"map-member-proof.json").open("xb") as f:f.write(proof_raw)
+        if product_proof is not None:
+            # Private sanitized review evidence only. No producer/default or
+            # retention/release authority is inferred from a same-Job replay.
+            with (receipt.parent/"product-fullpath-replay.json").open("xb") as f:f.write(product_proof)
         result={"schema":"windows-0111-direct-root-link-v1","arguments":arguments,"expandedArgumentSha256":expanded_sha,"linkerExecutable":before,"linkExitCode":0,"linkerDiagnostic":log,"rootDll":output,"map":map_meta,"rawArgumentsIncluded":False,"rawResponseIncluded":False,"rawNativeDiagnosticsIncluded":False,"completeProvenanceVerified":False,"nativeLoadAuthorized":False}
+        if product_proof is not None:
+            result["schema"]="windows-0111-direct-root-link-product-v2"
+            result["productReplay"]={"bytes":len(product_proof),"sha256":sha(product_proof)}
         raw=OLD["body"](result);need(len(raw)<=2<<20,"receipt-bound")
         with receipt.open("xb") as f:f.write(raw)
 
@@ -300,9 +318,12 @@ def integer(value,lower,upper):return type(value) is int and lower<=value<=upper
 def file_meta(value,maximum):
     return type(value) is dict and set(value)=={"bytes","sha256"} and integer(value["bytes"],1,maximum) and ishash(value["sha256"])
 
-def validate_direct_receipt(result,expected_linker):
+def validate_direct_receipt(result,expected_linker,*,product=False):
+    need(type(product) is bool,"exact direct receipt mode")
     keys="schema arguments expandedArgumentSha256 linkerExecutable linkExitCode linkerDiagnostic rootDll map rawArgumentsIncluded rawResponseIncluded rawNativeDiagnosticsIncluded completeProvenanceVerified nativeLoadAuthorized".split()
-    need(type(result) is dict and set(result)==set(keys) and result["schema"]=="windows-0111-direct-root-link-v1" and type(result["linkExitCode"]) is int and result["linkExitCode"]==0 and result["linkerExecutable"]==expected_linker and file_meta(expected_linker,CAP) and ishash(result["expandedArgumentSha256"]) and all(result[k] is False for k in ("rawArgumentsIncluded","rawResponseIncluded","rawNativeDiagnosticsIncluded","completeProvenanceVerified","nativeLoadAuthorized")),"receipt-identity")
+    if product:keys.append("productReplay")
+    need(type(result) is dict and set(result)==set(keys) and result["schema"]==("windows-0111-direct-root-link-product-v2" if product else "windows-0111-direct-root-link-v1") and type(result["linkExitCode"]) is int and result["linkExitCode"]==0 and result["linkerExecutable"]==expected_linker and file_meta(expected_linker,CAP) and ishash(result["expandedArgumentSha256"]) and all(result[k] is False for k in ("rawArgumentsIncluded","rawResponseIncluded","rawNativeDiagnosticsIncluded","completeProvenanceVerified","nativeLoadAuthorized")),"receipt-identity")
+    if product:need(file_meta(result["productReplay"],4<<20),"product replay digest")
     need(file_meta(result["linkerDiagnostic"],CAP) and file_meta(result["rootDll"],128<<20) and file_meta(result["map"],CAP),"receipt-product")
     a=result["arguments"];keys="argumentCount argumentEncoding argumentSha256 responseFiles directArchiveInputs unresolvedArchiveArguments unresolvedArchiveArgumentRows unparsedResponseFiles archiveListComplete librarySearchResolved".split()
     need(type(a) is dict and set(a)==set(keys) and integer(a["argumentCount"],1,ARG_CAP) and a["argumentEncoding"]=="ordered-json-string-list-v1" and ishash(a["argumentSha256"]) and type(a["unparsedResponseFiles"]) is int and a["unparsedResponseFiles"]==0 and a["archiveListComplete"] is False and a["librarySearchResolved"] is False,"root-arguments")
@@ -342,12 +363,13 @@ def held_compiled_proxy(work,proxy,expected_proxy,stage_anchor,apis_factory=api_
         try:yield scope
         finally:scope.active=False
 
-def finish(work,dll,map_path,expected_linker,expected_proxy,*,proxy_scope):
+def finish(work,dll,map_path,expected_linker,expected_proxy,*,proxy_scope,product_env=None):
     work=canonical(work);runner=canonical(work/"final-link-proxy")
     need(type(proxy_scope) is CompiledProxyScope,"proxy-scope-required");proxy_scope.verify(work,expected_proxy)
     receipt=canonical(runner/"receipt.json")
     need(0<receipt.stat().st_size<=2<<20,"receipt-bound");result=W["parse_line"](receipt.read_bytes())
-    validate_direct_receipt(result,expected_linker)
+    product=product_env is not None
+    validate_direct_receipt(result,expected_linker,product=product)
     log=canonical(runner/"linker-output.txt");deadline=time.monotonic()+180
     need(W["file_hash"](runner,log,CAP,deadline)==result["linkerDiagnostic"] and W["file_hash"](map_path.parent,canonical(map_path),CAP,deadline)==result["map"],"receipt-output")
     # Cargo's final hardlink/copy must match the exact proxy output bytes.
@@ -357,6 +379,13 @@ def finish(work,dll,map_path,expected_linker,expected_proxy,*,proxy_scope):
         need(len(raw)==meta["bytes"] and sha(raw)==meta["sha256"],"receipt-output-changed")
         return raw
     projected={**result,"proxyExecutable":expected_proxy,"verboseProjection":project_verbose(bounded_read(log,result["linkerDiagnostic"])),"mapProjection":project_map(bounded_read(map_path,result["map"]))}
+    if product:
+        route=runpy.run_path(str(HERE/"windows-0111-product-root-route.py"))
+        route["admit_route"](product_env)
+        p=canonical(runner/"product-fullpath-replay.json")
+        raw=bounded_read(p,result["productReplay"])
+        route["verify_local_receipt"](raw,result["rootDll"],result["map"],result["linkerDiagnostic"],product_env)
+
     proxy_scope.verify(work,expected_proxy)
     return projected,log
 

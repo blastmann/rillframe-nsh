@@ -27,10 +27,19 @@ def validate_stage_access(data,recipe,runid,candidate):
     need(parents["allReadOnlyCandidate"]==all(r["readOnlyCandidate"] for r in rows),"parent access summary")
 
 def validate_direct_projection(direct,tools,dll):
+    # Existing historical v6 default never accepts product-v2.
+    return _validate_direct_projection(direct,tools,dll,product=False)
+
+def validate_product_direct_projection(direct,tools,dll):
+    # Shape only, no actual/rights/release authority. Explicit independent
+    # product replay validator must bind the actual sidecar and source receipt.
+    return _validate_direct_projection(direct,tools,dll,product=True)
+
+def _validate_direct_projection(direct,tools,dll,*,product):
     proof=runpy.run_path(str(HERE/"windows-0111-final-link-proof.py"))
     need(type(direct) is dict and all(k in direct for k in ("proxyExecutable","compilerExecutable","compilerVersion","verboseProjection","mapProjection")),"direct projection fields")
     base={k:v for k,v in direct.items() if k not in ("proxyExecutable","compilerExecutable","compilerVersion","verboseProjection","mapProjection")}
-    linker=tools["tools"]["link.exe"];proof["validate_direct_receipt"](base,{"bytes":linker["size"],"sha256":linker["sha256"]})
+    linker=tools["tools"]["link.exe"];proof["validate_direct_receipt"](base,{"bytes":linker["size"],"sha256":linker["sha256"]},product=product)
     need(proof["file_meta"](direct["proxyExecutable"],CAP) and proof["file_meta"](direct["compilerExecutable"],CAP) and direct["compilerVersion"]=="rustc 1.99.1 (58cf8f9c3 2026-10-13)","direct tool identity")
     if dll is not None:need(direct["rootDll"]=={"bytes":dll["size"],"sha256":dll["sha256"]},"direct DLL identity")
     v=direct["verboseProjection"]

@@ -19,8 +19,8 @@ class Tests(unittest.TestCase):
         with self.assertRaises(ValueError):O["dispatch_options"]({D["MODE"]:"true"})
     def test_descriptor_activation_exact_isolated_only(self):
         self.assertEqual(D["POLICY_SHA256"],D["sha"](D["canonical"](D["policy"]())))
-        self.assertIsNone(D["SOURCE_FIRST_POLICY_SHA256"])
-        with self.assertRaises(ValueError):D["require_source_first_pins"](D["source_first_policy"]())
+        D["require_source_first_pins"](D["source_first_policy"]())
+        with patch.dict(D["require_source_first_pins"].__globals__,{"SOURCE_FIRST_POLICY_SHA256":None}),self.assertRaises(ValueError):D["require_source_first_pins"](D["source_first_policy"]())
         with self.assertRaises(ValueError):D["require_source_first_admission"]({"RF_STANDARD_USER_NATIVE_0111":"true"})
     def test_command_scope(self):
         p=D["policy"]()
@@ -307,7 +307,8 @@ class Tests(unittest.TestCase):
         for key in ("tablesDisjoint","namesDisjointFromTables"):
             altered=copy.deepcopy(proof);altered[key]=False
             with self.assertRaises(ValueError):A["projection"](diag,altered)
-        self.assertIsNone(A["POLICY_SHA256"])
+        A["require_admission"]()
+        with patch.dict(A["require_admission"].__globals__,{"POLICY_SHA256":None}),self.assertRaises(ValueError):A["require_admission"]()
         with self.assertRaises(ValueError):A["current_proof"](b"",[],"0"*64)
     def test_dormant_locale_loader_exact_reference_only(self):
         L=runpy.run_path(str(H/"windows-0111-source-locale-loader-probe.py"))
@@ -408,7 +409,7 @@ class Tests(unittest.TestCase):
 
     def test_composite_retains_exact_prior_and_exclusive_dormant_gate(self):
         F=runpy.run_path(str(H/"windows-0111-source-first-composite.py"));G=runpy.run_path(str(H/"windows-0111-standard-user-contract.py"))
-        self.assertIsNone(F["POLICY_SHA256"]);self.assertIsNone(F["PROBE_POLICY_SHA256"])
+        self.assertEqual(F["POLICY_SHA256"],F["sha"](F["canonical"](F["policy"]())));self.assertIsNone(F["PROBE_POLICY_SHA256"])
         self.assertEqual(F["policy"]()["historicalLocaleRawSha256"],F["LOCALE_PRIOR_SHA"])
         env={"GITHUB_ACTIONS":"true","RUNNER_ENVIRONMENT":"github-hosted","RUNNER_OS":"Windows","GITHUB_REPOSITORY":O["REPO"],"GITHUB_REF":O["COMBINED_REF"],"GITHUB_WORKFLOW_REF":O["REPO"]+"/"+O["WORKFLOW"]+"@"+O["COMBINED_REF"],"GITHUB_EVENT_NAME":"workflow_dispatch","GITHUB_RUN_ATTEMPT":"1","GITHUB_SHA":"a"*40,"RF_EXPECTED_RECIPE_SHA":"a"*40,"RF_EXPECTED_RECIPE_TREE":"b"*40,"GITHUB_RUN_ID":"123",F["MODE"]:"true",**{k:"false" for k in F["OTHERS"]}}
         with patch.dict(F["require"].__globals__,{"POLICY_SHA256":None}):
@@ -761,7 +762,7 @@ class Tests(unittest.TestCase):
     def test_composite_probe_only_dormant_and_exclusive(self):
         F=runpy.run_path(str(H/"windows-0111-source-first-composite.py"));G=runpy.run_path(str(H/"windows-0111-standard-user-contract.py"))
         env={"GITHUB_ACTIONS":"true","RUNNER_ENVIRONMENT":"github-hosted","RUNNER_OS":"Windows","GITHUB_REPOSITORY":O["REPO"],"GITHUB_REF":O["COMBINED_REF"],"GITHUB_WORKFLOW_REF":O["REPO"]+"/"+O["WORKFLOW"]+"@"+O["COMBINED_REF"],"GITHUB_EVENT_NAME":"workflow_dispatch","GITHUB_RUN_ATTEMPT":"1","GITHUB_SHA":"a"*40,"RF_EXPECTED_RECIPE_SHA":"a"*40,"RF_EXPECTED_RECIPE_TREE":"b"*40,"GITHUB_RUN_ID":"123",F["MODE"]:"false",F["PROBE_MODE"]:"true",**{k:"false" for k in F["OTHERS"]}}
-        self.assertIsNone(F["PROBE_POLICY_SHA256"]);self.assertIsNone(F["POLICY_SHA256"])
+        self.assertIsNone(F["PROBE_POLICY_SHA256"]);self.assertEqual(F["POLICY_SHA256"],F["sha"](F["canonical"](F["policy"]())))
         for wrong in (None,"0"*64):
             with patch.dict(F["require_probe_external"].__globals__,{"PROBE_POLICY_SHA256":wrong}):
                 with self.assertRaises(ValueError):F["require_probe_external"](env)

@@ -50,7 +50,17 @@ class Scope(unittest.TestCase):
             with self.assertRaises(ValueError):O["dispatch_options"](bad)
     def test_baseline_only_main_routes_before_native_build(self):
         main=O["main"];owner=Mock(return_value=self.policy);baseline=Mock();native=Mock(side_effect=AssertionError("cannot enter native producer"))
-        with patch.dict(os.environ,hosted(),clear=True),patch.dict(main.__globals__,{"run":Mock(side_effect=["a"*40,"b"*40]),"hosted_identity":Mock(return_value={"runId":123}),"attest_source_paths":Mock(),"baseline_only_preflight":owner,"run_baseline_only":baseline,"native_preflight":native}):
+        def globals_for_test():
+            return {"run":Mock(side_effect=["a"*40,"b"*40]),"hosted_identity":Mock(return_value={"runId":123}),"attest_source_paths":Mock(),"baseline_only_preflight":owner,"run_baseline_only":baseline,"native_preflight":native}
+        with patch.dict(os.environ,hosted(),clear=True),patch.dict(main.__globals__,globals_for_test()):
+            with self.assertRaisesRegex(ValueError,"Exact product-only producer admission"):main()
+        baseline.assert_not_called();native.assert_not_called();owner.assert_not_called()
+        actual_loader=runpy.run_path
+        def parked(path,*args,**kw):
+            loaded=actual_loader(path,*args,**kw)
+            if Path(path).name=="windows-0111-product-owned-link.py":return {**loaded,"APPROVED_PRODUCT_JOB_SHA256":None}
+            return loaded
+        with patch.dict(os.environ,hosted(),clear=True),patch.dict(main.__globals__,globals_for_test()),patch.object(runpy,"run_path",side_effect=parked):
             main()
         baseline.assert_called_once_with({"runId":123},self.policy);native.assert_not_called()
     def test_baseline_only_owned_scratch_never_creates_cargo_home(self):

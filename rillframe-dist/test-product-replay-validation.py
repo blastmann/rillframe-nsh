@@ -1,5 +1,6 @@
 """Pure product-v2 sidecar consumer tests, no native/build/authority."""
 import copy,json,pathlib,runpy,unittest
+from unittest.mock import patch
 HERE=pathlib.Path(__file__).resolve().parent
 M=runpy.run_path(str(HERE/"windows-0111-product-replay-validation.py"));S=runpy.run_path(str(HERE/"windows-0111-product-fullpath-seam.py"));R=runpy.run_path(str(HERE/"windows-0111-product-root-route.py"));V=runpy.run_path(str(HERE/"windows-0111-v6-validation.py"));T=runpy.run_path(str(HERE/"test-product-root-route.py"));sha=M["sha"];meta=M["raw_meta"]
 
@@ -23,7 +24,8 @@ def project(x,*,reseal=True):
     return M["project"](receipt,raw,source,graph,layout,step,V,S,D,R)
 class Consumer(unittest.TestCase):
  def test_dormant_before_input(self):
-    with self.assertRaisesRegex(ValueError,"PRODUCT_REVIEW_DORMANT"):M["verify"](*([None]*6))
+    M["admit"]()
+    with patch.dict(M["admit"].__globals__,{"PRODUCT_REVIEW_POLICY_SHA256":None}),self.assertRaisesRegex(ValueError,"PRODUCT_REVIEW_DORMANT"):M["verify"](*([None]*6))
  def test_positive_structural_only_and_legacy_rejected(self):
     x=fixture();result=project(x);self.assertEqual(result["scope"],"PRODUCT_REPLAY_STRUCTURAL_REVIEW_REQUIRED");self.assertTrue(result["originalArgumentDigestMatched"]);self.assertFalse(result["rawArgumentsRecomputed"]);self.assertTrue(all(result[k] is False for k in M["NEGATIVE"]))
     with self.assertRaises(ValueError):V["validate_direct_projection"](x[0]["directRootLink"],x[0]["toolchainPreflight"],x[0]["dll"])

@@ -20,8 +20,8 @@ class TestSeam(unittest.TestCase):
         with self.assertRaises(ValueError):M["tiny_witness"](bad)
  def test_dormant_before_callbacks(self):
     def forbidden(*a):self.fail("callback touched while dormant")
-    with self.assertRaisesRegex(ValueError,"DORMANT"):M["second_candidate"](RAW,LINKER,ARGS,{},None,WORK+r"\final-link-scratch",WORK,TARGET,OUT,MAP,WORK,{},DIRS,CONTEXT,[],None,None,None,ROOTS,{},None,forbidden,forbidden,forbidden)
-    self.assertIsNone(M["OWNER_ADMISSION_SHA256"]);self.assertIsNone(P["APPROVED_POLICY_SHA256"]);self.assertIsNone(P["APPROVED_TINY_ACTUAL_SHA256"])
+    with patch.dict(M["admit"].__globals__,{"OWNER_ADMISSION_SHA256":None}),self.assertRaisesRegex(ValueError,"DORMANT"):M["second_candidate"](RAW,LINKER,ARGS,{},None,WORK+r"\final-link-scratch",WORK,TARGET,OUT,MAP,WORK,{},DIRS,CONTEXT,[],None,None,None,ROOTS,{},None,forbidden,forbidden,forbidden)
+    self.assertEqual(M["OWNER_ADMISSION_SHA256"],M["sha"](M["body"](M["owner_policy"](W))));self.assertEqual(P["APPROVED_TINY_ACTUAL_SHA256"],M["TINY_SHA"]);P["require_admitted"](LINKER,M["TINY_SHA"])
  def test_original_response_bound_exactly(self):
     scratch=WORK+r"\final-link-scratch";name=scratch+r"\root.rsp";raw=P["response_bytes"](ARGS)
     h={"path":name,"meta":F["meta"](raw),"identity":(1,0,99,len(raw),0,1),"chunks":lambda:iter((raw,))}

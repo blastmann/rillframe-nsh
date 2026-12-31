@@ -17,7 +17,8 @@ DLL={"meta":F["meta"](DLL_RAW),"chunks":lambda:iter((DLL_RAW,))}
 class Plan(unittest.TestCase):
  def test_dormant(self):
     with self.assertRaisesRegex(ValueError,"DORMANT"):M["require_admitted"](F["LINKER"],"a"*64)
-    self.assertIsNone(M["APPROVED_TINY_ACTUAL_SHA256"]);self.assertIsNone(M["APPROVED_POLICY_SHA256"]);self.assertIsNone(F["APPROVED_POLICY_SHA256"])
+    M["require_admitted"](F["LINKER"],M["APPROVED_TINY_ACTUAL_SHA256"])
+    self.assertEqual(M["APPROVED_POLICY_SHA256"],M["sha"](M["body"](M["policy"](M["APPROVED_TINY_ACTUAL_SHA256"]))));self.assertIsNone(F["APPROVED_POLICY_SHA256"])
  def test_exact_first_second_flags_and_response(self):
     p=M["plan"](ARGS,WORK,TARGET,OUT,MAP,{})
     self.assertEqual(p["explicitInputs"],EXPLICIT)

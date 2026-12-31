@@ -32,7 +32,8 @@ def synthetic_core(role,exe,pin):
         yield env,pin
 class Owner(unittest.TestCase):
  def test_gate_first_even_direct_entry(self):
-    with self.assertRaisesRegex(ValueError,"DORMANT"):M["policy_gate"](None,{})
+    with unittest.mock.patch.dict(M["policy_gate"].__globals__,{"APPROVED_PRODUCT_JOB_SHA256":None}):
+        with self.assertRaisesRegex(ValueError,"DORMANT"):M["policy_gate"](None,{})
     self.assertNotIn("_capture_owned",M);self.assertNotIn("_NATIVE_SCOPE_KEY",M);self.assertNotIn("capture_owned",M)
     # Even a mocked future admission cannot reach native launch without the
     # exact route and its validation; no module code object exports launcher.
@@ -40,7 +41,7 @@ class Owner(unittest.TestCase):
     with unittest.mock.patch.dict(g,{"policy_gate":lambda *a:None}),unittest.mock.patch.object(M["C"],"WinDLL") as dll:
         with self.assertRaises(ValueError):M["capture_product_link"](*([None,{},None,"bad"]+[None]*16))
         dll.assert_not_called()
-    self.assertIsNone(M["APPROVED_PRODUCT_JOB_SHA256"])
+    self.assertEqual(M["APPROVED_PRODUCT_JOB_SHA256"],M["sha"]((HERE/"windows-0111-product-controlled-material-proposal.json").read_bytes()[:-1]))
     src=inspect.getsource(M["_capture_product_link"]);self.assertLess(src.index("policy_gate(policy,env)"),src.index("api_scope"))
  def test_exact_event_coverage_natural(self):
     l=L(50,4);self.assertFalse(l.event(KEY,6,50));self.assertTrue(l.event(KEY,6,51));l.event(KEY,7,50);l.event(KEY,4,0);l.event(KEY,7,51)

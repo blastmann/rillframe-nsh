@@ -18,7 +18,7 @@ CASES=U["CASES"];MARKERS=U["MARKERS"]
 EXTRA_SOURCE_NAMES=("windows-0111-map-member-proof.py","windows-0111-standard-user-native-runtime.py","windows-0111-standard-user-native-child.py","windows-0111-standard-user-native-caller.py","windows-0111-standard-user-native-policy.json","windows-0111-pe-review.py",*CASES)
 MAX_CAPTURE=4096
 SELF_FOREIGN_RESULT_CAP=8192
-SELF_FOREIGN_POLICY_SHA256=None # reviewed source only; no current foreign self-primary execution admitted
+SELF_FOREIGN_POLICY_SHA256="eba51b320dfa6a5672f3c5e5f5c734a3d341025705b3511f7620fa936af54878" # reviewed source only; no current foreign self-primary execution admitted
 def need(ok):G["need"](ok,"STANDARD_USER_NATIVE_LAYOUT_NONPASS")
 def sha(raw):return hashlib.sha256(raw).hexdigest()
 def runtime():

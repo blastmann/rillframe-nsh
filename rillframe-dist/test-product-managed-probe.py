@@ -1,14 +1,16 @@
 """Source-only managed-probe tests; never invoke Win32 or actual linker."""
 import ast,copy,hashlib,json,inspect,pathlib,runpy,struct,unittest,unittest.mock
 HERE=pathlib.Path(__file__).resolve().parent
-O=runpy.run_path(str(HERE/"windows-0111-product-owned-link.py"))
+LIVE_OWNER=runpy.run_path(str(HERE/"windows-0111-product-owned-link.py"))
+# Isolated fixture-positive tests use the explicitly parked product gate.
+O={**LIVE_OWNER,"APPROVED_PRODUCT_JOB_SHA256":None}
 P=runpy.run_path(str(HERE/"windows-0111-product-managed-probe.py"))
 class ManagedProbe(unittest.TestCase):
  def test_exact_fixture_only_active_and_no_raw_launcher(self):
     self.assertEqual(P["METADATA_POLICY_SHA256"],"7be94c92f1169381394302d0941182a2ca517a0b81cc0a563028427f77505ec7");self.assertEqual(P["sha"](P["canonical"](P["METADATA_MATERIAL"])),P["METADATA_POLICY_SHA256"])
     self.assertEqual(P["FIXTURE_POLICY_SHA256"],"1a7107844f76f4cb562637788d4a85f1144658b6b969bf1778968690908a729f")
     self.assertEqual(P["sha"](P["canonical"](P["FIXTURE_MATERIAL"])),P["FIXTURE_POLICY_SHA256"])
-    self.assertIsNone(O["APPROVED_PRODUCT_JOB_SHA256"])
+    self.assertIsNone(O["APPROVED_PRODUCT_JOB_SHA256"]);self.assertEqual(LIVE_OWNER["APPROVED_PRODUCT_JOB_SHA256"],O["sha"]((HERE/"windows-0111-product-controlled-material-proposal.json").read_bytes()[:-1]))
     self.assertNotIn("capture_owned",O);self.assertNotIn("_capture_owned",O)
     with unittest.mock.patch.object(O["C"],"WinDLL") as native:
         with self.assertRaisesRegex(ValueError,"exact hosted metadata/fixture role"):O["capture_probe_fixture"]({})

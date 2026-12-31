@@ -8,8 +8,8 @@ from pathlib import Path
 from pathlib import PureWindowsPath as W
 HERE=Path(__file__).resolve().parent
 HELPER_SHA="1202f7dd20ef668da3f121c9302b5ca37669deae202cec2325c73f1370fcb2be"
-APPROVED_POLICY_SHA256=None
-APPROVED_TINY_ACTUAL_SHA256=None
+APPROVED_POLICY_SHA256="0da62c58ae1d90548d2e66fa9c1872d39ad878463465de46aae44843f1751814"
+APPROVED_TINY_ACTUAL_SHA256="6e01f7828774fde461a1aa62b6d053e4b15a71ff807d09084a4d5bfba9f88a09"
 TARGET="x86_64-pc-windows-msvc";DLL="nsh_platform_windows.dll"
 MAX_ARGS=16000;MAX_RESPONSE=16<<20;MAX_FILES=1056
 def need(ok,msg):

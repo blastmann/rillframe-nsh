@@ -108,15 +108,17 @@ class Tests(unittest.TestCase):
             for n in names:
                 p=source/n;p.parent.mkdir(parents=True,exist_ok=True);raw=(HERE/n).read_bytes()
                 if n=="windows-0111-source-first-composite.py":
-                    self.assertIsNone(F["POLICY_SHA256"]);self.assertIsNone(F["PROBE_POLICY_SHA256"])
+                    self.assertEqual(F["POLICY_SHA256"],F["sha"](F["canonical"](F["policy"]())));self.assertIsNone(F["PROBE_POLICY_SHA256"])
                 p.write_bytes(raw)
             env={**host,"SystemRoot":os.environ["SystemRoot"],"WINDIR":os.environ["SystemRoot"],"PATH":"","USERPROFILE":str(root/"profile"),"TEMP":str(root/"temp"),"TMP":str(root/"temp")}
             cmd=[sys.executable,"-I","-S","-B","-c",probe,str(source/"windows-0111-standard-user-cpwl.py")]
-            # Exact dormant union files deny both ordinary and probe.
+            # Current source admits only ordinary metadata; parked copy denies both.
             actual={**env,"RF_COMPOSITE_LAYOUT_PROBE_0111":"false"}
+            live=subprocess.run(cmd,cwd=root,env=actual,capture_output=True,timeout=60);self.assertEqual(live.returncode,0,live.stderr.decode("utf8",errors="replace"))
+            p=source/"windows-0111-source-first-composite.py";live_raw=p.read_bytes();raw=live_raw.replace(('POLICY_SHA256="'+ordinary+'"').encode("ascii"),b"POLICY_SHA256=None",1);self.assertNotEqual(raw,live_raw);p.write_bytes(raw)
             bad=subprocess.run(cmd,cwd=root,env=actual,capture_output=True,timeout=60);self.assertNotEqual(bad.returncode,0);self.assertIn(b"EXACT_COMPOSITE_SOURCE_FIRST_NONPASS",bad.stderr)
-            # Hypothetical ordinary pin may admit ordinary only; never product/native/Cargo.
-            p=source/"windows-0111-source-first-composite.py";raw=p.read_bytes();p.write_bytes(raw.replace(b"POLICY_SHA256=None", ('POLICY_SHA256="'+ordinary+'"').encode("ascii"),1))
+            # Exact ordinary pin admits ordinary only; never product/native/Cargo.
+            p.write_bytes(live_raw)
             good=subprocess.run(cmd,cwd=root,env=actual,capture_output=True,timeout=60);self.assertEqual(good.returncode,0,good.stderr.decode("utf8",errors="replace"));p.write_bytes(raw)
             bad=subprocess.run(cmd,cwd=root,env=env,capture_output=True,timeout=60);self.assertNotEqual(bad.returncode,0);self.assertIn(b"EXACT_COMPOSITE_SOURCE_FIRST_NONPASS",bad.stderr)
             # Existing old per-role structural checks remain synthetic-only; opposite selector must deny.

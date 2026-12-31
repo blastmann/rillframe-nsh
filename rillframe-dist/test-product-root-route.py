@@ -9,19 +9,25 @@ S=runpy.run_path(str(HERE/"windows-0111-product-fullpath-seam.py"));P=S["P"];F=P
 T=runpy.run_path(str(HERE/"test-product-fullpath-seam.py"))
 class Route(unittest.TestCase):
  def test_dormant_before_policy_or_native(self):
-    with self.assertRaisesRegex(ValueError,"PRODUCT_JOB_DORMANT"):R["admit_route"]({R["MODE"]:"true"})
-    with self.assertRaisesRegex(ValueError,"PRODUCT_JOB_DORMANT"):R["run_product_root"]({R["MODE"]:"true"},*([None]*9))
+    loader=R["exact_source"]
+    def parked(name,pin):
+        actual=loader(name,pin)
+        return {**actual,"APPROVED_PRODUCT_JOB_SHA256":None} if name=="windows-0111-product-owned-link.py" else actual
+    with patch.dict(R["admit_route"].__globals__,{"exact_source":parked}):
+        with self.assertRaisesRegex(ValueError,"PRODUCT_JOB_DORMANT"):R["admit_route"]({R["MODE"]:"true"})
+        with self.assertRaisesRegex(ValueError,"PRODUCT_JOB_DORMANT"):R["run_product_root"]({R["MODE"]:"true"},*([None]*9))
     with self.assertRaisesRegex(ValueError,"not selected"):R["admit_route"]({})
-    self.assertIsNone(O["APPROVED_PRODUCT_JOB_SHA256"])
+    self.assertEqual(O["APPROVED_PRODUCT_JOB_SHA256"],O["sha"]((HERE/"windows-0111-product-controlled-material-proposal.json").read_bytes()[:-1]))
  def test_proposed_control_material_is_exact_but_live_gates_parked(self):
     import copy
     ctl=O["load_exact"]("windows-0111-product-controlled-evidence.py",O["CONTROLLED_LEAF_SHA"])
     raw=(HERE/"windows-0111-product-controlled-material-proposal.json").read_bytes();material=json.loads(raw)
-    self.assertEqual(raw,ctl["canonical"](material));self.assertEqual(material["imagePins"],ctl["actual_basis"]());self.assertEqual((HERE/"windows-0111-product-job-material.json").read_bytes(),b"null\n")
+    self.assertEqual(raw,ctl["canonical"](material));self.assertEqual(material["imagePins"],ctl["actual_basis"]());self.assertEqual((HERE/"windows-0111-product-job-material.json").read_bytes(),raw)
     T=runpy.run_path(str(HERE/"windows-0111-product-evidence-transport.py"));policy=json.loads(T["_policy_from_tracked"](raw,"a"*40,"b"*40))
     env={"GITHUB_ACTIONS":"true","RUNNER_ENVIRONMENT":"github-hosted","RUNNER_OS":"Windows","GITHUB_REPOSITORY":"blastmann/rillframe-nsh","GITHUB_REF":"refs/heads/dot/windows-0111-notice-candidate-intake","GITHUB_EVENT_NAME":"workflow_dispatch","GITHUB_RUN_ATTEMPT":"1","GITHUB_RUN_ID":"42","GITHUB_SHA":"a"*40,"RF_EXPECTED_RECIPE_SHA":"a"*40,"RF_EXPECTED_RECIPE_TREE":"b"*40,"RF_PRODUCT_FULLPATH_REPLAY_0111":"true","RF_STANDARD_USER_NATIVE_0111":"true"}
-    self.assertIsNone(O["APPROVED_PRODUCT_JOB_SHA256"])
-    with self.assertRaisesRegex(ValueError,"PRODUCT_JOB_DORMANT"):O["policy_gate"](policy,env)
+    self.assertEqual(O["APPROVED_PRODUCT_JOB_SHA256"],O["sha"]((HERE/"windows-0111-product-controlled-material-proposal.json").read_bytes()[:-1]))
+    self.assertEqual(O["policy_gate"](policy,env),policy)
+    with patch.dict(O["policy_gate"].__globals__,{"APPROVED_PRODUCT_JOB_SHA256":None}),self.assertRaisesRegex(ValueError,"PRODUCT_JOB_DORMANT"):O["policy_gate"](policy,env)
     def maybe_admit(p,e=env):
         pin=O["sha"](O["body"]({k:v for k,v in p.items() if k not in ("recipe","tree")}))
         with patch.dict(O["policy_gate"].__globals__,{"APPROVED_PRODUCT_JOB_SHA256":pin}):return O["policy_gate"](p,e)
@@ -30,11 +36,9 @@ class Route(unittest.TestCase):
         with self.assertRaises(ValueError):maybe_admit({**policy,k:v})
     for bad in ({**env,"GITHUB_RUN_ID":"52988818175"},{**env,"RF_PRODUCT_MANAGED_LINK_PROBE_0111":"fixture"}):
         with self.assertRaises(ValueError):maybe_admit(policy,bad)
-    self.assertIsNone(S["OWNER_ADMISSION_SHA256"]);self.assertIsNone(P["APPROVED_POLICY_SHA256"])
-    self.assertIsNone(runpy.run_path(str(HERE/"windows-0111-source-import-exact-acceptance.py"))["POLICY_SHA256"])
-    self.assertIsNone(runpy.run_path(str(HERE/"windows-0111-source-first-composite.py"))["POLICY_SHA256"])
-    self.assertIsNone(runpy.run_path(str(HERE/"windows-0111-source-compile-diagnostic.py"))["SOURCE_FIRST_POLICY_SHA256"])
-    self.assertIsNone(runpy.run_path(str(HERE/"windows-0111-standard-user-native-runtime.py"))["SELF_FOREIGN_POLICY_SHA256"])
+    S["admit"]((HERE/S["TINY_FILE"]).read_bytes(),P["F"]["LINKER"])
+    D=runpy.run_path(str(HERE/"windows-0111-source-compile-diagnostic.py"));D["require_source_first_pins"](D["source_first_policy"]())
+    N=runpy.run_path(str(HERE/"windows-0111-standard-user-native-runtime.py"));self.assertEqual(N["SELF_FOREIGN_POLICY_SHA256"],N["sha"](N["G"]["canonical"](N["self_foreign_policy"]())))
  def test_pre_signal_product_output_projection_failclosed(self):
     Z=T["S"];map_module=runpy.run_path(str(HERE/"test-windows-0111-fullpath-rsp.py"))
     raw_map=map_module["map_bytes"]() if "map_bytes" in map_module else b" Address Publics by Value Rva+Base Lib:Object\n 0001:00000000 X 0000000180001000 f  foo:bar.obj\n"

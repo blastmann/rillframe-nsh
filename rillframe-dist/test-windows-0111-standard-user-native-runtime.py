@@ -179,15 +179,18 @@ class Tests(unittest.TestCase):
             with patch.dict(F["require"].__globals__,{"POLICY_SHA256":F["sha"](F["canonical"](F["policy"]()))}),patch.object(runpy,"run_path",side_effect=current_composite):
                 self.assertEqual(N["require_admission"](base),N["native_policy"]())
                 with self.assertRaises(ValueError):N["require_admission"]({**base,"RF_EXACT_SOURCE_FIRST_LAYOUT_0111":"true"})
-            # Exact current union must deny; same source hypothetical ordinary pin
-            # preserves pure gate coverage without any product, Cargo or native authority.
-            self.assertIsNone(F["POLICY_SHA256"]);self.assertIsNone(F["PROBE_POLICY_SHA256"])
-            with patch.dict(os.environ,base,clear=True):
+            # Current exact ordinary metadata gate; explicit parked negative kept.
+            self.assertEqual(F["POLICY_SHA256"],F["sha"](F["canonical"](F["policy"]())));self.assertIsNone(F["PROBE_POLICY_SHA256"])
+            with patch.dict(os.environ,base,clear=True),patch.dict(F["require"].__globals__,{"POLICY_SHA256":None}),patch.object(runpy,"run_path",side_effect=current_composite):
                 with self.assertRaises(ValueError):G["require_native_admission"](base)
             with patch.dict(os.environ,base,clear=True),patch.dict(F["require"].__globals__,{"POLICY_SHA256":F["sha"](F["canonical"](F["policy"]()))}),patch.object(runpy,"run_path",side_effect=current_composite):
                 actual=G["require_native_admission"](base)
                 self.assertFalse(actual["cargoAuthorized"]);self.assertFalse(actual["nativeLoadAuthorized"]);self.assertFalse(actual["releaseAuthorized"])
             api.assert_not_called();spawn.assert_not_called()
+        self.assertEqual(N["SELF_FOREIGN_POLICY_SHA256"],N["sha"](N["G"]["canonical"](N["self_foreign_policy"]())))
+        with patch.dict(os.environ,base,clear=True),patch.object(ctypes,"WinDLL",side_effect=AssertionError("no actual API"),create=True),patch.object(subprocess,"Popen",side_effect=AssertionError("no actual spawn")):
+            N["require_self_foreign"]()
+            with patch.dict(os.environ,{"RF_EXACT_SOURCE_FIRST_LAYOUT_0111":"true"}),self.assertRaises(ValueError):N["require_self_foreign"]()
         for k in ("RF_NATIVE_0111","RF_NATIVE_BASELINE_0111","RF_NATIVE_HOST_0111","RF_STANDARD_USER_CPWL_0111","RF_STANDARD_USER_PREFLIGHT_0111"):
             with self.assertRaises(ValueError):G["require_context"]({**base,k:"true"})
         # Actual mode-specific helper policy gate is pure; exact profile
@@ -201,9 +204,8 @@ class Tests(unittest.TestCase):
                 with self.assertRaises(ValueError):G["validate_child_profile_mode"](env,a,b)
         with self.assertRaises(ValueError):G["validate_child_profile_mode"](default,False,False)
         with patch.object(ctypes,"WinDLL",side_effect=AssertionError("no actual API"),create=True) as api,patch.object(subprocess,"Popen",side_effect=AssertionError("no actual spawn")) as spawn:
-            # Current exact union denies; hypothetical reviewed ordinary pin may
-            # reuse exact new shared source projection, old historical CPWL closed.
-            with patch.dict(os.environ,base,clear=True):
+            # Explicit parked negative and actual ordinary metadata gate; old CPWL closed.
+            with patch.dict(os.environ,base,clear=True),patch.dict(F["require"].__globals__,{"POLICY_SHA256":None}),patch.object(runpy,"run_path",side_effect=current_composite):
                 with self.assertRaises(ValueError):G["require_cpwl_compatible_admission"](base)
             with patch.dict(os.environ,base,clear=True),patch.dict(F["require"].__globals__,{"POLICY_SHA256":F["sha"](F["canonical"](F["policy"]()))}),patch.object(runpy,"run_path",side_effect=current_composite):
                 actual=G["require_cpwl_compatible_admission"](base);self.assertFalse(actual["cargoAuthorized"]);self.assertFalse(actual["nativeLoadAuthorized"]);self.assertFalse(actual["releaseAuthorized"])
@@ -223,13 +225,14 @@ class Tests(unittest.TestCase):
             caller=runpy.run_path(str(HERE/"windows-0111-standard-user-native-caller.py"));M=runpy.run_path(str(HERE/"windows-0111-same-run-native.py"))
             for fn,args in ((caller["baseline"],()),(M["require_standard_source_policy"],(None,None)),(P["run_preflight"],(None,None))):
                 with self.assertRaisesRegex(ValueError,"NOT_ADMITTED"):fn(*args)
-            # New independent foreign gate is dormant before the historic
-            # native gate, even if a caller supplies a foreign-only route.
-            self.assertIsNone(N["SELF_FOREIGN_POLICY_SHA256"])
+            # Foreign source pin is exact; parked negative still precedes
+            # the historic native gate, even for a foreign-only route.
+            with patch.dict(N["require_self_foreign"].__globals__,{"SELF_FOREIGN_POLICY_SHA256":None}):
+                with self.assertRaisesRegex(ValueError,"^STANDARD_USER_NATIVE_LAYOUT_NONPASS$"):N["require_self_foreign"]()
+                with self.assertRaisesRegex(ValueError,"^STANDARD_USER_NATIVE_LAYOUT_NONPASS$"):caller["foreign_series"]()
+                with self.assertRaisesRegex(ValueError,"^STANDARD_USER_NATIVE_LAYOUT_NONPASS$"):
+                    with N["held_foreign_stage"](*([None]*9)):self.fail()
             with self.assertRaisesRegex(ValueError,"^STANDARD_USER_NATIVE_LAYOUT_NONPASS$"):N["require_self_foreign"]()
-            with self.assertRaisesRegex(ValueError,"^STANDARD_USER_NATIVE_LAYOUT_NONPASS$"):caller["foreign_series"]()
-            with self.assertRaisesRegex(ValueError,"^STANDARD_USER_NATIVE_LAYOUT_NONPASS$"):
-                with N["held_foreign_stage"](*([None]*9)):self.fail()
             api.assert_not_called();spawn.assert_not_called()
     @patch.dict(os.environ,{"RF_COMPOSITE_LAYOUT_PROBE_0111":"false","RF_STANDARD_USER_LOCALE_LOADER_PROBE_0111":"false"})
     def test_all_new_actual_entries_hardfalse(self):

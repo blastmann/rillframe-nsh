@@ -1,5 +1,6 @@
 """Dormant product receipt workflow boundary tests; no Cargo or actual authority."""
 import copy,json,pathlib,runpy,unittest
+from unittest.mock import patch
 HERE=pathlib.Path(__file__).resolve().parent
 T=runpy.run_path(str(HERE/"windows-0111-product-evidence-transport.py"))
 V=runpy.run_path(str(HERE/"windows-0111-v6-validation.py"))
@@ -9,7 +10,9 @@ class Transport(unittest.TestCase):
     self.assertIsNone(T["workflow_policy"]({},"a"*40,"b"*40))
     for env in ({T["POLICY"]:"{}"},{T["MODE"]:"invalid"},{T["MODE"]:"true"},{T["MODE"]:"true","RF_STANDARD_USER_NATIVE_0111":"true",T["POLICY"]:"{}"}):
         with self.assertRaises(ValueError):T["workflow_policy"](env,"a"*40,"b"*40)
-    with self.assertRaisesRegex(ValueError,"PRODUCT_JOB_MATERIAL_DORMANT"):T["workflow_policy"]({T["MODE"]:"true","RF_STANDARD_USER_NATIVE_0111":"true"},"a"*40,"b"*40)
+    env={T["MODE"]:"true","RF_STANDARD_USER_NATIVE_0111":"true"}
+    raw=(HERE/"windows-0111-product-controlled-material-proposal.json").read_bytes();self.assertEqual(T["workflow_policy"](env,"a"*40,"b"*40),T["_policy_from_tracked"](raw,"a"*40,"b"*40))
+    with patch.dict(T["workflow_policy"].__globals__,{"ordinary":lambda *_:b"null\n"}),self.assertRaisesRegex(ValueError,"PRODUCT_JOB_MATERIAL_DORMANT"):T["workflow_policy"](env,"a"*40,"b"*40)
  def test_only_exact_canonical_tracked_shape_gets_current_head_tree(self):
     keys="schema scope linker gitExecutable imagePins maxSeconds maxMembers controlledAuxiliaryAllowed releaseAuthorized".split()
     template={k:None for k in keys};raw=T["body"](template)+b"\n"
@@ -54,8 +57,8 @@ class Transport(unittest.TestCase):
     seam=route["exact_source"]("windows-0111-product-fullpath-seam.py",route["SEAM_SHA"])
     route["exact_source"]("windows-0111-final-link-proof.py",route["FINAL_SHA"])
     review=runpy.run_path(str(HERE/"windows-0111-product-replay-validation.py"))
-    self.assertIsNone(owner["APPROVED_PRODUCT_JOB_SHA256"]);self.assertIsNone(review["PRODUCT_REVIEW_POLICY_SHA256"])
-    self.assertIsNone(composite["POLICY_SHA256"]);self.assertIsNone(composite["PROBE_POLICY_SHA256"])
+    self.assertEqual(owner["APPROVED_PRODUCT_JOB_SHA256"],owner["sha"]((HERE/"windows-0111-product-controlled-material-proposal.json").read_bytes()[:-1]));review["admit"]()
+    self.assertEqual(composite["POLICY_SHA256"],composite["sha"](composite["canonical"](composite["policy"]())));self.assertIsNone(composite["PROBE_POLICY_SHA256"])
     for name in h["DEPS"]:h["load"](name)
     for name,pin in {**g["DEPS"],**composite["SHARED_PINS"],**composite["EXTRA_PINS"],**review["PINS"],**owner["DEPENDENCIES"]}.items():
         self.assertEqual(T["sha"]((HERE/name).read_bytes()),pin,name)
@@ -63,6 +66,8 @@ class Transport(unittest.TestCase):
         runpy.run_path(str(HERE/name))
     src=__import__("inspect").getsource(owner["exact_recipe"])
     self.assertIn("windows-0111-product-evidence-transport.py",src);self.assertIn("windows-0111-product-job-material.json",src)
+    producer=runpy.run_path(str(HERE/"observe-windows-0111-producer.py"));producer_src=__import__("inspect").getsource(producer["producer_main"])
+    self.assertLess(producer_src.index("Exact product-only producer admission"),producer_src.index("runtime-system-preflight"))
  def test_workflow_exact_product_artifact_allowlist_and_explicit_inputs(self):
     path=HERE.parent/".github/workflows/rillframe-windows-desktop-release-r2.yml"
     raw=path.read_text("utf-8")

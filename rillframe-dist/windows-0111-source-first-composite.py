@@ -4,7 +4,7 @@ import ctypes as C,hashlib,json,os,runpy,time
 from ctypes import wintypes as W
 from pathlib import Path
 HERE=Path(__file__).resolve().parent
-POLICY_SHA256=None # parked after current composite claim-bind NONPASS
+POLICY_SHA256="8fffcffce7660b6bf322fa057bc03ee57c9149d54373b7973d83fa3e08f54a9d" # parked after current composite claim-bind NONPASS
 PROBE_POLICY_SHA256=None # historical actual A completed; ordinary role source review only
 LOCALE_PRIOR="windows-0111-locale-loader-actual-pass-52885954049.json"
 LOCALE_PRIOR_SHA="9106b80ce4cdd4d5540021e178430ad459f3b0f73b2bccd0d955c6d1492e1ed3"
@@ -25,7 +25,7 @@ READ_NO_RESULT_PRIOR_SHA="6e0e020fb6fa26304c6ab12f42f47139683e298d67f758ab3af081
 LOCALE_BOUNDARY_PRIOR="windows-0111-composite-locale-boundary-actual-nonpass-52912299902.json"
 LOCALE_BOUNDARY_PRIOR_SHA="cd12f2f2e5650afcb7ff2282f54227f58aa1fb797abfe17bdf1572af17b2f45d"
 LOCALE_BOUNDARY_SOURCE="windows-0111-composite-locale-boundaries.py"
-LOCALE_BOUNDARY_SOURCE_SHA="0550c7e8d2f707cf583f4f05fee5dd2205bb10be45bf1128d971d245a7ddcf22"
+LOCALE_BOUNDARY_SOURCE_SHA="dc70e3a6e355380a34d8b935aa4a1630cdfc17d33f3b866b537443945b04028a"
 LOCALE_INVENTORY_PRIOR="windows-0111-composite-locale-inventory-actual-nonpass-52915834110.json"
 LOCALE_INVENTORY_PRIOR_SHA="88e45ad4364186f4494707181f7639aeffc6e53b2fdeb7b9ddca5858545dfde8"
 LOCALE_TIMEOUT_PRIOR="windows-0111-composite-locale-phase-bound-timeout-actual-nonpass-52920243842.json"

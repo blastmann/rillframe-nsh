@@ -108,13 +108,16 @@ class Tests(unittest.TestCase):
             for n in names:
                 p=source/n;p.parent.mkdir(parents=True,exist_ok=True);raw=(HERE/n).read_bytes()
                 if n=="windows-0111-source-first-composite.py":
-                    self.assertIsNone(F["POLICY_SHA256"]);self.assertIsNone(F["PROBE_POLICY_SHA256"])
-                    # Exact production source remains dormant; only the
-                    # isolated synthetic staged projection enables both pure gates.
-                    raw=raw.replace(b"PROBE_POLICY_SHA256=None",('PROBE_POLICY_SHA256="'+hypothetical+'"').encode("ascii"),1).replace(b"POLICY_SHA256=None",('POLICY_SHA256="'+ordinary+'"').encode("ascii"),1)
+                    self.assertEqual(F["POLICY_SHA256"],ordinary);self.assertIsNone(F["PROBE_POLICY_SHA256"])
                 p.write_bytes(raw)
             env={**host,"SystemRoot":os.environ["SystemRoot"],"WINDIR":os.environ["SystemRoot"],"PATH":"","USERPROFILE":str(root/"profile"),"TEMP":str(root/"temp"),"TMP":str(root/"temp")}
             cmd=[sys.executable,"-I","-S","-B","-c",probe,str(source/"windows-0111-standard-user-cpwl.py")]
+            # Exact active files admit ordinary only; old A remains parked.
+            actual={**env,"RF_COMPOSITE_LAYOUT_PROBE_0111":"false"}
+            good=subprocess.run(cmd,cwd=root,env=actual,capture_output=True,timeout=60);self.assertEqual(good.returncode,0,good.stderr.decode("utf8",errors="replace"))
+            bad=subprocess.run(cmd,cwd=root,env=env,capture_output=True,timeout=60);self.assertNotEqual(bad.returncode,0);self.assertIn(b"EXACT_COMPOSITE_SOURCE_FIRST_NONPASS",bad.stderr)
+            # Existing old probe structural checks remain synthetic-only.
+            p=source/"windows-0111-source-first-composite.py";raw=p.read_bytes();p.write_bytes(raw.replace(b"PROBE_POLICY_SHA256=None",('PROBE_POLICY_SHA256="'+hypothetical+'"').encode("ascii"),1))
             for probe_flag in ("true","false"):
                 for_internal={**env,"RF_COMPOSITE_LAYOUT_PROBE_0111":probe_flag}
                 for mode in (for_internal,{**for_internal,"RF_STANDARD_USER_LOCALE_LOADER_PROBE_0111":"false","RF_EXACT_SOURCE_FIRST_LAYOUT_0111":"false"}):

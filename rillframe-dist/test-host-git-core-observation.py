@@ -10,7 +10,7 @@ class Cases(unittest.TestCase):
     return {"windows-0111-source-import-exact-acceptance.py":{"POLICY_SHA256":None},"windows-0111-source-compile-diagnostic.py":{"SOURCE_FIRST_POLICY_SHA256":None},"windows-0111-source-first-git-core.py":{"APPROVED_GIT_CORE_OBSERVATION_SHA256":None}}
  def test_dormant_and_exclusive_before_source(self):
     g=M["admit"].__globals__;env=self.env();pin=M["sha"](M["canonical"](M["policy"]()))
-    with patch.dict(g,{"load":lambda *_:self.fail("pre-admission load")}):
+    with patch.dict(g,{"APPROVED_HOST_GIT_CORE_OBSERVATION_SHA256":None,"load":lambda *_:self.fail("pre-admission load")}):
         with self.assertRaises(ValueError):M["admit"](env)
         with patch.dict(g,{"APPROVED_HOST_GIT_CORE_OBSERVATION_SHA256":pin}):
             for key in ("RF_PRODUCT_FULLPATH_REPLAY_0111","RF_COMPOSITE_LAYOUT_PROBE_0111","RF_NATIVE_0111","RF_SOURCE_COMPILE_DIAGNOSTIC_0111","RF_EXACT_SOURCE_FIRST_LAYOUT_0111"):
@@ -77,5 +77,12 @@ class Cases(unittest.TestCase):
     w=(H.parent/".github/workflows/rillframe-windows-desktop-release-r2.yml").read_text()
     self.assertIn("steps.observe.outcome == 'failure' && steps.observe.outputs.host_git_core_observation_ready == 'true' && steps.observe.outputs.run_id == github.run_id",w)
     self.assertIn("/nsh-0111-git-core-host-${{ github.run_id }}/host-git-core-observation.json",w)
-    self.assertIsNone(M["APPROVED_HOST_GIT_CORE_OBSERVATION_SHA256"])
+    self.assertEqual(M["APPROVED_HOST_GIT_CORE_OBSERVATION_SHA256"],M["sha"](M["canonical"](M["policy"]())))
+    # Actual reviewed host source gates, no native or Cargo operation. Source
+    # compile admission and old observation remain parked for this exact role.
+    M["admit"](self.env())
+    D=runpy.run_path(str(H/"windows-0111-source-compile-diagnostic.py"))
+    with self.assertRaises(ValueError):D["require_source_first_admission"](self.env())
+    G=runpy.run_path(str(H/"windows-0111-source-first-git-core.py"))
+    self.assertFalse(G["selected"](self.env()))
 if __name__=="__main__":unittest.main()

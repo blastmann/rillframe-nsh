@@ -2,7 +2,7 @@
 import hashlib,json,os,re,runpy
 from pathlib import Path
 HERE=Path(__file__).resolve().parent
-APPROVED_HOST_GIT_CORE_OBSERVATION_SHA256=None
+APPROVED_HOST_GIT_CORE_OBSERVATION_SHA256="b2dedc10779ff1b77873200e27a01a5489b0f78ec1c15733a025baa39da63e23"
 DEPS={"windows-0111-standard-user-native-caller.py":"97b8ee72d10ce1b8d9d93e3d7975b5ec8242d5831e60c4f8506b036bda4d815c","windows-0111-final-link-proof.py":"c24a79aee9a38105723e5cf6acc305738164cc5a37196eab4f483cc2d886da08","windows-0111-source-import-exact-acceptance.py":"941cc2e098a3a8f2fde985e9c4d92d136de3e6b63aa8dd1f4c2b94ff7d62b40f","windows-0111-source-compile-diagnostic.py":"ca1480b93b749a7e8a12406a97523a4fc30ca3af3ecad00abcbad272e99d30a0","windows-0111-source-first-git-core.py":"95e49ecb77600a1c624dfca6f8026172c52b1aa8c0b824e69717e5c32f2439d8"}
 SCOPE="EXACT_CURRENT_NATIVE_LAYOUT_HOST_GIT_CORE_OBSERVATION_ONLY"
 NEGATIVE=("sourceFirstCompileAuthorized","sourceFirstCompileInvoked","graphVerified","gitExecuted","productBuildAuthorized","rightsApproved","releaseAuthorized")

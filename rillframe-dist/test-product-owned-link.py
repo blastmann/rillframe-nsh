@@ -69,6 +69,53 @@ class Owner(unittest.TestCase):
     self.assertTrue(f(nested_args,nested_args,env,cwd,roots,{**holds,nested:{"path":nested}},p))
     for first,second,e in [(a+[r"/LIBPATH:C:\unheld\outside"],a,env),(a,a,{"LIB":r"C:\unheld\another"}),(a,a,{"LIB":one+";"}),(a,a,{"LIB":"relative"}),(a,a,{"LIB":one.lower()}),(a,list(reversed(a)),env),(a,a,{"LIB":""}),(a,a,{"LIB":one,"lib":two})]:
         with self.subTest(first=first,second=second,environment=e),self.assertRaises(ValueError):f(first,second,e,cwd,roots,holds,p)
+ def test_actual_generic_lib_shape_and_strict_physical_rebinding(self):
+    import json,hashlib
+    raw=(HERE/"windows-0111-root-linker-env-actual-53012053358.json").read_bytes()
+    self.assertEqual(hashlib.sha256(raw).hexdigest(),"dd5e7ca22cb006c5c3c5b9490344cc1175fd30f5ae6fad49336c14c8b6458560")
+    actual=json.loads(raw);self.assertEqual([x["role"] for x in actual["libRows"]],["MSVC","ATL_MFC","SDK_UCRT","SDK_UM","EMPTY"]);self.assertEqual((actual["sdkDirKeyCount"],actual["sdkVersionKeyCount"]),(0,0));self.assertTrue(actual["pairedSdkRoles"]);self.assertFalse(actual["productBuildAuthorized"])
+    route=runpy.run_path(str(HERE/"windows-0111-product-root-route.py"));path=pathlib.Path
+    pf=path(r"C:\Program Files (x86)")
+    sdk=pf/"Windows Kits"/"10";ver="10.0.26100.0";um=sdk/"Lib"/ver/"um"/"x64";ucrt=sdk/"Lib"/ver/"ucrt"/"x64"
+    vc=path(r"C:\VS\VC\Tools\MSVC\14.52.37025");linker=vc/"bin"/"Hostx64"/"x64"/"link.exe";ms=vc/"lib"/"x64";atl=vc/"atlmfc"/"lib"/"x64"
+    compiler=path(r"C:\Rust\bin\rustc.exe");rust=compiler.parent.parent/"lib"/"rustlib"/route["TARGET"]/"lib"
+    target=path(r"D:\owned\cargo");scratch=path(r"D:\owned\scratch");cwd=r"D:\source"
+    # Explicit existing ordinary paths only; any foreign role or non-case alias
+    # fails instead of a permissive mocked canonicalizer.
+    known={str(x).casefold():x for x in (pf,sdk,um,ucrt,ms,atl,compiler,rust,target,scratch)}
+    F={"canonical":lambda p:known[str(p).casefold()]}
+    env={"ProgramFiles(x86)":str(pf),"RUSTC":str(compiler),"LIB":";".join((str(ms),str(atl),str(ucrt).lower(),str(um).lower(),""))}
+    roots=route["input_roots"](F,env,linker,target,scratch)
+    self.assertEqual(roots["sdk-um"],str(um));self.assertEqual(roots["sdk-ucrt"],str(ucrt));self.assertEqual(roots["msvc-atlmfc-lib"],str(atl))
+    self.assertNotEqual(str(ucrt),str(ucrt).lower());self.assertEqual(env["LIB"].split(";")[-1],"")
+    holds={n:{"path":n} for n in set(roots.values())|{cwd}}
+    args=["/LIBPATH:"+str(ms)]
+    f=M["search_binding"];pure=pathlib.PureWindowsPath
+    binding=f(args,args,env,cwd,roots,holds,pure)
+    # Even the same directory order with different SDK literal case or absent
+    # terminal empty has a different bound raw LIB input. No data is rewritten.
+    for raw_lib in (";".join((str(ms),str(atl),str(ucrt),str(um),"")),env["LIB"][:-1]):
+        self.assertNotEqual(binding,f(args,args,{**env,"LIB":raw_lib},cwd,roots,holds,pure))
+    present={**env,"WindowsSdkDir":str(sdk)+"\\","WindowsSDKVersion":ver+"\\"}
+    self.assertEqual(route["input_roots"](F,present,linker,target,scratch),roots)
+    bad=[{**env,"WindowsSdkDir":str(sdk)}, {**env,"WindowsSDKVersion":ver},
+         {**present,"WindowsSDKVersion":"10.0.99999.0"}, {**present,"WindowsSdkDir":str(pf)},
+         {**env,"LIB":env["LIB"].replace(str(um).lower(),str(ucrt).lower())},
+         {**env,"LIB":env["LIB"].replace(str(um).lower(),"")},
+         {**env,"LIB":env["LIB"].replace(str(atl),r"C:\Other\atlmfc\lib\x64")},
+         {**env,"LIB":env["LIB"].replace(str(atl),str(atl)+r"\..\x64")},
+         {**env,"LIB":env["LIB"]+";"}]
+    for e in bad:
+        with self.subTest(e=e),self.assertRaises((ValueError,KeyError)):route["input_roots"](F,e,linker,target,scratch)
+    for raw_lib in (";".join((str(ms),str(atl),str(um).lower(),str(ucrt).lower(),"")),
+                    ";".join((str(ms),"",str(atl),str(ucrt).lower(),str(um).lower())),
+                    env["LIB"]+";",env["LIB"].replace(str(atl),str(atl).lower())):
+        with self.assertRaises(ValueError):f(args,args,{**env,"LIB":raw_lib},cwd,roots,holds,pure)
+    self.assertRaises(ValueError,f,args,args,env,cwd,roots,{k:v for k,v in holds.items() if k!=str(atl)},pure)
+    # Real owner re-resolves the raw typed role paths under the actual native
+    # held directories and at both before/after boundaries.
+    src=inspect.getsource(M["_capture_product_link"])
+    self.assertGreaterEqual(src.count('route["input_roots"]'),2)
  def test_reviewed_v3_fixture_real_plan_search_gate_both_roles(self):
     # Existing pure V3 fixtures and their real planner; no native dependency
     # access is allowed. A valid search reaches the intentional API sentinel.

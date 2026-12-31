@@ -11,7 +11,7 @@ MODE="RF_PRODUCT_FULLPATH_REPLAY_0111"
 POLICY_ENV="RF_PRODUCT_LINK_JOB_POLICY_JSON"
 TARGET="x86_64-pc-windows-msvc"
 SOURCE_SHA_ENV="RF_PRODUCT_SOURCE_FIRST_SHA256"
-OWNER_SHA="320a82fbb12126fd1f1b8051871eeed7dcbd26a44ceb1ad84136af283ac0805d"
+OWNER_SHA="80e59e6061759d8f41a84714ac41a149aa33063f724223af62a0901ada4e8053"
 SEAM_SHA="b42f5bd1adf553978cdda2817464c648bc94480ed75ceac164c944764ad0c1b8"
 FINAL_SHA="3792b38be67ad55a9193b95fa5bbaf603cbd468f2609773db656350f5a9ef3a2"
 
@@ -45,21 +45,51 @@ def exact_env(env,name):
     return found[0]
 
 def input_roots(F,env,linker,target,scratch):
-    # Derive roles only from the exact already configured toolchain and target.
-    # No recursive discovery, file search heuristic or caller role mapping.
+    # Derive only the exact existing toolchain roots. Rust's MSVC discovery
+    # supplies LIB without DevCmd SDK variables (actual tiny run53012053358).
+    # The actual environment is NOT edited: preserve its literal order/spelling.
+    import re
     canonical=F["canonical"]
     compiler=canonical(Path(exact_env(env,"RUSTC")))
     need(compiler.name.casefold()=="rustc.exe" and compiler.parent.name.casefold()=="bin","exact Rust library root")
-    sdk_raw=exact_env(env,"WindowsSdkDir");version=exact_env(env,"WindowsSDKVersion")
-    # VS development environment convention: exactly one terminal separator.
-    sdk_name=sdk_raw[:-1] if sdk_raw.endswith("\\") else sdk_raw
-    version=version[:-1] if version.endswith("\\") else version
-    import re
-    need(re.fullmatch(r"10\.0\.[0-9]{1,6}\.0",version) is not None,"exact SDK version")
-    sdk=canonical(Path(sdk_name));need(str(sdk)==sdk_name and sdk.name=="10" and sdk.parent.name.casefold()=="windows kits","exact Windows SDK root")
     need(linker.name=="link.exe" and tuple(x.casefold() for x in linker.parts[-4:-1])==("bin","hostx64","x64"),"exact MSVC library root")
-    rows={"target":target,"owned-root-scratch":scratch,"rust-target-lib":compiler.parent.parent/"lib"/"rustlib"/TARGET/"lib","msvc-lib":linker.parents[3]/"lib"/"x64","sdk-um":sdk/"Lib"/version/"um"/"x64","sdk-ucrt":sdk/"Lib"/version/"ucrt"/"x64"}
-    placed={k:canonical(v) for k,v in rows.items()}
+    sdk=canonical(canonical(Path(exact_env(env,"ProgramFiles(x86)")))/"Windows Kits"/"10")
+    need(sdk.name=="10" and sdk.parent.name.casefold()=="windows kits","exact Windows SDK root")
+    vc=linker.parents[3];ms=canonical(vc/"lib"/"x64")
+    atl_path=vc/"atlmfc"/"lib"/"x64"
+    raw_lib=exact_env(env,"LIB");tokens=raw_lib.split(";")
+    # A single terminal empty segment was observed; retain it literally and
+    # bind cwd separately (MSVC searches the linker cwd before LIB). No interior
+    # empty segment, implicit path insertion, trimming, or order reconstruction.
+    need(0<len(tokens)<=32 and all(tokens[:-1]) and len({v.casefold() for v in tokens if v})==sum(bool(v) for v in tokens),"exact ordered LIB tokens")
+    placed={"target":canonical(target),"owned-root-scratch":canonical(scratch),"rust-target-lib":canonical(compiler.parent.parent/"lib"/"rustlib"/TARGET/"lib"),"msvc-lib":ms}
+    pairs={};seen=set()
+    for raw in tokens:
+        if not raw:continue
+        q=canonical(Path(raw));need(str(q).casefold()==raw.casefold(),"LIB case spelling only")
+        # F.canonical verifies ordinary paths/identity, including both spellings.
+        # No new arbitrary SDK/ATL roots admitted from arbitrary environment.
+        if q==ms:
+            need(str(q)==str(ms),"exact MSVC canonical root");role="msvc-lib"
+        elif q==atl_path:
+            atl=canonical(atl_path);need(str(q)==str(atl),"exact selected ATL/MFC root");role="msvc-atlmfc-lib";placed[role]=atl
+        else:
+            need(q.is_relative_to(sdk),"unknown LIB directory role")
+            rel=q.relative_to(sdk).parts;need(len(rel)==4 and rel[0].casefold()=="lib" and re.fullmatch(r"10\.0\.[0-9]{1,6}\.0",rel[1]) is not None and rel[2].casefold() in ("um","ucrt") and rel[3].casefold()=="x64","exact SDK LIB directory role")
+            role="sdk-"+rel[2].casefold();need(role not in pairs,"ambiguous SDK LIB directory role")
+            expect=canonical(sdk/"Lib"/rel[1]/rel[2].casefold()/"x64");need(str(expect)==str(q),"exact canonical paired SDK directory")
+            pairs[role]=rel[1];placed[role]=q
+        need(role not in seen,"duplicate LIB directory role");seen.add(role)
+    need({"msvc-lib","sdk-um","sdk-ucrt"}<=seen and pairs["sdk-um"]==pairs["sdk-ucrt"],"exact paired SDK LIB roots")
+    sdk_values=[[v for k,v in env.items() if k.casefold()==name.casefold()] for name in ("WindowsSdkDir","WindowsSDKVersion")]
+    # Only both absent may use the actual paired LIB inference. Partial,
+    # duplicate, empty or inconsistent supplied SDK variables fail closed.
+    if any(sdk_values):
+        need(all(len(x)==1 and type(x[0]) is str and x[0] for x in sdk_values),"partial SDK environment")
+        sdk_raw,version=(x[0] for x in sdk_values)
+        sdk_name=sdk_raw[:-1] if sdk_raw.endswith("\\") else sdk_raw
+        version=version[:-1] if version.endswith("\\") else version
+        need(re.fullmatch(r"10\.0\.[0-9]{1,6}\.0",version) is not None and version==pairs["sdk-um"] and str(canonical(Path(sdk_name)))==str(sdk) and sdk_name.casefold()==str(sdk).casefold(),"SDK environment does not match paired LIB roots")
     need(all(a!=b and not a.is_relative_to(b) and not b.is_relative_to(a) for i,a in enumerate(placed.values()) for b in list(placed.values())[i+1:]),"overlapping input root roles")
     return {k:str(v) for k,v in placed.items()}
 

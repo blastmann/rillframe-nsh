@@ -302,10 +302,28 @@ def search_names(first_args,second_args,env,cwd,roots,canonical_path):
     need(first==second,"ordered replay search changed")
     lib=[v for k,v in env.items() if k.casefold()=="lib"]
     need(len(lib)<=1,"ambiguous environment LIB")
-    ambient=[] if not lib else [check(n) for n in lib[0].split(";")]
-    names=base|set(first)|set(ambient)
+    raw_ambient=[] if not lib else lib[0].split(";")
+    ambient=[];roles=[]
+    for i,n in enumerate(raw_ambient):
+        if not n:
+            # Do not claim empty was stripped/ignored by LINK. Preserve that
+            # actual observed terminal sentinel exactly; cwd is already held.
+            # Only the exact observed 4-role pattern admits it, never arbitrary
+            # empty paths or a changed ordered search environment.
+            need(i==len(raw_ambient)-1 and roles==["msvc-lib","msvc-atlmfc-lib","sdk-ucrt","sdk-um"],"unreviewed empty LIB segment")
+            ambient.append(None);continue
+        role_matches=[k for k,v in roots.items() if n.casefold()==v.casefold()]
+        need(len(role_matches)<=1,"ambiguous LIB role")
+        role=role_matches[0] if role_matches else None
+        # Case-only normalization solely of exact paired SDK roots, with actual
+        # raw-path/physical validation in R.input_roots and rechecks under hold.
+        chosen=roots[role] if role in ("sdk-um","sdk-ucrt") else n
+        need(str(canonical_path(n))==n and n.casefold()==chosen.casefold(),"noncanonical LIB token")
+        ambient.append(check(chosen));roles.append(role)
+    need(len({n.casefold() for n in raw_ambient if n})==sum(bool(n) for n in raw_ambient),"duplicate ordered LIB token")
+    names=base|set(first)|{n for n in ambient if n is not None}
     need(len(names)<=256 and len({n.casefold() for n in names})==len(names),"exact search scope")
-    return names,sha(body({"libpath":first,"LIB":ambient,"cwd":cwd}))
+    return names,sha(body({"libpath":first,"LIBRaw":lib[0] if lib else None,"LIB":ambient,"cwd":cwd}))
 
 def search_binding(first_args,second_args,env,cwd,roots,held_directories,canonical_path):
     names,binding=search_names(first_args,second_args,env,cwd,roots,canonical_path)
@@ -499,6 +517,7 @@ def _capture_product_link(policy,env,linker_path,role,original_argv,original_res
     need(route_path.read_bytes()==route_bytes,"exact current recipe product route source")
     route=runpy.run_path(str(route_path));work_path=Path(work)
     route["exact_product_paths"](F,env,work_path,Path(target),Path(scratch),work_path/"final-link-proxy"/"receipt.json",Path(map_path),cwd)
+    need(route["input_roots"](F,env,linker,Path(target),Path(scratch))==roots,"exact actual canonical LIB roles")
     source_sha=route["exact_env"](env,route["SOURCE_SHA_ENV"]);need(digest(source_sha),"exact product source-first digest")
     api=F["api_scope"]();trust=W["APIs"]()
     def live_hold(name,item,directory=False):
@@ -546,6 +565,7 @@ def _capture_product_link(policy,env,linker_path,role,original_argv,original_res
                 for n,item in recovered_held.items():live_hold(n,item)
                 for n,item in direct_held.items():need(item["meta"]==recovered_held[n]["meta"] and item["identity"]==recovered_held[n]["identity"],"original/recovered actual identity changed")
             now,b=S["expand_held"](original_argv,original_responses,scratch);need(now==expanded and b==binding and S["execution_binding"](cwd,env,roots,held_directories)==context,"product live argument/context changed")
+            need(route["input_roots"](F,env,linker,Path(target),Path(scratch))==roots,"actual canonical LIB roles changed")
             need(search_binding(plan["firstExpandedProjection"],plan["secondArgs"],env,cwd,roots,held_directories,S["P"]["path"])==search,"product search scope changed")
             if role=="second":need(S["held_argument_response"](second_argument,plan)==replay_binding,"product second argument response changed")
         before_after()

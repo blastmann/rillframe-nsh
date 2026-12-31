@@ -79,7 +79,7 @@ class Fixture(unittest.TestCase):
                 def mocked(path):
                     if Path(path).name=="observe-windows-0111-producer.py":return {"run":lambda args:"a"*40,"hosted_identity":lambda *a:identity,"attest_source_paths":attest}
                     return real(path)
-                with patch.dict(os.environ,{"RUNNER_TEMP":str(runner)}),patch.dict(F["finalize_fullpath_evidence"].__globals__,{"require_admission":lambda *_:None,"mark_evidence_ready":mark}),patch.dict(F["F"],{"held_identity":held}),patch.object(runpy,"run_path",side_effect=mocked):
+                with patch.dict(os.environ,{"RUNNER_TEMP":str(runner)}),patch.dict(F["finalize_fullpath_evidence"].__globals__,{"require_admission":lambda *_:None,"mark_evidence_ready":mark,"FULLPATH_TINY_POLICY_SHA256":"65b017fe822f9338de6f2469186aae9666cc9a312e9b3f2b554cf3231c89d702"}),patch.dict(F["F"],{"held_identity":held}),patch.object(runpy,"run_path",side_effect=mocked):
                     if outcome=="SUCCESS":
                         F["finalize_fullpath_evidence"](row,work,runner,123,object(),readiness)
                         final=json.loads(final_path.read_bytes());self.assertEqual(final["status"],"ACTUAL_FORMAT_OBSERVED_REVIEW_REQUIRED");self.assertIsNone(final["failedStage"]);self.assertNotIn("postSourcePending",final["observations"]);self.assertFalse(final["fixtureExecuted"])

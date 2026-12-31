@@ -404,7 +404,7 @@ class Tests(unittest.TestCase):
 
     def test_composite_retains_exact_prior_and_exclusive_dormant_gate(self):
         F=runpy.run_path(str(H/"windows-0111-source-first-composite.py"));G=runpy.run_path(str(H/"windows-0111-standard-user-contract.py"))
-        self.assertIsNone(F["POLICY_SHA256"]);self.assertIsNone(F["PROBE_POLICY_SHA256"])
+        self.assertIsNone(F["POLICY_SHA256"]);self.assertEqual(F["PROBE_POLICY_SHA256"],F["sha"](F["canonical"](F["probe_policy"]())))
         self.assertEqual(F["policy"]()["historicalLocaleRawSha256"],F["LOCALE_PRIOR_SHA"])
         env={"GITHUB_ACTIONS":"true","RUNNER_ENVIRONMENT":"github-hosted","RUNNER_OS":"Windows","GITHUB_REPOSITORY":O["REPO"],"GITHUB_REF":O["COMBINED_REF"],"GITHUB_WORKFLOW_REF":O["REPO"]+"/"+O["WORKFLOW"]+"@"+O["COMBINED_REF"],"GITHUB_EVENT_NAME":"workflow_dispatch","GITHUB_RUN_ATTEMPT":"1","GITHUB_SHA":"a"*40,"RF_EXPECTED_RECIPE_SHA":"a"*40,"RF_EXPECTED_RECIPE_TREE":"b"*40,"GITHUB_RUN_ID":"123",F["MODE"]:"true",**{k:"false" for k in F["OTHERS"]}}
         with patch.dict(F["require"].__globals__,{"POLICY_SHA256":None}):
@@ -663,6 +663,13 @@ class Tests(unittest.TestCase):
         with self.assertRaises(ValueError):F["validate_claim_diagnostic"]({**current,"childReadExitFallback":None})
         with self.assertRaises(ValueError):F["validate_claim_diagnostic"]({**current,"childReadExitFallback":{**fb,"claimSha256":"a"*64}})
         self.assertIsNone(F["decode_exit_projection"](154));self.assertIsNone(F["decode_exit_projection"](2**31-1))
+        scope={k:previous["owned"][k] for k in ("recipeHead","recipeTree","runId","nonce","policySha256")}
+        synthetic={**previous,"probePolicySha256":F["PROBE_POLICY_SHA256"],"owned":{**previous["owned"],"jobDiagnostic":j},"directClaimDiagnostic":current}
+        self.assertEqual(F["validate_layout_report"](synthetic,scope),synthetic)
+        with self.assertRaises(ValueError):F["validate_layout_report"]({**synthetic,"status":"PENDING_EXTERNAL_CALLER"},scope)
+        for key in ("candidateLoaded","nativeProductAuthorized","releaseAuthorized","externalCallerVerified"):
+            with self.assertRaises(ValueError):F["validate_layout_report"]({**synthetic,key:True},scope)
+
 
     def test_claim_diagnostic_exact_prior_and_first_subphase(self):
         F=runpy.run_path(str(H/"windows-0111-source-first-composite.py"));raw=(H/F["CLAIM_NONPASS"]).read_bytes();self.assertEqual(F["sha"](raw),F["CLAIM_NONPASS_SHA"])
@@ -679,11 +686,11 @@ class Tests(unittest.TestCase):
     def test_composite_probe_only_dormant_and_exclusive(self):
         F=runpy.run_path(str(H/"windows-0111-source-first-composite.py"));G=runpy.run_path(str(H/"windows-0111-standard-user-contract.py"))
         env={"GITHUB_ACTIONS":"true","RUNNER_ENVIRONMENT":"github-hosted","RUNNER_OS":"Windows","GITHUB_REPOSITORY":O["REPO"],"GITHUB_REF":O["COMBINED_REF"],"GITHUB_WORKFLOW_REF":O["REPO"]+"/"+O["WORKFLOW"]+"@"+O["COMBINED_REF"],"GITHUB_EVENT_NAME":"workflow_dispatch","GITHUB_RUN_ATTEMPT":"1","GITHUB_SHA":"a"*40,"RF_EXPECTED_RECIPE_SHA":"a"*40,"RF_EXPECTED_RECIPE_TREE":"b"*40,"GITHUB_RUN_ID":"123",F["MODE"]:"false",F["PROBE_MODE"]:"true",**{k:"false" for k in F["OTHERS"]}}
-        self.assertIsNone(F["PROBE_POLICY_SHA256"]);self.assertIsNone(F["POLICY_SHA256"])
+        self.assertEqual(F["PROBE_POLICY_SHA256"],F["sha"](F["canonical"](F["probe_policy"]())));self.assertIsNone(F["POLICY_SHA256"])
         for wrong in (None,"0"*64):
             with patch.dict(F["require_probe_external"].__globals__,{"PROBE_POLICY_SHA256":wrong}):
                 with self.assertRaises(ValueError):F["require_probe_external"](env)
-        with self.assertRaises(ValueError):F["require_probe_external"](env)
+        self.assertEqual(F["require_probe_external"](env),F["probe_policy"]())
         with self.assertRaises(ValueError):F["require_probe_external"]({**env,"RF_LINK_FORMAT_FIXTURE_0111":"true"})
         with patch.dict(F["require_probe_external"].__globals__,{"PROBE_POLICY_SHA256":F["sha"](F["canonical"](F["probe_policy"]()))}):
             self.assertEqual(F["require_probe_external"](env),F["probe_policy"]())

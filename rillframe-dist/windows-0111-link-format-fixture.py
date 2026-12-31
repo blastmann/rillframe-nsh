@@ -19,7 +19,7 @@ RESIDUAL_IMAGE_SHA256="726bdba9ae9c4de7a1085825bed6bdb6daee5d41e117059d634cecd5d
 RESIDUAL_IMAGE_SIZE=521696
 RESIDUAL_CANDIDATE_NAMES=("vctip.exe","mspdbsrv.exe","mspdbcmf.exe","c1.exe","c1xx.exe","c2.exe","cl.exe","link.exe","lib.exe","dumpbin.exe")
 UCRT_POLICY={"sdkVersion":"10.0.26100.0","imageVersion":"20261213.340.1","runnerManifestCommit":"e0e698c0069024388ecf0f892e63270d337dc4ca","runnerManifestBlob":"f323ae11dc12da17d98245bad897ad977790cc93","archiveSha256":"7ef4eac926bf597d2f243f16cdfed7e0db22cb3ca34a1d7e088a84c994a03d66","archiveSize":285588,"freeMemberSha256":"4e2c510aa4e43c38f3512d6926c048329393e3214b9ce47e02b7554dbd5d4bea","freeMemberSize":56,"freeMemberOffset":137658,"freeImportDll":"api-ms-win-crt-heap-l1-1-0.dll","previousFailedLinkReceiptSha256":"c01886f63b955550b2d2838e32cf8ee6e37dc43b929d77b4d2aeb16f3f457c63"}
-FULLPATH_TINY_POLICY_SHA256="65b017fe822f9338de6f2469186aae9666cc9a312e9b3f2b554cf3231c89d702"
+FULLPATH_TINY_POLICY_SHA256=None
 GUARD_SHA="80ef189f8abea60b17d2bcea028ce9a49a7e23584466f26555d89061a214c666"
 ENTRY=b'extern "C" int nsh_cxx_guard(void (*body)(void*), void* context);\nextern "C" __declspec(dllexport) int rf_fixture_entry(void (*body)(void*), void* context) { return nsh_cxx_guard(body, context); }\n'
 MAX_TEXT=256<<10;MAX_LINES=128;MAX_SHAPE=512

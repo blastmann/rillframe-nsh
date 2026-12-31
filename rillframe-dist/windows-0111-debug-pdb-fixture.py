@@ -5,6 +5,8 @@ from pathlib import Path
 HERE=Path(__file__).resolve().parent
 RECEIPT="windows-0111-root-linker-profile-actual-53020011732.json"
 RECEIPT_SHA="329146df495ed31a50604366f7f74ece0babac3aaf5eb0368dc47ae22af785aa"
+PRIOR_NONPASS="windows-0111-debug-pdb-fixture-actual-nonpass-53023783115.json"
+PRIOR_NONPASS_SHA="852bd3f1d11ff87de8c061b011f0d7e6c5047297f5d666844f159cc874b75373"
 PROFILE_SOURCE="windows-0111-root-linker-env-probe.py"
 PROFILE_SHA="b05ec13917012a038391fd2521aee83e8cf04e558553734a0a2e537ed0d18fb2"
 IDENTITY_SOURCE="windows_0111_debug_pdb_identity.py"
@@ -41,6 +43,13 @@ def basis(raw,profile,current_run):
     need(row["rootLinkIntentionallyRefused"] is True and row["probeRootLinkInvoked"] is row["productBuildAuthorized"] is row["releaseAuthorized"] is False,"V2_NOT_ACTUAL_LINK")
     return row
 
+def prior_nonpass(raw,current_run):
+    need(type(raw) is bytes and sha(raw)==PRIOR_NONPASS_SHA,"EXACT_PRIOR_FIXTURE_NONPASS")
+    row=json.loads(raw)
+    need(raw==canonical(row) and row["recipeHead"]=="20a92c17143bd21253246e85d4326b4106a3147c" and row["recipeTree"]=="8e166fcc56674e2df869ea7f037979feb2d1bd50" and row["runId"]==53023783115!=current_run and row["runAttempt"]==1 and row["profileReceiptSha256"]==RECEIPT_SHA,"EXACT_PRIOR_NONPASS_ORIGIN")
+    need(row["status"]=="NONPASS" and row["stage"]=="FIRST_JOB" and row["failureClass"]=="EXACT_PROBE_STAGE_NONPASS" and row["diagnostic"]=={"presentOutputRoles":sorted(FILES),"unknownOutputCount":0} and "jobs" not in row and all(row[k] is False for k in ("actualFixtureComplete","actualProductProofVerified","candidateLoaded","cargoInvoked","productInputsUsed","productReplayQualified","publicationAllowed","releaseAuthorized","rightsApproved")),"EXACT_PRIOR_SIX_NAMES_NOT_HELD_PROOF")
+    return row
+
 def require(O,M,env):
     need(os.name=="nt" and "RF_PRODUCT_LINK_JOB_POLICY_JSON" not in env and env.get(MODE)==ROLE and all(env.get(k,"false")=="false" for k in ("RF_PRODUCT_FULLPATH_REPLAY_0111","RF_STANDARD_USER_NATIVE_0111","RF_EXACT_SOURCE_FIRST_LAYOUT_0111","RF_NATIVE_0111","RF_NATIVE_HOST_0111","RF_NATIVE_BASELINE_0111","RF_STANDARD_USER_PREFLIGHT_0111","RF_STANDARD_USER_CPWL_0111","RF_LINK_FORMAT_FIXTURE_0111","RF_COMPOSITE_LAYOUT_PROBE_0111","RF_STANDARD_USER_LOCALE_LOADER_PROBE_0111","RF_SOURCE_COMPILE_DIAGNOSTIC_0111")),"EXCLUSIVE_DEBUG_FIXTURE_ROLE")
     need(all(env.get(k)==v for k,v in {"GITHUB_ACTIONS":"true","RUNNER_ENVIRONMENT":"github-hosted","RUNNER_OS":"Windows","GITHUB_REPOSITORY":"blastmann/rillframe-nsh","GITHUB_REF":"refs/heads/dot/windows-0111-notice-candidate-intake","GITHUB_WORKFLOW_REF":"blastmann/rillframe-nsh/.github/workflows/rillframe-windows-desktop-release-r2.yml@refs/heads/dot/windows-0111-notice-candidate-intake","GITHUB_EVENT_NAME":"workflow_dispatch","GITHUB_RUN_ATTEMPT":"1"}.items()),"EXACT_HOSTED_DEBUG_FIXTURE")
@@ -53,11 +62,11 @@ def require(O,M,env):
     need(git("rev-parse","HEAD")==h and git("rev-parse","HEAD^{tree}")==t,"EXACT_DEBUG_CHECKOUT")
     O["immutable_git_object"](git,"commit",h);O["immutable_git_object"](git,"tree",t)
     Ctl=O["load_exact"]("windows-0111-product-controlled-evidence.py",O["CONTROLLED_LEAF_SHA"])
-    tracked=("windows-0111-product-controlled-evidence.py",Ctl["RECEIPT"],Path(__file__).name,MANAGED_SOURCE,M["OWNER"],RECEIPT,PROFILE_SOURCE,IDENTITY_SOURCE,RSP_SOURCE,M["CALLER"],M["FORMAT_SOURCE"],M["TINY"],M["NATIVE_POLICY_FILE"],O["HOST_RECEIPT"],M["CONHOST_PRIOR"],M["CONHOST_MISMATCH"],M["CONHOST_SIGNED"],M["CONTROLLED_DEADLINE_RECEIPT"])
+    tracked=("windows-0111-product-controlled-evidence.py",Ctl["RECEIPT"],PRIOR_NONPASS,Path(__file__).name,MANAGED_SOURCE,M["OWNER"],RECEIPT,PROFILE_SOURCE,IDENTITY_SOURCE,RSP_SOURCE,M["CALLER"],M["FORMAT_SOURCE"],M["TINY"],M["NATIVE_POLICY_FILE"],O["HOST_RECEIPT"],M["CONHOST_PRIOR"],M["CONHOST_MISMATCH"],M["CONHOST_SIGNED"],M["CONTROLLED_DEADLINE_RECEIPT"])
     for name in tracked:
         need((HERE/name).read_bytes()==O["immutable_git_object"](git,"blob",git("rev-parse",h+":rillframe-dist/"+name)),"EXACT_TRACKED_DEBUG_SOURCE")
     P=O["load_exact"](PROFILE_SOURCE,PROFILE_SHA)
-    row=basis((HERE/RECEIPT).read_bytes(),P,int(run))
+    row=basis((HERE/RECEIPT).read_bytes(),P,int(run));prior_nonpass((HERE/PRIOR_NONPASS).read_bytes(),int(run))
     need(row["locatorEvidence"]["linker"]=={k:material["linker"][k] for k in ("bytes","sha256")} and row["locatorEvidence"]["configSha256"]==M["tiny_reference"]()["toolsetConfigSha256"],"EXACT_CURRENT_TOOLCHAIN_BASIS")
     M["signed_console_evidence"](O,material);M["require_controlled_deadline"](material,int(run))
     expected_images={**material["imagePins"],"conhost.exe":{k:material["systemConsole"][k] for k in ("bytes","sha256","signatureSha256")}}
@@ -75,7 +84,9 @@ def response_bytes(args):
     return b"\xff\xfe"+("\r\n".join('"'+a+'"' for a in args)+"\r\n").encode("utf-16-le")
 
 def recovered_order(raw,parse,obj,definition,diagnostic=None):
-    rows=parse(raw)
+    return recovered_roles(parse(raw),obj,definition,diagnostic)
+
+def recovered_roles(rows,obj,definition,diagnostic=None):
     # The explicit /DEF is always retained and held; the observed fullpath
     # operand set may include that exact control file in its original position.
     known={str(obj):"OBJECT",str(definition):"DEF"}
@@ -144,6 +155,54 @@ def controlled_scope(O,M,result,members,material,console):
         need(M["exact"](x,"bytes sha256") and type(x["bytes"]) is int and 0<x["bytes"]<=CAPS[k] and M["digest"](x["sha256"]),"EXACT_DEBUG_CONTROLLED_BYTES")
     return M["member_scope"](result,members,material["imagePins"],console,auxiliary_exit=O["CONTROLLED_EXIT"])
 
+OUTPUT_CHECKPOINTS=frozenset(("CHECK_INPUTS","OUTPUT_CLOSURE","HOLD_OUTPUT","READ_OUTPUT","HELD_OUTPUT_BYTES","IMPLIB_ARCHIVE","EXP_COFF","PE_CODEVIEW","PDB_MSF_INFO","PDB_IDENTITY_MATCH","DLL_EXPORT_MAP","RSP_PARSE","RECOVERED_ORDER","HELD_OUTPUT_STABILITY","COMPLETE"))
+OUTPUT_REASONS=frozenset(("TRUNCATED","EXTENT","PE_HEADER","PE_SIGNATURE","PE_ROLE","PE_OPTION","PE_DIRECTORY_EXTENT","PE_HEADER_EXTENT","PE_SECTION_RVA_RANGE","PE_SECTION_HEADER_OVERLAP","PE_SECTION_RVA_OVERLAP","PE_SECTION_PHYSICAL_OVERLAP","PE_RVA","PE_RVA_FILE","DEBUG_DIRECTORY","DEBUG_ZERO_PAYLOAD","DEBUG_POINTER","CODEVIEW_EXACT_BASENAME","CODEVIEW_ID","REPRO_BOUND","REPRO_PAYLOAD_LENGTH","DEBUG_DUPLICATE","MSF_HEADER","MSF_SIZE","MSF_BLOCK_MAP","MSF_DIRECTORY_BOUND","MSF_DIRECTORY_BLOCKS","MSF_STREAM_COUNT","MSF_STREAM_SIZE","MSF_STREAM_BLOCK_COUNT","MSF_STREAM_BLOCKS","MSF_INFO_SIZE","MSF_DIRECTORY_COMPLETE","PDB_INFO_ID","PDB_CODEVIEW_MISMATCH","EXACT_OUTPUT_CLOSURE","EXACT_OUTPUT_CLOSURE_BOUND","EXACT_HELD_OUTPUT","EXACT_IMPLIB_ARCHIVE","EXACT_EXP_COFF","EXACT_DEBUG_FIXTURE_PROOF","EXACT_FIXTURE_RECOVERED_INPUTS","EXACT_HELD_OUTPUT_CHANGED","HELD_INPUT_CHANGED","held-open","held-path-changed","held-file-size","held-file-read","held-identity-changed","held-close","noncanonical-path","response byte bound","unknown response encoding","response control","response row bound","unrecognized input response row","noncanonical linker path","unrecognized input suffix","linker path segment alias","linker device alias","product owned cleanup unverified"))
+def output_checkpoint(diag,checkpoint,role=None):
+    need(type(checkpoint) is str and checkpoint in OUTPUT_CHECKPOINTS and (role is None or type(role) is str and role in FILES) and ((checkpoint in ("HOLD_OUTPUT","READ_OUTPUT"))==(role is not None)),"EXACT_DIAGNOSTIC_CHECKPOINT")
+    diag["outputCheckpoint"]=checkpoint
+    diag["sidecarRole"]=role
+def output_reason(error):
+    reason=str(error)
+    if reason in OUTPUT_REASONS:return reason
+    if isinstance(error,OSError):return "OS_FAILURE"
+    if isinstance(error,struct.error):return "STRUCTURE_FAILURE"
+    return "UNCLASSIFIED_CHECK_FAILURE"
+
+def collect_outputs(directory,key,outputs,F,api,stack,diagnostic):
+    output_checkpoint(diagnostic,"OUTPUT_CLOSURE");output_names(directory,diagnostic)
+    if key not in outputs:
+        outputs[key]={}
+        for role,name in FILES.items():
+            output_checkpoint(diagnostic,"HOLD_OUTPUT",role)
+            path=F["canonical"](directory/name)
+            outputs[key][role]=stack.enter_context(F["held_identity"](api,path,limit=CAPS[role]))
+    files={};observed={}
+    for role,h in outputs[key].items():
+        output_checkpoint(diagnostic,"READ_OUTPUT",role)
+        raw=b"".join(h["chunks"]());files[role]=raw
+        need(raw and h["meta"]==meta(raw),"EXACT_HELD_OUTPUT")
+        observed[role]=h["meta"];diagnostic["observedHeldByteDigests"]=dict(observed)
+    output_checkpoint(diagnostic,"HELD_OUTPUT_BYTES")
+    need(set(files)==set(FILES) and len(observed)==len(FILES),"EXACT_HELD_OUTPUT")
+    return files
+
+def verify_payloads(files,D,R,Fmt,obj,definition,diagnostic):
+    output_checkpoint(diagnostic,"IMPLIB_ARCHIVE")
+    need(files["implib"].startswith(b"!<arch>\n"),"EXACT_IMPLIB_ARCHIVE")
+    output_checkpoint(diagnostic,"EXP_COFF")
+    need(len(files["exp"])>=20 and files["exp"][:2]==b"d\x86","EXACT_EXP_COFF")
+    output_checkpoint(diagnostic,"PE_CODEVIEW");pe,_=D["pe_identity"](files["dll"])
+    output_checkpoint(diagnostic,"PDB_MSF_INFO");pdb=D["pdb_identity"](files["pdb"])
+    output_checkpoint(diagnostic,"PDB_IDENTITY_MATCH");need(pe==pdb,"PDB_CODEVIEW_MISMATCH")
+    output_checkpoint(diagnostic,"DLL_EXPORT_MAP");verify_dll_map(files["dll"],files["map"],Fmt)
+    output_checkpoint(diagnostic,"RSP_PARSE");rows=R["parse_rsp"](files["rsp"])
+    output_checkpoint(diagnostic,"RECOVERED_ORDER");recovered_roles(rows,obj,definition,diagnostic)
+
+def callback_cleanup_projection(mismatch):
+    if mismatch.get("outputCallbackFailure") is not True:return None
+    cleanup=mismatch.get("cleanup")
+    return cleanup if cleanup in ("OWNED_FAILURE_TERMINATION_AND_DRAIN_VERIFIED","OWNED_FAILURE_CLEANUP_UNVERIFIED") else "OWNED_FAILURE_CLEANUP_UNVERIFIED"
+
 def run_fixture(O,env,*,capture_owned):
     M=O["load_exact"](MANAGED_SOURCE,O["MANAGED_PROBE_SOURCE_SHA"])
     material,P,prior,ident=require(O,M,env)
@@ -155,7 +214,7 @@ def run_fixture(O,env,*,capture_owned):
     obj=work/"fixture_entry.obj";definition=work/"fixture.def";argument=work/"second-link-arguments.rsp"
     for path,raw in ((obj,M["fixture_object"]()),(definition,DEF)):
         with path.open("xb") as out:out.write(raw)
-    row={"schema":1,"scope":"EXACT_TINY_DEBUG_PDB_TWO_LINK_OBSERVATION_ONLY",**ident,"status":"NONPASS","stage":"HELD_TOOLCHAIN","profileReceiptSha256":RECEIPT_SHA,**dict.fromkeys(M["NEGATIVE"],False),"productReplayQualified":False,"publicationAllowed":False,"actualFixtureComplete":False}
+    row={"schema":1,"scope":"EXACT_TINY_DEBUG_PDB_TWO_LINK_OBSERVATION_ONLY",**ident,"status":"NONPASS","stage":"HELD_TOOLCHAIN","profileReceiptSha256":RECEIPT_SHA,"priorFixtureNonpassSha256":PRIOR_NONPASS_SHA,**dict.fromkeys(M["NEGATIVE"],False),"productReplayQualified":False,"publicationAllowed":False,"actualFixtureComplete":False}
     mismatch={};phase="FIRST_JOB";diagnostic={}
     try:
         with ExitStack() as stack:
@@ -201,26 +260,27 @@ def run_fixture(O,env,*,capture_owned):
                     return fresh["vctip.exe"]
             outputs={};jobs={};raws={}
             def verify(directory,key):
-                check_inputs();output_names(directory,diagnostic)
-                if key not in outputs:
-                    outputs[key]={}
-                    for role,name in FILES.items():
-                        path=F["canonical"](directory/name)
-                        outputs[key][role]=stack.enter_context(F["held_identity"](api,path,limit=CAPS[role]))
-                files={role:b"".join(h["chunks"]()) for role,h in outputs[key].items()}
-                need(all(files[k] and outputs[key][k]["meta"]==meta(files[k]) for k in FILES),"EXACT_HELD_OUTPUT")
-                need(files["implib"].startswith(b"!<arch>\n") and len(files["exp"])>=20 and files["exp"][:2]==b"d\x86","EXACT_SIDECAR_FORMAT")
-                D["observe_pair"](files["dll"],files["pdb"]);verify_dll_map(files["dll"],files["map"],Fmt)
-                recovered_order(files["rsp"],R["parse_rsp"],obj,definition,diagnostic)
+                for field in ("observedHeldByteDigests","outputReason","presentOutputRoles","unknownOutputCount","responseInputCount","responseRoles","responseRolesTruncated"):
+                    diagnostic.pop(field,None)
+                output_checkpoint(diagnostic,"CHECK_INPUTS");check_inputs()
+                files=collect_outputs(directory,key,outputs,F,api,stack,diagnostic)
+                verify_payloads(files,D,R,Fmt,obj,definition,diagnostic)
+                output_checkpoint(diagnostic,"HELD_OUTPUT_STABILITY")
                 if key in raws:need(raws[key]==files,"EXACT_HELD_OUTPUT_CHANGED")
-                raws[key]=files
+                raws[key]=files;output_checkpoint(diagnostic,"COMPLETE")
                 return {role:meta(data) for role,data in files.items()}
             def launch(key,directory,argv):
                 nonlocal mismatch,phase,diagnostic
                 need(not list(directory.iterdir()),"EXACT_FRESH_OUTPUT_DIRECTORY")
                 mismatch={};diagnostic={};phase=key.upper()+"_JOB";row["stage"]=phase
                 deadline=time.monotonic()+material["maxSeconds"]
-                result,out,err,members=capture_owned(material,run_env,argv,work,helds,api,T,linker,deadline,mismatch=mismatch,fixture_output=lambda:verify(directory,key),fixture_signature=signature)
+                def checked_callback():
+                    try:return verify(directory,key)
+                    except (OSError,ValueError,RuntimeError,KeyError,TypeError,struct.error) as problem:
+                        diagnostic["outputReason"]=output_reason(problem)
+                        mismatch["outputCallbackFailure"]=True
+                        raise
+                result,out,err,members=capture_owned(material,run_env,argv,work,helds,api,T,linker,deadline,mismatch=mismatch,fixture_output=checked_callback,fixture_signature=signature)
                 codes=sorted(set(re.findall(rb"(?<![A-Z0-9])LNK[0-9]{4}(?![0-9])",out+err)))
                 diagnostic["linkerCodes"]=[c.decode("ascii") for c in codes[:16]];diagnostic["linkerCodesTruncated"]=len(codes)>16
                 need(result["rootExitCode"]==0 and result["allLifetimeMembersObserved"] is result["stdoutEof"] is result["stderrEof"] is True and not err,"EXACT_FIXTURE_LIFETIME")
@@ -246,10 +306,14 @@ def run_fixture(O,env,*,capture_owned):
             need(verify(first,"first")==jobs["first"]["outputs"] and verify(second,"second")==jobs["second"]["outputs"],"EXACT_FINAL_HELD_OUTPUTS")
             observation=D["compare_pairs"](raws["first"]["dll"],raws["first"]["pdb"],raws["second"]["dll"],raws["second"]["pdb"])
             row.update(stage="OWNED_CLOSE",jobs=jobs,observation=observation,argumentResponse=arg["meta"],recoveredRoles=recovered_order(raws["first"]["rsp"],R["parse_rsp"],obj,definition),debuggerInputs={k:{**v["meta"],"heldIdentitySha256":sha(canonical(list(v["identity"])))} for k,v in debuggers.items()},fixtureInputs={k:{**v["meta"],"heldIdentitySha256":sha(canonical(list(v["identity"])))} for k,v in inputs.items()})
-    except (OSError,ValueError,RuntimeError,KeyError,TypeError,subprocess.SubprocessError) as error:
+    except (OSError,ValueError,RuntimeError,KeyError,TypeError,struct.error,subprocess.SubprocessError) as error:
         for k in ("jobs","observation","argumentResponse","recoveredRoles","debuggerInputs","fixtureInputs"):row.pop(k,None)
         row.update(status="NONPASS",actualFixtureComplete=False,failureClass=M["failure_class"](error) if str(error) not in ("EXACT_OUTPUT_CLOSURE","EXACT_FIXTURE_RECOVERED_INPUTS","PDB_CODEVIEW_MISMATCH","EXACT_DEBUG_CONTROLLED_CLOSURE","EXACT_HELD_OUTPUT_CHANGED") else str(error))
-        if diagnostic:row["diagnostic"]=diagnostic
+        if diagnostic:
+            if "outputCheckpoint" in diagnostic and "outputReason" not in diagnostic:diagnostic["outputReason"]=output_reason(error)
+            row["diagnostic"]=diagnostic
+        cleanup=callback_cleanup_projection(mismatch)
+        if cleanup is not None:row["outputCallbackFailureCleanup"]=cleanup
         if mismatch and "member" in mismatch:
             try:row["heldMemberMismatch"]=M["mismatch_receipt"](O,mismatch,error)
             except (ValueError,KeyError,TypeError):pass

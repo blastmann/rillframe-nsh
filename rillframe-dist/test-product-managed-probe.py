@@ -62,7 +62,7 @@ class ManagedProbe(unittest.TestCase):
  def test_same_nested_job_body_no_natural_gate_weakened(self):
     # AST positions locate the same direct nested definition; hash its exact
     # lexical source, not version-dependent ast.dump serialization of fields.
-    expected="45087616f9ede31d398eec9668b54dcb93e23b4d42c105b3f372c66e442985db"
+    expected="9cc81595733f4f60948000585fa6628466cedc1f7057224abf87afccac9b15d4"
     src=inspect.getsource(O["_managed_entry"])
     def nested_source_sha(source):
         dispatcher=ast.parse(source).body[0]
@@ -74,6 +74,7 @@ class ManagedProbe(unittest.TestCase):
     # A version-specific serializer is deliberately unavailable here.
     with unittest.mock.patch.object(ast,"dump",side_effect=AssertionError("must not serialize AST")):
         self.assertEqual(nested_source_sha(src),expected)
+        self.assertEqual(nested_source_sha(src.replace(' or mismatch.get("outputCallbackFailure") is True',"",1)),'45087616f9ede31d398eec9668b54dcb93e23b4d42c105b3f372c66e442985db')
         self.assertEqual(src.count("term(job,1)"),1)
         changed=src.replace("term(job,1)","term(job,0)")
         self.assertNotEqual(nested_source_sha(changed),expected)

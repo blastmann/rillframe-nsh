@@ -86,6 +86,12 @@ class Fixture(unittest.TestCase):
         self.assertEqual(row["pdbAltPathRoles"],["RUST_DEFAULT_EXACT","PRODUCER_EXACT"])
         with self.assertRaises(ValueError):X["basis"](raw+b"\n",P,42)
         with self.assertRaises(ValueError):X["basis"](raw,P,53020011732)
+    def test_actual_prior_failure_closure_not_held_proof(self):
+        raw=(HERE/X["PRIOR_NONPASS"]).read_bytes();row=X["prior_nonpass"](raw,42)
+        self.assertFalse(row["actualFixtureComplete"]);self.assertNotIn("jobs",row)
+        self.assertEqual(row["diagnostic"],{"presentOutputRoles":sorted(X["FILES"]),"unknownOutputCount":0})
+        with self.assertRaises(ValueError):X["prior_nonpass"](raw+b"\n",42)
+        with self.assertRaises(ValueError):X["prior_nonpass"](raw,53023783115)
     def test_exact_path_order_and_response(self):
         w=pathlib.Path("C:/owned/work") if os.name=="nt" else pathlib.Path("/owned/work")
         obj=w/"fixture_entry.obj";d=w/"fixture.def";n=[w/"sysroot"/p for p in X["NATVIS"]]
@@ -176,10 +182,74 @@ class Fixture(unittest.TestCase):
         artifact=w.split("- name: Upload only sanitized tiny debug PDB fixture",1)[1].split("- name: Separate exact source-test compile diagnostic only",1)[0]
         self.assertIn("/probe.json",artifact)
         for suffix in ("*.dll","*.pdb","*.map","*.rsp","*.exp","*.lib"):self.assertNotIn(suffix,artifact)
-    def test_legacy_capture_body_unchanged(self):
+    def test_finite_checkpoint_reason_and_cleanup_projection(self):
+        for checkpoint,role in (("HOLD_OUTPUT","dll"),("READ_OUTPUT","pdb"),("PE_CODEVIEW",None)):
+            diag={};X["output_checkpoint"](diag,checkpoint,role)
+            self.assertEqual(diag,{"outputCheckpoint":checkpoint,"sidecarRole":role})
+        for stage,role in (("HOLD_OUTPUT",None),("READ_OUTPUT","private/path"),("PE_CODEVIEW","dll"),("private",None)):
+            with self.assertRaises(ValueError):X["output_checkpoint"]({},stage,role)
+        self.assertEqual(X["output_reason"](ValueError("PDB_INFO_ID")),"PDB_INFO_ID")
+        self.assertEqual(X["output_reason"](ValueError("C:/private/path")),"UNCLASSIFIED_CHECK_FAILURE")
+        self.assertEqual(X["output_reason"](OSError("C:/private/path")),"OS_FAILURE")
+        self.assertEqual(X["output_reason"](struct.error("C:/private/path")),"STRUCTURE_FAILURE")
+        self.assertIsNone(X["callback_cleanup_projection"]({"cleanup":"OWNED_FAILURE_TERMINATION_AND_DRAIN_VERIFIED"}))
+        self.assertEqual(X["callback_cleanup_projection"]({"outputCallbackFailure":True,"cleanup":"unverified private"}),"OWNED_FAILURE_CLEANUP_UNVERIFIED")
+        self.assertEqual(X["callback_cleanup_projection"]({"outputCallbackFailure":True,"cleanup":"OWNED_FAILURE_TERMINATION_AND_DRAIN_VERIFIED"}),"OWNED_FAILURE_TERMINATION_AND_DRAIN_VERIFIED")
+    def test_held_role_failures_have_bounded_checkpoint_no_raw(self):
+        from contextlib import ExitStack,contextmanager
+        from pathlib import Path
+        with tempfile.TemporaryDirectory() as t:
+            p=Path(t).resolve()
+            for name in X["FILES"].values():(p/name).write_bytes(b"fixture")
+            for mode in ("hold","read","complete"):
+                for role in X["FILES"] if mode!="complete" else ("dll",):
+                    diag={};target=X["FILES"][role]
+                    @contextmanager
+                    def held(api,path,limit):
+                        if path.name==target and mode=="hold":raise ValueError("held-open")
+                        raw=path.read_bytes()
+                        def chunks():
+                            if path.name==target and mode=="read":raise ValueError("held-file-read")
+                            yield raw
+                        yield {"meta":X["meta"](raw),"chunks":chunks}
+                    with ExitStack() as stack:
+                        f={"canonical":lambda x:x,"held_identity":held}
+                        if mode=="complete":
+                            self.assertEqual(set(X["collect_outputs"](p,"first",{},f,None,stack,diag)),set(X["FILES"]))
+                            self.assertEqual(diag["outputCheckpoint"],"HELD_OUTPUT_BYTES");self.assertEqual(set(diag["observedHeldByteDigests"]),set(X["FILES"]))
+                        else:
+                            with self.assertRaises(ValueError) as e:X["collect_outputs"](p,"first",{},f,None,stack,diag)
+                            self.assertEqual(diag["sidecarRole"],role)
+                            self.assertEqual(diag["outputCheckpoint"],"HOLD_OUTPUT" if mode=="hold" else "READ_OUTPUT")
+                            self.assertEqual(X["output_reason"](e.exception),"held-open" if mode=="hold" else "held-file-read")
+                            self.assertNotIn(role,diag.get("observedHeldByteDigests",{}))
+                    self.assertNotIn(str(p),json.dumps(diag))
+    def test_payload_each_guard_checkpoint_and_success(self):
+        d=pathlib.PureWindowsPath("C:/owned/fixture.def");obj=pathlib.PureWindowsPath("C:/owned/fixture_entry.obj")
+        good={"implib":b"!<arch>\n","exp":b"d\x86"+bytes(18),"dll":dll(),"pdb":pdb(),"map":b"fixture map","rsp":b"fixture rsp"}
+        parser={"pe_identity":D.pe_identity,"pdb_identity":D.pdb_identity}
+        def mock_map(dll,mapped,fmt):
+            if mapped!=b"fixture map":raise ValueError("EXACT_DEBUG_FIXTURE_PROOF")
+        def parse(raw):
+            if raw==b"parse fail":raise ValueError("unknown response encoding")
+            return [str(obj)] if raw==b"fixture rsp" else ["C:/private/unknown.lib"]
+        cases=(("implib",b"x","IMPLIB_ARCHIVE","EXACT_IMPLIB_ARCHIVE"),("exp",b"x","EXP_COFF","EXACT_EXP_COFF"),("dll",b"x","PE_CODEVIEW","PE_HEADER"),("pdb",b"x","PDB_MSF_INFO","MSF_HEADER"),("pdb",pdb(age=2),"PDB_IDENTITY_MATCH","PDB_CODEVIEW_MISMATCH"),("map",b"x","DLL_EXPORT_MAP","EXACT_DEBUG_FIXTURE_PROOF"),("rsp",b"parse fail","RSP_PARSE","unknown response encoding"),("rsp",b"other","RECOVERED_ORDER","EXACT_FIXTURE_RECOVERED_INPUTS"))
+        with unittest.mock.patch.dict(X["verify_payloads"].__globals__,{"verify_dll_map":mock_map}):
+            for role,value,checkpoint,reason in cases:
+                diag={}
+                with self.subTest(checkpoint=checkpoint),self.assertRaises(ValueError) as e:
+                    X["verify_payloads"]({**good,role:value},parser,{"parse_rsp":parse},{},obj,d,diag)
+                self.assertEqual(diag["outputCheckpoint"],checkpoint);self.assertIsNone(diag["sidecarRole"])
+                self.assertEqual(X["output_reason"](e.exception),reason)
+                self.assertNotIn("private/unknown",json.dumps(diag))
+            diag={};X["verify_payloads"](good,parser,{"parse_rsp":parse},{},obj,d,diag)
+            self.assertEqual(diag["outputCheckpoint"],"RECOVERED_ORDER");self.assertEqual(diag["responseRoles"],["OBJECT"])
+    def test_legacy_capture_body_only_cleanup_diagnostic_clause(self):
         import ast
         source=(HERE/"windows-0111-product-owned-link.py").read_text()
         outer=next(n for n in ast.parse(source).body if isinstance(n,ast.FunctionDef) and n.name=="_managed_entry")
         inner=next(n for n in outer.body if isinstance(n,ast.FunctionDef) and n.name=="capture_owned")
-        self.assertEqual(hashlib.sha256(ast.get_source_segment(source,inner).encode()).hexdigest(),"45087616f9ede31d398eec9668b54dcb93e23b4d42c105b3f372c66e442985db")
+        segment=ast.get_source_segment(source,inner)
+        self.assertEqual(hashlib.sha256(segment.encode()).hexdigest(),"9cc81595733f4f60948000585fa6628466cedc1f7057224abf87afccac9b15d4")
+        self.assertEqual(hashlib.sha256(segment.replace(' or mismatch.get("outputCallbackFailure") is True',"",1).encode()).hexdigest(),"45087616f9ede31d398eec9668b54dcb93e23b4d42c105b3f372c66e442985db")
 if __name__=="__main__":unittest.main()

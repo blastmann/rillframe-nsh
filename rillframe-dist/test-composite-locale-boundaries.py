@@ -1,4 +1,4 @@
-import pathlib,runpy,unittest,json,hashlib
+import pathlib,runpy,unittest,json,hashlib,os,ctypes
 from unittest.mock import patch
 from contextlib import contextmanager
 H=pathlib.Path(__file__).parent
@@ -42,7 +42,7 @@ class Fixtures:
 class Tests(unittest.TestCase):
  def run_mode(self,mode):
     f=Fixtures(mode)
-    with patch.dict(M["actual_child"].__globals__,{"admit":lambda:None}):
+    with patch.dict(M["actual_child"].__globals__,{"admit":lambda:None,"require_composite":lambda:None}):
         return M["actual_child"](f.L,f,f.claim,f.baseline)
  def test_dormant_and_unique_codes(self):
     self.assertIsNone(M["APPROVED_COMPOSITE_BOUNDARY_SHA256"])
@@ -50,6 +50,18 @@ class Tests(unittest.TestCase):
     self.assertEqual(len(set(M["CODES"].values())),len(M["PHASES"]))
     for phase,code in M["CODES"].items():self.assertEqual(M["decode"](code),phase)
     for code in (False,0,139,143,154,157,174,16000):self.assertIsNone(M["decode"](code))
+ def test_own_future_pin_not_composite_authority(self):
+    g=M["actual_child"].__globals__;env={"RF_COMPOSITE_LAYOUT_PROBE_0111":"true","RF_EXACT_SOURCE_FIRST_LAYOUT_0111":"true","RF_STANDARD_USER_NATIVE_0111":"true","RF_STANDARD_USER_LOCALE_LOADER_PROBE_0111":"true"}
+    pin=M["sha"](M["canonical"](M["policy"]()))
+    with patch.dict(g,{"APPROVED_COMPOSITE_BOUNDARY_SHA256":pin}),patch.object(ctypes,"WinDLL",side_effect=AssertionError("no Win32")) as native:
+        # Standalone caller and mixed role cannot even load F.
+        with patch.dict(os.environ,{**env,"RF_COMPOSITE_LAYOUT_PROBE_0111":"false"},clear=True),patch.object(runpy,"run_path",side_effect=AssertionError("standalone must not read composite")):
+            with self.assertRaises(ValueError):M["actual_child"](None,None,None,None)
+        # Real exact current F has probe None, so even exact helper own pin
+        # and composite selector does not authorize actual child.
+        with patch.dict(os.environ,env,clear=True):
+            with self.assertRaises(ValueError):M["actual_child"](None,None,None,None)
+        native.assert_not_called()
  def test_each_boundary_and_old_failure(self):
     for phase in M["PHASES"]:
         with self.subTest(phase=phase),self.assertRaises(M["BoundaryFailure"]) as e:self.run_mode(phase)

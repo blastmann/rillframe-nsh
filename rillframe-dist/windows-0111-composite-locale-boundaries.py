@@ -1,5 +1,5 @@
 """Dormant composite-only finite locale boundary diagnostics; standalone unchanged."""
-import hashlib,json,os,time
+import hashlib,json,os,time,runpy
 from pathlib import Path
 APPROVED_COMPOSITE_BOUNDARY_SHA256=None
 PHASES=("admission","claim","layout-pin","system-path","win-bind","host-handle","runtime-bind","held-open","held-pre-meta","initial-inventory-observe","initial-inventory-mismatch","loader-envelope","held-post-meta","held-close","result-assembly","result-validation")
@@ -9,9 +9,15 @@ def sha(raw):return hashlib.sha256(raw).hexdigest()
 def need(ok):
     if not ok:raise ValueError("COMPOSITE_LOCALE_BOUNDARY_NONPASS")
 def policy():
-    return {"schema":1,"scope":"COMPOSITE_LOCALE_BOUNDARY_FAILURE_ONLY","codes":CODES,"inventoryDeltaOnlyOnValidatedSubsetMismatch":True,"standaloneUnchanged":True,"candidateLoaded":False,"nativeAuthorized":False,"releaseAuthorized":False}
+    return {"schema":1,"scope":"COMPOSITE_LOCALE_BOUNDARY_FAILURE_ONLY","codes":CODES,"inventoryDeltaOnlyOnValidatedSubsetMismatch":True,"standaloneUnchanged":True,"exactCompositeInternalAdmissionRequired":True,"candidateLoaded":False,"nativeAuthorized":False,"releaseAuthorized":False}
 def admit():
     need(APPROVED_COMPOSITE_BOUNDARY_SHA256 is not None and sha(canonical(policy()))==APPROVED_COMPOSITE_BOUNDARY_SHA256)
+def require_composite():
+    # Own admission alone must not admit the standalone locale route. The
+    # exact composite source's internal role gate must also pass before APIs.
+    need(os.environ.get("RF_COMPOSITE_LAYOUT_PROBE_0111")=="true" and os.environ.get("RF_EXACT_SOURCE_FIRST_LAYOUT_0111")=="true" and os.environ.get("RF_STANDARD_USER_NATIVE_0111")=="true" and os.environ.get("RF_STANDARD_USER_LOCALE_LOADER_PROBE_0111")=="true")
+    F=runpy.run_path(str(Path(__file__).resolve().parent/"windows-0111-source-first-composite.py"))
+    F["require"](os.environ,internal=True)
 def decode(code):
     return next((p for p,c in CODES.items() if type(code) is int and c==code),None)
 class BoundaryFailure(ValueError):
@@ -35,7 +41,7 @@ def validate_delta(N,pins,row):
 def actual_child(L,api,claim,baseline):
     """Same original predicate order; only composite caller after own pre-read.
     Existing ProbeFailure140–148 retained; no new acceptance or loader action."""
-    admit()
+    admit();require_composite()
     N=L["N"];G=L["G"];need0=L["need"];phase="admission";delta=None
     try:
         L["require_admission"](os.environ,internal=True)

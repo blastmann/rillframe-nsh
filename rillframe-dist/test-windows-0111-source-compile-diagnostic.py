@@ -695,6 +695,14 @@ class Tests(unittest.TestCase):
             with self.assertRaises(ValueError):F["validate_layout_report"]({**report,"owned":{**report["owned"],"jobDiagnostic":{**j,"cleanupDrainVerified":False}}},scope)
             with self.assertRaises(ValueError):F["validate_layout_report"]({**report,"status":"PENDING_EXTERNAL_CALLER"},scope)
         with self.assertRaises(ValueError):F["read_locale_boundary"](code,payload+b" ",held,held,binding,j,m)
+        failure=F["CompositeLocaleBoundaryFailure"](problem)
+        def fail(*a):raise ValueError("no diagnostic helper")
+        for key in ("locale_boundary_module","locale_boundary_native"):
+            with patch.dict(F["emit_locale_boundary"].__globals__,{key:fail}):
+                self.assertEqual(F["emit_locale_boundary"](failure,fail,fail),code)
+        with patch.dict(F["emit_locale_boundary"].__globals__,{"locale_boundary_module":lambda:{"emit_failure":fail}}):
+            self.assertEqual(F["emit_locale_boundary"](failure,fail,fail),code)
+
     def test_claim_diagnostic_exact_prior_and_first_subphase(self):
         F=runpy.run_path(str(H/"windows-0111-source-first-composite.py"));raw=(H/F["CLAIM_NONPASS"]).read_bytes();self.assertEqual(F["sha"](raw),F["CLAIM_NONPASS_SHA"])
         prior=json.loads(raw);P=runpy.run_path(str(H/"windows-0111-standard-user-cpwl.py"));scope={k:prior[k] for k in ("recipeHead","recipeTree","runId","nonce","policySha256")};self.assertEqual(P["validate_failure"](prior,scope),prior)

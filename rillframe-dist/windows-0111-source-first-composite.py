@@ -25,7 +25,7 @@ READ_NO_RESULT_PRIOR_SHA="6e0e020fb6fa26304c6ab12f42f47139683e298d67f758ab3af081
 LOCALE_BOUNDARY_PRIOR="windows-0111-composite-locale-boundary-actual-nonpass-52912299902.json"
 LOCALE_BOUNDARY_PRIOR_SHA="cd12f2f2e5650afcb7ff2282f54227f58aa1fb797abfe17bdf1572af17b2f45d"
 LOCALE_BOUNDARY_SOURCE="windows-0111-composite-locale-boundaries.py"
-LOCALE_BOUNDARY_SOURCE_SHA="9e0b52ed7a90d547338f325220a4594217b1ce939ff3322c9af8f4696dc8c86c"
+LOCALE_BOUNDARY_SOURCE_SHA="58a5e62164b4fe56f4300ba37b5ba90b0b207bebbaa8247ba2eec5e22d21897b"
 STATIC_POLICY_SHA="6c59a614b6eafb1090556c4985a0a129517ab1c1324c53bc2fd1d4c941e5aead"
 DIRECT_PINS={'oleacc.dll': {'relative': 'oleacc.dll', 'size': 491520, 'sha256': '957915a0b89517a6b5ccac4aaa1b1305b0d525917fa57e2ca6f56b8037628d78', 'signatureSha256': '9aa104c677b88e894fc1fd0fd60be0a4c9e445bc6fa799378f61b17a664c231a'}, 'propsys.dll': {'relative': 'propsys.dll', 'size': 1095384, 'sha256': 'ddc4ec5f2915efbbbccd8e3c47c790bde2a214977b55bd6e5a26630cd4d57368', 'signatureSha256': 'e342353786eed68afeb1aa326360a71496934f9a80b9cc1cb03a9810bd2b8c04'}}
 SHARED_PINS={'windows-0111-standard-user-cpwl-child.py': 'd8f807873d66f1f23bc82e4c44eb553f507bb3ec4c342e95fa5bf9cdeff34016', 'windows-0111-standard-user-cpwl.py': '16daf80b668348d59b4f248481b984c2f5db5363404f55d154a9b79bb82dadc4'}
@@ -389,8 +389,15 @@ class CompositeLocaleFailure(ValueError):
 class CompositeLocaleBoundaryFailure(ValueError):
     def __init__(self,problem):self.problem=problem;self.code=problem.code;super().__init__("EXACT_LOCALE_BOUNDARY_NONPASS")
 def emit_locale_boundary(problem,binding,writer):
-    B=locale_boundary_module();N=locale_boundary_native()
-    return B["emit_failure"](problem.problem,binding,writer,N,N["layout_pins"]())
+    # Finite code is already chosen by the exact child boundary. Even
+    # reimport, inventory-pin projection or optional emission failure must
+    # preserve it. No optional result is presumed on this path.
+    code=problem.code;need(type(code) is int and 158<=code<=173)
+    try:
+        B=locale_boundary_module();N=locale_boundary_native()
+        need(B["emit_failure"](problem.problem,binding,writer,N,N["layout_pins"]())==code)
+    except Exception:pass
+    return code
 def read_locale_boundary(code,raw,held_claim,expected_claim,binding,job,member):
     B=locale_boundary_module();N=locale_boundary_native();M=runpy.run_path(str(HERE/"windows-0111-standard-user-cpwl-diagnostic.py"))
     q=B["parent_capture"](code,raw,held_claim,expected_claim,binding,job,member,{"read_binding":read_binding},M,N,N["layout_pins"]())

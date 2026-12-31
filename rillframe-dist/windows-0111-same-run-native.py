@@ -470,7 +470,8 @@ def _source_capture_commands(policy,plan,root,target,work,env,tool_paths,progres
             D=runpy.run_path(str(HERE/"windows-0111-source-compile-diagnostic.py"));_,_,layout_raw,_=D["require_source_first_admission"](env)
             layout=strict_json(layout_raw);F=runpy.run_path(str(HERE/"windows-0111-source-first-composite.py"))
             sample,finish=F["source_runtime_observer"](api,layout,held)
-            obs=capture(cmd,testroot,e,timeout=timeout,observed=True,root_observer=sample);source_runtime[role]=finish(obs);return obs
+            capture_source=runpy.run_path(str(HERE/"windows-0111-owned-source-runtime.py"))["capture_source_runtime_proof"]
+            obs=capture_source(cmd,testroot,e,timeout=timeout,root_observer=sample,source_meta=result["testExe"]);source_runtime[role]=finish(obs);return obs
         tested=run_source_root(testcmd,testenv,180,"source27");tests=validate_owned_capture(tested,single=True);source=verify_source_results(tested["stdout"],CASES)
         progress["completed"]["sourceCapture"]=tests;progress["completed"]["sourceTests"]=source
         # Conditional actual native fixture; policy permits only an actual hosted

@@ -449,7 +449,7 @@ class Tests(unittest.TestCase):
         self.assertEqual(F["validate_source_runtime"](obs,"c"*64),obs)
         for change in ({"rootIdentitySha256":"d"*64},{"rows":obs["rows"][:-1]},{"candidateLoaded":True},{"completeModuleInventoryClaimed":True}):
             with self.assertRaises(ValueError):F["validate_source_runtime"]({**obs,**change},"c"*64)
-        self.assertIn("root_observer(process,root_pid,creation)",(H/"windows-0111-owned-native.py").read_text())
+        self.assertIn("root_observer(process,root_pid,creation)",(H/"windows-0111-owned-source-runtime.py").read_text());self.assertEqual(hashlib.sha256((H/"windows-0111-owned-native.py").read_bytes()).hexdigest(),"0152faed67128554b10931ba092d29071e5ed28541f56e78e76a9336d47237a0")
         self.assertIn("sourceRuntimePins",(H/"windows-0111-standard-user-native-plan.py").read_text())
 
     def test_source_first_requires_all_three_exact_pins_before_compile(self):
@@ -484,6 +484,32 @@ class Tests(unittest.TestCase):
             with self.assertRaises(ValueError):A["current_details"](raw,[],A["sha"](raw),progress=progress)
             self.assertEqual(progress["peDescriptorDiagnostic"],diag);self.assertEqual(progress["peThunkProof"],bad)
             self.assertIsNone(progress["peImports"]);self.assertNotIn("exactImportObservation",progress)
+
+    def test_observed_source_supervisor_exact_route_and_closed_direct_entry(self):
+        import os,ctypes,subprocess
+        V=runpy.run_path(str(H/"windows-0111-owned-source-runtime.py"))
+        with patch.object(ctypes,"WinDLL",side_effect=AssertionError("no actual API"),create=True) as api,patch.object(subprocess,"Popen",side_effect=AssertionError("no actual spawn")) as spawn:
+            with self.assertRaises(ValueError):V["capture_source_runtime_proof"]([],None,{},timeout=180,root_observer=lambda *_:None,source_meta={})
+            api.assert_not_called();spawn.assert_not_called()
+        with tempfile.TemporaryDirectory() as td:
+            runner=Path(td).resolve();work=runner/"nsh-0111-producer-123";cwd=work/"source-native-tests";cwd.mkdir(parents=True);exe=cwd/"test.exe";exe.write_bytes(b"exact source test");meta=M["file_meta"](exe)
+            identity={"recipeHeadSha":"a"*40,"recipeTree":"b"*40,"runId":123,"runAttempt":1};layout=b"layout";step={"x":"step"}
+            receipt={"schema":2,"status":"ACTUAL_SOURCE_COMPILE_ONLY_REVIEW_REQUIRED",**identity,"compile":{"actualTestExe":meta},"layoutReceiptSha256":D["sha"](layout),"layoutStepSha256":D["sha"](D["canonical"](step))}
+            (work/"standard-source-first.json").write_bytes(D["canonical"](receipt))
+            plan={"currentSameRun":{"candidatePlan":{"synthetic":"pure test"}}};(work/"standard-user-native-plan.json").write_bytes(D["canonical"](plan))
+            _,source,warp=M["commands_for"](exe);system=Path("C:/Windows");env={"SystemRoot":str(system),"WINDIR":str(system),"PATH":str(system/"System32"),"USERPROFILE":str(cwd/"profile"),"TEMP":str(cwd/"temp"),"TMP":str(cwd/"temp")}
+            denv={**env,"NSH_D3D11_FIXTURE_BUNDLE":str(work/"d3d11"/"bundle.nshc"),"NSH_D3D11_FIXTURE_DATA":str(cwd/"d3d-data")}
+            real=runpy.run_path
+            def mocked(path):
+                name=Path(path).name
+                if name=="windows-0111-source-compile-diagnostic.py":return {**D,"M":{**M,"require_standard_source_policy":lambda p,c:self.assertEqual((p,c),("exact synthetic policy",plan["currentSameRun"]["candidatePlan"]))},"require_source_first_admission":lambda _:(None,identity,layout,step),"validate_source_first_receipt":lambda r,q:self.assertEqual((r,q),(receipt,plan))}
+                if name=="windows-0111-standard-user-native-plan.py":return {"standard_source_policy":lambda:"exact synthetic policy"}
+                return real(path)
+            observer=lambda *_:None
+            with patch.dict(os.environ,{"RUNNER_TEMP":str(runner),"SystemRoot":str(system)}),patch.object(runpy,"run_path",side_effect=mocked):
+                V["source_route"](source,cwd,env,180,observer,meta);V["source_route"](warp,cwd,denv,120,observer,meta)
+                for a,c,e,t,o,m in (([str(exe),"--list"],cwd,env,180,observer,meta),(source,cwd,{**env,"PATH":"ambient"},180,observer,meta),(source,cwd,env,120,observer,meta),(source,cwd,env,180,None,meta),(source,cwd,env,180,observer,{"sha256":"0"*64,"bytes":meta["bytes"]}),(warp,cwd,env,120,observer,meta)):
+                    with self.assertRaises(ValueError):V["source_route"](a,c,e,t,o,m)
 
     def test_workflow(self):
         w=(H.parent/".github/workflows/rillframe-windows-desktop-release-r2.yml").read_text()

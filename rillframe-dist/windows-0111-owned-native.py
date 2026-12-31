@@ -6,7 +6,7 @@ def need(ok, message):
     if not ok:
         raise ValueError(message)
 
-def capture_native_proof(argv,cwd,env,*,timeout=900,observed=False,root_observer=None):
+def capture_native_proof(argv,cwd,env,*,timeout=900,observed=False):
     """Bound Windows stdout and own the full test tree before any execution.
 
     Do not use Popen's already-running root or a blocking reader future: a
@@ -15,7 +15,6 @@ def capture_native_proof(argv,cwd,env,*,timeout=900,observed=False,root_observer
     """
     need(os.name=="nt" and type(timeout) in (int,float) and 0<timeout<=900 and type(observed) is bool,
          "Windows native capture deadline")
-    need(root_observer is None or (observed is True and callable(root_observer)),"exact owned root observation")
     import _winapi
     import msvcrt
     from ctypes import wintypes as w
@@ -84,11 +83,6 @@ def capture_native_proof(argv,cwd,env,*,timeout=900,observed=False,root_observer
         eof=False;erreof=not observed
         while True:
             now=time.monotonic();need(now<deadline,"native regression deadline")
-            if root_observer is not None and _winapi.WaitForSingleObject(process,0)!=_winapi.WAIT_OBJECT_0:
-                in_job=w.BOOL();stamp=[w.FILETIME() for _ in range(4)]
-                need(member(process,job,ctypes.byref(in_job)) and in_job.value and getpid(process)==root_pid and times(process,*[ctypes.byref(t) for t in stamp]) and str(stamp[0].dwHighDateTime<<32|stamp[0].dwLowDateTime)==creation,"same actual live owned root")
-                root_observer(process,root_pid,creation)
-                need(time.monotonic()<deadline,"native regression deadline after root observation")
             if not eof:
                 count=w.DWORD()
                 if not peek(reader,None,0,None,ctypes.byref(count),None):

@@ -18,7 +18,7 @@ class Tests(unittest.TestCase):
                 with self.assertRaises(ValueError):D["require_admission"](env|{k:"invalid"})
         with self.assertRaises(ValueError):O["dispatch_options"]({D["MODE"]:"true"})
     def test_descriptor_activation_exact_isolated_only(self):
-        self.assertIsNone(D["POLICY_SHA256"])
+        self.assertEqual(D["POLICY_SHA256"],D["sha"](D["canonical"](D["policy"]())))
         self.assertIsNone(D["SOURCE_FIRST_POLICY_SHA256"])
         with self.assertRaises(ValueError):D["require_source_first_admission"]({"RF_STANDARD_USER_NATIVE_0111":"true"})
     def test_command_scope(self):

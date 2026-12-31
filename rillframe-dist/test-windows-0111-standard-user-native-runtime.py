@@ -169,14 +169,16 @@ class Tests(unittest.TestCase):
         base={"RF_NATIVE_HOST_0111":"false","RF_NATIVE_0111":"false","RF_NATIVE_BASELINE_0111":"false","RF_STANDARD_USER_CPWL_0111":"false","RF_STANDARD_USER_PREFLIGHT_0111":"false","RF_STANDARD_USER_NATIVE_0111":"true","GITHUB_ACTIONS":"true","RUNNER_ENVIRONMENT":"github-hosted","RUNNER_OS":"Windows","GITHUB_REPOSITORY":G["REPO"],"GITHUB_EVENT_NAME":"workflow_dispatch","GITHUB_RUN_ATTEMPT":"1","GITHUB_REF":G["REF"],"GITHUB_WORKFLOW_REF":G["WORKFLOW"],"GITHUB_SHA":"a"*40,"RF_EXPECTED_RECIPE_SHA":"a"*40,"RF_EXPECTED_RECIPE_TREE":"b"*40,"GITHUB_RUN_ID":"1"}
         G["require_context"](base)
         with patch.object(ctypes,"WinDLL",side_effect=AssertionError("no actual API"),create=True) as api,patch.object(subprocess,"Popen",side_effect=AssertionError("no actual spawn")) as spawn:
-            with self.assertRaises(ValueError):N["require_admission"](base)
             F=REAL_RUN_PATH(str(HERE/"windows-0111-source-first-composite.py"))
             def current_composite(path,*args,**kwargs):
                 return F if Path(path).name=="windows-0111-source-first-composite.py" else REAL_RUN_PATH(path,*args,**kwargs)
+            with patch.dict(F["require"].__globals__,{"POLICY_SHA256":None}),patch.object(runpy,"run_path",side_effect=current_composite):
+                with self.assertRaises(ValueError):N["require_admission"](base)
             with patch.dict(F["require"].__globals__,{"POLICY_SHA256":F["sha"](F["canonical"](F["policy"]()))}),patch.object(runpy,"run_path",side_effect=current_composite):
                 self.assertEqual(N["require_admission"](base),N["native_policy"]())
                 with self.assertRaises(ValueError):N["require_admission"]({**base,"RF_EXACT_SOURCE_FIRST_LAYOUT_0111":"true"})
-            with self.assertRaises(ValueError):G["require_native_admission"](base)
+            with patch.dict(os.environ,base,clear=True):
+                current=G["require_native_admission"](base);self.assertEqual(current["sourcePins"]["windows-0111-standard-user-cpwl.py"],F["SHARED_PINS"]["windows-0111-standard-user-cpwl.py"]);self.assertFalse(current["nativeLoadAuthorized"])
             api.assert_not_called();spawn.assert_not_called()
         for k in ("RF_NATIVE_0111","RF_NATIVE_BASELINE_0111","RF_NATIVE_HOST_0111","RF_STANDARD_USER_CPWL_0111","RF_STANDARD_USER_PREFLIGHT_0111"):
             with self.assertRaises(ValueError):G["require_context"]({**base,k:"true"})
@@ -191,10 +193,11 @@ class Tests(unittest.TestCase):
                 with self.assertRaises(ValueError):G["validate_child_profile_mode"](env,a,b)
         with self.assertRaises(ValueError):G["validate_child_profile_mode"](default,False,False)
         with patch.object(ctypes,"WinDLL",side_effect=AssertionError("no actual API"),create=True) as api,patch.object(subprocess,"Popen",side_effect=AssertionError("no actual spawn")) as spawn:
-            # Old current source hash intentionally no longer matches the
-            # immutable CPWL proposal; no native/old scope may reuse it.
-            for env in (base,old):
-                with self.assertRaises(ValueError):G["require_cpwl_compatible_admission"](env)
+            # Only current explicit composite may reuse its exact new shared
+            # source projection; old historical CPWL remains closed.
+            with patch.dict(os.environ,base,clear=True):self.assertFalse(G["require_cpwl_compatible_admission"](base)["nativeLoadAuthorized"])
+            with patch.dict(os.environ,old,clear=True):
+                with self.assertRaises(ValueError):G["require_cpwl_compatible_admission"](old)
             for env in (retired,default,{**base,"RF_STANDARD_USER_CPWL_0111":"true"}):
                 with self.assertRaises(ValueError):G["require_cpwl_compatible_admission"](env)
             # Direct helper call sites fail before any Win32 call if no exact

@@ -4,7 +4,7 @@ import ctypes as C,hashlib,json,os,runpy,time
 from ctypes import wintypes as W
 from pathlib import Path
 HERE=Path(__file__).resolve().parent
-POLICY_SHA256=None
+POLICY_SHA256="5a0b9c2c40f2d8a6d1ab303341be85da8cffcc1c78184e5819b236ed624c5837"
 LOCALE_PRIOR="windows-0111-locale-loader-actual-pass-52885954049.json"
 LOCALE_PRIOR_SHA="9106b80ce4cdd4d5540021e178430ad459f3b0f73b2bccd0d955c6d1492e1ed3"
 OFFICIAL_WITNESS="windows-0111-locale-loader-official-witness-52885954049.json"

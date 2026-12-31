@@ -105,7 +105,7 @@ class Tests(unittest.TestCase):
             for n in names:
                 p=source/n;p.parent.mkdir(parents=True,exist_ok=True);raw=(HERE/n).read_bytes()
                 if n=="windows-0111-source-first-composite.py":
-                    self.assertEqual(raw.count(b"POLICY_SHA256=None"),1);raw=raw.replace(b"POLICY_SHA256=None",("POLICY_SHA256=\""+hypothetical+"\"").encode("ascii"),1)
+                    self.assertEqual(F["POLICY_SHA256"],hypothetical);self.assertIn(("POLICY_SHA256=\""+hypothetical+"\"").encode("ascii"),raw)
                 p.write_bytes(raw)
             env={**host,"SystemRoot":os.environ["SystemRoot"],"WINDIR":os.environ["SystemRoot"],"PATH":"","USERPROFILE":str(root/"profile"),"TEMP":str(root/"temp"),"TMP":str(root/"temp")}
             cmd=[sys.executable,"-I","-S","-B","-c",probe,str(source/"windows-0111-standard-user-cpwl.py")]

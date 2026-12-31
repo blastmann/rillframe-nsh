@@ -31,10 +31,18 @@ def reject_ambient_source_first(env):
     # are rejected too: environment names on Windows are case-insensitive.
     forbidden={"RUSTC_WRAPPER","RUSTC_WORKSPACE_WRAPPER","__CARGO_DEFAULT_LIB_METADATA","CARGO_BUILD_BUILD_DIR","CARGO_UNSTABLE_BUILD_DIR_NEW_LAYOUT"}
     need(not any(k.upper() in forbidden for k in env))
+def require_source_first_pins(prospective):
+    # Every separate literal must qualify before any source/Cargo work.
+    # Historical isolated diagnostic pin never authorizes the full route.
+    need(SOURCE_FIRST_POLICY_SHA256 is not None and sha(canonical(prospective))==SOURCE_FIRST_POLICY_SHA256)
+    A=runpy.run_path(str(HERE/"windows-0111-source-import-exact-acceptance.py"));F=runpy.run_path(str(HERE/"windows-0111-source-first-composite.py"))
+    A["require_admission"]()
+    need(A["POLICY_SHA256"]==F["STATIC_POLICY_SHA"]==A["sha"](A["canonical"](prospective["exactStaticImportPolicy"])) and F["POLICY_SHA256"] is not None and F["POLICY_SHA256"]==F["sha"](F["canonical"](F["policy"]()))==prospective["compositePolicySha256"])
+
 def require_source_first_admission(env):
     prospective=source_first_policy()
     need(SOURCE_FIRST_POLICY_SHA256 is not None and sha(canonical(prospective))==SOURCE_FIRST_POLICY_SHA256 and env.get(MODE,"false")=="false" and env.get("RF_STANDARD_USER_NATIVE_0111")=="true" and all(env.get(k,"false")=="false" for k in OTHERS if k!="RF_STANDARD_USER_NATIVE_0111"))
-    reject_ambient_source_first(env)
+    reject_ambient_source_first(env);require_source_first_pins(prospective)
     N["require_admission"](env);identity=O["hosted_identity"](env,env.get("GITHUB_SHA",""),env.get("RF_EXPECTED_RECIPE_TREE",""))
     runner=Path(env["RUNNER_TEMP"]).resolve(strict=True)
     C=runpy.run_path(str(HERE/"windows-0111-standard-user-native-caller.py"))
@@ -200,7 +208,7 @@ def final_source_postflight(receipt,work,source,target,api,F,*,allowed_imports=N
             # Retain original diagnostic vocabulary and full strict classification;
             # the new exact route is never the old diagnostic's success path.
             A=runpy.run_path(str(HERE/"windows-0111-source-import-exact-acceptance.py"))
-            diag,proof,observation,imports=A["current_details"](raw_pe,N["native_policy"]()["sourceExeAllowedImports"],h["meta"]["sha256"])
+            diag,proof,observation,imports=A["current_details"](raw_pe,N["native_policy"]()["sourceExeAllowedImports"],h["meta"]["sha256"],progress=progress)
             progress["peDescriptorDiagnostic"]=diag;progress["peThunkProof"]=proof;progress["exactImportObservation"]=observation
         else:
             try:imports=M["source_exe_imports"](raw_pe,diagnostic=descriptor_observation,allowed_imports=report_vocabulary)

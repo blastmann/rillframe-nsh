@@ -83,10 +83,37 @@ class Tests(unittest.TestCase):
                 p.write_bytes(raw)
             env={**host,"SystemRoot":os.environ["SystemRoot"],"WINDIR":os.environ["SystemRoot"],"PATH":"","USERPROFILE":str(root/"profile"),"TEMP":str(root/"temp"),"TMP":str(root/"temp")}
             cmd=[sys.executable,"-I","-S","-B","-c",probe,str(source/"windows-0111-standard-user-cpwl.py")]
+            old_current=subprocess.run(cmd,cwd=root,env=env,capture_output=True,timeout=60)
+            self.assertNotEqual(old_current.returncode,0);self.assertIn(b"EXACT_LOCALE_LOADER_ONLY_NONPASS",old_current.stderr)
+            cpwl="windows-0111-standard-user-cpwl.py"
+            historical=subprocess.check_output(["git","show","926909185a62ca2c8d08a7cb80581806840a2490:rillframe-dist/"+cpwl],cwd=HERE.parent,timeout=30)
+            self.assertEqual(hashlib.sha256(historical).hexdigest(),L["SHARED_PINS"][cpwl]);(source/cpwl).write_bytes(historical)
             good=subprocess.run(cmd,cwd=root,env=env,capture_output=True,timeout=60)
             self.assertEqual(good.returncode,0,good.stderr.decode("utf8",errors="replace"));self.assertEqual(good.stdout,b"");self.assertEqual(good.stderr,b"")
             (source/"windows-0111-source-locale-loader-probe.py").unlink()
             bad=subprocess.run(cmd,cwd=root,env=env,capture_output=True,timeout=60);self.assertNotEqual(bad.returncode,0);self.assertIn(b"windows-0111-source-locale-loader-probe.py",bad.stderr)
+    def test_composite_staged_source_closure_no_actual_api(self):
+        import subprocess,tempfile,sys
+        F=runpy.run_path(str(HERE/"windows-0111-source-first-composite.py"));N=runpy.run_path(str(HERE/"windows-0111-standard-user-native-runtime.py"))
+        host={"RF_STANDARD_USER_PREFLIGHT_0111":"false","RF_STANDARD_USER_CPWL_0111":"false","RF_STANDARD_USER_NATIVE_0111":"true","RF_STANDARD_USER_LOCALE_LOADER_PROBE_0111":"true","RF_EXACT_SOURCE_FIRST_LAYOUT_0111":"true","RF_NATIVE_HOST_0111":"false","RF_NATIVE_0111":"false","RF_NATIVE_BASELINE_0111":"false","GITHUB_ACTIONS":"true","RUNNER_ENVIRONMENT":"github-hosted","RUNNER_OS":"Windows","GITHUB_REPOSITORY":G["REPO"],"GITHUB_EVENT_NAME":"workflow_dispatch","GITHUB_RUN_ATTEMPT":"1","GITHUB_REF":G["REF"],"GITHUB_WORKFLOW_REF":G["WORKFLOW"],"RF_EXPECTED_RECIPE_SHA":"d"*40,"GITHUB_SHA":"d"*40,"RF_EXPECTED_RECIPE_TREE":"e"*40,"GITHUB_RUN_ID":"123"}
+        with patch.dict(os.environ,host,clear=False):names=N["layout_source_names"]()
+        self.assertTrue({"windows-0111-source-first-composite.py",F["LOCALE_PRIOR"],F["OFFICIAL_WITNESS"]}<=set(names))
+        hypothetical=F["sha"](F["canonical"](F["policy"]()))
+        probe='import ctypes as C,runpy,sys,subprocess; from unittest.mock import patch; from contextlib import ExitStack; stack=ExitStack(); w=stack.enter_context(patch.object(C,"WinDLL",side_effect=AssertionError("no Win32"),create=True)); s=stack.enter_context(patch.object(subprocess,"Popen",side_effect=AssertionError("no subprocess"))); p=runpy.run_path(sys.argv[1]); out=p["require_admission"](); assert len(out["modulePins"])==79 and not out["cargoAuthorized"] and not out["nativeLoadAuthorized"] and not out["releaseAuthorized"]; w.assert_not_called(); s.assert_not_called(); stack.close()'
+        with tempfile.TemporaryDirectory(prefix="rf-composite-source-only-test-") as tmp:
+            root=Path(tmp).resolve(strict=True);source=root/"runtime"/"source";source.mkdir(parents=True)
+            for n in names:
+                p=source/n;p.parent.mkdir(parents=True,exist_ok=True);raw=(HERE/n).read_bytes()
+                if n=="windows-0111-source-first-composite.py":
+                    self.assertEqual(raw.count(b"POLICY_SHA256=None"),1);raw=raw.replace(b"POLICY_SHA256=None",("POLICY_SHA256=\""+hypothetical+"\"").encode("ascii"),1)
+                p.write_bytes(raw)
+            env={**host,"SystemRoot":os.environ["SystemRoot"],"WINDIR":os.environ["SystemRoot"],"PATH":"","USERPROFILE":str(root/"profile"),"TEMP":str(root/"temp"),"TMP":str(root/"temp")}
+            cmd=[sys.executable,"-I","-S","-B","-c",probe,str(source/"windows-0111-standard-user-cpwl.py")]
+            for mode in (env,{**env,"RF_STANDARD_USER_LOCALE_LOADER_PROBE_0111":"false","RF_EXACT_SOURCE_FIRST_LAYOUT_0111":"false"}):
+                good=subprocess.run(cmd,cwd=root,env=mode,capture_output=True,timeout=60)
+                self.assertEqual(good.returncode,0,good.stderr.decode("utf8",errors="replace"));self.assertEqual(good.stdout,b"");self.assertEqual(good.stderr,b"")
+            witness=source/F["OFFICIAL_WITNESS"];raw=witness.read_bytes();witness.write_bytes(raw+b" ")
+            bad=subprocess.run(cmd,cwd=root,env=env,capture_output=True,timeout=60);self.assertNotEqual(bad.returncode,0);self.assertIn(b"EXACT_COMPOSITE_SOURCE_FIRST_NONPASS",bad.stderr)
     def test_failure_receipt_closed_authority_privacy(self):
         expected={"recipeHead":"a"*40,"recipeTree":"b"*40,"runId":52746097448,"nonce":"c"*32,"policySha256":"d"*64}
         t=P["Trace"]();t.begin("process-create");t.error(1314);t.capture(ValueError("private logon password"))

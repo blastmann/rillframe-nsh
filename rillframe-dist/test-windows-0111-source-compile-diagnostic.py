@@ -92,7 +92,7 @@ class Tests(unittest.TestCase):
                 self.assertEqual(scope,{"recipeHead":"a"*40,"recipeTree":"b"*40,"runId":123});self.assertEqual(current,env)
                 return raw,step
             native_value=D["N"]["native_policy"]();native=dict(D["N"],native_policy=lambda:native_value,require_admission=lambda current: self.assertEqual(current,env));real_run_path=runpy.run_path
-            with patch.dict(g,{"N":native,"SOURCE_FIRST_POLICY_SHA256":D["sha"](D["canonical"](p))}),patch.object(runpy,"run_path",side_effect=lambda path:{"layout_step":layout} if str(path).endswith("windows-0111-standard-user-native-caller.py") else real_run_path(path)):
+            with patch.dict(g,{"N":native,"SOURCE_FIRST_POLICY_SHA256":D["sha"](D["canonical"](p)),"require_source_first_pins":lambda prospective:self.assertEqual(prospective,p)}),patch.object(runpy,"run_path",side_effect=lambda path:{"layout_step":layout} if str(path).endswith("windows-0111-standard-user-native-caller.py") else real_run_path(path)):
                 accepted,identity,actual,external=D["require_source_first_admission"](env)
                 self.assertEqual(accepted,p);self.assertEqual(actual,raw);self.assertEqual(external,step);self.assertEqual(identity["runId"],123)
                 for name in D["OTHERS"]:
@@ -451,6 +451,39 @@ class Tests(unittest.TestCase):
             with self.assertRaises(ValueError):F["validate_source_runtime"]({**obs,**change},"c"*64)
         self.assertIn("root_observer(process,root_pid,creation)",(H/"windows-0111-owned-native.py").read_text())
         self.assertIn("sourceRuntimePins",(H/"windows-0111-standard-user-native-plan.py").read_text())
+
+    def test_source_first_requires_all_three_exact_pins_before_compile(self):
+        A=runpy.run_path(str(H/"windows-0111-source-import-exact-acceptance.py"));F=runpy.run_path(str(H/"windows-0111-source-first-composite.py"));p=D["source_first_policy"]()
+        pins=(D["sha"](D["canonical"](p)),A["sha"](A["canonical"](A["policy"]())),F["sha"](F["canonical"](F["policy"]())))
+        real=runpy.run_path
+        def scoped(path):
+            name=Path(path).name
+            if name=="windows-0111-source-import-exact-acceptance.py":return {**A,"POLICY_SHA256":A["require_admission"].__globals__["POLICY_SHA256"]}
+            if name=="windows-0111-source-first-composite.py":return {**F,"POLICY_SHA256":F["require"].__globals__["POLICY_SHA256"]}
+            return real(path)
+        with patch.object(runpy,"run_path",side_effect=scoped):
+            for i in range(8):
+                current=tuple(pin if i&(1<<j) else None for j,pin in enumerate(pins))
+                with patch.dict(D["require_source_first_pins"].__globals__,{"SOURCE_FIRST_POLICY_SHA256":current[0]}),patch.dict(A["require_admission"].__globals__,{"POLICY_SHA256":current[1]}),patch.dict(F["require"].__globals__,{"POLICY_SHA256":current[2]}):
+                    if i==7:D["require_source_first_pins"](p)
+                    else:
+                        with self.assertRaises(ValueError):D["require_source_first_pins"](p)
+            for j in range(3):
+                current=list(pins);current[j]="0"*64
+                with patch.dict(D["require_source_first_pins"].__globals__,{"SOURCE_FIRST_POLICY_SHA256":current[0]}),patch.dict(A["require_admission"].__globals__,{"POLICY_SHA256":current[1]}),patch.dict(F["require"].__globals__,{"POLICY_SHA256":current[2]}):
+                    with self.assertRaises(ValueError):D["require_source_first_pins"](p)
+        self.assertIn("require_source_first_pins(prospective)",inspect.getsource(D["require_source_first_admission"]))
+
+    def test_composite_exact_failure_preserves_bounded_structural_observations(self):
+        A=runpy.run_path(str(H/"windows-0111-source-import-exact-acceptance.py"));p=json.loads((H/A["PRIOR"]).read_bytes())["postCompileProgress"];diag,proof=p["peDescriptorDiagnostic"],p["peThunkProof"]
+        raw=b"synthetic";bad=copy.deepcopy(proof);bad["rows"][0]["importSymbolProjectionSha256"]="0"*64
+        def strict(_raw,*,diagnostic,allowed_imports):
+            diagnostic.update(diag);raise ValueError("test PE duplicate DLL import name")
+        with patch.dict(A["current_details"].__globals__,{"POLICY_SHA256":A["sha"](A["canonical"](A["policy"]()))}),patch.dict(A["M"],{"source_exe_imports":strict}),patch.dict(A["S"],{"observe":lambda *_:bad}):
+            progress=D["progress_template"]()
+            with self.assertRaises(ValueError):A["current_details"](raw,[],A["sha"](raw),progress=progress)
+            self.assertEqual(progress["peDescriptorDiagnostic"],diag);self.assertEqual(progress["peThunkProof"],bad)
+            self.assertIsNone(progress["peImports"]);self.assertNotIn("exactImportObservation",progress)
 
     def test_workflow(self):
         w=(H.parent/".github/workflows/rillframe-windows-desktop-release-r2.yml").read_text()

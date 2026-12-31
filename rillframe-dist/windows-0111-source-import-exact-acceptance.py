@@ -32,14 +32,21 @@ def policy():
     return {"schema":1,"scope":"EXACT_SOURCE_IMPORT_STATIC_ONLY","priorReceiptSha256":PRIOR_SHA256,"exactProjectionSha256":sha(canonical(historical_projection())),"relocationIndependent":True,"descriptorCount":49,"totalThunks":612,"iatBytes":5288,"nativeLoadAuthorized":False,"testExecutionAuthorized":False,"productBuildAuthorized":False,"runtimeTrustAuthorized":False,"releaseAuthorized":False}
 def require_admission():
     need(POLICY_SHA256 is not None and sha(canonical(policy()))==POLICY_SHA256)
-def current_details(raw,allowed_imports,expected_sha):
+def current_details(raw,allowed_imports,expected_sha,*,progress=None):
     require_admission()
     need(type(raw) is bytes and sha(raw)==expected_sha)
     diag={}
-    try:M["source_exe_imports"](raw,diagnostic=diag,allowed_imports=allowed_imports)
-    except ValueError as e:need(str(e)=="test PE duplicate DLL import name")
-    else:need(False)
-    proof=S["observe"](raw,diag);p=projection(diag,proof);need(p==historical_projection())
+    if progress is not None:
+        need(type(progress) is dict and "peDescriptorDiagnostic" in progress and "peThunkProof" in progress)
+        progress["peDescriptorDiagnostic"]=diag
+    try:
+        try:M["source_exe_imports"](raw,diagnostic=diag,allowed_imports=allowed_imports)
+        except ValueError as e:need(str(e)=="test PE duplicate DLL import name")
+        else:need(False)
+    finally:
+        proof=S["observe"](raw,diag)
+        if progress is not None:progress["peThunkProof"]=proof
+    p=projection(diag,proof);need(p==historical_projection())
     observation={"schema":1,"scope":"EXACT_SOURCE_IMPORT_STATIC_ONLY","status":"STATIC_EXACT_STRUCTURE_REVIEW_REQUIRED","exeSha256":expected_sha,"descriptorProjectionSha256":sha(canonical(p)),"currentStructuralProofSha256":sha(canonical(proof)),"runtimeTrustAuthorized":False,"nativeLoadAuthorized":False,"testExecutionAuthorized":False,"productBuildAuthorized":False,"releaseAuthorized":False}
     return diag,proof,observation,exact_imports(diag,proof)
 

@@ -151,6 +151,8 @@ jobs:
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           python -B rillframe-dist/test-windows-0111-source-compile-diagnostic.py
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          python -B rillframe-dist/test-source-first-git-core.py
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           python -B rillframe-dist/test-windows-0111-same-run-native.py
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           python -B rillframe-dist/test-windows-0111-native-host-preflight.py
@@ -323,7 +325,9 @@ jobs:
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
         with:
           name: nsh-windows-0111-standard-source-first-only
-          path: ${{ runner.temp }}/nsh-0111-producer-${{ github.run_id }}/standard-source-first.json
+          path: |
+            ${{ runner.temp }}/nsh-0111-producer-${{ github.run_id }}/standard-source-first.json
+            ${{ steps.observe.outputs.git_core_observation_ready == 'true' && format('{0}/nsh-0111-producer-{1}/source-first-git-core-observation.json', runner.temp, github.run_id) || '' }}
           if-no-files-found: error
           retention-days: 7
       - name: Upload separate sanitized pre-Cargo restricted helper baseline

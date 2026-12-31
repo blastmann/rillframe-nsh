@@ -45,27 +45,41 @@ class Tests(unittest.TestCase):
     with patch.dict(M["actual_child"].__globals__,{"admit":lambda:None,"require_composite":lambda:None}):
         return M["actual_child"](f.L,f,f.claim,f.baseline)
  def test_dormant_and_unique_codes(self):
-    self.assertEqual(M["APPROVED_COMPOSITE_BOUNDARY_SHA256"],M["sha"](M["canonical"](M["policy"]())))
+    self.assertIsNone(M["APPROVED_COMPOSITE_BOUNDARY_SHA256"])
     with patch.dict(M["actual_child"].__globals__,{"APPROVED_COMPOSITE_BOUNDARY_SHA256":None}):
         with self.assertRaises(ValueError):M["actual_child"](None,None,None,None)
     self.assertEqual(len(set(M["CODES"].values())),len(M["PHASES"]))
     for phase,code in M["CODES"].items():self.assertEqual(M["decode"](code),phase)
     for code in (False,0,139,143,154,157,174,16000):self.assertIsNone(M["decode"](code))
  def test_own_future_pin_not_composite_authority(self):
-    g=M["actual_child"].__globals__;env={"RF_COMPOSITE_LAYOUT_PROBE_0111":"true","RF_EXACT_SOURCE_FIRST_LAYOUT_0111":"true","RF_STANDARD_USER_NATIVE_0111":"true","RF_STANDARD_USER_LOCALE_LOADER_PROBE_0111":"true"}
+    g=M["actual_child"].__globals__;real=runpy.run_path(str(H/"windows-0111-source-first-composite.py"));G=runpy.run_path(str(H/"windows-0111-standard-user-contract.py"))
     pin=M["sha"](M["canonical"](M["policy"]()))
+    env={"RF_EXACT_SOURCE_FIRST_LAYOUT_0111":"true","RF_STANDARD_USER_NATIVE_0111":"true","RF_STANDARD_USER_LOCALE_LOADER_PROBE_0111":"true",**{k:"false" for k in real["OTHERS"]},"GITHUB_ACTIONS":"true","RUNNER_ENVIRONMENT":"github-hosted","RUNNER_OS":"Windows","GITHUB_REPOSITORY":G["REPO"],"GITHUB_EVENT_NAME":"workflow_dispatch","GITHUB_RUN_ATTEMPT":"1","GITHUB_REF":G["REF"],"GITHUB_WORKFLOW_REF":G["WORKFLOW"],"GITHUB_SHA":"a"*40,"RF_EXPECTED_RECIPE_SHA":"a"*40,"RF_EXPECTED_RECIPE_TREE":"b"*40,"GITHUB_RUN_ID":"12"}
+    original=runpy.run_path
+    def load(path,*args,**kwargs):
+        return real if pathlib.Path(path).name=="windows-0111-source-first-composite.py" else original(path,*args,**kwargs)
+    self.assertIsNone(real["POLICY_SHA256"]);self.assertIsNone(real["PROBE_POLICY_SHA256"])
+    ordinary=real["sha"](real["canonical"](real["policy"]()));probe=real["sha"](real["canonical"](real["probe_policy"]()))
     with patch.dict(g,{"APPROVED_COMPOSITE_BOUNDARY_SHA256":pin}),patch.object(ctypes,"WinDLL",side_effect=AssertionError("no Win32")) as native:
-        # Standalone caller and mixed role cannot even load F.
-        with patch.dict(os.environ,{**env,"RF_COMPOSITE_LAYOUT_PROBE_0111":"false"},clear=True),patch.object(runpy,"run_path",side_effect=AssertionError("standalone must not read composite")):
-            with self.assertRaises(ValueError):M["actual_child"](None,None,None,None)
-        # Even own active pin + exact selector cannot substitute F's
-        # admission. Current real F source also denies wrong context.
-        with patch.dict(os.environ,env,clear=True):
-            with self.assertRaises(ValueError):M["actual_child"](None,None,None,None)
-            real=runpy.run_path(str(H/"windows-0111-source-first-composite.py"))
-            self.assertEqual(real["PROBE_POLICY_SHA256"],real["sha"](real["canonical"](real["probe_policy"]())))
-            with patch.dict(real["require"].__globals__,{"PROBE_POLICY_SHA256":None}),patch.object(runpy,"run_path",return_value=real):
-                with self.assertRaises(ValueError):M["actual_child"](None,None,None,None)
+        for changed in ({**env,"RF_EXACT_SOURCE_FIRST_LAYOUT_0111":"false"},{**env,"RF_STANDARD_USER_NATIVE_0111":"false"},{**env,"RF_STANDARD_USER_LOCALE_LOADER_PROBE_0111":"false"},{**env,"RF_COMPOSITE_LAYOUT_PROBE_0111":"invalid"}):
+            with patch.dict(os.environ,changed,clear=True),patch.object(runpy,"run_path",side_effect=AssertionError("noncomposite may not read F")):
+                with self.assertRaises(ValueError):M["require_composite"]()
+        # Own helper admission alone cannot authorize either exact role.
+        for mode in (env,{**env,"RF_COMPOSITE_LAYOUT_PROBE_0111":"false"},{**env,"RF_COMPOSITE_LAYOUT_PROBE_0111":"true"}):
+            with patch.dict(os.environ,mode,clear=True):
+                with self.assertRaises(ValueError):M["require_composite"]()
+        # Synthetic exact F admission per role, including absent→ordinary.
+        for mode in (env,{**env,"RF_COMPOSITE_LAYOUT_PROBE_0111":"false"},{**env,"RF_COMPOSITE_LAYOUT_PROBE_0111":"true"}):
+            isprobe=mode.get("RF_COMPOSITE_LAYOUT_PROBE_0111","false")=="true"
+            pins={"POLICY_SHA256":None if isprobe else ordinary,"PROBE_POLICY_SHA256":probe if isprobe else None}
+            with patch.dict(real["require"].__globals__,pins),patch.dict(os.environ,mode,clear=True),patch.object(runpy,"run_path",side_effect=load):
+                M["require_composite"]()
+                for key in real["OTHERS"]:
+                    with patch.dict(os.environ,{key:"true"}):
+                        with self.assertRaises(ValueError):M["require_composite"]()
+            wrong={"POLICY_SHA256":ordinary if isprobe else None,"PROBE_POLICY_SHA256":None if isprobe else probe}
+            with patch.dict(real["require"].__globals__,wrong),patch.dict(os.environ,mode,clear=True),patch.object(runpy,"run_path",side_effect=load):
+                with self.assertRaises(ValueError):M["require_composite"]()
         native.assert_not_called()
  def test_each_boundary_and_old_failure(self):
     for phase in M["PHASES"]:

@@ -79,7 +79,7 @@ class Tests(unittest.TestCase):
             for n in names:
                 p=source/n;p.parent.mkdir(parents=True,exist_ok=True);raw=(HERE/n).read_bytes()
                 if n=="windows-0111-source-locale-loader-probe.py":
-                    needle=b"POLICY_SHA256=None";self.assertEqual(raw.count(needle),1);raw=raw.replace(needle,("POLICY_SHA256=\""+hypothetical+"\"").encode("ascii"))
+                    self.assertEqual(L["POLICY_SHA256"],hypothetical);self.assertIn(("POLICY_SHA256=\""+hypothetical+"\"").encode("ascii"),raw)
                 p.write_bytes(raw)
             env={**host,"SystemRoot":os.environ["SystemRoot"],"WINDIR":os.environ["SystemRoot"],"PATH":"","USERPROFILE":str(root/"profile"),"TEMP":str(root/"temp"),"TMP":str(root/"temp")}
             cmd=[sys.executable,"-I","-S","-B","-c",probe,str(source/"windows-0111-standard-user-cpwl.py")]

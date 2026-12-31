@@ -20,8 +20,8 @@ SELF_NONPASS="windows-0111-composite-layout-probe-actual-nonpass-52898163801.jso
 SELF_NONPASS_SHA="a9dbfce90dc6de654bb2e790dd5a8a00686234f3c8331556b8dbb1687f485ecf"
 STATIC_POLICY_SHA="6c59a614b6eafb1090556c4985a0a129517ab1c1324c53bc2fd1d4c941e5aead"
 DIRECT_PINS={'oleacc.dll': {'relative': 'oleacc.dll', 'size': 491520, 'sha256': '957915a0b89517a6b5ccac4aaa1b1305b0d525917fa57e2ca6f56b8037628d78', 'signatureSha256': '9aa104c677b88e894fc1fd0fd60be0a4c9e445bc6fa799378f61b17a664c231a'}, 'propsys.dll': {'relative': 'propsys.dll', 'size': 1095384, 'sha256': 'ddc4ec5f2915efbbbccd8e3c47c790bde2a214977b55bd6e5a26630cd4d57368', 'signatureSha256': 'e342353786eed68afeb1aa326360a71496934f9a80b9cc1cb03a9810bd2b8c04'}}
-SHARED_PINS={'windows-0111-standard-user-cpwl.py': '55fa061a5fad0600c3d8d1e0e823233518b5330f0d1d25b10e40bf238d997636'}
-EXTRA_PINS={'windows-0111-standard-user-native-child.py': 'f95a4e970bf024cc2131472337def785e64a1b78d131750d5bcba52f8f503590', 'windows-0111-standard-user-native-runtime.py': '369c7762cb16c9b5b20ec09347f662636d86b72d291f7f1fad1a7ff483cbbe45'}
+SHARED_PINS={'windows-0111-standard-user-cpwl-child.py': 'd8f807873d66f1f23bc82e4c44eb553f507bb3ec4c342e95fa5bf9cdeff34016', 'windows-0111-standard-user-cpwl.py': 'fba71ce713f78bc7145893704e88d6647c85d477939f34c9a0ed9129f5a6f665'}
+EXTRA_PINS={'windows-0111-standard-user-native-caller.py': '361144e053829fe342cdc5849cb6c5643ba6b9e0fb38fcd73b870386e8fd66e1', 'windows-0111-standard-user-native-child.py': '9f110d32073ddbcc8a473d5a644d7963609156af89d3a7c36d6fb42da41a706b', 'windows-0111-standard-user-native-runtime.py': '3a768e6049ffb00ea9750d659220f392b121a6833858271d1622379dafef0ced'}
 LOCALE="RF_STANDARD_USER_LOCALE_LOADER_PROBE_0111"
 OTHERS=("RF_NATIVE_0111","RF_NATIVE_HOST_0111","RF_NATIVE_BASELINE_0111","RF_STANDARD_USER_PREFLIGHT_0111","RF_STANDARD_USER_CPWL_0111","RF_LINK_FORMAT_FIXTURE_0111","RF_SOURCE_COMPILE_DIAGNOSTIC_0111")
 def need(ok):

@@ -33,8 +33,13 @@ def collect_bound(env,nonce,collect):
         raw=G["canonical"](diagnostic["child_failure"](nonce,phase[0],problem));failed=True
     need(0<len(raw)<=CAP)
     return raw,failed
-def write_owned_result(api,result,raw,env,mark=lambda phase:None):
-    need(type(raw) is bytes and 0<len(raw)<=CAP)
+def write_owned_result(api,result,raw,env,mark=lambda phase:None,*,self_foreign=False):
+    need(type(self_foreign) is bool)
+    if self_foreign:
+        N=runpy.run_path(str(HERE/"windows-0111-standard-user-native-runtime.py"));N["require_self_foreign"]()
+        need(type(raw) is bytes and 0<len(raw)<=P["SELF_FOREIGN_RESULT_CAP"] and G["exact"](env["claim"],"harmlessClaim nativeClaim") and env["claim"]["nativeClaim"]["schema"]==3)
+        N["foreign_result"](raw,env["claim"]["nativeClaim"])
+    else:need(type(raw) is bytes and 0<len(raw)<=CAP)
     mark("result-open");h=api.open(str(result),P["RESULT_MASK"],3,None,3,0x200000,None);need(h not in (None,C.c_void_p(-1).value))
     try:
         mark("result-identity");before=held_identity(api,h,result);need(before[3]==0 and P["physical_digest"](before)==env["resultIdentitySha256"])

@@ -12,7 +12,9 @@ def main():
     C=runpy.run_path(str(HERE/"windows-0111-standard-user-cpwl-child.py"))
     P=C["P"];P["require_admission"]()
     need(len(sys.argv)==3 and sys.argv[1] in ("baseline","foreign","locale") and G["nonce"](sys.argv[2]))
-    case,nonce=sys.argv[1:];work=Path.cwd();U=N["U"]
+    case,nonce=sys.argv[1:]
+    if case=="foreign":N["require_self_foreign"]()
+    work=Path.cwd();U=N["U"]
     need(HERE==work/"runtime"/"source" and Path(sys.executable)==work/"runtime"/"python"/"python.exe")
     R=runpy.run_path(str(HERE/"windows-0111-restricted-access-observation.py"));api=R["APIs"]()
     locale=os.environ.get("RF_STANDARD_USER_LOCALE_LOADER_PROBE_0111","false")=="true";need((case=="locale") is locale)
@@ -41,7 +43,7 @@ def main():
         elif case=="baseline":
             raw,failed=C["collect_bound"](env,nonce,lambda raw,n,**kw:collect(raw,n,native_layout=True,**kw))
         else:
-            typed=env["claim"];need(G["exact"](typed,"harmlessClaim nativeClaim"))
+            typed=env["claim"];need(G["exact"](typed,"harmlessClaim nativeClaim") and typed["nativeClaim"]["schema"]==3)
             native=typed["nativeClaim"];harmless=typed["harmlessClaim"]
             need(native["nonce"]==harmless["nonce"]==nonce and native["childToken"]==harmless["token"])
             preflight=collect(G["canonical"](harmless),nonce,verify_profile=True,native_layout=True);proof=json.loads(preflight);need(preflight==G["canonical"](proof))
@@ -59,7 +61,7 @@ def main():
             expected={"recipeHead":os.environ["GITHUB_SHA"],"recipeTree":os.environ["RF_EXPECTED_RECIPE_TREE"],"runId":int(os.environ["GITHUB_RUN_ID"]),"nonce":nonce}
             actual=N["actual_foreign_case"](native,expected,plan,work,proof,manifest,api)
             raw=G["canonical"](actual);failed=False
-        C["write_owned_result"](api,result,raw,env)
+        C["write_owned_result"](api,result,raw,env,**({"self_foreign":True} if case=="foreign" else {}))
     if failed:raise SystemExit(2)
 if __name__=="__main__":
     try:main()

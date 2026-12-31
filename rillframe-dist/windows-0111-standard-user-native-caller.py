@@ -92,6 +92,8 @@ def layout_step(base,runner,env):
     step={**base,"runAttempt":1,"jobName":"observe-windows-0111-producer","stepName":"Separate current CPWL native-layout preflight","outcome":"success","receiptSha256":sha(raw)}
     return raw,step
 def foreign_series():
+    N["require_self_foreign"]()
+    D=runpy.run_path(str(HERE/"windows-0111-source-compile-diagnostic.py"));D["require_source_first_pins"](D["source_first_policy"]())
     need(os.environ.get("RF_STANDARD_USER_LOCALE_LOADER_PROBE_0111","false")=="false" and os.environ.get("RF_COMPOSITE_LAYOUT_PROBE_0111","false")=="false")
     observer,base,runner=identity();policy=G["require_native_admission"](os.environ);raw,step=layout_step(base,runner,os.environ)
     # Only the one same-job producer work root and canonical plan; no arbitrary
@@ -113,7 +115,7 @@ def foreign_series():
         scope=expected(base,policy);need(scope["nonce"] not in seen);seen.add(scope["nonce"])
         intent=N["foreign_intent"](plan,scope,case,work,sha(source_raw))
         try:
-            row=P["run_preflight"](effective,scope,native_layout=True,native_intent=intent);P["validate_typed_foreign_pending"](row,scope,intent)
+            row=P["run_preflight"](effective,scope,native_layout=True,native_intent=intent);P["validate_self_typed_foreign_pending"](row,scope,intent)
             root=row["job"]["rootIdentitySha256"];user=row["account"]["userSidSha256"]
             need(root not in roots and user not in users and not (runner/("rf-standard-preflight-"+scope["nonce"])).exists());roots.add(root);users.add(user);status=0
         except Exception as problem:

@@ -11,9 +11,12 @@ MODE="RF_PRODUCT_FULLPATH_REPLAY_0111"
 POLICY_ENV="RF_PRODUCT_LINK_JOB_POLICY_JSON"
 TARGET="x86_64-pc-windows-msvc"
 SOURCE_SHA_ENV="RF_PRODUCT_SOURCE_FIRST_SHA256"
-OWNER_SHA="e0182814aa94c78ed761c14072d9473b81e9a1b942b491d40807239e08441804"
-SEAM_SHA="b42f5bd1adf553978cdda2817464c648bc94480ed75ceac164c944764ad0c1b8"
-FINAL_SHA="3792b38be67ad55a9193b95fa5bbaf603cbd468f2609773db656350f5a9ef3a2"
+OWNER_SHA="5366a3b056372171a83323a476cb0dbf3e0c65aea902d733597cc44c0e0ff42e"
+SEAM_SHA="2f1b8042f9068257385e354925cca6487d0fc256a14e4a8edf85fb4da40226c6"
+FINAL_SHA="4c67abe24c8014aaf11b5930a27fa6d536bae9fbe174fe22d9258e9235192af9"
+DEBUG_PLAN_SHA="fd89f4c972a784ed2fe0b1c913ad26c2e838862355c7979263fd288c79923748"
+DEBUG_ROUTE_SHA="5164174768206d2d7867a2aaf02b029012b334b5b7dff8022628eca83dcab777"
+DEBUG_VALIDATION_SHA="45e0897f421cc226c16a04a6637f3af2ffa5b4d8f436eb3d741e9e10660398db"
 
 def need(ok,why):
     if not ok:raise ValueError(why)
@@ -29,12 +32,12 @@ def admit_route(env):
     # planner literal, tiny witness, seam literal and source pins must all pass.
     need(env.get(MODE)=="true","product root route not selected")
     O=exact_source("windows-0111-product-owned-link.py",OWNER_SHA)
-    need(O["APPROVED_PRODUCT_JOB_SHA256"] is not None,"PRODUCT_JOB_DORMANT")
+    need(O["APPROVED_PRODUCT_JOB_SHA256"] is not None and O["APPROVED_DEBUG_PRODUCT_JOB_SHA256"] is not None,"PRODUCT_JOB_DORMANT")
     text=env.get(POLICY_ENV);need(type(text) is str and 0<len(text)<=32768,"exact product job material policy")
     try:policy=json.loads(text)
     except (TypeError,ValueError):raise ValueError("exact product job material policy") from None
     need(body(policy).decode("ascii")==text,"canonical product job material policy")
-    O["policy_gate"](policy,env);O["exact_recipe"](policy,env)
+    O["policy_gate"](policy,env);need(policy.get("schema")==2 and policy.get("debugPlanSha256")==DEBUG_PLAN_SHA,"exact V2 product route, no legacy fallback");O["exact_recipe"](policy,env)
     S=exact_source("windows-0111-product-fullpath-seam.py",SEAM_SHA);raw=(HERE/S["TINY_FILE"]).read_bytes();S["admit"](raw,policy["linker"])
     F=exact_source("windows-0111-final-link-proof.py",FINAL_SHA)
     return O,S,F,policy,raw
@@ -143,7 +146,15 @@ def parent_source_recheck(env,lease,root,work,target,held):
 def run_product_root(env,args,linker,scratch,target,actual,mapped,receipt,api,legacy_held):
     # Called inside F.invoke's existing held linker/response/archive/ancestor
     # scope. Re-admit before consulting any caller-supplied handle or path.
-    O,S,F,policy,tiny=admit_route(env);P=S["P"];work=receipt.parent.parent;cwd=str(F["canonical"](Path.cwd()));effective=dict(env)
+    O,S,F,policy,tiny=admit_route(env)
+    if policy.get("schema")==2:
+        D=exact_source("windows-0111-product-debug-plan.py",DEBUG_PLAN_SHA)
+        D["basis"]((HERE/D["TINY_FILE"]).read_bytes())
+        J=exact_source("windows-0111-product-debug-route.py",DEBUG_ROUTE_SHA)
+        return J["run"](globals(),O,S,F,D,policy,tiny,dict(env),args,linker,scratch,target,actual,mapped,receipt,api,legacy_held)
+    # Only historical reviewed pure/legacy paths retain this implementation;
+    # actual current admit_route explicitly forbids schema-1 fallback.
+    P=S["P"];work=receipt.parent.parent;cwd=str(F["canonical"](Path.cwd()));effective=dict(env)
     exact_product_paths(F,effective,work,target,scratch,receipt,mapped,cwd)
     source_sha=exact_env(effective,SOURCE_SHA_ENV)
     need(len(source_sha)==64 and all(c in "0123456789abcdef" for c in source_sha),"exact parent source-first receipt SHA")
@@ -223,6 +234,14 @@ def verify_local_receipt(raw,dll,map_meta,log,env):
     need(type(raw) is bytes and 0<len(raw)<=4<<20,"bounded product replay receipt")
     r=json.loads(raw);need(raw==body(r)+b"\n","canonical product replay receipt")
     need(r["scope"]=="REVIEW_REQUIRED_SECOND_HELD_INPUT_PROJECTION_NOT_RELEASE" and r["strictBinaryBytesEqual"] is r["actualOwnerRouteObserved"] is True and r["firstDll"]==r["secondDll"]==dll and r["firstMap"]==map_meta and r["firstManagedClaim"]["stdout"]==log,"actual first product/second replay binding")
+    if POLICY_ENV in env:
+        material=json.loads(env[POLICY_ENV])
+        need(body(material).decode("ascii")==env[POLICY_ENV] and material.get("schema")==r.get("schema")==2 and material.get("debugPlanSha256")==DEBUG_PLAN_SHA,"exact current V2 local receipt policy, no fallback")
+    if r.get("schema")==2:
+        D=exact_source("windows-0111-product-debug-plan.py",DEBUG_PLAN_SHA)
+        V=exact_source("windows-0111-product-debug-validation.py",DEBUG_VALIDATION_SHA)
+        need(V["validate_debug"](r,D),"exact local debug product validation")
+    else:need(r.get("schema")==1,"exact historical product sidecar version")
     for claim,tag in ((r["firstManagedClaim"],"first"),(r["secondManagedClaim"],"second")):
         if claim["controlledAuxiliaryDrain"]:
             out=claim["controlledAuxiliaryProof"]["postOutput"];need(all(out[k]==r[tag+suffix] for k,suffix in (("dll","Dll"),("map","Map"),("rsp","Rsp"))),"exact local controlled output binding")

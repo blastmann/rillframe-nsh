@@ -11,8 +11,10 @@ class Transport(unittest.TestCase):
     for env in ({T["POLICY"]:"{}"},{T["MODE"]:"invalid"},{T["MODE"]:"true"},{T["MODE"]:"true","RF_STANDARD_USER_NATIVE_0111":"true",T["POLICY"]:"{}"}):
         with self.assertRaises(ValueError):T["workflow_policy"](env,"a"*40,"b"*40)
     env={T["MODE"]:"true","RF_STANDARD_USER_NATIVE_0111":"true"}
-    raw=(HERE/"windows-0111-product-controlled-material-proposal.json").read_bytes();self.assertEqual(T["workflow_policy"](env,"a"*40,"b"*40),T["_policy_from_tracked"](raw,"a"*40,"b"*40))
+    raw=(HERE/T["MATERIAL_FILE"]).read_bytes();self.assertEqual(T["workflow_policy"](env,"a"*40,"b"*40),T["_policy_from_tracked"](raw,"a"*40,"b"*40))
     with patch.dict(T["workflow_policy"].__globals__,{"ordinary":lambda *_:b"null\n"}),self.assertRaisesRegex(ValueError,"PRODUCT_JOB_MATERIAL_DORMANT"):T["workflow_policy"](env,"a"*40,"b"*40)
+    old=(HERE/"windows-0111-product-controlled-material-proposal.json").read_bytes()
+    with patch.dict(T["workflow_policy"].__globals__,{"ordinary":lambda *_:old}),self.assertRaisesRegex(ValueError,"no fallback"):T["workflow_policy"](env,"a"*40,"b"*40)
  def test_only_exact_canonical_tracked_shape_gets_current_head_tree(self):
     keys="schema scope linker gitExecutable imagePins maxSeconds maxMembers controlledAuxiliaryAllowed releaseAuthorized".split()
     template={k:None for k in keys};raw=T["body"](template)+b"\n"

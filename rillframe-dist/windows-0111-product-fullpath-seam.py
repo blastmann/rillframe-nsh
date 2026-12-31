@@ -10,7 +10,7 @@ TINY_SHA="6e01f7828774fde461a1aa62b6d053e4b15a71ff807d09084a4d5bfba9f88a09"
 TINY_FILE="windows-0111-tiny-fullpath-actual-pass-52907964478.json"
 PLANNER_SHA="e1463b2cc25864148375bb307ee0c30a5959b3c39be0780cb1e8094a56c1ce69"
 OWNER_ADMISSION_SHA256="2414914e50593dd6f7bae40687f87b76dc67f2442c138a6aff7a00af03376456"
-CONTROLLED_LEAF_SHA="198ae61c25ac626eb68186ccf3f2e5f967d542560b710d9894343c1e54917a99"
+CONTROLLED_LEAF_SHA="957e73ffbced5789acea845100939a972ab735f66348d59580542a8d20bd6ccc"
 ORIGIN={"repository":"blastmann/rillframe-nsh","run":52907964478,"job":163804125616,"attempt":1,"artifact":18308087699,"archiveBytes":6073,"archiveSha256":"dba2b0ac244b115d4c4d7c3a80352e37e0665640c1f9a9a8254b83d3bf4e7cd9","recipe":"ad73011622e7132997c179ba9bee7bfd47f7457b","tree":"82b9b6e5021c2682d2ec2140d7b9392e03a392cb","workflow":".github/workflows/rillframe-windows-desktop-release-r2.yml","artifactName":"nsh-windows-0111-tiny-link-format-only","member":"format-evidence.json"}
 ROLES=("root-entry","guard-archive","msvc-vcruntime","msvc-msvcrt","sdk-ucrt")
 TAGS={"guard","entry","archive","archive-symbols","object-symbols","link","imports"}
@@ -59,7 +59,7 @@ def admit(raw,actual_linker):
     P["require_admitted"](actual_linker,TINY_SHA)
     need(actual_linker==witness["linker"],"exact tiny pinned LINK")
     return witness
-def validate_managed_link(row,argv,linker,context_sha):
+def validate_managed_link(row,argv,linker,context_sha,*,debug=False):
     # Future actual managed owner must construct these observations from live
     # process/Job evidence. Never admit a tiny proof or inferred child exit.
     keys="scope argvSha256 executionContextSha256 linker rootIdentitySha256 assignedBeforeResume rootExitCode jobTotal jobActive allLifetimeMembersObserved stdoutEof stderrEof stdout stderr naturalDrain forcedTermination controlledAuxiliaryDrain authority"
@@ -74,7 +74,7 @@ def validate_managed_link(row,argv,linker,context_sha):
     if controlled:
         Ctl=controlled_leaf();proof=row["controlledAuxiliaryProof"];Ctl["actual_basis"]()
         need(row["jobTotal"]==3 and row["forcedTermination"] is True and row["naturalDrain"] is False,"separate product controlled outcome")
-        Ctl["checked_proof"](proof,proof["identitySha256"],product=True)
+        Ctl["checked_proof"](proof,proof["identitySha256"],product=True,debug=debug)
         need(proof["identitySha256"]!=row["rootIdentitySha256"],"auxiliary cannot be root")
     else:need(row["naturalDrain"] is True and row["forcedTermination"] is row["controlledAuxiliaryDrain"] is False,"no unknown drain")
     need(meta(row["stdout"],16<<20,True) and meta(row["stderr"],16<<20,True) and row["stderr"]["bytes"]==0,"bounded complete root streams")

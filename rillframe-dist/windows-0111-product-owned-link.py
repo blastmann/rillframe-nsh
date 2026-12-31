@@ -7,11 +7,13 @@ from contextlib import ExitStack
 from pathlib import Path
 HERE=Path(__file__).resolve().parent
 APPROVED_PRODUCT_JOB_SHA256="4d2c7c8ad2c1e5b7664903150eddea2c6467d765cc3e71658cf545c02cc7aec5"
+APPROVED_DEBUG_PRODUCT_JOB_SHA256="dcccea67943516041ce422b2ee886f1b35e389f7f4adc3935657d1381e34bbfb"
+DEBUG_PRODUCT_PLAN_SHA="fd89f4c972a784ed2fe0b1c913ad26c2e838862355c7979263fd288c79923748"
 DEBUG_PDB_FIXTURE_SOURCE_SHA="c2d274f0cbaaa7a142be589284b7cacae111ea3df674e4b74122eedd80360757"
 MANAGED_PROBE_SOURCE_SHA="561736e78ae46d7c229227175f4ccee19d2554f229c14836f67ce3d500d53f7a"
-CONTROLLED_LEAF_SHA="198ae61c25ac626eb68186ccf3f2e5f967d542560b710d9894343c1e54917a99"
-SEAM_SHA="b42f5bd1adf553978cdda2817464c648bc94480ed75ceac164c944764ad0c1b8"
-DEPENDENCIES={"windows-0111-owned-fixture-capture.py":"a697b8bc58c6e8804973498b27cbc11f24252b411cb522d3a31f810a3a8a8356","windows-0111-held-signature-observation.py":"db38285d102bb59c5666a70d1e92602c8613dc28decd170c034dd76cb6de812b","windows-0111-native-host-preflight.py":"1ed5197811d1447d0adc8b43df1b0d2acefa520fb9dff84ee4fc05cbdef56615","windows-0111-final-link-proof.py":"3792b38be67ad55a9193b95fa5bbaf603cbd468f2609773db656350f5a9ef3a2"}
+CONTROLLED_LEAF_SHA="957e73ffbced5789acea845100939a972ab735f66348d59580542a8d20bd6ccc"
+SEAM_SHA="2f1b8042f9068257385e354925cca6487d0fc256a14e4a8edf85fb4da40226c6"
+DEPENDENCIES={"windows-0111-owned-fixture-capture.py":"a697b8bc58c6e8804973498b27cbc11f24252b411cb522d3a31f810a3a8a8356","windows-0111-held-signature-observation.py":"db38285d102bb59c5666a70d1e92602c8613dc28decd170c034dd76cb6de812b","windows-0111-native-host-preflight.py":"1ed5197811d1447d0adc8b43df1b0d2acefa520fb9dff84ee4fc05cbdef56615","windows-0111-final-link-proof.py":"4c67abe24c8014aaf11b5930a27fa6d536bae9fbe174fe22d9258e9235192af9"}
 HOST_RECEIPT="windows-0111-host-git-core-actual-52971651576.json"
 HOST_RECEIPT_SHA256="b231985e45a0ad70e855e077c60361db5f03be48479ae6064c0917490b827f94"
 HOST_SOURCE_SHA256="0db5eaa02fc3155af9e4fcc3122c3139a9a361f714d645edb8ff41305e14da59"
@@ -46,10 +48,13 @@ def exact_host_git_pin(pin=_NO_PIN):
 def policy_gate(policy,env):
     # Policy supplied from future reviewed source literal only. No automatic
     # inheritance of the tiny signature or cleanup policy.
-    need(APPROVED_PRODUCT_JOB_SHA256 is not None and type(policy) is dict and sha(body({k:v for k,v in policy.items() if k not in ("recipe","tree")}))==APPROVED_PRODUCT_JOB_SHA256,"PRODUCT_JOB_DORMANT")
+    debug=type(policy) is dict and policy.get("schema")==2
+    pin=APPROVED_DEBUG_PRODUCT_JOB_SHA256 if debug else APPROVED_PRODUCT_JOB_SHA256
+    need(pin is not None and type(policy) is dict and sha(body({k:v for k,v in policy.items() if k not in ("recipe","tree")}))==pin,"PRODUCT_JOB_DORMANT")
+    if debug:need(policy.get("debugPlanSha256")==DEBUG_PRODUCT_PLAN_SHA and policy.get("controlledAuxiliaryAllowed") is True,"exact debug product owner policy")
     keys="schema scope recipe tree linker gitExecutable imagePins maxSeconds maxMembers controlledAuxiliaryAllowed releaseAuthorized"
     controlled=policy.get("controlledAuxiliaryAllowed") is True
-    need(exact(policy,keys+(" systemConsole controlledReceiptSha256" if controlled else "")) and policy["schema"]==1 and policy["scope"]=="EXACT_DORMANT_PRODUCT_LINK_JOB" and type(policy["controlledAuxiliaryAllowed"]) is bool and policy["releaseAuthorized"] is False,"product job policy")
+    need(exact(policy,keys+(" systemConsole controlledReceiptSha256" if controlled else "")+(" debugPlanSha256" if debug else "")) and policy["schema"]==(2 if debug else 1) and policy["scope"]=="EXACT_DORMANT_PRODUCT_LINK_JOB" and type(policy["controlledAuxiliaryAllowed"]) is bool and policy["releaseAuthorized"] is False,"product job policy")
     if controlled:
         Ctl=load_exact("windows-0111-product-controlled-evidence.py",CONTROLLED_LEAF_SHA)
         M=load_exact("windows-0111-product-managed-probe.py",MANAGED_PROBE_SOURCE_SHA)
@@ -284,7 +289,7 @@ def exact_recipe(policy,env):
     git("diff","--quiet","--no-ext-diff","--no-textconv","HEAD","--","rillframe-dist")
     # Do not rely on index assume-unchanged/skip-worktree bits for crucial
     # executable source; compare each local byte object to the tracked commit.
-    names=("observe-windows-0111-producer.py","windows-0111-product-owned-link.py","windows-0111-product-root-route.py","windows-0111-final-link-proof.py","windows-0111-product-fullpath-seam.py","windows-0111-product-fullpath-replay-plan.py","windows_0111_fullpath_rsp.py","windows-0111-source-compile-diagnostic.py","windows-0111-source-compile-diagnostic-capture.py","windows-0111-source-first-composite.py","windows-0111-standard-user-native-runtime.py","windows-0111-standard-user-native-caller.py","windows-0111-source-import-exact-acceptance.py","windows-0111-same-run-native.py","observe-windows-desktop-prelink.py","project-windows-desktop-link-witness.py","windows-0111-owned-fixture-capture.py","windows-0111-held-signature-observation.py","windows-0111-native-host-preflight.py","windows-0111-v6-validation.py","windows-0111-product-replay-validation.py","windows-0111-product-evidence-transport.py","windows-0111-product-job-material.json",HOST_RECEIPT,"windows-0111-host-git-core-validation.py","windows-0111-host-git-core-observation.py")
+    names=("observe-windows-0111-producer.py","windows-0111-product-owned-link.py","windows-0111-product-root-route.py","windows-0111-final-link-proof.py","windows-0111-product-fullpath-seam.py","windows-0111-product-fullpath-replay-plan.py","windows_0111_fullpath_rsp.py","windows-0111-source-compile-diagnostic.py","windows-0111-source-compile-diagnostic-capture.py","windows-0111-source-first-composite.py","windows-0111-standard-user-native-runtime.py","windows-0111-standard-user-native-caller.py","windows-0111-source-import-exact-acceptance.py","windows-0111-same-run-native.py","observe-windows-desktop-prelink.py","project-windows-desktop-link-witness.py","windows-0111-owned-fixture-capture.py","windows-0111-held-signature-observation.py","windows-0111-native-host-preflight.py","windows-0111-v6-validation.py","windows-0111-product-replay-validation.py","windows-0111-product-evidence-transport.py","windows-0111-product-job-material.json","windows-0111-product-debug-job-material.json","windows-0111-product-debug-plan.py","windows-0111-product-debug-route.py","windows-0111-product-debug-validation.py","windows_0111_product_debug_identity.py","windows-0111-product-debug-fixture-actual-53030199545.json",HOST_RECEIPT,"windows-0111-host-git-core-validation.py","windows-0111-host-git-core-observation.py")
     if policy.get("controlledAuxiliaryAllowed") is True:names+=("windows-0111-product-controlled-evidence.py","windows-0111-product-controlled-tiny-52988818175.json","windows-0111-product-managed-probe.py","windows-0111-system32-conhost-signed-metadata-52982183757.json","windows-0111-pe-review.py")
     for name in names:
         local=ordinary_path(HERE/name,False);oid=git("rev-parse",dist+":"+name)
@@ -333,8 +338,8 @@ def search_binding(first_args,second_args,env,cwd,roots,held_directories,canonic
     return binding
 # Both public entries run their own exact admission before the shared *local*
 # launcher. No exported helper can be invoked with arbitrary executable/argv.
-def capture_product_link(policy,env,linker_path,role,original_argv,original_responses,first_binding,scratch,work,target,actual_out,map_path,cwd,roots,held_directories,first_context_sha,direct_held,recovered_held,second_argument,deadline):
-    return _managed_entry("product",(policy,env,linker_path,role,original_argv,original_responses,first_binding,scratch,work,target,actual_out,map_path,cwd,roots,held_directories,first_context_sha,direct_held,recovered_held,second_argument,deadline))
+def capture_product_link(policy,env,linker_path,role,original_argv,original_responses,first_binding,scratch,work,target,actual_out,map_path,cwd,roots,held_directories,first_context_sha,direct_held,recovered_held,second_argument,deadline,debug_context=None):
+    return _managed_entry("product",(policy,env,linker_path,role,original_argv,original_responses,first_binding,scratch,work,target,actual_out,map_path,cwd,roots,held_directories,first_context_sha,direct_held,recovered_held,second_argument,deadline,debug_context))
 def capture_probe_fixture(env):
     return _managed_entry("probe",(env,))
 def capture_debug_pdb_fixture(env):
@@ -499,14 +504,42 @@ def _managed_entry(kind,args):
         return P["run_fixture"](globals(),*args,capture_owned=capture_owned)
     raise ValueError("unknown exact managed Job route")
 
-def _capture_product_link(policy,env,linker_path,role,original_argv,original_responses,first_binding,scratch,work,target,actual_out,map_path,cwd,roots,held_directories,first_context_sha,direct_held,recovered_held,second_argument,deadline,*,capture_owned):
+def debug_output_directory_snapshot(names):
+    """Bounded immediate owned output-parent inventory, never raw disclosure."""
+    parents={Path(n).parent for n in names.values()};result={}
+    for parent in parents:
+        entries=set()
+        for q in parent.iterdir():
+            need(len(entries)<16384 and q.name.casefold() not in entries,"bounded exact debug output directory")
+            entries.add(q.name.casefold())
+        result[parent]=entries
+    return result
+def debug_output_directory_check(names,before):
+    after=debug_output_directory_snapshot(names)
+    expected={parent:{Path(n).name.casefold() for n in names.values() if Path(n).parent==parent} for parent in before}
+    need(set(before)==set(after) and all(not (before[p]&expected[p]) and after[p]==before[p]|expected[p] for p in before),"exact six newly created debug output roles, no extra directory entries")
+    return True
+def _capture_product_link(policy,env,linker_path,role,original_argv,original_responses,first_binding,scratch,work,target,actual_out,map_path,cwd,roots,held_directories,first_context_sha,direct_held,recovered_held,second_argument,deadline,debug_context=None,*,capture_owned):
     # No APIs, native imports, file reads or callbacks before dormant gate.
     policy_gate(policy,env);run_env=dict(env);policy_fixed=body(policy)
+    need(type(policy) is dict,"exact product owner policy shape")
+    debug=policy.get("schema")==2
+    need((debug_context is None and not debug) or (debug and exact(debug_context,"debuggerHeld compilerHeld outputStack outputHandles firstOutputHandles") and type(debug_context["outputStack"]) is ExitStack and type(debug_context["outputHandles"]) is dict and not debug_context["outputHandles"] and type(debug_context["firstOutputHandles"]) is dict),"exact product debug owner context")
     need(os.name=="nt" and role in ("first","second"),"exact Windows product role")
     git=exact_recipe(policy,env)
     S=load_exact("windows-0111-product-fullpath-seam.py",SEAM_SHA);S["admit"]((HERE/S["TINY_FILE"]).read_bytes(),policy["linker"]);P=S["P"]
     expanded,binding=S["expand_held"](original_argv,original_responses,scratch);need(binding==first_binding,"first argv/held response changed")
-    plan=S["P"]["plan"](expanded,work,target,actual_out,map_path,env);context=S["execution_binding"](cwd,env,roots,held_directories);need(context==first_context_sha,"first cwd/env/roots changed")
+    # Debug plan is selected solely by the separately pinned V2 policy.
+    D=load_exact("windows-0111-product-debug-plan.py",DEBUG_PRODUCT_PLAN_SHA) if debug else None
+    F=load_exact("windows-0111-final-link-proof.py",DEPENDENCIES["windows-0111-final-link-proof.py"]) if debug else None
+    if debug:
+        compiler=F["canonical"](Path(env["RUSTC"]));need(compiler.name.casefold()=="rustc.exe" and compiler.parent.name=="bin","exact current Rust compiler for debugger hold")
+        sysroot=str(F["canonical"](compiler.parent.parent));dbg=debug_context["debuggerHeld"]
+        debug_binding=D["debugger_holds"](sysroot,dbg,deadline=deadline)
+        compiler_held=debug_context["compilerHeld"];need(str(compiler_held["path"])==str(compiler),"exact current compiler hold")
+        plan=D["debug_plan"](expanded,work,target,actual_out,map_path,env,sysroot,debug_binding)
+    else:plan=S["P"]["plan"](expanded,work,target,actual_out,map_path,env)
+    context=S["execution_binding"](cwd,env,roots,held_directories);need(context==first_context_sha,"first cwd/env/roots changed")
     search=search_binding(plan["firstExpandedProjection"],plan["secondArgs"],env,cwd,roots,held_directories,S["P"]["path"])
     if role=="first":
         need(second_argument is None,"first must not supply replay argument response");argv=[*original_argv,plan["firstExtraOption"]];replay_binding=None
@@ -575,10 +608,47 @@ def _capture_product_link(policy,env,linker_path,role,original_argv,original_res
             need(route["input_roots"](F,env,linker,Path(target),Path(scratch))==roots,"actual canonical LIB roles changed")
             need(search_binding(plan["firstExpandedProjection"],plan["secondArgs"],env,cwd,roots,held_directories,S["P"]["path"])==search,"product search scope changed")
             if role=="second":need(S["held_argument_response"](second_argument,plan)==replay_binding,"product second argument response changed")
+            if debug:
+                live_hold(str(compiler),compiler_held)
+                for n,h in dbg.items():live_hold(n,h)
+                need(D["debugger_holds"](sysroot,dbg,deadline=deadline)==debug_binding,"exact current debugger identity changed")
+                if role=="first":D["physical_roles_disjoint"](direct_held,dbg,original_responses,{"compiler":compiler_held})
+                else:
+                    for k,h in debug_context["firstOutputHandles"].items():live_hold(plan["firstOutputs"][k],h)
+                    D["physical_roles_disjoint"](recovered_held,dbg,original_responses,debug_context["firstOutputHandles"],{"argumentResponse":second_argument,"compiler":compiler_held})
+        if debug:
+            need((role=="first" and not debug_context["firstOutputHandles"]) or (role=="second" and set(debug_context["firstOutputHandles"])==set(D["FILE_ROLES"])),"exact prior six output role")
+            D["physical_roles_disjoint"](direct_held,dbg,original_responses,{"compiler":compiler_held})
         before_after()
-        output_handles={}
+        output_handles=debug_context["outputHandles"] if debug else {}
+        debug_baseline=debug_output_directory_snapshot(plan[role+"Outputs"]) if debug else None
         def controlled_outputs():
             before_after()
+            if debug:
+                names=plan[role+"Outputs"]
+                debug_output_directory_check(names,debug_baseline)
+                for out_role,name in names.items():
+                    path=F["canonical"](Path(name));need(str(path)==name,"exact canonical debug product output")
+                    if out_role not in output_handles:
+                        output_handles[out_role]=debug_context["outputStack"].enter_context(F["held_identity"](api,path,limit=D["CAPS"][out_role],read_at=out_role in ("dll","pdb")))
+                    live_hold(name,output_handles[out_role])
+                groups=[direct_held if role=="first" else recovered_held,dbg,original_responses,output_handles,{"compiler":compiler_held}]
+                if role=="second":groups.extend((debug_context["firstOutputHandles"],{"argumentResponse":second_argument}))
+                D["physical_roles_disjoint"](*groups)
+                snapshot=D["output_snapshot"](plan,role,output_handles,deadline=deadline)
+                # Preserve independent PE/MAP and import/EXP shape checks. PDB
+                # reads bounded stream metadata only; full hashes are separate.
+                raw={k:b"".join(output_handles[k]["chunks"]()) for k in ("dll","map","rsp")}
+                need(all(D["F"]["meta"](v)==snapshot[k]["meta"] for k,v in raw.items()),"exact held debug product output bytes")
+                pe=load_exact("windows-0111-pe-review.py","9c1c0795a1e379d85e1f75caed0e8ffb32f83ae73c68677fb5121e6b391cff46")
+                pe["inspect"](raw["dll"],observe_imports=True);P["F"]["map_origins"](raw["map"])
+                rows=D["typed_rsp"](raw["rsp"],plan,roots,{n:h["meta"] for n,h in direct_held.items()})
+                if role=="second":need({n for kind,_,n in rows if kind=="linked"}==set(recovered_held),"exact debug recovered linked hold set")
+                need(next(output_handles["implib"]["chunks"]()).startswith(b"!<arch>\n") and output_handles["exp"]["meta"]["bytes"]>=20 and next(output_handles["exp"]["chunks"]())[:2]==b"d\x86","exact debug import/EXP format")
+                pair=D["I"]["observe_pair"](output_handles["dll"]["read_at"],snapshot["dll"]["meta"]["bytes"],output_handles["pdb"]["read_at"],snapshot["pdb"]["meta"]["bytes"])
+                need(pair["pdbMatchesCodeview"] is True and len(pair["repro"])==1,"exact current debug pair before auxiliary completion")
+                need(D["output_snapshot"](plan,role,output_handles,deadline=deadline)==snapshot,"exact debug output bytes changed")
+                return {k:v["meta"] for k,v in snapshot.items()}
             names={"dll":str(actual_out) if role=="first" else plan["secondOutput"],"map":str(map_path) if role=="first" else plan["secondMap"],"rsp":plan["firstRsp" if role=="first" else "secondRsp"]}
             expected=set(plan["firstOutputs" if role=="first" else "secondOutputs"])
             if role=="second":expected.remove(plan["secondResponsePath"])
@@ -605,6 +675,7 @@ def _capture_product_link(policy,env,linker_path,role,original_argv,original_res
         if controlled:
             result,raw,err,member_rows=capture_owned(policy,run_env,argv,cwd,images,api,T,linker,deadline,fixture_output=controlled_outputs,fixture_signature=controlled_signature)
             if result["controlledAuxiliaryDrain"]:need(controlled_outputs()==result["controlledAuxiliaryProof"]["postOutput"],"final product controlled held outputs")
+            elif debug:controlled_outputs()
         else:result,raw,err,member_rows=capture_owned(policy,run_env,argv,cwd,images,api,T,linker,deadline)
         before_after()
     # The Win32 capture returns only after exact natural or controlled accounting/EOF and all own
@@ -612,8 +683,8 @@ def _capture_product_link(policy,env,linker_path,role,original_argv,original_res
     result.update(scope="EXACT_PRODUCT_ROOT_MANAGED_LINK_ONLY",argvSha256=sha(body(argv)),executionContextSha256=context,linker=policy["linker"],authority=False)
     if controlled:
         result["productControlledBasisSha256"]=policy["controlledReceiptSha256"]
-        if result["controlledAuxiliaryDrain"]:load_exact("windows-0111-product-controlled-evidence.py",CONTROLLED_LEAF_SHA)["product_members"](result,member_rows,policy["linker"])
-    S["validate_managed_link"](result,argv,policy["linker"],context)
+        if result["controlledAuxiliaryDrain"]:load_exact("windows-0111-product-controlled-evidence.py",CONTROLLED_LEAF_SHA)["product_members"](result,member_rows,policy["linker"],debug=debug)
+    S["validate_managed_link"](result,argv,policy["linker"],context,debug=debug)
     need(len(member_rows)==result["jobTotal"] and len({r["identitySha256"] for r in member_rows})==len(member_rows),"exact retained member evidence count")
     return result,raw,err,member_rows
 

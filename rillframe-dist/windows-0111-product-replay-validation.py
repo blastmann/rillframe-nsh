@@ -4,14 +4,18 @@ Sanitized receipt equality is not independent process, source, relink or rights 
 import hashlib,json,re,runpy
 from pathlib import Path
 HERE=Path(__file__).resolve().parent
-PRODUCT_REVIEW_POLICY_SHA256="f44807b65ec29697262d0bee05ad1749ee2f9965ad946c8034ef8a0ec3fdf3ad"
-CONTROLLED_LEAF_SHA="198ae61c25ac626eb68186ccf3f2e5f967d542560b710d9894343c1e54917a99"
+PRODUCT_REVIEW_POLICY_SHA256="63fec770e833451769738f69c672856387d7776e5fab74e1533977a2d5573885"
+CONTROLLED_LEAF_SHA="957e73ffbced5789acea845100939a972ab735f66348d59580542a8d20bd6ccc"
+DEBUG_PLAN_SHA="fd89f4c972a784ed2fe0b1c913ad26c2e838862355c7979263fd288c79923748"
+DEBUG_VALIDATION_SHA="45e0897f421cc226c16a04a6637f3af2ffa5b4d8f436eb3d741e9e10660398db"
 PINS={
-    "windows-0111-product-controlled-evidence.py":"198ae61c25ac626eb68186ccf3f2e5f967d542560b710d9894343c1e54917a99",
+    "windows-0111-product-debug-plan.py":DEBUG_PLAN_SHA,
+    "windows-0111-product-debug-validation.py":DEBUG_VALIDATION_SHA,
+    "windows-0111-product-controlled-evidence.py":"957e73ffbced5789acea845100939a972ab735f66348d59580542a8d20bd6ccc",
     "windows-0111-v6-validation.py":"83b6d99ca985da2f2ca56c4cc60ccedc30a91a1710ab792b21c6e9aa25abeba5",
-    "windows-0111-product-fullpath-seam.py":"b42f5bd1adf553978cdda2817464c648bc94480ed75ceac164c944764ad0c1b8",
+    "windows-0111-product-fullpath-seam.py":"2f1b8042f9068257385e354925cca6487d0fc256a14e4a8edf85fb4da40226c6",
     "windows-0111-source-compile-diagnostic.py":"668a6a724f37b0aca97f901abd88a07516898c76c592df206b7625ca07399693",
-    "windows-0111-product-root-route.py":"6ef83adbcadb129690c8d14b0603596b0ccd3eb14ac28e536693e5e4457dbd66",
+    "windows-0111-product-root-route.py":"20d60aed0735107a5b6aea81887fced77be2760219ed93bad07f02c4730228cc",
 }
 CAP=4<<20;MAX_FILES=1056;MAX_ROWS=16384
 NEGATIVE=("actualProcessProofVerified","nativeOwnerAdmissionVerified","firstImplicitPreheld","rawNamesIncluded","completeLinkedClosureVerified","sourceCorrespondenceVerified","cleanRelinkVerified","rightsApproved","retentionAuthorized","releaseAuthorized")
@@ -32,7 +36,7 @@ def canonical_receipt(raw,cap):
     need(type(raw) is bytes and 0<len(raw)<=cap,"bounded canonical product evidence")
     row=json.loads(raw);need(raw==body(row)+b"\n","canonical unique product receipt");return row
 
-def policy():return {"schema":1,"scope":"DORMANT_EXACT_PRODUCT_REPLAY_REVIEW_ONLY","dependencies":PINS,"productSchema":"windows-0111-direct-root-link-product-v2","maxReceiptBytes":CAP,"completeLinkedClosureVerified":False,"actualProcessProofVerified":False,"rightsApproved":False,"releaseAuthorized":False}
+def policy():return {"schema":1,"scope":"DORMANT_EXACT_PRODUCT_REPLAY_REVIEW_ONLY","dependencies":PINS,"productSchema":"windows-0111-direct-root-link-product-v2","sidecarSchema":2,"debugPlanSha256":DEBUG_PLAN_SHA,"maxReceiptBytes":CAP,"completeLinkedClosureVerified":False,"actualProcessProofVerified":False,"rightsApproved":False,"releaseAuthorized":False}
 def admit():
     need(PRODUCT_REVIEW_POLICY_SHA256 is not None and sha(body(policy()))==PRODUCT_REVIEW_POLICY_SHA256,"PRODUCT_REVIEW_DORMANT")
     out={}
@@ -42,7 +46,7 @@ def admit():
 
 def controlled_leaf():
     p=HERE/"windows-0111-product-controlled-evidence.py";need(sha(p.read_bytes())==CONTROLLED_LEAF_SHA,"exact product controlled leaf");return runpy.run_path(str(p))
-def checked_job(row,members,linker):
+def checked_job(row,members,linker,*,debug=False):
     controlled=row.get("controlledAuxiliaryDrain") is True
     basis="productControlledBasisSha256" in row
     if basis:need(row["productControlledBasisSha256"]==controlled_leaf()["RECEIPT_SHA"],"exact product controlled basis")
@@ -52,7 +56,7 @@ def checked_job(row,members,linker):
     need(all(row[k] is True for k in ("assignedBeforeResume","allLifetimeMembersObserved","stdoutEof","stderrEof")) and row["authority"] is False and meta(row["stdout"],16<<20,True) and meta(row["stderr"],16<<20,True) and row["stderr"]["bytes"]==0,"current product complete Job projection")
     if controlled:
         need(row["naturalDrain"] is False and row["forcedTermination"] is True,"distinct controlled product drain")
-        controlled_leaf()["product_members"](row,members,linker)
+        controlled_leaf()["product_members"](row,members,linker,debug=debug)
         return {m["identitySha256"] for m in members}
     need(row["naturalDrain"] is True and row["forcedTermination"] is row["controlledAuxiliaryDrain"] is False,"strict natural product drain")
     need(type(members) is list and len(members)==row["jobTotal"],"exact product member count")
@@ -73,11 +77,16 @@ def project(receipt,sidecar_raw,source_raw,graph_raw,layout_raw,step_raw,V,S,D,R
     direct=receipt["directRootLink"];tools=receipt["toolchainPreflight"];dll=receipt["dll"]
     need(type(dll) is dict and direct["schema"]=="windows-0111-direct-root-link-product-v2" and direct["productReplay"]==raw_meta(sidecar_raw),"exact current product PE/direct/sidecar digest")
     V["validate_product_direct_projection"](direct,tools,dll)
-    side=canonical_receipt(sidecar_raw,CAP);need(exact(side,SIDECAR_KEYS) and side["schema"]==1 and side["scope"]=="REVIEW_REQUIRED_SECOND_HELD_INPUT_PROJECTION_NOT_RELEASE" and side["strictBinaryBytesEqual"] is side["actualOwnerRouteObserved"] is True and all(side[k] is False for k in NEGATIVE),"exact product replay projection, no authority")
+    side=canonical_receipt(sidecar_raw,CAP);debug=side.get("schema")==2
+    need(exact(side,SIDECAR_KEYS+(" debugPlanSha256 debugObservation debuggerRows typedRows" if debug else "")) and side["schema"]==(2 if debug else 1) and side["scope"]=="REVIEW_REQUIRED_SECOND_HELD_INPUT_PROJECTION_NOT_RELEASE" and side["strictBinaryBytesEqual"] is side["actualOwnerRouteObserved"] is True and all(side[k] is False for k in NEGATIVE),"exact product replay projection, no authority")
+    if debug:
+        dp=HERE/"windows-0111-product-debug-plan.py";dv=HERE/"windows-0111-product-debug-validation.py"
+        need(sha(dp.read_bytes())==DEBUG_PLAN_SHA and sha(dv.read_bytes())==DEBUG_VALIDATION_SHA,"exact debug replay validation dependencies")
+        need(runpy.run_path(str(dv))["validate_debug"](side,runpy.run_path(str(dp))),"exact debug replay sidecar")
     need(side["firstDll"]==side["secondDll"]==direct["rootDll"]=={"bytes":dll["size"],"sha256":dll["sha256"]} and side["firstMap"]==direct["map"] and meta(side["secondMap"],64<<20) and meta(side["firstRsp"],16<<20) and meta(side["secondRsp"],16<<20),"same product PE/map/response digest")
     tiny=S["tiny_witness"]((HERE/S["TINY_FILE"]).read_bytes());need(side["tinyWitness"]==tiny,"exact limited tiny capability")
     link=tools["tools"]["link.exe"];linker={"bytes":link["size"],"sha256":link["sha256"],"version":link["version"]};need(linker==tiny["linker"],"current exact tiny-supported linker")
-    a,b=side["firstManagedClaim"],side["secondManagedClaim"];members1=checked_job(a,side["firstMembers"],linker);members2=checked_job(b,side["secondMembers"],linker)
+    a,b=side["firstManagedClaim"],side["secondManagedClaim"];members1=checked_job(a,side["firstMembers"],linker,debug=debug);members2=checked_job(b,side["secondMembers"],linker,debug=debug)
     need(a.get("productControlledBasisSha256")==b.get("productControlledBasisSha256"),"same reviewed product controlled basis")
     for claim,tag in ((a,"first"),(b,"second")):
         if claim["controlledAuxiliaryDrain"]:
@@ -89,7 +98,7 @@ def project(receipt,sidecar_raw,source_raw,graph_raw,layout_raw,step_raw,V,S,D,R
     for x,y in zip(args["responseRows"],observed["responseFiles"]):
         need(exact(x,"pathSha256 identitySha256 bytes sha256") and digest(x["pathSha256"]) and digest(x["identitySha256"]) and {k:x[k] for k in ("bytes","sha256")}=={k:y[k] for k in ("bytes","sha256")},"same ordered original response bytes")
     need(len({x["pathSha256"] for x in args["responseRows"]})==len(args["responseRows"]) and exact(side["secondArgumentResponse"],"bytes sha256 identitySha256") and meta({k:side["secondArgumentResponse"][k] for k in ("bytes","sha256")},16<<20) and digest(side["secondArgumentResponse"]["identitySha256"]),"exact second argument response projection")
-    roles=S["P"]["F"]["ROLES"];suffixes=S["P"]["F"]["SUFFIXES"];rows=side["inputRows"];seen={};total=0
+    roles=S["P"]["F"]["ROLES"]|({"msvc-atlmfc-lib"} if debug else set());suffixes=S["P"]["F"]["SUFFIXES"];rows=side["inputRows"];seen={};total=0
     need(type(rows) is list and 1<=len(rows)<=MAX_ROWS,"bounded ordered recovered input rows")
     for i,x in enumerate(rows):
         need(exact(x,"ordinal pathSha256 role suffix bytes sha256 physicalIdentitySha256 sourceEvidenceSha256") and type(x["ordinal"]) is int and x["ordinal"]==i and x["role"] in roles and x["suffix"] in suffixes and digest(x["pathSha256"]) and digest(x["physicalIdentitySha256"]) and meta({k:x[k] for k in ("bytes","sha256")},512<<20) and x["sourceEvidenceSha256"] is None,"ordered recovered input evidence without source inference")
@@ -108,8 +117,10 @@ def project(receipt,sidecar_raw,source_raw,graph_raw,layout_raw,step_raw,V,S,D,R
     proof={"receiptSha256":sha(source_raw),"graphSha256":sha(graph_raw),"layoutReceiptSha256":sha(layout_raw),"layoutStepSha256":sha(step_raw),**identity}
     need(side["sourceFirst"]==proof,"exact same-source product replay binding")
     R["verify_local_receipt"](sidecar_raw,direct["rootDll"],direct["map"],direct["linkerDiagnostic"],{R["SOURCE_SHA_ENV"]:proof["receiptSha256"],"RF_EXPECTED_RECIPE_SHA":identity["recipeHead"],"RF_EXPECTED_RECIPE_TREE":identity["recipeTree"],"GITHUB_RUN_ID":str(identity["runId"])})
-    return {"schema":1,"scope":"PRODUCT_REPLAY_STRUCTURAL_REVIEW_REQUIRED","sourceFirst":proof,"sidecar":raw_meta(sidecar_raw),"directRootDll":direct["rootDll"],"firstMap":direct["map"],"secondMap":side["secondMap"],"orderedInputRows":len(rows),"uniqueInputs":len(seen),"originalArgumentDigestMatched":True,"rawArgumentsRecomputed":False,**dict.fromkeys(NEGATIVE,False)}
+    result={"schema":1,"scope":"PRODUCT_REPLAY_STRUCTURAL_REVIEW_REQUIRED","sourceFirst":proof,"sidecar":raw_meta(sidecar_raw),"directRootDll":direct["rootDll"],"firstMap":direct["map"],"secondMap":side["secondMap"],"orderedInputRows":len(rows),"uniqueInputs":len(seen),"originalArgumentDigestMatched":True,"rawArgumentsRecomputed":False,**dict.fromkeys(NEGATIVE,False)}
+    if debug:result.update(schema=2,debugObservationSha256=sha(body(side["debugObservation"])),debugRawByteEquality=side["debugObservation"]["rawByteEquality"],debugProductReplayQualified=False)
+    return result
 
 def verify(receipt,sidecar_raw,source_raw,graph_raw,layout_raw,step_raw):
-    deps=admit();side=canonical_receipt(sidecar_raw,CAP);basis=controlled_leaf()["RECEIPT_SHA"];need(all(side[k].get("productControlledBasisSha256")==basis for k in ("firstManagedClaim","secondManagedClaim")),"current admitted product must carry exact controlled basis")
+    deps=admit();side=canonical_receipt(sidecar_raw,CAP);need(side.get("schema")==2,"exact V2 replay consumer, no fallback");basis=controlled_leaf()["RECEIPT_SHA"];need(all(side[k].get("productControlledBasisSha256")==basis for k in ("firstManagedClaim","secondManagedClaim")),"current admitted product must carry exact controlled basis")
     return project(receipt,sidecar_raw,source_raw,graph_raw,layout_raw,step_raw,deps["windows-0111-v6-validation.py"],deps["windows-0111-product-fullpath-seam.py"],deps["windows-0111-source-compile-diagnostic.py"],deps["windows-0111-product-root-route.py"])

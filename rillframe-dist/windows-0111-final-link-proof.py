@@ -30,6 +30,9 @@ def exact_new_path(path):
 FAILURE_ROLES = {
     "windows-0111-final-link-proof.py":"FINAL_LINK",
     "windows-0111-product-root-route.py":"ROOT_ROUTE",
+    "windows-0111-product-debug-route.py":"DEBUG_PRODUCT_ROUTE",
+    "windows-0111-product-debug-plan.py":"DEBUG_PRODUCT_PLAN",
+    "windows_0111_product_debug_identity.py":"DEBUG_PRODUCT_IDENTITY",
     "windows-0111-product-owned-link.py":"OWNED_LINK",
     "windows-0111-product-fullpath-seam.py":"SEAM",
     "windows-0111-product-fullpath-replay-plan.py":"PLAN",
@@ -121,7 +124,7 @@ def named_id(path):
     st=path.lstat();return (st.st_dev,st.st_ino,st.st_mode,getattr(st,"st_file_attributes",0))
 
 @contextmanager
-def held_identity(api,path,directory=False,acl=False,limit=512<<20):
+def held_identity(api,path,directory=False,acl=False,limit=512<<20,*,read_at=False):
     path=canonical(path);before_named=named_id(path)
     access=0x20000|(0x40000 if acl else 0)|(0x80 if directory else 0x80000000)
     # Regular input: FILE_SHARE_READ only; directories: READ|WRITE, never
@@ -145,7 +148,18 @@ def held_identity(api,path,directory=False,acl=False,limit=512<<20):
             for b in chunks():digest.update(b);size+=len(b)
             return {"bytes":size,"sha256":digest.hexdigest()}
         expected=None if directory else meta()
-        yield {"handle":handle,"identity":identity,"meta":expected,"chunks":chunks,"path":path}
+        item={"handle":handle,"identity":identity,"meta":expected,"chunks":chunks,"path":path}
+        if read_at:
+            need(not directory and type(read_at) is bool,"held-read-at-role")
+            def exact_read_at(offset,count):
+                need(type(offset) is int and type(count) is int and 0<=offset<identity[3] and 0<count<=min(1<<20,identity[3]-offset),"held-read-at-bound")
+                check_path()
+                need(api.file_identity(handle,False)==identity and api.seek(handle,offset,None,0),"held-read-at-identity")
+                buf=C.create_string_buffer(count);got=WT.DWORD()
+                need(api.read(handle,buf,count,C.byref(got),None) and got.value==count and api.file_identity(handle,False)==identity,"held-read-at-bytes")
+                check_path();return buf.raw
+            item["read_at"]=exact_read_at
+        yield item
         check_path()
         now=api.file_identity(handle,directory)
         # Directory write times can change when the owned child writes files;

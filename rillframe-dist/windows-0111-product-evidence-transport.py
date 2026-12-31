@@ -4,7 +4,8 @@ from pathlib import Path
 HERE=Path(__file__).resolve().parent
 MODE="RF_PRODUCT_FULLPATH_REPLAY_0111"
 POLICY="RF_PRODUCT_LINK_JOB_POLICY_JSON"
-MATERIAL_FILE="windows-0111-product-job-material.json"
+MATERIAL_FILE="windows-0111-product-debug-job-material.json"
+DEBUG_PLAN_SHA="fd89f4c972a784ed2fe0b1c913ad26c2e838862355c7979263fd288c79923748"
 MAX=4<<20
 def need(ok,why):
     if not ok:raise ValueError(why)
@@ -24,6 +25,9 @@ def _policy_from_tracked(raw,head,tree):
     need(type(material) is dict,"PRODUCT_JOB_MATERIAL_DORMANT")
     keys="schema scope linker gitExecutable imagePins maxSeconds maxMembers controlledAuxiliaryAllowed releaseAuthorized"
     if material.get("controlledAuxiliaryAllowed") is True:keys+=" systemConsole controlledReceiptSha256"
+    if material.get("schema")==2:
+        need(material.get("debugPlanSha256")==DEBUG_PLAN_SHA and material.get("controlledAuxiliaryAllowed") is True,"exact debug product material")
+        keys+=" debugPlanSha256"
     need(set(material)==set(keys.split()),"tracked material policy has exact shape, no dynamic recipe")
     need(all(type(v) is str and re.fullmatch("[0-9a-f]{40}",v) is not None for v in (head,tree)),"exact reviewed product recipe identity")
     return body({**material,"recipe":head,"tree":tree}).decode("ascii")
@@ -33,7 +37,10 @@ def workflow_policy(env,head,tree):
     need(POLICY not in env,"caller product policy is prohibited")
     if not selected(env):return None
     need(env.get("RF_STANDARD_USER_NATIVE_0111")=="true","separate standard-native product mode")
-    return _policy_from_tracked(ordinary(HERE/MATERIAL_FILE,32768),head,tree)
+    raw=ordinary(HERE/MATERIAL_FILE,32768)
+    policy=_policy_from_tracked(raw,head,tree)
+    need(json.loads(policy).get("schema")==2,"no fallback to old product policy")
+    return policy
 def evidence_inputs(work,graph_raw,layout_raw,step_raw):
     return (ordinary(work/"final-link-proxy"/"product-fullpath-replay.json",MAX),
             ordinary(work/"standard-source-first.json",256<<10),graph_raw,layout_raw,step_raw,

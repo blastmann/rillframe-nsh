@@ -35,7 +35,7 @@ class Test(unittest.TestCase):
         with self.assertRaises(ValueError):O.current_release(pin,lookup.__getitem__)
     def test_no_admission_no_api_no_output(self):
         api=Mock();crypto=Mock()
-        with tempfile.TemporaryDirectory() as td:
+        with tempfile.TemporaryDirectory() as td,patch.object(O,"ADMITTED_OWNER_OBSERVATION",None):
             target=Path(td)/"receipt.json"
             with self.assertRaises(ValueError):O.observe({},target,api,crypto)
             self.assertFalse(target.exists())
@@ -102,7 +102,14 @@ class Test(unittest.TestCase):
     def test_explicit_separate_owner_cli_stays_hardfalse(self):
         import contextlib,io
         import owner_admin_publication as C
-        self.assertIsNone(H.ADMITTED_OWNER_PUBLICATION);self.assertIsNone(O.ADMITTED_OWNER_OBSERVATION);self.assertIsNone(H.ADMITTED_PUBLICATION)
+        self.assertIsNone(H.ADMITTED_OWNER_PUBLICATION);self.assertIsNone(H.ADMITTED_PUBLICATION)
+        # The sole admitted role is the exact independently reviewed GET-only
+        # observation; it does not authorize either mutation entry.
+        q=O.ADMITTED_OWNER_OBSERVATION
+        self.assertIsInstance(q,dict)
+        self.assertEqual(P.sha(P.pack(q)),"8801b8e58c32dac84493a071654d2be74caba5007ae6a622aa0d126a4b4a0771")
+        self.assertEqual(O.reviewed_owner_receipt(q),"fa0b506ff10a6c875063d577a5f0b481a3ce1b4d218557669638f282e7403b42")
+        self.assertEqual(q["release"]["id"],504775928)
         argv=["--expected-head","a"*40,"--expected-tree","b"*40,"--candidate-wrapper","candidate.zip","--output","owner.json"]
         with patch.object(H,"owner_publish",return_value=0) as invoke:
             self.assertEqual(C.main(argv),0)

@@ -13,6 +13,44 @@ class Route(unittest.TestCase):
     with self.assertRaisesRegex(ValueError,"PRODUCT_JOB_DORMANT"):R["run_product_root"]({R["MODE"]:"true"},*([None]*9))
     with self.assertRaisesRegex(ValueError,"not selected"):R["admit_route"]({})
     self.assertIsNone(O["APPROVED_PRODUCT_JOB_SHA256"])
+ def test_proposed_control_material_is_exact_but_live_gates_parked(self):
+    import copy
+    ctl=O["load_exact"]("windows-0111-product-controlled-evidence.py",O["CONTROLLED_LEAF_SHA"])
+    raw=(HERE/"windows-0111-product-controlled-material-proposal.json").read_bytes();material=json.loads(raw)
+    self.assertEqual(raw,ctl["canonical"](material));self.assertEqual(material["imagePins"],ctl["actual_basis"]());self.assertEqual((HERE/"windows-0111-product-job-material.json").read_bytes(),b"null\n")
+    T=runpy.run_path(str(HERE/"windows-0111-product-evidence-transport.py"));policy=json.loads(T["_policy_from_tracked"](raw,"a"*40,"b"*40))
+    env={"GITHUB_ACTIONS":"true","RUNNER_ENVIRONMENT":"github-hosted","RUNNER_OS":"Windows","GITHUB_REPOSITORY":"blastmann/rillframe-nsh","GITHUB_REF":"refs/heads/dot/windows-0111-notice-candidate-intake","GITHUB_EVENT_NAME":"workflow_dispatch","GITHUB_RUN_ATTEMPT":"1","GITHUB_RUN_ID":"42","GITHUB_SHA":"a"*40,"RF_EXPECTED_RECIPE_SHA":"a"*40,"RF_EXPECTED_RECIPE_TREE":"b"*40,"RF_PRODUCT_FULLPATH_REPLAY_0111":"true","RF_STANDARD_USER_NATIVE_0111":"true"}
+    self.assertIsNone(O["APPROVED_PRODUCT_JOB_SHA256"])
+    with self.assertRaisesRegex(ValueError,"PRODUCT_JOB_DORMANT"):O["policy_gate"](policy,env)
+    def maybe_admit(p,e=env):
+        pin=O["sha"](O["body"]({k:v for k,v in p.items() if k not in ("recipe","tree")}))
+        with patch.dict(O["policy_gate"].__globals__,{"APPROVED_PRODUCT_JOB_SHA256":pin}):return O["policy_gate"](p,e)
+    self.assertEqual(maybe_admit(policy),policy)
+    for k,v in (("controlledReceiptSha256","0"*64),("maxMembers",4),("systemConsole",{}),("releaseAuthorized",True),("imagePins",{"link.exe":material["imagePins"]["link.exe"]})):
+        with self.assertRaises(ValueError):maybe_admit({**policy,k:v})
+    for bad in ({**env,"GITHUB_RUN_ID":"52988818175"},{**env,"RF_PRODUCT_MANAGED_LINK_PROBE_0111":"fixture"}):
+        with self.assertRaises(ValueError):maybe_admit(policy,bad)
+    self.assertIsNone(S["OWNER_ADMISSION_SHA256"]);self.assertIsNone(P["APPROVED_POLICY_SHA256"])
+    self.assertIsNone(runpy.run_path(str(HERE/"windows-0111-source-import-exact-acceptance.py"))["POLICY_SHA256"])
+    self.assertIsNone(runpy.run_path(str(HERE/"windows-0111-source-first-composite.py"))["POLICY_SHA256"])
+    self.assertIsNone(runpy.run_path(str(HERE/"windows-0111-source-compile-diagnostic.py"))["SOURCE_FIRST_POLICY_SHA256"])
+    self.assertIsNone(runpy.run_path(str(HERE/"windows-0111-standard-user-native-runtime.py"))["SELF_FOREIGN_POLICY_SHA256"])
+ def test_pre_signal_product_output_projection_failclosed(self):
+    Z=T["S"];map_module=runpy.run_path(str(HERE/"test-windows-0111-fullpath-rsp.py"))
+    raw_map=map_module["map_bytes"]() if "map_bytes" in map_module else b" Address Publics by Value Rva+Base Lib:Object\n 0001:00000000 X 0000000180001000 f  foo:bar.obj\n"
+    roots=T["ROOTS"];names=T["NAMES"];direct={n:F["meta"](T["DATA"][n]) for n in T["EXPLICIT"]}
+    raw={"dll":b"synthetic PE","map":raw_map,"rsp":Z["rsp"](names)}
+    pe={"inspect":lambda data,**kw:self.assertEqual(data,b"synthetic PE")}
+    def verify(v,meta=None,recovered=None):
+        if meta is None:meta={k:F["meta"](b) for k,b in v.items()}
+        return O["verify_product_outputs"](v,meta,P,pe,roots,direct,T["EXPLICIT"],recovered)
+    self.assertEqual(verify(raw),{k:F["meta"](b) for k,b in raw.items()})
+    self.assertEqual(verify(raw,recovered=dict.fromkeys(names)),{k:F["meta"](b) for k,b in raw.items()})
+    for bad in ({**raw,"rsp":b"unknown response"},{**raw,"map":b"unknown map"},{**raw,"implib":b"not archive"},{**raw,"unknown":b"x"}):
+        with self.assertRaises(ValueError):verify(bad)
+    with self.assertRaises(ValueError):verify(raw,recovered={})
+    met={k:F["meta"](b) for k,b in raw.items()};met["dll"]["sha256"]="0"*64
+    with self.assertRaises(ValueError):verify(raw,met)
  def test_existing_proxy_route_and_legacy_branch(self):
     tree=ast.parse((HERE/"windows-0111-final-link-proof.py").read_bytes());funcs={n.name:ast.unparse(n) for n in tree.body if isinstance(n,ast.FunctionDef)}
     self.assertLess(funcs["prepare"].index("admit_route"),funcs["prepare"].index("apis_factory()"))

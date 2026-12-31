@@ -22,7 +22,9 @@ def _policy_from_tracked(raw,head,tree):
     material=json.loads(raw)
     need(raw==body(material)+b"\n","canonical tracked product material policy")
     need(type(material) is dict,"PRODUCT_JOB_MATERIAL_DORMANT")
-    need(set(material)==set("schema scope linker gitExecutable imagePins maxSeconds maxMembers controlledAuxiliaryAllowed releaseAuthorized".split()),"tracked material policy has exact shape, no dynamic recipe")
+    keys="schema scope linker gitExecutable imagePins maxSeconds maxMembers controlledAuxiliaryAllowed releaseAuthorized"
+    if material.get("controlledAuxiliaryAllowed") is True:keys+=" systemConsole controlledReceiptSha256"
+    need(set(material)==set(keys.split()),"tracked material policy has exact shape, no dynamic recipe")
     need(all(type(v) is str and re.fullmatch("[0-9a-f]{40}",v) is not None for v in (head,tree)),"exact reviewed product recipe identity")
     return body({**material,"recipe":head,"tree":tree}).decode("ascii")
 def workflow_policy(env,head,tree):

@@ -5,11 +5,13 @@ import hashlib,json,re,runpy
 from pathlib import Path
 HERE=Path(__file__).resolve().parent
 PRODUCT_REVIEW_POLICY_SHA256=None
+CONTROLLED_LEAF_SHA="198ae61c25ac626eb68186ccf3f2e5f967d542560b710d9894343c1e54917a99"
 PINS={
+    "windows-0111-product-controlled-evidence.py":"198ae61c25ac626eb68186ccf3f2e5f967d542560b710d9894343c1e54917a99",
     "windows-0111-v6-validation.py":"83b6d99ca985da2f2ca56c4cc60ccedc30a91a1710ab792b21c6e9aa25abeba5",
-    "windows-0111-product-fullpath-seam.py":"428dc85514dcc6dc86622a4edb8d30ddbc4c2cd32e7e58b57a84a02164a59119",
+    "windows-0111-product-fullpath-seam.py":"77e11854734c1fb29ed83c0e1e8d8e07ccbb9e93d0231dfeecb1033e14440659",
     "windows-0111-source-compile-diagnostic.py":"ca1480b93b749a7e8a12406a97523a4fc30ca3af3ecad00abcbad272e99d30a0",
-    "windows-0111-product-root-route.py":"699967624a1b84e7a124a8c75161813851386b30cfa89b64d2daaaf373c279bf",
+    "windows-0111-product-root-route.py":"03452ec4115167c973f49441d383fc2440a6d52181472785464fd29efd87f4e0",
 }
 CAP=4<<20;MAX_FILES=1056;MAX_ROWS=16384
 NEGATIVE=("actualProcessProofVerified","nativeOwnerAdmissionVerified","firstImplicitPreheld","rawNamesIncluded","completeLinkedClosureVerified","sourceCorrespondenceVerified","cleanRelinkVerified","rightsApproved","retentionAuthorized","releaseAuthorized")
@@ -38,13 +40,28 @@ def admit():
         p=HERE/name;need(sha(p.read_bytes())==pin,"exact product consumer dependency");out[name]=runpy.run_path(str(p))
     return out
 
+def controlled_leaf():
+    p=HERE/"windows-0111-product-controlled-evidence.py";need(sha(p.read_bytes())==CONTROLLED_LEAF_SHA,"exact product controlled leaf");return runpy.run_path(str(p))
 def checked_job(row,members,linker):
-    need(exact(row,JOB_KEYS) and row["scope"]=="EXACT_PRODUCT_ROOT_MANAGED_LINK_ONLY" and row["linker"]==linker and all(digest(row[k]) for k in ("argvSha256","executionContextSha256","rootIdentitySha256")),"current product managed Job shape")
+    controlled=row.get("controlledAuxiliaryDrain") is True
+    basis="productControlledBasisSha256" in row
+    if basis:need(row["productControlledBasisSha256"]==controlled_leaf()["RECEIPT_SHA"],"exact product controlled basis")
+    need(not controlled or basis,"controlled product requires exact reviewed basis")
+    need(exact(row,JOB_KEYS+(" controlledAuxiliaryProof" if controlled else "")+(" productControlledBasisSha256" if basis else "")) and row["scope"]=="EXACT_PRODUCT_ROOT_MANAGED_LINK_ONLY" and row["linker"]==linker and all(digest(row[k]) for k in ("argvSha256","executionContextSha256","rootIdentitySha256")),"current product managed Job shape")
     need(type(row["rootExitCode"]) is int and row["rootExitCode"]==0 and uint(row["jobTotal"],1,64) and type(row["jobActive"]) is int and row["jobActive"]==0,"current natural product Job accounting")
-    need(all(row[k] is True for k in ("assignedBeforeResume","allLifetimeMembersObserved","stdoutEof","stderrEof","naturalDrain")) and all(row[k] is False for k in ("forcedTermination","controlledAuxiliaryDrain","authority")) and meta(row["stdout"],16<<20,True) and meta(row["stderr"],16<<20,True) and row["stderr"]["bytes"]==0,"current product natural Job projection")
+    need(all(row[k] is True for k in ("assignedBeforeResume","allLifetimeMembersObserved","stdoutEof","stderrEof")) and row["authority"] is False and meta(row["stdout"],16<<20,True) and meta(row["stderr"],16<<20,True) and row["stderr"]["bytes"]==0,"current product complete Job projection")
+    if controlled:
+        need(row["naturalDrain"] is False and row["forcedTermination"] is True,"distinct controlled product drain")
+        controlled_leaf()["product_members"](row,members,linker)
+        return {m["identitySha256"] for m in members}
+    need(row["naturalDrain"] is True and row["forcedTermination"] is row["controlledAuxiliaryDrain"] is False,"strict natural product drain")
     need(type(members) is list and len(members)==row["jobTotal"],"exact product member count")
     for m in members:
-        need(exact(m,MEMBER_KEYS) and m["role"] in ("ROOT","TOOLSET_SIBLING") and all(digest(m[k]) for k in ("identitySha256","imageSha256","signatureSha256")) and uint(m["size"],1,128<<20) and type(m["exitCode"]) is int and m["exitCode"]==0 and m["newObserved"] is True,"exact product member projection")
+        need(exact(m,MEMBER_KEYS) and m["role"] in ("ROOT","TOOLSET_SIBLING","SYSTEM32_CONHOST") and all(digest(m[k]) for k in ("identitySha256","imageSha256","signatureSha256")) and uint(m["size"],1,128<<20) and type(m["exitCode"]) is int and m["exitCode"]==0 and m["newObserved"] is True,"exact product member projection")
+    if basis or any(m["role"]=="SYSTEM32_CONHOST" for m in members):
+        Ctl=controlled_leaf();pins=Ctl["actual_basis"]();roles=Ctl["ROLES"];seen={m["role"] for m in members}
+        need(len(seen)==len(members) and "ROOT" in seen and seen<=set(roles)
+             and all({"bytes":m["size"],"sha256":m["imageSha256"],"signatureSha256":m["signatureSha256"]}==pins[roles[m["role"]]] for m in members),"exact natural product console image pins")
     roots=[m for m in members if m["role"]=="ROOT"]
     need(len(roots)==1 and roots[0]["identitySha256"]==row["rootIdentitySha256"] and roots[0]["imageSha256"]==linker["sha256"] and roots[0]["size"]==linker["bytes"] and len({m["identitySha256"] for m in members})==len(members),"exact product root/member identity")
     return {m["identitySha256"] for m in members}
@@ -61,6 +78,11 @@ def project(receipt,sidecar_raw,source_raw,graph_raw,layout_raw,step_raw,V,S,D,R
     tiny=S["tiny_witness"]((HERE/S["TINY_FILE"]).read_bytes());need(side["tinyWitness"]==tiny,"exact limited tiny capability")
     link=tools["tools"]["link.exe"];linker={"bytes":link["size"],"sha256":link["sha256"],"version":link["version"]};need(linker==tiny["linker"],"current exact tiny-supported linker")
     a,b=side["firstManagedClaim"],side["secondManagedClaim"];members1=checked_job(a,side["firstMembers"],linker);members2=checked_job(b,side["secondMembers"],linker)
+    need(a.get("productControlledBasisSha256")==b.get("productControlledBasisSha256"),"same reviewed product controlled basis")
+    for claim,tag in ((a,"first"),(b,"second")):
+        if claim["controlledAuxiliaryDrain"]:
+            output=claim["controlledAuxiliaryProof"]["postOutput"]
+            need(all(output[k]==side[tag+suffix] for k,suffix in (("dll","Dll"),("map","Map"),("rsp","Rsp"))),"controlled product output/sidecar binding")
     need(members1.isdisjoint(members2) and a["executionContextSha256"]==b["executionContextSha256"] and a["argvSha256"]!=b["argvSha256"] and a["stdout"]==direct["linkerDiagnostic"],"two distinct exact product Job contexts")
     args=side["firstArgumentBinding"];observed=direct["arguments"]
     need(exact(args,"argvSha256 expandedSha256 responseRows") and args["argvSha256"]==observed["argumentSha256"] and args["expandedSha256"]==direct["expandedArgumentSha256"] and type(args["responseRows"]) is list and len(args["responseRows"])==len(observed["responseFiles"])<=32,"same canonical original ordered argv/expanded response")
@@ -89,4 +111,5 @@ def project(receipt,sidecar_raw,source_raw,graph_raw,layout_raw,step_raw,V,S,D,R
     return {"schema":1,"scope":"PRODUCT_REPLAY_STRUCTURAL_REVIEW_REQUIRED","sourceFirst":proof,"sidecar":raw_meta(sidecar_raw),"directRootDll":direct["rootDll"],"firstMap":direct["map"],"secondMap":side["secondMap"],"orderedInputRows":len(rows),"uniqueInputs":len(seen),"originalArgumentDigestMatched":True,"rawArgumentsRecomputed":False,**dict.fromkeys(NEGATIVE,False)}
 
 def verify(receipt,sidecar_raw,source_raw,graph_raw,layout_raw,step_raw):
-    deps=admit();return project(receipt,sidecar_raw,source_raw,graph_raw,layout_raw,step_raw,deps["windows-0111-v6-validation.py"],deps["windows-0111-product-fullpath-seam.py"],deps["windows-0111-source-compile-diagnostic.py"],deps["windows-0111-product-root-route.py"])
+    deps=admit();side=canonical_receipt(sidecar_raw,CAP);basis=controlled_leaf()["RECEIPT_SHA"];need(all(side[k].get("productControlledBasisSha256")==basis for k in ("firstManagedClaim","secondManagedClaim")),"current admitted product must carry exact controlled basis")
+    return project(receipt,sidecar_raw,source_raw,graph_raw,layout_raw,step_raw,deps["windows-0111-v6-validation.py"],deps["windows-0111-product-fullpath-seam.py"],deps["windows-0111-source-compile-diagnostic.py"],deps["windows-0111-product-root-route.py"])

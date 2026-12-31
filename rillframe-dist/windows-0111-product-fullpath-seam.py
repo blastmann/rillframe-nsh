@@ -10,6 +10,7 @@ TINY_SHA="6e01f7828774fde461a1aa62b6d053e4b15a71ff807d09084a4d5bfba9f88a09"
 TINY_FILE="windows-0111-tiny-fullpath-actual-pass-52907964478.json"
 PLANNER_SHA="f41170a821c5030cec52d07ef8f9babcf14a6f47d5f57ca2d963f19c100c172b"
 OWNER_ADMISSION_SHA256=None
+CONTROLLED_LEAF_SHA="198ae61c25ac626eb68186ccf3f2e5f967d542560b710d9894343c1e54917a99"
 ORIGIN={"repository":"blastmann/rillframe-nsh","run":52907964478,"job":163804125616,"attempt":1,"artifact":18308087699,"archiveBytes":6073,"archiveSha256":"dba2b0ac244b115d4c4d7c3a80352e37e0665640c1f9a9a8254b83d3bf4e7cd9","recipe":"ad73011622e7132997c179ba9bee7bfd47f7457b","tree":"82b9b6e5021c2682d2ec2140d7b9392e03a392cb","workflow":".github/workflows/rillframe-windows-desktop-release-r2.yml","artifactName":"nsh-windows-0111-tiny-link-format-only","member":"format-evidence.json"}
 ROLES=("root-entry","guard-archive","msvc-vcruntime","msvc-msvcrt","sdk-ucrt")
 TAGS={"guard","entry","archive","archive-symbols","object-symbols","link","imports"}
@@ -48,8 +49,10 @@ def tiny_witness(raw):
 source=HERE/"windows-0111-product-fullpath-replay-plan.py"
 need(sha(source.read_bytes())==PLANNER_SHA,"exact reviewed planner")
 P=runpy.run_path(str(source))
+def controlled_leaf():
+    path=HERE/"windows-0111-product-controlled-evidence.py";need(sha(path.read_bytes())==CONTROLLED_LEAF_SHA,"exact controlled product evidence source");return runpy.run_path(str(path))
 def owner_policy(witness):
-    return {"schema":1,"scope":"DORMANT_EXACT_SAME_JOB_PRODUCT_ROOT_REPLAY","tinyReceiptSha256":witness["receiptSha256"],"tinyOrigin":witness["origin"],"plannerSha256":PLANNER_SHA,"controlledAuxiliaryAllowed":False,"firstImplicitPreheld":False,"releaseAuthorized":False}
+    return {"schema":1,"scope":"DORMANT_EXACT_SAME_JOB_PRODUCT_ROOT_REPLAY","tinyReceiptSha256":witness["receiptSha256"],"tinyOrigin":witness["origin"],"plannerSha256":PLANNER_SHA,"controlledAuxiliaryAllowed":True,"controlledTinyReceiptSha256":controlled_leaf()["RECEIPT_SHA"],"firstImplicitPreheld":False,"releaseAuthorized":False}
 def admit(raw,actual_linker):
     witness=tiny_witness(raw)
     need(OWNER_ADMISSION_SHA256 is not None and sha(body(owner_policy(witness)))==OWNER_ADMISSION_SHA256,"PRODUCT_ROOT_OWNER_DORMANT")
@@ -59,10 +62,21 @@ def admit(raw,actual_linker):
 def validate_managed_link(row,argv,linker,context_sha):
     # Future actual managed owner must construct these observations from live
     # process/Job evidence. Never admit a tiny proof or inferred child exit.
-    need(exact(row,"scope argvSha256 executionContextSha256 linker rootIdentitySha256 assignedBeforeResume rootExitCode jobTotal jobActive allLifetimeMembersObserved stdoutEof stderrEof stdout stderr naturalDrain forcedTermination controlledAuxiliaryDrain authority"),"exact managed link shape")
+    keys="scope argvSha256 executionContextSha256 linker rootIdentitySha256 assignedBeforeResume rootExitCode jobTotal jobActive allLifetimeMembersObserved stdoutEof stderrEof stdout stderr naturalDrain forcedTermination controlledAuxiliaryDrain authority"
+    controlled=row.get("controlledAuxiliaryDrain") is True
+    basis="productControlledBasisSha256" in row
+    need(exact(row,keys+(" controlledAuxiliaryProof" if controlled else "")+(" productControlledBasisSha256" if basis else "")),"exact managed link shape")
+    if basis:need(row["productControlledBasisSha256"]==controlled_leaf()["RECEIPT_SHA"],"exact product controlled basis")
+    need(not controlled or basis,"controlled product requires exact reviewed basis")
     need(row["scope"]=="EXACT_PRODUCT_ROOT_MANAGED_LINK_ONLY" and row["argvSha256"]==sha(body(argv)) and row["linker"]==linker and digest(context_sha) and row["executionContextSha256"]==context_sha and digest(row["rootIdentitySha256"]),"exact managed root identity")
     need(type(row["rootExitCode"]) is int and row["rootExitCode"]==0 and type(row["jobTotal"]) is int and 1<=row["jobTotal"]<=4096 and type(row["jobActive"]) is int and row["jobActive"]==0,"exact managed root/Job result")
-    need(all(row[k] is True for k in ("assignedBeforeResume","allLifetimeMembersObserved","stdoutEof","stderrEof","naturalDrain")) and all(row[k] is False for k in ("forcedTermination","controlledAuxiliaryDrain","authority")),"no product auxiliary or unknown drain")
+    need(all(row[k] is True for k in ("assignedBeforeResume","allLifetimeMembersObserved","stdoutEof","stderrEof")) and row["authority"] is False,"exact product lifetime and EOF")
+    if controlled:
+        Ctl=controlled_leaf();proof=row["controlledAuxiliaryProof"];Ctl["actual_basis"]()
+        need(row["jobTotal"]==3 and row["forcedTermination"] is True and row["naturalDrain"] is False,"separate product controlled outcome")
+        Ctl["checked_proof"](proof,proof["identitySha256"],product=True)
+        need(proof["identitySha256"]!=row["rootIdentitySha256"],"auxiliary cannot be root")
+    else:need(row["naturalDrain"] is True and row["forcedTermination"] is row["controlledAuxiliaryDrain"] is False,"no unknown drain")
     need(meta(row["stdout"],16<<20,True) and meta(row["stderr"],16<<20,True) and row["stderr"]["bytes"]==0,"bounded complete root streams")
     return row
 def verify_input(handle,expected_name,expected_meta,expected_identity):
@@ -139,6 +153,8 @@ def second_candidate(raw,linker,original_argv,held_responses,first_argument_bind
     need(type(original_argv) is list and original_argv and all(type(x) is str for x in original_argv) and type(first_args) is list and first_args==[*original_argv,plan["firstExtraOption"]],"first exact added option")
     context_sha=execution_binding(cwd,env,roots,held_directories);need(context_sha==first_context_sha,"first execution context changed")
     validate_managed_link(first_job,first_args,linker,context_sha);first_frozen=body(first_job)
+    if first_job["controlledAuxiliaryDrain"]:
+        output=first_job["controlledAuxiliaryProof"]["postOutput"];need(output["dll"]==first_dll["meta"] and output["rsp"]==P["F"]["meta"](first_rsp),"first held controlled output binding")
     explicit=plan["explicitInputs"];need(type(direct_held) is dict and set(explicit)<=set(direct_held),"exact explicit prehold")
     direct={n:h["meta"] for n,h in direct_held.items()}
     fixed={n:(h["meta"].copy(),h["identity"]) for n,h in direct_held.items()}
@@ -163,6 +179,8 @@ def second_candidate(raw,linker,original_argv,held_responses,first_argument_bind
             exact_plan()
             second_argv=["@"+frozen_plan["secondResponsePath"]]
             validate_managed_link(second["job"],second_argv,linker,context_sha)
+            if second["job"]["controlledAuxiliaryDrain"]:
+                output=second["job"]["controlledAuxiliaryProof"]["postOutput"];need(output["dll"]==second["dll"]["meta"] and output["rsp"]==P["F"]["meta"](second["rsp"]),"second held controlled output binding")
             second_frozen=body(second["job"])
             need(second["job"]["rootIdentitySha256"]!=first_job["rootIdentitySha256"],"distinct exact second root")
             def recheck_second():

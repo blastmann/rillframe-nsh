@@ -36,4 +36,40 @@ class Consumer(unittest.TestCase):
     for mutate in (lambda r,s:s["firstArgumentBinding"].update(argvSha256="0"*64),lambda r,s:s["firstArgumentBinding"]["responseRows"].reverse(),lambda r,s:s["secondManagedClaim"].update(rootIdentitySha256=s["firstManagedClaim"]["rootIdentitySha256"]),lambda r,s:s["secondManagedClaim"].update(executionContextSha256="0"*64),lambda r,s:s["secondManagedClaim"].update(controlledAuxiliaryDrain=True),lambda r,s:s["firstMembers"][0].update(exitCode=2),lambda r,s:s["sourceFirst"].update(receiptSha256="0"*64),lambda r,s:s["inputRows"][0].update(sourceEvidenceSha256="0"*64),lambda r,s:s.update(rightsApproved=True),lambda r,s:r["dll"].update(sha256="0"*64)):
         x=fixture();mutate(x[0],x[1]);
         with self.assertRaises(ValueError):project(x)
+ def test_product_pre_signal_and_dormant_material(self):
+    # Hosted gate already invokes this suite; exercise the same route tests.
+    T["Route"]().test_pre_signal_product_output_projection_failclosed()
+    T["Route"]().test_proposed_control_material_is_exact_but_live_gates_parked()
+ def test_controlled_two_root_receipts_distinct_from_natural(self):
+    ctl=M["controlled_leaf"]();pins=ctl["actual_basis"]()
+    def controlled(x,tag,offset):
+        side=x[1];claim=side[tag+"ManagedClaim"];role_rows=[]
+        for i,(role,name) in enumerate(ctl["ROLES"].items()):
+            pin=pins[name];identity=(claim["rootIdentitySha256"] if role=="ROOT" else format(offset+i,"x")*64)
+            role_rows.append({"role":role,"identitySha256":identity,"imageSha256":pin["sha256"],"signatureSha256":pin["signatureSha256"],"size":pin["bytes"],"exitCode":ctl["EXIT"] if role=="TOOLSET_SIBLING" else 0,"newObserved":True})
+        aux=next(m for m in role_rows if m["role"]=="TOOLSET_SIBLING")
+        out={k:copy.deepcopy(side[tag+suffix]) for k,suffix in (("dll","Dll"),("map","Map"),("rsp","Rsp"))}
+        proof={"identitySha256":aux["identitySha256"],"signalExitCode":ctl["EXIT"],"preJobTotal":3,"preJobActive":1,"postJobTotal":3,"postJobActive":0,"terminationHandleRebound":True,"exitEventObserved":True,"zeroObserved":True,"preOutput":out,"postOutput":copy.deepcopy(out)}
+        claim.update(jobTotal=3,naturalDrain=False,forcedTermination=True,controlledAuxiliaryDrain=True,controlledAuxiliaryProof=proof,productControlledBasisSha256=ctl["RECEIPT_SHA"]);side[tag+"Members"]=role_rows
+    def prepared():
+        x=fixture();controlled(x,"first",3);controlled(x,"second",6);return x
+    x=prepared();result=project(x);self.assertTrue(all(result[k] is False for k in M["NEGATIVE"]))
+    # A natural same-job second output is distinct and independently pinned.
+    x=prepared();side=x[1];claim=side["secondManagedClaim"];claim.pop("controlledAuxiliaryProof");claim.update(naturalDrain=True,forcedTermination=False,controlledAuxiliaryDrain=False)
+    for m in side["secondMembers"]:m["exitCode"]=0
+    project(x)
+    for mutation in (
+        lambda s:s["firstManagedClaim"].update(naturalDrain=True),
+        lambda s:s["firstManagedClaim"].pop("productControlledBasisSha256"),
+        lambda s:s["firstManagedClaim"]["controlledAuxiliaryProof"].update(zeroObserved=False),
+        lambda s:s["firstManagedClaim"]["controlledAuxiliaryProof"]["postOutput"]["rsp"].update(sha256="0"*64),
+        lambda s:s["firstManagedClaim"]["controlledAuxiliaryProof"].update(identitySha256=s["firstManagedClaim"]["rootIdentitySha256"]),
+        lambda s:s["firstMembers"][1].update(signatureSha256="0"*64),
+        lambda s:s["firstMembers"][2].update(exitCode=ctl["EXIT"]),
+        lambda s:s["firstMembers"].append(copy.deepcopy(s["firstMembers"][0])),
+        lambda s:s["firstRsp"].update(sha256="0"*64),
+        lambda s:s.update(cleanRelinkVerified=True),
+    ):
+        x=prepared();mutation(x[1])
+        with self.assertRaises(ValueError):project(x)
 if __name__=="__main__":unittest.main()

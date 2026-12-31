@@ -8,7 +8,8 @@ from pathlib import Path
 HERE=Path(__file__).resolve().parent
 APPROVED_PRODUCT_JOB_SHA256=None
 MANAGED_PROBE_SOURCE_SHA="561736e78ae46d7c229227175f4ccee19d2554f229c14836f67ce3d500d53f7a"
-SEAM_SHA="428dc85514dcc6dc86622a4edb8d30ddbc4c2cd32e7e58b57a84a02164a59119"
+CONTROLLED_LEAF_SHA="198ae61c25ac626eb68186ccf3f2e5f967d542560b710d9894343c1e54917a99"
+SEAM_SHA="77e11854734c1fb29ed83c0e1e8d8e07ccbb9e93d0231dfeecb1033e14440659"
 DEPENDENCIES={"windows-0111-owned-fixture-capture.py":"a697b8bc58c6e8804973498b27cbc11f24252b411cb522d3a31f810a3a8a8356","windows-0111-held-signature-observation.py":"db38285d102bb59c5666a70d1e92602c8613dc28decd170c034dd76cb6de812b","windows-0111-native-host-preflight.py":"1ed5197811d1447d0adc8b43df1b0d2acefa520fb9dff84ee4fc05cbdef56615","windows-0111-final-link-proof.py":"c24a79aee9a38105723e5cf6acc305738164cc5a37196eab4f483cc2d886da08"}
 HOST_RECEIPT="windows-0111-host-git-core-actual-52971651576.json"
 HOST_RECEIPT_SHA256="b231985e45a0ad70e855e077c60361db5f03be48479ae6064c0917490b827f94"
@@ -45,7 +46,14 @@ def policy_gate(policy,env):
     # Policy supplied from future reviewed source literal only. No automatic
     # inheritance of the tiny signature or cleanup policy.
     need(APPROVED_PRODUCT_JOB_SHA256 is not None and type(policy) is dict and sha(body({k:v for k,v in policy.items() if k not in ("recipe","tree")}))==APPROVED_PRODUCT_JOB_SHA256,"PRODUCT_JOB_DORMANT")
-    need(exact(policy,"schema scope recipe tree linker gitExecutable imagePins maxSeconds maxMembers controlledAuxiliaryAllowed releaseAuthorized") and policy["schema"]==1 and policy["scope"]=="EXACT_DORMANT_PRODUCT_LINK_JOB" and policy["controlledAuxiliaryAllowed"] is policy["releaseAuthorized"] is False,"product job policy")
+    keys="schema scope recipe tree linker gitExecutable imagePins maxSeconds maxMembers controlledAuxiliaryAllowed releaseAuthorized"
+    controlled=policy.get("controlledAuxiliaryAllowed") is True
+    need(exact(policy,keys+(" systemConsole controlledReceiptSha256" if controlled else "")) and policy["schema"]==1 and policy["scope"]=="EXACT_DORMANT_PRODUCT_LINK_JOB" and type(policy["controlledAuxiliaryAllowed"]) is bool and policy["releaseAuthorized"] is False,"product job policy")
+    if controlled:
+        Ctl=load_exact("windows-0111-product-controlled-evidence.py",CONTROLLED_LEAF_SHA)
+        M=load_exact("windows-0111-product-managed-probe.py",MANAGED_PROBE_SOURCE_SHA)
+        need(policy["controlledReceiptSha256"]==Ctl["RECEIPT_SHA"] and policy["imagePins"]==Ctl["actual_basis"](int(env["GITHUB_RUN_ID"])) and policy["maxMembers"]==3
+             and policy["systemConsole"]==M["FIXTURE_MATERIAL"]["systemConsole"] and policy["linker"]==M["FIXTURE_MATERIAL"]["linker"],"exact controlled product image policy")
     need(type(policy["maxSeconds"]) is int and 0<policy["maxSeconds"]<=2400 and type(policy["maxMembers"]) is int and 1<=policy["maxMembers"]<=MAX_MEMBERS,"product job bounds")
     need(re.fullmatch("[0-9a-f]{40}",policy["recipe"]) and re.fullmatch("[0-9a-f]{40}",policy["tree"]),"product recipe shape")
     need(all(env.get(k)==v for k,v in {"GITHUB_ACTIONS":"true","RUNNER_ENVIRONMENT":"github-hosted","RUNNER_OS":"Windows","GITHUB_REPOSITORY":"blastmann/rillframe-nsh","GITHUB_REF":"refs/heads/dot/windows-0111-notice-candidate-intake","GITHUB_EVENT_NAME":"workflow_dispatch","GITHUB_RUN_ATTEMPT":"1","GITHUB_SHA":policy["recipe"],"RF_EXPECTED_RECIPE_SHA":policy["recipe"],"RF_EXPECTED_RECIPE_TREE":policy["tree"],"RF_PRODUCT_FULLPATH_REPLAY_0111":"true"}.items()),"product hosted identity")
@@ -126,6 +134,18 @@ def fixture_deadline_snapshot(life,member_rows,members,wait_state,accounting,eof
             "stdout":{"eof":eof[0],"bytes":stream_sizes[0]},"stderr":{"eof":eof[1],"bytes":stream_sizes[1]},
             "outputs":outputs,"elapsedMs":elapsed_ms if type(elapsed_ms) is int and 0<=elapsed_ms<=600000 else None,"deadlineMs":90000}
 CONTROLLED_EXIT=0xe0000111
+def verify_product_outputs(raws,metadata,P,pe,roots,direct,explicit,recovered):
+    # This checks only bounded structural data and the exact held-input
+    # projection. No complete link closure, rights or source attribution.
+    caps={"dll":128<<20,"map":64<<20,"rsp":16<<20,"implib":128<<20}
+    need(type(raws) is type(metadata) is dict and set(raws)==set(metadata) and set(raws) in ({"dll","map","rsp"},{"dll","map","rsp","implib"})
+         and all(type(raw) is bytes and 0<len(raw)<=caps[k] and metadata[k]=={"bytes":len(raw),"sha256":sha(raw)} for k,raw in raws.items()),"exact bounded product outputs")
+    pe["inspect"](raws["dll"],observe_imports=True)
+    P["F"]["map_origins"](raws["map"])
+    observed,_=P["path_rows"](raws["rsp"],roots,direct,explicit)
+    if recovered is not None:need(set(observed)==set(recovered),"exact second fullpath held input set")
+    if "implib" in raws:need(raws["implib"].startswith(b"!<arch>\n"),"exact import library archive")
+    return metadata
 def fixture_aux_candidate(life,rows,members,wait_state,accounting,eof,stderr,last_drain):
     # Merely return a target identity after all non-auxiliary lifetimes are
     # complete; no signals, no PID lookup and no acceptance from a sample.
@@ -141,7 +161,7 @@ def fixture_controlled_finish(life,total,active,codes,aux):
          and set(codes)==life.new==life.exits and codes[aux]==CONTROLLED_EXIT
          and all(type(v) is int and v==0 for p,v in codes.items() if p!=aux),"exact controlled auxiliary final coverage")
     return True
-def fixture_controlled_completion(aux,life,rows,members,observer,images,wait_state,accounting,eof,stderr,events,drained,mark_signal,verify_output,verify_signature,close,deadline):
+def fixture_controlled_completion(aux,life,rows,members,observer,images,wait_state,accounting,eof,stderr,events,drained,mark_signal,verify_output,verify_signature,close,deadline,*,product=False):
     # Called only in the exclusive fixture route, after the natural branch and
     # a grace period. No success on incomplete or changed observed ownership.
     need(fixture_aux_candidate(life,rows,members,wait_state,accounting,eof,stderr,drained())==aux and aux is not None,"exact fixture auxiliary precondition")
@@ -168,7 +188,7 @@ def fixture_controlled_completion(aux,life,rows,members,observer,images,wait_sta
                 need(all(wait_state(h)[0]=="EXITED" for h in members.values()) and wait_state(handle)==("EXITED",CONTROLLED_EXIT),"exact fixture controlled exit handle")
                 fixture_controlled_finish(life,total,active,codes,aux)
                 after=verify_output();events()
-                need(after==before and accounting()==(3,0) and drained() and time.monotonic()<until,"exact fixture controlled stable outputs")
+                need(after==before and accounting()==(3,0) and drained() and time.monotonic()<(deadline if product else until),"exact fixture controlled stable outputs")
                 fixture_controlled_finish(life,3,0,codes,aux)
                 return codes,{"identitySha256":old["identitySha256"],"signalExitCode":CONTROLLED_EXIT,"preJobTotal":3,"preJobActive":1,"postJobTotal":3,"postJobActive":0,"terminationHandleRebound":True,"exitEventObserved":True,"zeroObserved":True,"preOutput":before,"postOutput":after}
             time.sleep(.01)
@@ -264,6 +284,7 @@ def exact_recipe(policy,env):
     # Do not rely on index assume-unchanged/skip-worktree bits for crucial
     # executable source; compare each local byte object to the tracked commit.
     names=("observe-windows-0111-producer.py","windows-0111-product-owned-link.py","windows-0111-product-root-route.py","windows-0111-final-link-proof.py","windows-0111-product-fullpath-seam.py","windows-0111-product-fullpath-replay-plan.py","windows_0111_fullpath_rsp.py","windows-0111-source-compile-diagnostic.py","windows-0111-source-compile-diagnostic-capture.py","windows-0111-source-first-composite.py","windows-0111-standard-user-native-runtime.py","windows-0111-standard-user-native-caller.py","windows-0111-source-import-exact-acceptance.py","windows-0111-same-run-native.py","observe-windows-desktop-prelink.py","project-windows-desktop-link-witness.py","windows-0111-owned-fixture-capture.py","windows-0111-held-signature-observation.py","windows-0111-native-host-preflight.py","windows-0111-v6-validation.py","windows-0111-product-replay-validation.py","windows-0111-product-evidence-transport.py","windows-0111-product-job-material.json",HOST_RECEIPT,"windows-0111-host-git-core-validation.py","windows-0111-host-git-core-observation.py")
+    if policy.get("controlledAuxiliaryAllowed") is True:names+=("windows-0111-product-controlled-evidence.py","windows-0111-product-controlled-tiny-52988818175.json","windows-0111-product-managed-probe.py","windows-0111-system32-conhost-signed-metadata-52982183757.json","windows-0111-pe-review.py")
     for name in names:
         local=ordinary_path(HERE/name,False);oid=git("rev-parse",dist+":"+name)
         need(local.read_bytes()==immutable_git_object(git,"blob",oid),"exact tracked product source bytes")
@@ -299,7 +320,9 @@ def capture_probe_fixture(env):
     return _managed_entry("probe",(env,))
 def _managed_entry(kind,args):
     def capture_owned(policy,run_env,argv,cwd,images,api,T,linker,deadline,*,mismatch=None,fixture_output=None,fixture_signature=None):
-        need((fixture_output is None and fixture_signature is None) or (policy["scope"]=="EXACT_NATURAL_TINY_MANAGED_JOB_ONLY" and callable(fixture_output) and callable(fixture_signature)),"exclusive fixture controls")
+        product_control=policy["scope"]=="EXACT_DORMANT_PRODUCT_LINK_JOB" and policy.get("controlledAuxiliaryAllowed") is True
+        fixture_control=policy["scope"]=="EXACT_NATURAL_TINY_MANAGED_JOB_ONLY"
+        need((fixture_output is None and fixture_signature is None and not product_control) or ((fixture_control or product_control) and callable(fixture_output) and callable(fixture_signature)),"exclusive reviewed controlled callbacks")
         need(mismatch is None or (type(mismatch) is dict and not mismatch and policy["scope"]=="EXACT_NATURAL_TINY_MANAGED_JOB_ONLY"),"fixture-only diagnostic sink")
         # Low-level scoped launch follows reviewed tiny capture: suspended root,
         # private kill-on-close Job, three explicit inherited handles, polling both
@@ -325,7 +348,7 @@ def _managed_entry(kind,args):
             current=_winapi.GetCurrentProcess();x=_winapi.DuplicateHandle(current,h,current,0,True,_winapi.DUPLICATE_SAME_ACCESS);dups.append(x);return x
         def accounting():
             info=Accounting();need(query(job,1,C.byref(info),C.sizeof(info),None),"product Job accounting");return int(info.TotalProcesses),int(info.ActiveProcesses)
-        fixture_console=policy["scope"]=="EXACT_NATURAL_TINY_MANAGED_JOB_ONLY"
+        fixture_console=fixture_control or product_control
         roles_seen=set()
         if fixture_console:need(set(images)=={"link.exe","vctip.exe","conhost.exe"} and policy["maxMembers"]==3,"exact narrow fixture images")
         def validate_image(pid,row):
@@ -380,7 +403,7 @@ def _managed_entry(kind,args):
             while True:
                 now=time.monotonic()
                 if now>=deadline:
-                    if fixture_console and mismatch is not None and not mismatch:
+                    if fixture_console and fixture_control and mismatch is not None and not mismatch:
                         try:mismatch["deadline"]=fixture_deadline_snapshot(life,member_rows,members,wait_state,accounting,eof,(len(out),len(err)),fixture_output_states(cwd),int((now-(deadline-policy["maxSeconds"]))*1000),last_event_drain)
                         except (OSError,ValueError,RuntimeError,KeyError,TypeError):pass
                     raise ValueError("product root deadline")
@@ -406,7 +429,7 @@ def _managed_entry(kind,args):
                     if aux is None:aux_since=None
                     elif aux_since is None:aux_since=now
                     elif now-aux_since>=5:
-                        codes,control_proof=fixture_controlled_completion(aux,life,member_rows,members,observer,images,wait_state,accounting,eof,err,events,lambda:last_event_drain,mark_aux_signal,fixture_output,fixture_signature,close,deadline)
+                        codes,control_proof=fixture_controlled_completion(aux,life,member_rows,members,observer,images,wait_state,accounting,eof,err,events,lambda:last_event_drain,mark_aux_signal,fixture_output,fixture_signature,close,deadline,product=product_control)
                         result={"rootIdentitySha256":root["identitySha256"],"assignedBeforeResume":True,"rootExitCode":0,"jobTotal":3,"jobActive":0,"allLifetimeMembersObserved":True,"stdoutEof":True,"stderrEof":True,"stdout":{"bytes":len(out),"sha256":sha(out)},"stderr":{"bytes":len(err),"sha256":sha(err)},"naturalDrain":False,"forcedTermination":True,"controlledAuxiliaryDrain":True,"controlledAuxiliaryProof":control_proof}
                         complete=True;return result,bytes(out),bytes(err),[{**member_rows[p],"exitCode":codes[p],"newObserved":True} for p in sorted(member_rows)]
                 time.sleep(.01)
@@ -456,7 +479,7 @@ def _capture_product_link(policy,env,linker_path,role,original_argv,original_res
     policy_gate(policy,env);run_env=dict(env);policy_fixed=body(policy)
     need(os.name=="nt" and role in ("first","second"),"exact Windows product role")
     git=exact_recipe(policy,env)
-    S=load_exact("windows-0111-product-fullpath-seam.py",SEAM_SHA);S["admit"]((HERE/S["TINY_FILE"]).read_bytes(),policy["linker"])
+    S=load_exact("windows-0111-product-fullpath-seam.py",SEAM_SHA);S["admit"]((HERE/S["TINY_FILE"]).read_bytes(),policy["linker"]);P=S["P"]
     expanded,binding=S["expand_held"](original_argv,original_responses,scratch);need(binding==first_binding,"first argv/held response changed")
     plan=S["P"]["plan"](expanded,work,target,actual_out,map_path,env);context=S["execution_binding"](cwd,env,roots,held_directories);need(context==first_context_sha,"first cwd/env/roots changed")
     search=search_binding(plan["firstExpandedProjection"],plan["secondArgs"],env,cwd,roots,held_directories,S["P"]["path"])
@@ -501,8 +524,13 @@ def _capture_product_link(policy,env,linker_path,role,original_argv,original_res
         stack.enter_context(route["held_source_first"](F,env,work_path,api,source_sha))
         # Exact named image set; no filesystem sweep, broad native scope, or
         # use of prior tiny termination admission. Hold and verify signatures.
-        images={}
+        images={};controlled=policy.get("controlledAuxiliaryAllowed") is True
+        M=load_exact("windows-0111-product-managed-probe.py",MANAGED_PROBE_SOURCE_SHA) if controlled else None
         for name,pin in policy["imagePins"].items():
+            if controlled and name=="conhost.exe":
+                cp,ci,cs=stack.enter_context(M["held_system_console"](F,W,H,api,policy["systemConsole"]))
+                need(ci==policy["systemConsole"]["heldIdentitySha256"] and sha(S["canonical"](cs))==pin["signatureSha256"],"exact signed product console")
+                images[name]=(cp,ci,pin);continue
             path=F["canonical"](linker.parent/name);need(path==linker.parent/name,"exact member image role")
             held=stack.enter_context(api.held(path,False));need(held[2]==pin["sha256"] and api.file_identity(held[0],False)[3]==pin["bytes"],"pinned image bytes")
             info=W["FILE_INFO"](C.sizeof(W["FILE_INFO"]),str(path),held[0],None)
@@ -521,11 +549,43 @@ def _capture_product_link(policy,env,linker_path,role,original_argv,original_res
             need(search_binding(plan["firstExpandedProjection"],plan["secondArgs"],env,cwd,roots,held_directories,S["P"]["path"])==search,"product search scope changed")
             if role=="second":need(S["held_argument_response"](second_argument,plan)==replay_binding,"product second argument response changed")
         before_after()
-        result,raw,err,member_rows=capture_owned(policy,run_env,argv,cwd,images,api,T,linker,deadline)
+        output_handles={}
+        def controlled_outputs():
+            before_after()
+            names={"dll":str(actual_out) if role=="first" else plan["secondOutput"],"map":str(map_path) if role=="first" else plan["secondMap"],"rsp":plan["firstRsp" if role=="first" else "secondRsp"]}
+            expected=set(plan["firstOutputs" if role=="first" else "secondOutputs"])
+            if role=="second":expected.remove(plan["secondResponsePath"])
+            extra=expected-set(names.values())
+            need(len(extra)<=1 and all(Path(x).suffix.lower()==".lib" for x in extra),"exact optional product import output")
+            if extra:names["implib"]=next(iter(extra))
+            caps={"dll":128<<20,"map":64<<20,"rsp":16<<20,"implib":128<<20};raws={};metadata={}
+            for out_role,name in names.items():
+                path=F["canonical"](Path(name));need(str(path)==name,"canonical exact product output")
+                if out_role not in output_handles:output_handles[out_role]=stack.enter_context(F["held_identity"](api,path,limit=caps[out_role]))
+                h=output_handles[out_role];live_hold(name,h);raw=b"".join(h["chunks"]());need(S["meta"](h["meta"],caps[out_role]) and sha(raw)==h["meta"]["sha256"] and len(raw)==h["meta"]["bytes"],"exact held product output bytes")
+                raws[out_role]=raw;metadata[out_role]=h["meta"].copy()
+            pe=load_exact("windows-0111-pe-review.py","9c1c0795a1e379d85e1f75caed0e8ffb32f83ae73c68677fb5121e6b391cff46")
+            verify_product_outputs(raws,metadata,P,pe,roots,{n:h["meta"] for n,h in direct_held.items()},plan["explicitInputs"],recovered_held if role=="second" else None)
+            need(time.monotonic()<deadline,"product controlled output deadline")
+            return metadata
+        def controlled_signature():
+            path,identity,pin=images["vctip.exe"]
+            with api.held(path,False) as held:
+                need(held[1]==identity and held[2]==pin["sha256"] and api.file_identity(held[0],False)[3]==pin["bytes"],"current product auxiliary backing")
+                info=W["FILE_INFO"](C.sizeof(W["FILE_INFO"]),str(path),held[0],None);sig=H["signature_projection"](trust.verify(1,info))
+                need(H["coherent_signature"](sig) and sha(S["canonical"](sig))==pin["signatureSha256"],"current product auxiliary signature")
+                return images["vctip.exe"]
+        if controlled:
+            result,raw,err,member_rows=capture_owned(policy,run_env,argv,cwd,images,api,T,linker,deadline,fixture_output=controlled_outputs,fixture_signature=controlled_signature)
+            if result["controlledAuxiliaryDrain"]:need(controlled_outputs()==result["controlledAuxiliaryProof"]["postOutput"],"final product controlled held outputs")
+        else:result,raw,err,member_rows=capture_owned(policy,run_env,argv,cwd,images,api,T,linker,deadline)
         before_after()
-    # The Win32 capture returns only after natural accounting/EOF and all own
+    # The Win32 capture returns only after exact natural or controlled accounting/EOF and all own
     # handle cleanup. Image hold contexts have also completed their checks.
     result.update(scope="EXACT_PRODUCT_ROOT_MANAGED_LINK_ONLY",argvSha256=sha(body(argv)),executionContextSha256=context,linker=policy["linker"],authority=False)
+    if controlled:
+        result["productControlledBasisSha256"]=policy["controlledReceiptSha256"]
+        if result["controlledAuxiliaryDrain"]:load_exact("windows-0111-product-controlled-evidence.py",CONTROLLED_LEAF_SHA)["product_members"](result,member_rows,policy["linker"])
     S["validate_managed_link"](result,argv,policy["linker"],context)
     need(len(member_rows)==result["jobTotal"] and len({r["identitySha256"] for r in member_rows})==len(member_rows),"exact retained member evidence count")
     return result,raw,err,member_rows

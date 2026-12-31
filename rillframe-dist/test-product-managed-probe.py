@@ -60,7 +60,7 @@ class ManagedProbe(unittest.TestCase):
  def test_same_nested_job_body_no_natural_gate_weakened(self):
     # AST positions locate the same direct nested definition; hash its exact
     # lexical source, not version-dependent ast.dump serialization of fields.
-    expected="675ebe035ab1d7705cec9599aa6af96ee4f4d81b7bdb570ed03d026b6ebd4e23"
+    expected="45087616f9ede31d398eec9668b54dcb93e23b4d42c105b3f372c66e442985db"
     src=inspect.getsource(O["_managed_entry"])
     def nested_source_sha(source):
         dispatcher=ast.parse(source).body[0]

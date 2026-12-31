@@ -11,8 +11,8 @@ MODE="RF_PRODUCT_FULLPATH_REPLAY_0111"
 POLICY_ENV="RF_PRODUCT_LINK_JOB_POLICY_JSON"
 TARGET="x86_64-pc-windows-msvc"
 SOURCE_SHA_ENV="RF_PRODUCT_SOURCE_FIRST_SHA256"
-OWNER_SHA="745afe3755de45647b871cf42d98dc25cb05f691c76220970f63d74801a88496"
-SEAM_SHA="428dc85514dcc6dc86622a4edb8d30ddbc4c2cd32e7e58b57a84a02164a59119"
+OWNER_SHA="98d2b24eab51e3297c3d3b0fd04dfb2ae0fef0f3abaf33f1fa33d88f514cbafa"
+SEAM_SHA="77e11854734c1fb29ed83c0e1e8d8e07ccbb9e93d0231dfeecb1033e14440659"
 FINAL_SHA="c24a79aee9a38105723e5cf6acc305738164cc5a37196eab4f483cc2d886da08"
 
 def need(ok,why):
@@ -193,6 +193,9 @@ def verify_local_receipt(raw,dll,map_meta,log,env):
     need(type(raw) is bytes and 0<len(raw)<=4<<20,"bounded product replay receipt")
     r=json.loads(raw);need(raw==body(r)+b"\n","canonical product replay receipt")
     need(r["scope"]=="REVIEW_REQUIRED_SECOND_HELD_INPUT_PROJECTION_NOT_RELEASE" and r["strictBinaryBytesEqual"] is r["actualOwnerRouteObserved"] is True and r["firstDll"]==r["secondDll"]==dll and r["firstMap"]==map_meta and r["firstManagedClaim"]["stdout"]==log,"actual first product/second replay binding")
+    for claim,tag in ((r["firstManagedClaim"],"first"),(r["secondManagedClaim"],"second")):
+        if claim["controlledAuxiliaryDrain"]:
+            out=claim["controlledAuxiliaryProof"]["postOutput"];need(all(out[k]==r[tag+suffix] for k,suffix in (("dll","Dll"),("map","Map"),("rsp","Rsp"))),"exact local controlled output binding")
     source=r["sourceFirst"]
     need(set(source)=={"receiptSha256","graphSha256","layoutReceiptSha256","layoutStepSha256","recipeHead","recipeTree","runId","runAttempt"} and source["receiptSha256"]==exact_env(env,SOURCE_SHA_ENV) and source["recipeHead"]==exact_env(env,"RF_EXPECTED_RECIPE_SHA") and source["recipeTree"]==exact_env(env,"RF_EXPECTED_RECIPE_TREE") and str(source["runId"])==exact_env(env,"GITHUB_RUN_ID") and type(source["runAttempt"]) is int and source["runAttempt"]==1,"current source-first product receipt binding")
     need(all(r[k] is False for k in ("actualProcessProofVerified","nativeOwnerAdmissionVerified","firstImplicitPreheld","rawNamesIncluded","completeLinkedClosureVerified","sourceCorrespondenceVerified","cleanRelinkVerified","rightsApproved","retentionAuthorized","releaseAuthorized")),"no product replay authority")

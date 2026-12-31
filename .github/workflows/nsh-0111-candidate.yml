@@ -1,7 +1,7 @@
 name: NSH 0.11.1 clean candidate
 on:
   push:
-    branches: [codex/nsh-0.11.1-clean-candidate, codex/nsh-0.11.1-windows-input-8974]
+    branches: [codex/nsh-0.11.1-clean-candidate, codex/nsh-0.11.1-windows-input-8974, codex/nsh-0.11.1-windows-heap-9413]
     paths:
       - 'candidate/**'
       - 'rillframe-dist/compat-0111/**'
@@ -78,16 +78,25 @@ jobs:
           set -euo pipefail
           git apply --check --whitespace=error-all ../candidate/windows-window-data.patch
           git apply ../candidate/windows-window-data.patch
+          git apply --whitespace=error-all ../candidate/windows-process-heap.patch
+          git apply --whitespace=error-all ../candidate/windows-request-reply.patch
           git diff --check
+          test "$(git hash-object crates/nsh-platform-windows/src/app.rs)" = bae0e358057d5d3b28f0462be5c47f069017ce6a
+          test "$(git hash-object crates/nsh-platform-windows/src/file_requests.rs)" = 7bc8b33bc5858c60a586bfec073a26baa1c32cd7
+          test "$(git hash-object crates/nsh-platform-windows/src/picker.rs)" = c7b8231e793b9d30defa61143d389f14adb26caa
           test "$(git hash-object crates/nsh-platform-windows/src/window.rs)" = c0ede696d33e42a0a2cb2acaa8a010d9962f9f71
           results="$RUNNER_TEMP/windows-input.log"
-          cargo test --locked -p nsh-platform-windows --lib -- keyboard::tests:: popup \
+          cargo test --locked -p nsh-platform-windows --lib -- keyboard::tests:: popup file_requests::tests:: picker::tests:: \
             a_later_creation_message_keeps_the_windows_data data_of_a_window_that_was_not_made_is_released \
             a_foreign_dispatch_message_is_harmless --test-threads=1 --format=pretty | tee "$results"
           for name in a_later_creation_message_keeps_the_windows_data data_of_a_window_that_was_not_made_is_released \
-                      a_foreign_dispatch_message_is_harmless return_and_space_press_the_focused_control; do
+                      a_foreign_dispatch_message_is_harmless return_and_space_press_the_focused_control \
+                      key_release_after_window_focus_loss_never_activates modal_or_alert_cancels_the_held_key_even_when_focus_returns \
+                      a_file_request_is_answered_when_its_thread_cannot_start a_pick_is_answered_when_its_thread_cannot_start; do
             grep -Fq "::${name} ... ok" "$results"
           done
+          git apply -R ../candidate/windows-request-reply.patch
+          git apply -R ../candidate/windows-process-heap.patch
           git apply -R ../candidate/windows-window-data.patch
           git apply -R ../candidate/windows-keyup.patch
           git diff --exit-code --

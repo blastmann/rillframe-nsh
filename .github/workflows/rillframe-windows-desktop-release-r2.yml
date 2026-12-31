@@ -37,6 +37,20 @@ on:
         type: boolean
         default: false
         required: true
+      observe_0111_product_replay:
+        description: Explicit product replay with tracked reviewed material policy (dormant until independently admitted)
+        type: boolean
+        default: false
+        required: true
+      observe_0111_managed_probe:
+        description: Separate exact read-only image check or natural tiny product Job (dormant)
+        type: choice
+        options:
+          - 'off'
+          - metadata
+          - fixture
+        default: 'off'
+        required: true
       observe_0111_link_format_fixture:
         description: Tiny separate MSVC archive/link/map format evidence only (no Cargo or candidate native load)
         type: boolean
@@ -89,6 +103,8 @@ jobs:
       RF_SOURCE_COMPILE_DIAGNOSTIC_0111: ${{ inputs.observe_0111_source_compile_diagnostic }}
       RF_LINK_FORMAT_FIXTURE_0111: ${{ inputs.observe_0111_link_format_fixture }}
       RF_STANDARD_USER_NATIVE_0111: ${{ inputs.observe_0111_standard_user_native }}
+      RF_PRODUCT_FULLPATH_REPLAY_0111: ${{ inputs.observe_0111_product_replay }}
+      RF_PRODUCT_MANAGED_LINK_PROBE_0111: ${{ inputs.observe_0111_managed_probe }}
       RF_STANDARD_USER_PREFLIGHT_0111: ${{ inputs.observe_0111_standard_user_preflight }}
       RF_STANDARD_USER_LOCALE_LOADER_PROBE_0111: ${{ inputs.observe_0111_locale_loader_probe }}
       RF_COMPOSITE_LAYOUT_PROBE_0111: ${{ inputs.observe_0111_composite_layout_probe }}
@@ -113,6 +129,9 @@ jobs:
           if ($env:RF_STANDARD_USER_PREFLIGHT_0111 -ne 'false') { throw 'Old CreateProcessAsUser preflight retired' }
           if ($env:RF_STANDARD_USER_CPWL_0111 -notin @('true','false')) { throw 'Invalid CPWL mode' }
           if ($env:RF_STANDARD_USER_CPWL_0111 -eq 'true' -and ($env:RF_NATIVE_0111 -ne 'false' -or $env:RF_NATIVE_HOST_0111 -ne 'false' -or $env:RF_NATIVE_BASELINE_0111 -ne 'false')) { throw 'Separate CPWL only' }
+          if ($env:RF_PRODUCT_MANAGED_LINK_PROBE_0111 -notin @('off','metadata','fixture')) { throw 'Exact separate managed probe role' }
+          if ($env:RF_PRODUCT_MANAGED_LINK_PROBE_0111 -ne 'off' -and @($env:RF_PRODUCT_FULLPATH_REPLAY_0111,$env:RF_STANDARD_USER_NATIVE_0111,$env:RF_NATIVE_0111,$env:RF_NATIVE_HOST_0111,$env:RF_NATIVE_BASELINE_0111,$env:RF_STANDARD_USER_PREFLIGHT_0111,$env:RF_STANDARD_USER_CPWL_0111,$env:RF_LINK_FORMAT_FIXTURE_0111,$env:RF_COMPOSITE_LAYOUT_PROBE_0111,$env:RF_STANDARD_USER_LOCALE_LOADER_PROBE_0111,$env:RF_SOURCE_COMPILE_DIAGNOSTIC_0111) -contains 'true') { throw 'Managed probe cannot select another execution role' }
+          if ($env:RF_PRODUCT_FULLPATH_REPLAY_0111 -notin @('true','false') -or ($env:RF_PRODUCT_FULLPATH_REPLAY_0111 -eq 'true' -and $env:RF_STANDARD_USER_NATIVE_0111 -ne 'true') -or (Test-Path Env:RF_PRODUCT_LINK_JOB_POLICY_JSON)) { throw 'Explicit product standard-native mode only; no caller policy' }
           if ($env:RF_STANDARD_USER_NATIVE_0111 -notin @('true','false')) { throw 'Invalid standard native mode' }
           if ($env:RF_STANDARD_USER_NATIVE_0111 -eq 'true' -and ($env:RF_STANDARD_USER_CPWL_0111 -ne 'false' -or $env:RF_NATIVE_0111 -ne 'false' -or $env:RF_NATIVE_HOST_0111 -ne 'false' -or $env:RF_NATIVE_BASELINE_0111 -ne 'false')) { throw 'Separate standard native only' }
           if ($env:RF_LINK_FORMAT_FIXTURE_0111 -notin @('true','false')) { throw 'Invalid link fixture mode' }
@@ -146,6 +165,14 @@ jobs:
           python -B rillframe-dist/test-windows-0111-final-link-proof.py
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           python -B rillframe-dist/test-windows-0111-v6-validation.py
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          python -B rillframe-dist/test-product-evidence-transport.py
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          python -B rillframe-dist/test-product-replay-validation.py
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          python -B rillframe-dist/test-product-managed-probe.py
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          python -B rillframe-dist/test-product-owned-link.py
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           python -B rillframe-dist/test-windows-0111-restricted-native-candidate.py
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
@@ -274,15 +301,28 @@ jobs:
           path: ${{ runner.temp }}/nsh-0111-standard-native-layout-${{ github.run_id }}/native-layout.json
           if-no-files-found: error
           retention-days: 7
+      - name: Separate exact cheap product managed linker probe
+        if: inputs.observe_0111_managed_probe != 'off'
+        id: managed_probe
+        timeout-minutes: 5
+        run: python -I -S -B rillframe-dist/windows-0111-product-managed-probe.py
+      - name: Upload only sanitized cheap managed linker probe
+        if: always() && inputs.observe_0111_managed_probe != 'off' && steps.managed_probe.outputs.managed_probe_ready == 'true' && steps.managed_probe.outputs.run_id == github.run_id
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+        with:
+          name: nsh-windows-0111-product-managed-probe-only
+          path: ${{ runner.temp }}/nsh-0111-product-managed-probe-${{ github.run_id }}/probe.json
+          if-no-files-found: error
+          retention-days: 7
       - uses: actions-rust-lang/setup-rust-toolchain@a188e68d0fd2bd36ad51dccb2b07ba6e75105f30
-        if: '!inputs.observe_0111_standard_user_preflight && !inputs.observe_0111_standard_user_cpwl && !inputs.observe_0111_link_format_fixture && !inputs.observe_0111_locale_loader_probe && !inputs.observe_0111_composite_layout_probe'
+        if: ${{ !inputs.observe_0111_standard_user_preflight && !inputs.observe_0111_standard_user_cpwl && !inputs.observe_0111_link_format_fixture && !inputs.observe_0111_locale_loader_probe && !inputs.observe_0111_composite_layout_probe && inputs.observe_0111_managed_probe == 'off' }}
         with:
           toolchain: 1.99.1-x86_64-pc-windows-msvc
           cache: false
           override: false
           build-warnings: ''
       - name: Use exact compiler
-        if: '!inputs.observe_0111_standard_user_preflight && !inputs.observe_0111_standard_user_cpwl && !inputs.observe_0111_link_format_fixture && !inputs.observe_0111_locale_loader_probe && !inputs.observe_0111_composite_layout_probe'
+        if: ${{ !inputs.observe_0111_standard_user_preflight && !inputs.observe_0111_standard_user_cpwl && !inputs.observe_0111_link_format_fixture && !inputs.observe_0111_locale_loader_probe && !inputs.observe_0111_composite_layout_probe && inputs.observe_0111_managed_probe == 'off' }}
         shell: pwsh
         run: |
           $rustc = rustup which rustc
@@ -315,7 +355,7 @@ jobs:
           if-no-files-found: error
           retention-days: 7
       - name: Observe locked graph, same-source CLI and Windows DLL/ABI evidence
-        if: '!inputs.observe_0111_native_host && !inputs.observe_0111_standard_user_preflight && !inputs.observe_0111_standard_user_cpwl && !inputs.observe_0111_link_format_fixture && !inputs.observe_0111_source_compile_diagnostic && !inputs.observe_0111_locale_loader_probe && !inputs.observe_0111_composite_layout_probe'
+        if: ${{ !inputs.observe_0111_native_host && !inputs.observe_0111_standard_user_preflight && !inputs.observe_0111_standard_user_cpwl && !inputs.observe_0111_link_format_fixture && !inputs.observe_0111_source_compile_diagnostic && !inputs.observe_0111_locale_loader_probe && !inputs.observe_0111_composite_layout_probe && inputs.observe_0111_managed_probe == 'off' }}
         id: observe
         env:
           RF_STANDARD_LAYOUT_OUTCOME: ${{ steps.native_layout.outcome }}
@@ -349,7 +389,7 @@ jobs:
           if-no-files-found: error
           retention-days: 7
       - name: Upload only sanitized observation metadata (never DLL or package)
-        if: always() && steps.observe.outputs.evidence_ready == 'true' && steps.observe.outputs.run_id == github.run_id
+        if: always() && !inputs.observe_0111_product_replay && steps.observe.outputs.evidence_ready == 'true' && steps.observe.outputs.run_id == github.run_id
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
         with:
           name: nsh-windows-0111-producer-observation-only
@@ -360,6 +400,33 @@ jobs:
             ${{ runner.temp }}/nsh-0111-producer-${{ github.run_id }}/evidence/SHA256SUMS
           if-no-files-found: error
           retention-days: 7
+      - name: Upload separately validated product replay metadata only
+        if: always() && inputs.observe_0111_product_replay && steps.observe.outputs.product_evidence_ready == 'true' && steps.observe.outputs.run_id == github.run_id
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+        with:
+          name: nsh-windows-0111-product-replay-observation-only
+          path: |
+            ${{ runner.temp }}/nsh-0111-producer-${{ github.run_id }}/evidence/producer-evidence.json
+            ${{ runner.temp }}/nsh-0111-producer-${{ github.run_id }}/evidence/cargo-review.json
+            ${{ runner.temp }}/nsh-0111-producer-${{ github.run_id }}/evidence/workspace-asset-candidates.json
+            ${{ runner.temp }}/nsh-0111-producer-${{ github.run_id }}/evidence/SHA256SUMS
+            ${{ runner.temp }}/nsh-0111-producer-${{ github.run_id }}/final-link-proxy/product-fullpath-replay.json
+            ${{ runner.temp }}/nsh-0111-producer-${{ github.run_id }}/product-replay-structural-review.json
+            ${{ runner.temp }}/nsh-0111-producer-${{ github.run_id }}/standard-source-first.json
+            ${{ runner.temp }}/nsh-0111-producer-${{ github.run_id }}/product-layout.json
+            ${{ runner.temp }}/nsh-0111-producer-${{ github.run_id }}/product-layout-step.json
+          if-no-files-found: error
+      - name: Upload separately validated pre-product nonpass metadata only
+        if: always() && inputs.observe_0111_product_replay && steps.observe.outputs.product_nonpass_evidence_ready == 'true' && steps.observe.outputs.run_id == github.run_id
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+        with:
+          name: nsh-windows-0111-product-prelink-nonpass-only
+          path: |
+            ${{ runner.temp }}/nsh-0111-producer-${{ github.run_id }}/evidence/producer-evidence.json
+            ${{ runner.temp }}/nsh-0111-producer-${{ github.run_id }}/evidence/cargo-review.json
+            ${{ runner.temp }}/nsh-0111-producer-${{ github.run_id }}/evidence/workspace-asset-candidates.json
+            ${{ runner.temp }}/nsh-0111-producer-${{ github.run_id }}/evidence/SHA256SUMS
+          if-no-files-found: error
       - name: Upload separate sanitized native evidence only
         if: always() && inputs.observe_0111_native && steps.observe.outputs.native_evidence_ready == 'true' && steps.observe.outputs.run_id == github.run_id
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a

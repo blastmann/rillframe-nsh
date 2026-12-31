@@ -52,10 +52,10 @@ def fixture_contract():
     need(len(M["CASES"])==27 and M["D3D"] not in M["CASES"] and len(M["FOREIGN"])==3,"exact reviewed fixtures")
     return {"source":{"scope":"SAME_RUN_SOURCE_TEST_EXECUTABLE_NOT_CANDIDATE_DLL","namedTests":list(M["CASES"]),"ignoredFixture":M["D3D"],"requireActualHostedWarpCapability":True,"hardwareAcceptance":False},
             "foreign":{"scope":"SAME_RUN_STANDARD_USER_ACTUAL_CANDIDATE_DLL_ONLY","cases":[{"name":k,"arguments":list(M["RESTRICT"]["CASES"][k]),"marker":M["MARKERS"][k]} for k in M["FOREIGN"]],"actualHiddenD3dReadbackCase":"test-desktop-host-r3.py","nativeProductUiAcceptance":False}}
-def build_plan(receipt_raw,graph_raw,harmless_raw,witness_raw):
+def build_plan(receipt_raw,graph_raw,harmless_raw,witness_raw,*,product=False,product_inputs=None):
     prior=historical_harmless(harmless_raw,witness_raw)
     need(type(receipt_raw) is bytes and 0<len(receipt_raw)<=4<<20 and type(graph_raw) is bytes and 0<len(graph_raw)<=4<<20,"bounded same-run evidence bytes")
-    doc=M["strict_json"](receipt_raw);common=M["build_same_run_plan"](doc,graph_raw)
+    doc=M["strict_json"](receipt_raw);common=M["build_same_run_plan"](doc,graph_raw,product=product,product_inputs=product_inputs)
     N=runpy.run_path(str(HERE/"windows-0111-standard-user-native-runtime.py"));ordinary_gate={"scope":"SEPARATE_ACTUAL_STANDARD_TOKEN_STAGE_REQUIRED","historicalRestrictedStageNonpass":"SAME_RUN_READONLY_STAGE" in common["nativeAdmissionBlockers"],"historicalRestrictedPlanBlockers":common["nativeAdmissionBlockers"],"remainingNonstageBlockers":N["standard_nonstage_blockers"](common),"currentOrdinaryStageVerified":False,"requiresFreshSuspendedTokenStageProof":True,"releaseAuthorized":False}
     # Existing common v6 graph/lock/PE/FH4/signature/link guards stay intact.
     # Restricted read-only observations are evidence, NOT the normal-user

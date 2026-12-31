@@ -1,0 +1,212 @@
+"""DORMANT proposal: exact read-only image metadata, then separate tiny natural Job.
+No Rust/Cargo/product inputs/native load/rights/release. Source-only until independent pins.
+"""
+import ctypes as C,hashlib,json,os,re,runpy,struct,time,subprocess
+from contextlib import ExitStack
+from pathlib import Path
+HERE=Path(__file__).resolve().parent
+MODE="RF_PRODUCT_MANAGED_LINK_PROBE_0111"
+METADATA_MATERIAL=None
+METADATA_POLICY_SHA256=None
+FIXTURE_MATERIAL=None
+FIXTURE_POLICY_SHA256=None
+METADATA_RECEIPT_FILE="windows-0111-product-managed-image-actual.json"
+OWNER="windows-0111-product-owned-link.py"
+CALLER="windows-0111-standard-user-native-caller.py"
+CALLER_SOURCE_SHA256="5a143f7d4a2160ae20d9a93de28faf92dc88570b31768092b75ad2907905145e"
+TINY="windows-0111-tiny-fullpath-actual-pass-52907964478.json"
+TINY_SHA256="6e01f7828774fde461a1aa62b6d053e4b15a71ff807d09084a4d5bfba9f88a09"
+FORMAT_SOURCE="windows-0111-link-format-fixture.py"
+NATIVE_POLICY_FILE="windows-0111-standard-user-native-policy.json"
+NATIVE_POLICY_SHA256="3a1e69b9567fb506d14d31c1fe9eb2f141b097653871de2a482c1c5d828c44e9"
+HISTORICAL_BASIS="EXACT_ADMITTED_NATIVE_LINK_PIN_AND_ACTUAL_TINY_VCTIP"
+FRESH_BASIS="EXACT_SEPARATELY_REVIEWED_CURRENT_IMAGE_METADATA"
+# Freeze the existing exact verifier source; generated object itself is pure data.
+FORMAT_SHA256="0df7b4deedb04d6f21285f524c6337ac24f059676d439feaaed8494c3b68e5fd"
+NEGATIVE=("cargoInvoked","productInputsUsed","candidateLoaded","actualProductProofVerified","rightsApproved","releaseAuthorized")
+def need(ok,why):
+    if not ok:raise ValueError(why)
+def canonical(row):return json.dumps(row,sort_keys=True,separators=(",",":"),ensure_ascii=True,allow_nan=False).encode("ascii")+b"\n"
+def sha(raw):return hashlib.sha256(raw).hexdigest()
+def digest(x):return type(x) is str and re.fullmatch("[0-9a-f]{64}",x) is not None
+def exact(x,keys):return type(x) is dict and set(x)==set(keys.split())
+def meta(raw):return {"bytes":len(raw),"sha256":sha(raw)}
+def fixture_object():
+    # Minimal AMD64 COFF, one backed .text and one public function. Not executable
+    # by itself. The linker emits a no-entry fixture DLL which is never loaded.
+    code=b"\xc3"+b"\xcc"*15
+    name=b"rf_fixture_entry\0"
+    header=struct.pack("<HHIIIHH",0x8664,1,0,60+len(code),1,0,0)
+    section=struct.pack("<8sIIIIIIHHI",b".text",0,0,len(code),60,0,0,0,0,0x60500020)
+    symbol=struct.pack("<II IhHBB".replace(" ",""),0,4,0,1,0x20,2,0)
+    return header+section+code+symbol+struct.pack("<I",4+len(name))+name
+def tiny_reference():
+    raw=(HERE/TINY).read_bytes();need(sha(raw)==TINY_SHA256,"exact historical tiny metadata")
+    row=json.loads(raw);o=row["observations"];l=o["toolchain"]["tools"]["link.exe"];v=o["residualToolCandidate"]
+    need(row["runId"]==52907964478 and v["basename"]=="vctip.exe" and o["commands"]["link"]["controlledAuxiliaryDrain"] is True and o["commands"]["link"]["jobObservation"]["allLifetimeMembersObserved"] is not True,"historical tiny not natural product proof")
+    return {"toolsetVersion":o["toolchain"]["toolsetVersion"],"locatorSha256":o["toolchain"]["locatorSha256"],"toolsetConfigSha256":o["toolchain"]["toolsetConfigSha256"],"linker":{"bytes":l["size"],"sha256":l["sha256"],"version":l["version"]},"vctip":{"bytes":v["size"],"sha256":v["sha256"],"signatureSha256":v["signatureSha256"]}}
+def historical_image_pins():
+    hist=tiny_reference();raw=(HERE/NATIVE_POLICY_FILE).read_bytes()
+    need(sha(raw)==NATIVE_POLICY_SHA256,"exact already-admitted native link policy bytes")
+    native=json.loads(raw);link=native["tools"]["link.exe"]
+    need(link["scope"]=="OUTER_BUILD_ONLY" and link["size"]==hist["linker"]["bytes"] and link["sha256"]==hist["linker"]["sha256"] and digest(link["signatureSha256"]),"same actual previously reviewed linker role")
+    return {"link.exe":{"bytes":link["size"],"sha256":link["sha256"],"signatureSha256":link["signatureSha256"]},"vctip.exe":hist["vctip"]}
+def validate_prior_metadata(raw,material,current_run):
+    need(type(raw) is bytes and 0<len(raw)<=256<<10 and sha(raw)==material["basisSha256"],"exact reviewed metadata receipt bytes")
+    row=json.loads(raw);need(raw==canonical(row) and exact(row,"schema scope recipeHead recipeTree runId runAttempt status images toolsetVersion linker matchesHistorical toolsetLocatorExecuted linkerExecuted "+" ".join(NEGATIVE)),"exact metadata receipt shape")
+    need(row["schema"]==1 and row["scope"]=="EXACT_LINK_VCTIP_IMAGE_METADATA_ONLY" and row["status"]=="OBSERVED_REVIEW_REQUIRED" and type(row["runId"]) is int and 0<row["runId"]!=current_run and row["runAttempt"]==1 and all(type(row[k]) is str and re.fullmatch("[0-9a-f]{40}",row[k]) for k in ("recipeHead","recipeTree")),"distinct actual reviewed metadata identity")
+    need(type(row["matchesHistorical"]) is bool and row["toolsetLocatorExecuted"] is True and row["linkerExecuted"] is False and all(row[k] is False for k in NEGATIVE) and row["images"]==material["imagePins"] and row["toolsetVersion"]==material["toolsetVersion"] and row["linker"]==material["linker"],"actual prior reviewed image metadata not authority")
+    return row
+def require(O,env,role):
+    material,pin=(METADATA_MATERIAL,METADATA_POLICY_SHA256) if role=="metadata" else (FIXTURE_MATERIAL,FIXTURE_POLICY_SHA256)
+    need(role in ("metadata","fixture") and type(material) is dict and pin is not None and sha(canonical(material))==pin,"MANAGED_PROBE_DORMANT")
+    common="schema scope gitExecutable toolsetVersion linker historicalTinySha256"
+    keys=common if role=="metadata" else common+" imagePins evidenceBasis basisSha256 fixtureObjectSha256 maxSeconds maxMembers"
+    need(exact(material,keys) and material["schema"]==1 and material["scope"]=="EXACT_READONLY_LINK_IMAGE_METADATA" if role=="metadata" else exact(material,keys) and material["schema"]==1 and material["scope"]=="EXACT_NATURAL_TINY_MANAGED_JOB_ONLY","exact separate managed probe policy")
+    need(material["historicalTinySha256"]==TINY_SHA256,"exact tiny source reference")
+    hist=tiny_reference();need(material["toolsetVersion"]==hist["toolsetVersion"] and material["linker"]==hist["linker"],"exact prior linker byte identity")
+    need(all(env.get(k,"false")=="false" for k in ("RF_PRODUCT_FULLPATH_REPLAY_0111","RF_STANDARD_USER_NATIVE_0111","RF_EXACT_SOURCE_FIRST_LAYOUT_0111","RF_NATIVE_0111","RF_NATIVE_HOST_0111","RF_NATIVE_BASELINE_0111","RF_STANDARD_USER_PREFLIGHT_0111","RF_STANDARD_USER_CPWL_0111","RF_LINK_FORMAT_FIXTURE_0111","RF_COMPOSITE_LAYOUT_PROBE_0111","RF_STANDARD_USER_LOCALE_LOADER_PROBE_0111","RF_SOURCE_COMPILE_DIAGNOSTIC_0111")),"separate cheap role")
+    need(env.get(MODE)==role and all(env.get(k)==v for k,v in {"GITHUB_ACTIONS":"true","RUNNER_ENVIRONMENT":"github-hosted","RUNNER_OS":"Windows","GITHUB_REPOSITORY":"blastmann/rillframe-nsh","GITHUB_REF":"refs/heads/dot/windows-0111-notice-candidate-intake","GITHUB_WORKFLOW_REF":"blastmann/rillframe-nsh/.github/workflows/rillframe-windows-desktop-release-r2.yml@refs/heads/dot/windows-0111-notice-candidate-intake","GITHUB_EVENT_NAME":"workflow_dispatch","GITHUB_RUN_ATTEMPT":"1"}.items()),"exact hosted metadata/fixture role")
+    head=env.get("RF_EXPECTED_RECIPE_SHA");tree=env.get("RF_EXPECTED_RECIPE_TREE");run=env.get("GITHUB_RUN_ID")
+    need(type(head) is type(tree) is str and re.fullmatch("[0-9a-f]{40}",head) and re.fullmatch("[0-9a-f]{40}",tree) and env.get("GITHUB_SHA")==head and type(run) is str and re.fullmatch("[1-9][0-9]{0,18}",run),"exact independently reviewed probe recipe")
+    need(O["APPROVED_PRODUCT_JOB_SHA256"] is None,"product job must stay parked")
+    O["exact_host_git_pin"](material["gitExecutable"])
+    git=O["exact_git"](HERE.parent,env,material["gitExecutable"])
+    need(git("rev-parse","HEAD")==head and git("rev-parse","HEAD^{tree}")==tree,"exact checked-out probe recipe")
+    O["immutable_git_object"](git,"commit",head);O["immutable_git_object"](git,"tree",tree)
+    for name in (OWNER,Path(__file__).name,CALLER,FORMAT_SOURCE,TINY,NATIVE_POLICY_FILE,O["HOST_RECEIPT"],"windows-0111-host-git-core-validation.py","windows-0111-host-git-core-observation.py"):
+        path=HERE/name;need(path.read_bytes()==O["immutable_git_object"](git,"blob",git("rev-parse",head+":rillframe-dist/"+name)),"tracked managed probe source bytes")
+    if role=="fixture":
+        pins=material["imagePins"]
+        need(type(pins) is dict and set(pins)=={"link.exe","vctip.exe"} and {k:pins["link.exe"][k] for k in ("bytes","sha256")}=={k:material["linker"][k] for k in ("bytes","sha256")} and all(exact(p,"bytes sha256 signatureSha256") and type(p["bytes"]) is int and 0<p["bytes"]<=128<<20 and digest(p["sha256"]) and digest(p["signatureSha256"]) for p in pins.values()),"exact independently reviewed image pins")
+        need(digest(material["basisSha256"]) and material["fixtureObjectSha256"]==sha(fixture_object()) and type(material["maxSeconds"]) is int and 1<=material["maxSeconds"]<=90 and type(material["maxMembers"]) is int and 2<=material["maxMembers"]<=8,"exact independently reviewed tiny limits")
+        if material["evidenceBasis"]==HISTORICAL_BASIS:
+            need(material["basisSha256"]==NATIVE_POLICY_SHA256 and pins==historical_image_pins(),"exact already-admitted signed linker and actual historical signed VCTIP")
+        else:
+            need(material["evidenceBasis"]==FRESH_BASIS,"explicit reviewed metadata basis")
+            prior=(HERE/METADATA_RECEIPT_FILE).read_bytes()
+            need(prior==O["immutable_git_object"](git,"blob",git("rev-parse",head+":rillframe-dist/"+METADATA_RECEIPT_FILE)),"exact tracked actual metadata receipt")
+            validate_prior_metadata(prior,material,int(run))
+    return material,{"recipeHead":head,"recipeTree":tree,"runId":int(run),"runAttempt":1}
+def source_deps(O):
+    load=O["load_exact"];pins=O["DEPENDENCIES"]
+    return (load("windows-0111-final-link-proof.py",pins["windows-0111-final-link-proof.py"]),
+            load("windows-0111-owned-fixture-capture.py",pins["windows-0111-owned-fixture-capture.py"]),
+            load("windows-0111-held-signature-observation.py",pins["windows-0111-held-signature-observation.py"]),
+            load("windows-0111-native-host-preflight.py",pins["windows-0111-native-host-preflight.py"]))
+def locate_linker(F,api,env,material):
+    # Same exact read-only vswhere command/config as prior tiny producer.
+    # Hosted workflow has no guaranteed VCToolsInstallDir. Do not rely on it.
+    hist=tiny_reference();program=env.get("ProgramFiles(x86)")
+    need(type(program) is str and program,"ordinary installed VS locator root")
+    locator=F["canonical"](Path(program)/"Microsoft Visual Studio/Installer/vswhere.exe")
+    with api.held(locator,False) as h:
+        need(h[2]==hist["locatorSha256"],"exact known installed locator bytes")
+        output=subprocess.check_output([str(locator),"-latest","-products","*","-requires","Microsoft.VisualStudio.Component.VC.Tools.x86.x64","-property","installationPath"],env=dict(env),timeout=30,stderr=subprocess.DEVNULL)
+        need(0<len(output)<=1<<20,"bounded locator output")
+        rows=output.decode("utf-8-sig").strip().splitlines();need(len(rows)==1,"exact locator installation role")
+        vs=F["canonical"](Path(rows[0]))
+    config=F["canonical"](vs/"VC/Auxiliary/Build/Microsoft.VCToolsVersion.default.txt")
+    with api.held(config,False) as h:
+        need(h[2]==hist["toolsetConfigSha256"] and 0<api.file_identity(h[0],False)[3]<=4096,"exact current toolset config identity")
+        raw=config.read_bytes();need(sha(raw)==h[2],"held toolset config changed")
+        version=raw.decode("utf-8-sig").strip();need(version==material["toolsetVersion"],"exact known toolset version")
+    base=F["canonical"](vs/"VC/Tools/MSVC"/version)
+    return F["canonical"](base/"bin"/"Hostx64"/"x64"/"link.exe")
+def hold_images(F,W,H,api,stack,linker,material):
+    trust=W["APIs"]();rows={};helds={}
+    for name in ("link.exe","vctip.exe"):
+        path=F["canonical"](linker.parent/name);need(path==linker.parent/name,"exact named image only")
+        held=stack.enter_context(api.held(path,False))
+        row={"bytes":api.file_identity(held[0],False)[3],"sha256":held[2]};need(type(row["bytes"]) is int and 0<row["bytes"]<=128<<20 and digest(row["sha256"]),"bounded exact held current image bytes")
+        info=W["FILE_INFO"](C.sizeof(W["FILE_INFO"]),str(path),held[0],None)
+        sig=H["signature_projection"](trust.verify(1,info));need(H["coherent_signature"](sig),"exact held image trust nonpass")
+        row["signatureSha256"]=sha(canonical(sig))
+        if "imagePins" in material:need(row==material["imagePins"][name],"reviewed actual held image signature drift")
+        rows[name]=row;helds[name]=(path,held[1],row)
+    return rows,helds
+def create_work(F,env,ident):
+    p=F["canonical"](Path(env["RUNNER_TEMP"]).resolve(strict=True))/f"nsh-0111-product-managed-probe-{ident['runId']}"
+    p.mkdir(exist_ok=False);return F["canonical"](p)
+def publish(O,work,row,env):
+    raw=canonical(row);need(0<len(raw)<=256<<10 and all(row[k] is False for k in NEGATIVE),"bounded observation-only receipt")
+    F=O["load_exact"]("windows-0111-final-link-proof.py",O["DEPENDENCIES"]["windows-0111-final-link-proof.py"])
+    C=O["load_exact"](CALLER,CALLER_SOURCE_SHA256)
+    runner=F["canonical"](Path(env["RUNNER_TEMP"]).resolve(strict=True))
+    need(row["runId"]==int(env["GITHUB_RUN_ID"]) and work==runner/f"nsh-0111-product-managed-probe-{row['runId']}" and F["canonical"](work)==work,"exact managed receipt destination")
+    paths=runpy.run_path(str(HERE/"windows-desktop-source-paths.py"));paths["require_no_private_paths"](raw,env)
+    # Canonical runner-owned output must be rechecked before the existing
+    # reviewed fsync/exact-readback and workflow-output helpers publish readiness.
+    out=F["canonical"](Path(env["GITHUB_OUTPUT"]));need(str(out)==env["GITHUB_OUTPUT"]==os.environ.get("GITHUB_OUTPUT") and out.is_relative_to(runner) and out.parent.name=="_runner_file_commands","exact workflow-output path")
+    path=F["exact_new_path"](work/"probe.json")
+    need(C["save"](path,row)==sha(raw) and path.read_bytes()==raw,"exact managed durable receipt readback")
+    C["workflow_output"](runner,{"run_id":row["runId"],"managed_probe_ready":"true","managed_probe_receipt_sha":sha(raw)})
+def observe_metadata(O,env):
+    material,ident=require(O,env,"metadata");F,T,W,H=source_deps(O);api=F["api_scope"]();linker=locate_linker(F,api,env,material);work=create_work(F,env,ident)
+    with ExitStack() as stack:rows,_=hold_images(F,W,H,api,stack,linker,material)
+    row={"schema":1,"scope":"EXACT_LINK_VCTIP_IMAGE_METADATA_ONLY",**ident,"status":"OBSERVED_REVIEW_REQUIRED","images":rows,"toolsetVersion":material["toolsetVersion"],"linker":material["linker"],"matchesHistorical":rows==historical_image_pins(),"toolsetLocatorExecuted":True,"linkerExecuted":False,**dict.fromkeys(NEGATIVE,False)}
+    publish(O,work,row,env);return row
+def fixture_args(work):
+    return ["/DLL","/NOENTRY","/NODEFAULTLIB","/MACHINE:X64","/INCREMENTAL:NO","/EXPORT:rf_fixture_entry","/VERBOSE:LIB","/OUT:"+str(work/"fixture.dll"),"/MAP:"+str(work/"fixture.map"),str(work/"fixture_entry.obj")]
+def natural_member_scope(result,members,pins):
+    need(type(members) is list and type(result["jobTotal"]) is int and len(members)==result["jobTotal"] and len(members)>0,"exact tiny lifetime member count")
+    need(all(exact(row,"role identitySha256 imageSha256 size signatureSha256 exitCode newObserved") and row["role"] in ("ROOT","TOOLSET_SIBLING") and type(row["exitCode"]) is int and row["exitCode"]==0 and row["newObserved"] is True and digest(row["identitySha256"]) for row in members),"exact observed natural member rows")
+    roots=[row for row in members if row["role"]=="ROOT"];siblings=[row for row in members if row["role"]=="TOOLSET_SIBLING"]
+    need(len(roots)==1 and roots[0]["identitySha256"]==result["rootIdentitySha256"] and len({row["identitySha256"] for row in members})==len(members),"exact one natural root and distinct lifetime identities")
+    for row in members:
+        pin=pins["link.exe" if row["role"]=="ROOT" else "vctip.exe"]
+        need({"bytes":row["size"],"sha256":row["imageSha256"],"signatureSha256":row["signatureSha256"]}==pin,"exact actual observed natural image pin")
+    return {"scope":"NATURAL_TINY_ROOT_AND_EXACT_VCTIP" if siblings else "NATURAL_TINY_ROOT_ONLY_NO_SIBLING_OBSERVED","rootObserved":True,"vctipObserved":bool(siblings),"vctipMemberCount":len(siblings),"actualProductLifecycleVerified":False}
+FAILURE_CLASSES={
+    "product root deadline":"NATURAL_DRAIN_DEADLINE",
+    "unknown product member image":"UNKNOWN_MEMBER_IMAGE",
+    "product observed child unavailable":"MEMBER_UNAVAILABLE",
+    "product child exited before exact observation":"MEMBER_EXITED_BEFORE_OBSERVATION",
+    "product Job event outside scope":"UNEXPECTED_JOB_EVENT",
+    "complete natural Job coverage":"INCOMPLETE_LIFETIME_LEDGER",
+    "product member nonzero exit":"MEMBER_NONZERO_EXIT",
+    "product owned cleanup unverified":"OWNED_FAILURE_CLEANUP_UNVERIFIED",
+    "reviewed actual held image signature drift":"CURRENT_IMAGE_SIGNATURE_OR_BYTE_DRIFT"
+}
+def failure_class(problem):
+    # Finite reviewed labels; never export arbitrary exception text or raw paths.
+    return FAILURE_CLASSES.get(str(problem),"EXACT_PROBE_STAGE_NONPASS")
+def run_fixture(O,env,*,capture_owned):
+    # The private capture closure is created only inside owner dispatcher.
+    # All material/role/recipe/source checks precede any Win32 API.
+    material,ident=require(O,env,"fixture");need(callable(capture_owned),"internal exact managed fixture route")
+    F,T,W,H=source_deps(O);api=F["api_scope"]();linker=locate_linker(F,api,env,material);work=create_work(F,env,ident)
+    need(all(k.upper() not in ("LINK","_LINK_","CL","_CL_") for k in env),"ambient linker/compiler arguments")
+    fixture=fixture_object();obj=work/"fixture_entry.obj"
+    with obj.open("xb") as f:f.write(fixture)
+    row={"schema":1,"scope":"EXACT_TINY_PRODUCT_MANAGED_JOB_ONLY",**ident,"status":"NONPASS","stage":"held-input-and-images","evidenceBasis":material["evidenceBasis"],"basisSha256":material["basisSha256"],"actualNaturalComplete":False,**dict.fromkeys(NEGATIVE,False)}
+    try:
+        with ExitStack() as stack:
+            images,helds=hold_images(F,W,H,api,stack,linker,material)
+            ob=stack.enter_context(api.held(F["canonical"](obj),False));need(ob[2]==sha(fixture),"fixture held object identity")
+            args=fixture_args(work)
+            # Exactly the same nested natural IOCP lifecycle core as product.
+            row["stage"]="natural-managed-job";row["commandDigest"]=sha(canonical(args))
+            result,stdout,stderr,members=capture_owned(material,dict(env),args,work,helds,api,T,linker,time.monotonic()+material["maxSeconds"])
+            need(result["naturalDrain"] is result["allLifetimeMembersObserved"] is True and result["forcedTermination"] is result["controlledAuxiliaryDrain"] is False and result["stdoutEof"] is result["stderrEof"] is True and not stderr and result["rootExitCode"]==0,"strict actual natural Job nonpass")
+            row["memberScope"]=natural_member_scope(result,members,material["imagePins"])
+            row["stage"]="held-output-proof"
+            dl=F["canonical"](work/"fixture.dll");mp=F["canonical"](work/"fixture.map")
+            dh=stack.enter_context(api.held(dl,False));mh=stack.enter_context(api.held(mp,False))
+            need(0<api.file_identity(dh[0],False)[3]<=16<<20 and 0<api.file_identity(mh[0],False)[3]<=256<<10,"bounded held outputs")
+            dll=dl.read_bytes();mapped=mp.read_bytes()
+            need(dh[2]==sha(dll) and mh[2]==sha(mapped) and obj.read_bytes()==fixture,"held fixture / outputs changed")
+            Fmt=O["load_exact"](FORMAT_SOURCE,FORMAT_SHA256);Fmt["verify_fixture_link_outputs"](dll,mapped)
+            row.update(stage="owned-handle-close",status="NONPASS",actualNaturalComplete=False,generatedObject=meta(fixture),outputs={"dll":meta(dll),"map":meta(mapped)},job=result,members=members)
+    except (OSError,ValueError,RuntimeError,KeyError) as problem:
+        # A finite NONPASS is not a claim that any output or child is trusted.
+        row.pop("job",None);row.pop("members",None);row.pop("outputs",None);row.pop("generatedObject",None);row.pop("memberScope",None)
+        row.update(status="NONPASS",actualNaturalComplete=False,failureClass=failure_class(problem),failedOwnedCleanupAuthority=False)
+        publish(O,work,row,env);raise ValueError("managed natural fixture NONPASS") from None
+    row.update(stage=None,status="ACTUAL_NATURAL_TINY_REVIEW_REQUIRED",actualNaturalComplete=True)
+    publish(O,work,row,env);return row
+if __name__=="__main__":
+    owner=runpy.run_path(str(HERE/OWNER));role=os.environ.get(MODE)
+    if role=="metadata":observe_metadata(owner,os.environ)
+    elif role=="fixture":owner["capture_probe_fixture"](os.environ)
+    else:raise ValueError("explicit managed probe role required")

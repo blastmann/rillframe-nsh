@@ -1,7 +1,29 @@
 """Pure source/ledger tests, never calls the native product owner."""
 import ast,inspect,pathlib,runpy,unittest,unittest.mock
+from contextlib import contextmanager
 HERE=pathlib.Path(__file__).resolve().parent
 M=runpy.run_path(str(HERE/"windows-0111-product-owned-link.py"));L=M["Lifetime"];KEY=M["KEY"]
+@contextmanager
+def synthetic_core(exe,pin):
+    import os
+    env={"ProgramFiles":os.environ["ProgramFiles"]}
+    role="mingw64/bin/git.exe";sig={"synthetic":True}
+    pin={**pin,"role":role,"signatureSha256":M["sha"](b"synthetic")}
+    ident=(1,2,3,pin["bytes"])
+    @contextmanager
+    def parents(*a):yield
+    @contextmanager
+    def held(*a,**kw):yield {"path":exe,"meta":{k:pin[k] for k in ("bytes","sha256")},"identity":ident,"handle":1}
+    api=unittest.mock.Mock();api.file_identity.return_value=ident
+    F={"held_parents":parents,"held_identity":held,"api_scope":lambda:api}
+    H={"choose_core":lambda *_:(role,exe),"observe_signature":lambda *_:sig,"canonical":lambda _:b"synthetic"}
+    def load(name,_):
+        if "host-git-core" in name:return H
+        if "final-link-proof" in name:return F
+        return {}
+    g=M["exact_git"].__globals__
+    with unittest.mock.patch.dict(g,{"exact_host_git_pin":lambda x:x,"load_exact":load}):
+        yield env,pin
 class Owner(unittest.TestCase):
  def test_gate_first_even_direct_entry(self):
     with self.assertRaisesRegex(ValueError,"DORMANT"):M["policy_gate"](None,{})
@@ -13,7 +35,7 @@ class Owner(unittest.TestCase):
         with self.assertRaises(ValueError):M["capture_product_link"](*([None,{},None,"bad"]+[None]*16))
         dll.assert_not_called()
     self.assertIsNone(M["APPROVED_PRODUCT_JOB_SHA256"])
-    src=inspect.getsource(M["capture_product_link"]);self.assertLess(src.index("policy_gate(policy,env)"),src.index("api_scope"))
+    src=inspect.getsource(M["_capture_product_link"]);self.assertLess(src.index("policy_gate(policy,env)"),src.index("api_scope"))
  def test_exact_event_coverage_natural(self):
     l=L(50,4);self.assertFalse(l.event(KEY,6,50));self.assertTrue(l.event(KEY,6,51));l.event(KEY,7,50);l.event(KEY,4,0);l.event(KEY,7,51)
     self.assertTrue(l.finish(2,0,{50:0,51:0}))
@@ -26,9 +48,9 @@ class Owner(unittest.TestCase):
     l=L(50,4);l.event(KEY,6,50);l.event(KEY,6,51);l.event(KEY,7,50);l.event(KEY,4,0)
     with self.assertRaises(ValueError):l.finish(2,0,{50:0,51:0})
  def test_reviewed_low_level_no_controlled_signal(self):
-    src=inspect.getsource(M["capture_product_link"]);self.assertLess(src.index("before_after()"),src.index("def capture_owned()"));self.assertIn("0x2000",src);self.assertLess(src.index("configure(job,7"),src.index("CreateProcess"));self.assertLess(src.index("assign(job,process)"),src.index("resume(thread)"));self.assertIn("life.finish",src);self.assertIn("all(eof)",src);self.assertNotIn("controlled_cleanup",src);self.assertNotIn("terminate_exact",src)
+    owner=inspect.getsource(M["_capture_product_link"]);self.assertLess(owner.index("before_after()"),owner.index("result,raw,err,member_rows=capture_owned("));src=inspect.getsource(M["_managed_entry"]);self.assertIn("def capture_owned(",src);self.assertIn("0x2000",src);self.assertLess(src.index("configure(job,7"),src.index("CreateProcess"));self.assertLess(src.index("assign(job,process)"),src.index("resume(thread)"));self.assertIn("life.finish",src);self.assertIn("all(eof)",src);self.assertNotIn("controlled_cleanup",src);self.assertNotIn("terminate_exact",src)
     self.assertIn("assigned and not complete",src);self.assertIn("term(job,1)",src);self.assertIn("accounting()[1]==0",src)
-    owner=inspect.getsource(M["capture_product_link"]);self.assertIn("live_hold",owner);self.assertIn("signature_projection",owner);self.assertIn("coherent_signature",owner);self.assertIn("held_argument_response",owner)
+    owner=inspect.getsource(M["_capture_product_link"]);self.assertIn("live_hold",owner);self.assertIn("signature_projection",owner);self.assertIn("coherent_signature",owner);self.assertIn("held_argument_response",owner)
     tree=ast.parse((HERE/"windows-0111-product-owned-link.py").read_bytes());compile(tree,"source-only","exec")
  def test_exact_ordered_search_binding(self):
     f=M["search_binding"];p=pathlib.PureWindowsPath
@@ -91,22 +113,23 @@ class Owner(unittest.TestCase):
         for repo in (one,two):
             subprocess.check_output([str(exe),"init","--quiet",str(repo)],env=clean)
             subprocess.check_output([str(exe),"-C",str(repo),"-c","user.name=Fixture","-c","user.email=fixture@example.invalid","commit","--quiet","--allow-empty","-m",repo.name],env=clean)
-        good=M["exact_git"](one,{},pin);foreign=M["exact_git"](two,{},pin)
-        self.assertNotEqual(good("rev-parse","HEAD"),foreign("rev-parse","HEAD"))
-        redirects={"GIT_DIR":str(two/".git"),"GIT_WORK_TREE":str(two),"GIT_INDEX_FILE":str(two/".git/index")}
-        # Reproduce prior vulnerability using only a read-only Git query.
-        self.assertEqual(subprocess.check_output([str(exe),"-C",str(one),"rev-parse","HEAD"],env={**clean,**redirects}).decode().strip(),foreign("rev-parse","HEAD"))
-        with self.assertRaisesRegex(ValueError,"ambient Git redirect"):M["exact_git"](one,redirects,pin)
-        with unittest.mock.patch.dict(os.environ,redirects):
-            with self.assertRaisesRegex(ValueError,"ambient Git redirect"):M["exact_git"](one,{},pin)
-        alt=one/".git/objects/info/alternates";alt.write_text(str(two/".git/objects"),encoding="ascii")
-        with self.assertRaisesRegex(ValueError,"alternate store"):M["exact_git"](one,{},pin)
-        alt.unlink();(one/".git/commondir").write_text(str(two/".git"),encoding="ascii")
-        with self.assertRaisesRegex(ValueError,"commondir"):M["exact_git"](one,{},pin)
+        with synthetic_core(exe,pin) as (env,pin):
+            good=M["exact_git"](one,env,pin);foreign=M["exact_git"](two,env,pin)
+            self.assertNotEqual(good("rev-parse","HEAD"),foreign("rev-parse","HEAD"))
+            redirects={"GIT_DIR":str(two/".git"),"GIT_WORK_TREE":str(two),"GIT_INDEX_FILE":str(two/".git/index")}
+            # Reproduce prior vulnerability using only a read-only Git query.
+            self.assertEqual(subprocess.check_output([str(exe),"-C",str(one),"rev-parse","HEAD"],env={**clean,**redirects}).decode().strip(),foreign("rev-parse","HEAD"))
+            with self.assertRaisesRegex(ValueError,"ambient Git redirect"):M["exact_git"](one,redirects,pin)
+            with unittest.mock.patch.dict(os.environ,redirects):
+                with self.assertRaisesRegex(ValueError,"ambient Git redirect"):M["exact_git"](one,env,pin)
+            alt=one/".git/objects/info/alternates";alt.write_text(str(two/".git/objects"),encoding="ascii")
+            with self.assertRaisesRegex(ValueError,"alternate store"):M["exact_git"](one,env,pin)
+            alt.unlink();(one/".git/commondir").write_text(str(two/".git"),encoding="ascii")
+            with self.assertRaisesRegex(ValueError,"commondir"):M["exact_git"](one,env,pin)
  def test_actual_tracked_bytes_even_if_index_assume_unchanged(self):
     import os,tempfile,subprocess,hashlib
     exe=pathlib.Path(os.environ["ProgramFiles"])/"Git"/"mingw64"/"bin"/"git.exe";pin={"bytes":exe.stat().st_size,"sha256":hashlib.sha256(exe.read_bytes()).hexdigest()};clean=M["git_env"]({})
-    node=ast.parse(inspect.getsource(M["exact_recipe"]));names=next(ast.literal_eval(x.value) for x in ast.walk(node) if isinstance(x,ast.Assign) and any(isinstance(t,ast.Name) and t.id=="names" for t in x.targets))
+    node=ast.parse(inspect.getsource(M["exact_recipe"]));names=next(tuple(M["HOST_RECEIPT"] if isinstance(y,ast.Name) and y.id=="HOST_RECEIPT" else ast.literal_eval(y) for y in x.value.elts) for x in ast.walk(node) if isinstance(x,ast.Assign) and any(isinstance(t,ast.Name) and t.id=="names" for t in x.targets))
     with tempfile.TemporaryDirectory(prefix="rf-product-tracked-pure-") as tmp:
         root=pathlib.Path(tmp).resolve();here=root/"rillframe-dist";here.mkdir()
         def git(*args):return subprocess.check_output([str(exe),"-C",str(root),*args],env=clean).decode().strip()
@@ -114,11 +137,12 @@ class Owner(unittest.TestCase):
         for n in names:(here/n).write_bytes(b"synthetic tracked fixture\n")
         git("add","rillframe-dist");git("-c","user.name=Fixture","-c","user.email=fixture@example.invalid","commit","--quiet","-m","fixture")
         policy={"recipe":git("rev-parse","HEAD"),"tree":git("rev-parse","HEAD^{tree}"),"gitExecutable":pin}
-        with unittest.mock.patch.dict(M["exact_recipe"].__globals__,{"HERE":here}):
-            M["exact_recipe"](policy,{})
+        with synthetic_core(exe,pin) as (env,pin),unittest.mock.patch.dict(M["exact_recipe"].__globals__,{"HERE":here}):
+            policy["gitExecutable"]=pin
+            M["exact_recipe"](policy,env)
             git("update-index","--assume-unchanged","rillframe-dist/"+names[0]);(here/names[0]).write_bytes(b"changed tracked fixture\n")
             git("diff","--quiet","HEAD","--","rillframe-dist") # prior diff-only gate would accept
-            with self.assertRaisesRegex(ValueError,"tracked product source bytes"):M["exact_recipe"](policy,{})
+            with self.assertRaisesRegex(ValueError,"tracked product source bytes"):M["exact_recipe"](policy,env)
             # The old default object view follows replacement refs even while
             # HEAD/tree stay fixed and the index ignores the changed source.
             legacy={k:v for k,v in clean.items() if k!="GIT_NO_REPLACE_OBJECTS"}
@@ -126,10 +150,17 @@ class Owner(unittest.TestCase):
             ref="HEAD:rillframe-dist/"+names[0];original=old_git("rev-parse",ref);changed=old_git("hash-object","-w",str(here/names[0]));old_git("replace",original,changed)
             self.assertEqual(old_git("rev-parse","HEAD"),policy["recipe"]);self.assertEqual(old_git("rev-parse","HEAD^{tree}"),policy["tree"])
             self.assertEqual(old_git("show",ref),"changed tracked fixture")
-            with self.assertRaisesRegex(ValueError,"replacement refs"):M["exact_recipe"](policy,{})
+            with self.assertRaisesRegex(ValueError,"replacement refs"):M["exact_recipe"](policy,env)
             old_git("replace","-d",original)
-            with self.assertRaisesRegex(ValueError,"tracked product source bytes"):M["exact_recipe"](policy,{})
+            with self.assertRaisesRegex(ValueError,"tracked product source bytes"):M["exact_recipe"](policy,env)
 
+ def test_actual_host_pin_and_mutations(self):
+    pin=M["exact_host_git_pin"]()
+    self.assertEqual(pin["role"],"ucrt64/bin/git.exe")
+    for k,v in (("role","mingw64/bin/git.exe"),("bytes",1),("sha256","0"*64),("signatureSha256","1"*64)):
+        with self.subTest(k=k),self.assertRaises(ValueError):M["exact_host_git_pin"]({**pin,k:v})
+    with self.assertRaises(ValueError):M["exact_host_git_pin"]({**pin,"extra":True})
+    with self.assertRaises(ValueError):M["exact_host_git_pin"](None)
  def test_immutable_git_raw_object_hash_mismatch(self):
     import hashlib
     original=b"original tracked fixture";changed=b"other bytes";oid=hashlib.sha1(b"blob "+str(len(original)).encode()+b"\0"+original).hexdigest()
@@ -138,7 +169,7 @@ class Owner(unittest.TestCase):
         raw=kw["input"];return hashlib.sha1(b"blob "+str(len(raw)).encode()+b"\0"+raw).hexdigest()
     with self.assertRaisesRegex(ValueError,"immutable Git object bytes"):M["immutable_git_object"](git,"blob",oid)
  def test_search_guard_precedes_native_scope_both_roles(self):
-    src=inspect.getsource(M["capture_product_link"])
+    src=inspect.getsource(M["_capture_product_link"])
     self.assertLess(src.index("search_binding("),src.index("if role=="));self.assertLess(src.index("search_binding("),src.index("api_scope"));self.assertIn("product search scope changed",src)
-    self.assertLess(src.index("exact_product_paths"),src.index("api_scope"));self.assertLess(src.index("held_source_first"),src.index("def capture_owned()"));self.assertIn("route_path.read_bytes()==route_bytes",src)
+    self.assertLess(src.index("exact_product_paths"),src.index("api_scope"));self.assertLess(src.index("held_source_first"),src.index("result,raw,err,member_rows=capture_owned("));self.assertIn("route_path.read_bytes()==route_bytes",src)
 if __name__=="__main__":unittest.main()

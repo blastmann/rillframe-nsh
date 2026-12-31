@@ -70,7 +70,12 @@ class Tests(unittest.TestCase):
     w=(H.parent/".github/workflows/rillframe-windows-desktop-release-r2.yml").read_text()
     start=w.index("      - name: Require exact independently reviewed non-main recipe");end=w.index("\n      - name:",start+1);lines=w[start:end].splitlines()
     calls=[i for i,line in enumerate(lines) if re.fullmatch(r"          python -B rillframe-dist/test-[a-z0-9-]+\.py",line)]
-    self.assertEqual(len(calls),30)
+    self.assertEqual(len(calls),34)
+    original=['test-windows-0111-held-signature-observation.py', 'test-windows-0111-restricted-access-observation.py', 'test-windows-0111-trust-observation-helper.py', 'test-windows-0111-evidence-trust-wrapper.py', 'test-windows-0111-linked-material-observation.py', 'test-windows-0111-runtime-trust-candidate-policy.py', 'test-windows-0111-toolchain-observation.py', 'test-windows-0111-producer-observation.py', 'test-windows-0111-final-link-proof.py', 'test-windows-0111-v6-validation.py', 'test-windows-0111-restricted-native-candidate.py', 'test-windows-0111-source-compile-diagnostic.py', 'test-source-first-git-core.py', 'test-host-git-core-observation.py', 'test-windows-0111-same-run-native.py', 'test-windows-0111-native-host-preflight.py', 'test-windows-0111-native-host-policy-candidate.py', 'test-windows-0111-native-evidence.py', 'test-windows-0111-baseline-owner-admission.py', 'test-windows-0111-standard-user-contract.py', 'test-windows-0111-standard-user-account.py', 'test-windows-0111-standard-user-scope.py', 'test-windows-0111-standard-user-job.py', 'test-windows-0111-standard-user-policy.py', 'test-windows-0111-standard-user-cpwl.py', 'test-windows-0111-standard-user-native-plan.py', 'test-windows-0111-standard-user-native-runtime.py', 'test-windows-0111-link-format-fixture.py', 'test-windows-0111-fullpath-rsp.py', 'test-windows-0111-tiny-fullpath-probe.py']
+    added=["test-product-evidence-transport.py","test-product-replay-validation.py","test-product-managed-probe.py","test-product-owned-link.py"]
+    pos=original.index("test-windows-0111-v6-validation.py")+1
+    expected=original[:pos]+added+original[pos:]
+    self.assertEqual([lines[i].split("/")[-1] for i in calls],expected)
     for i in calls:
         with self.subTest(test=lines[i]):self.assertEqual(lines[i+1],"          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }")
 

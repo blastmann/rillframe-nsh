@@ -7,8 +7,12 @@ from contextlib import ExitStack
 from pathlib import Path
 HERE=Path(__file__).resolve().parent
 APPROVED_PRODUCT_JOB_SHA256=None
+MANAGED_PROBE_SOURCE_SHA="71a177e5639559c72cf0fc657dcad23062987dd079abd5ed85ea2a7d6e427cf1"
 SEAM_SHA="428dc85514dcc6dc86622a4edb8d30ddbc4c2cd32e7e58b57a84a02164a59119"
 DEPENDENCIES={"windows-0111-owned-fixture-capture.py":"a697b8bc58c6e8804973498b27cbc11f24252b411cb522d3a31f810a3a8a8356","windows-0111-held-signature-observation.py":"db38285d102bb59c5666a70d1e92602c8613dc28decd170c034dd76cb6de812b","windows-0111-native-host-preflight.py":"1ed5197811d1447d0adc8b43df1b0d2acefa520fb9dff84ee4fc05cbdef56615","windows-0111-final-link-proof.py":"c24a79aee9a38105723e5cf6acc305738164cc5a37196eab4f483cc2d886da08"}
+HOST_RECEIPT="windows-0111-host-git-core-actual-52971651576.json"
+HOST_RECEIPT_SHA256="b231985e45a0ad70e855e077c60361db5f03be48479ae6064c0917490b827f94"
+HOST_SOURCE_SHA256="0db5eaa02fc3155af9e4fcc3122c3139a9a361f714d645edb8ff41305e14da59"
 MAX_MEMBERS=64;EVENT_CAP=256;STREAM_CAP=16<<20;KEY=0x52464c
 def need(ok,stage):
     if not ok:raise ValueError(stage)
@@ -18,6 +22,25 @@ def digest(s):return type(s) is str and re.fullmatch("[0-9a-f]{64}",s) is not No
 def exact(o,keys):return type(o) is dict and set(o)==set(keys.split())
 def load_exact(name,pin):
     path=HERE/name;need(sha(path.read_bytes())==pin,"product owner source pin");return runpy.run_path(str(path))
+_NO_PIN=object()
+def exact_host_git_pin(pin=_NO_PIN):
+    H=load_exact("windows-0111-host-git-core-validation.py",HOST_SOURCE_SHA256)
+    raw=(HERE/HOST_RECEIPT).read_bytes()
+    need(sha(raw)==HOST_RECEIPT_SHA256,"exact reviewed host receipt")
+    row=json.loads(raw)
+    need(H["canonical"](row)==raw and row["status"]=="OBSERVED_ONLY_REVIEW_REQUIRED"
+         and row["recipeHead"]=="12c5774832addec9603b7768b4e588416231f30a"
+         and row["recipeTree"]=="cf22bfcbaa03f422c810d483df39c9400333c4ab"
+         and row["runId"]==52971651576 and row["runAttempt"]==1
+         and row["layoutStepSha256"]=="cea84a5ce5fa606548921deb4ef6b59639ed0665ad1797ed66b503122d6db3f6"
+         and row["layoutReceiptSha256"]=="036effb43e3b32db9d921f7152b82bbcfc9c7eb29ca85f45f99fb1daf09f167e"
+         and all(row[k] is False for k in H["NEGATIVE"]),"historical host identity only")
+    g=row["gitExecutable"]
+    need(g["role"] in H["CORE_ROLES"] and H["valid_signature"](g["signature"])
+         and g["signatureSha256"]==sha(H["canonical"](g["signature"])),"exact reviewed Git signature")
+    expected={k:g[k] for k in ("role","bytes","sha256","signatureSha256")}
+    if pin is not _NO_PIN:need(type(pin) is dict and pin==expected and type(pin["bytes"]) is int,"exact installed Git core pin")
+    return expected
 def policy_gate(policy,env):
     # Policy supplied from future reviewed source literal only. No automatic
     # inheritance of the tiny signature or cleanup policy.
@@ -29,8 +52,8 @@ def policy_gate(policy,env):
     # The composite marker is an internal CPWL child role, not source-first
     # proof. Product is an external standard-native consumer; the current live
     # source-first proof is independently held by the product root route.
-    need(env.get("RF_STANDARD_USER_NATIVE_0111")=="true" and env.get("RF_EXACT_SOURCE_FIRST_LAYOUT_0111","false")=="false" and all(env.get(k,"false")=="false" for k in ("RF_NATIVE_0111","RF_NATIVE_HOST_0111","RF_NATIVE_BASELINE_0111","RF_STANDARD_USER_PREFLIGHT_0111","RF_STANDARD_USER_CPWL_0111","RF_LINK_FORMAT_FIXTURE_0111","RF_COMPOSITE_LAYOUT_PROBE_0111","RF_STANDARD_USER_LOCALE_LOADER_PROBE_0111","RF_SOURCE_COMPILE_DIAGNOSTIC_0111")),"exclusive product role")
-    git_pin=policy["gitExecutable"];need(exact(git_pin,"bytes sha256") and type(git_pin["bytes"]) is int and 0<git_pin["bytes"]<=64<<20 and digest(git_pin["sha256"]),"exact installed Git core pin")
+    need(env.get("RF_STANDARD_USER_NATIVE_0111")=="true" and env.get("RF_PRODUCT_MANAGED_LINK_PROBE_0111","off")=="off" and env.get("RF_EXACT_SOURCE_FIRST_LAYOUT_0111","false")=="false" and all(env.get(k,"false")=="false" for k in ("RF_NATIVE_0111","RF_NATIVE_HOST_0111","RF_NATIVE_BASELINE_0111","RF_STANDARD_USER_PREFLIGHT_0111","RF_STANDARD_USER_CPWL_0111","RF_LINK_FORMAT_FIXTURE_0111","RF_COMPOSITE_LAYOUT_PROBE_0111","RF_STANDARD_USER_LOCALE_LOADER_PROBE_0111","RF_SOURCE_COMPILE_DIAGNOSTIC_0111")),"exclusive product role")
+    exact_host_git_pin(policy["gitExecutable"])
     pins=policy["imagePins"];need(type(pins) is dict and "link.exe" in pins and 1<=len(pins)<=policy["maxMembers"],"exact product image roles")
     for n,p in pins.items():
         need(type(n) is str and re.fullmatch(r"[a-z0-9_.-]{1,100}\.exe",n) and exact(p,"bytes sha256 signatureSha256") and type(p["bytes"]) is int and 0<p["bytes"]<=128<<20 and digest(p["sha256"]) and digest(p["signatureSha256"]),"exact product image pin")
@@ -78,16 +101,32 @@ def exact_git(root,env,pin):
         need(i<258,"bounded ordinary Git object store")
         need(d.name in ("info","pack") or re.fullmatch(r"[0-9a-f]{2}",d.name) is not None,"unexpected Git object store entry")
         ordinary_path(d,True)
-    program=os.environ.get("ProgramFiles");need(type(program) is str and program,"installed Git program root")
-    exe=ordinary_path(Path(program)/"Git"/"mingw64"/"bin"/"git.exe",False)
-    def check_exe():
-        need(ordinary_path(exe,False)==exe and exe.stat().st_size==pin["bytes"] and sha(exe.read_bytes())==pin["sha256"],"exact installed Git core bytes")
-    check_exe()
+    exact_host_git_pin(pin)
+    F=load_exact("windows-0111-final-link-proof.py",DEPENDENCIES["windows-0111-final-link-proof.py"])
+    H=load_exact("windows-0111-host-git-core-validation.py",HOST_SOURCE_SHA256)
+    W=load_exact("windows-0111-held-signature-observation.py",DEPENDENCIES["windows-0111-held-signature-observation.py"])
+    N=load_exact("windows-0111-native-host-preflight.py",DEPENDENCIES["windows-0111-native-host-preflight.py"])
+    program=os.environ.get("ProgramFiles")
+    need(type(program) is str and [v for k,v in env.items() if k.casefold()=="programfiles"]==[program],"installed Git program root")
+    role,exe=H["choose_core"](program,F)
+    need(role==pin["role"],"exact installed Git role")
+    api=F["api_scope"](); expected={k:pin[k] for k in ("bytes","sha256")}
+    def check(h):
+        need(H["choose_core"](program,F)==(role,exe) and h["path"]==exe
+             and h["meta"]==expected and api.file_identity(h["handle"],False)==h["identity"],"exact held Git core")
+    with F["held_parents"](api,[exe]),F["held_identity"](api,exe,limit=64<<20) as h:
+        check(h);identity=h["identity"]
+        sig=H["observe_signature"](W,N,exe,h)
+        need(sha(H["canonical"](sig))==pin["signatureSha256"],"exact current Git signature")
+        check(h)
     def git(*args,raw=False,input=None):
-        check_exe();command=[str(exe),"--no-optional-locks","--no-pager","--no-replace-objects","--git-dir="+str(gitdir),"--work-tree="+str(root),"-c","core.fsmonitor=false","-c","core.untrackedCache=false","-c","core.hooksPath=NUL",*args]
-        try:result=subprocess.check_output(command,cwd=root,env=clean,timeout=30,input=input)
-        except subprocess.CalledProcessError:raise ValueError("exact local Git command rejected") from None
-        check_exe();return result if raw else result.decode("utf8").strip()
+        with F["held_parents"](api,[exe]),F["held_identity"](api,exe,limit=64<<20) as h:
+            check(h);need(h["identity"]==identity,"Git core identity drift")
+            command=[str(exe),"--no-optional-locks","--no-pager","--no-replace-objects","--git-dir="+str(gitdir),"--work-tree="+str(root),"-c","core.fsmonitor=false","-c","core.untrackedCache=false","-c","core.hooksPath=NUL",*args]
+            try:result=subprocess.check_output(command,cwd=root,env=clean,timeout=30,input=input)
+            except subprocess.CalledProcessError:raise ValueError("exact local Git command rejected") from None
+            check(h)
+        return result if raw else result.decode("utf8").strip()
     need(Path(git("rev-parse","--absolute-git-dir"))==gitdir and Path(git("rev-parse","--path-format=absolute","--git-common-dir"))==gitdir and Path(git("rev-parse","--show-toplevel"))==root,"actual Git directory/worktree")
     need(git("for-each-ref","--format=%(refname)","refs/replace")=="","Git replacement refs forbidden")
     return git
@@ -108,7 +147,7 @@ def exact_recipe(policy,env):
     git("diff","--quiet","--no-ext-diff","--no-textconv","HEAD","--","rillframe-dist")
     # Do not rely on index assume-unchanged/skip-worktree bits for crucial
     # executable source; compare each local byte object to the tracked commit.
-    names=("observe-windows-0111-producer.py","windows-0111-product-owned-link.py","windows-0111-product-root-route.py","windows-0111-final-link-proof.py","windows-0111-product-fullpath-seam.py","windows-0111-product-fullpath-replay-plan.py","windows_0111_fullpath_rsp.py","windows-0111-source-compile-diagnostic.py","windows-0111-source-compile-diagnostic-capture.py","windows-0111-source-first-composite.py","windows-0111-standard-user-native-runtime.py","windows-0111-standard-user-native-caller.py","windows-0111-source-import-exact-acceptance.py","windows-0111-same-run-native.py","observe-windows-desktop-prelink.py","project-windows-desktop-link-witness.py","windows-0111-owned-fixture-capture.py","windows-0111-held-signature-observation.py","windows-0111-native-host-preflight.py","windows-0111-v6-validation.py","windows-0111-product-replay-validation.py")
+    names=("observe-windows-0111-producer.py","windows-0111-product-owned-link.py","windows-0111-product-root-route.py","windows-0111-final-link-proof.py","windows-0111-product-fullpath-seam.py","windows-0111-product-fullpath-replay-plan.py","windows_0111_fullpath_rsp.py","windows-0111-source-compile-diagnostic.py","windows-0111-source-compile-diagnostic-capture.py","windows-0111-source-first-composite.py","windows-0111-standard-user-native-runtime.py","windows-0111-standard-user-native-caller.py","windows-0111-source-import-exact-acceptance.py","windows-0111-same-run-native.py","observe-windows-desktop-prelink.py","project-windows-desktop-link-witness.py","windows-0111-owned-fixture-capture.py","windows-0111-held-signature-observation.py","windows-0111-native-host-preflight.py","windows-0111-v6-validation.py","windows-0111-product-replay-validation.py","windows-0111-product-evidence-transport.py","windows-0111-product-job-material.json",HOST_RECEIPT,"windows-0111-host-git-core-validation.py","windows-0111-host-git-core-observation.py")
     for name in names:
         local=ordinary_path(HERE/name,False);oid=git("rev-parse",dist+":"+name)
         need(local.read_bytes()==immutable_git_object(git,"blob",oid),"exact tracked product source bytes")
@@ -136,7 +175,132 @@ def search_binding(first_args,second_args,env,cwd,roots,held_directories,canonic
     need(type(held_directories) is dict and set(held_directories)==names,"exact search scope")
     need(all(type(n) is str and str(canonical_path(n))==n and str(held_directories[n]["path"])==n for n in names),"canonical held search role")
     return binding
+# Both public entries run their own exact admission before the shared *local*
+# launcher. No exported helper can be invoked with arbitrary executable/argv.
 def capture_product_link(policy,env,linker_path,role,original_argv,original_responses,first_binding,scratch,work,target,actual_out,map_path,cwd,roots,held_directories,first_context_sha,direct_held,recovered_held,second_argument,deadline):
+    return _managed_entry("product",(policy,env,linker_path,role,original_argv,original_responses,first_binding,scratch,work,target,actual_out,map_path,cwd,roots,held_directories,first_context_sha,direct_held,recovered_held,second_argument,deadline))
+def capture_probe_fixture(env):
+    return _managed_entry("probe",(env,))
+def _managed_entry(kind,args):
+    def capture_owned(policy,run_env,argv,cwd,images,api,T,linker,deadline):
+        # Low-level scoped launch follows reviewed tiny capture: suspended root,
+        # private kill-on-close Job, three explicit inherited handles, polling both
+        # pipe EOFs. Product-specific NEW/EXIT IOCP evidence is mandatory.
+        import _winapi,msvcrt
+        from ctypes import wintypes as w
+        K=C.WinDLL("kernel32.dll",use_last_error=True,winmode=0x800)
+        def bind(n,res,args):
+            f=getattr(K,n);f.restype=res;f.argtypes=args;return f
+        H=w.HANDLE;D=w.DWORD;B=w.BOOL;P=C.c_void_p
+        class Basic(C.Structure):
+            _fields_=[("PerProcessUserTimeLimit",C.c_longlong),("PerJobUserTimeLimit",C.c_longlong),("LimitFlags",D),("MinimumWorkingSetSize",C.c_size_t),("MaximumWorkingSetSize",C.c_size_t),("ActiveProcessLimit",D),("Affinity",C.c_size_t),("PriorityClass",D),("SchedulingClass",D)]
+        class Io(C.Structure):_fields_=[(n,C.c_ulonglong) for n in ("ReadOperationCount","WriteOperationCount","OtherOperationCount","ReadTransferCount","WriteTransferCount","OtherTransferCount")]
+        class Extended(C.Structure):_fields_=[("BasicLimitInformation",Basic),("IoInfo",Io),*((n,C.c_size_t) for n in ("ProcessMemoryLimit","JobMemoryLimit","PeakProcessMemoryUsed","PeakJobMemoryUsed"))]
+        class Accounting(C.Structure):_fields_=[(n,C.c_longlong) for n in ("TotalUserTime","TotalKernelTime","ThisPeriodTotalUserTime","ThisPeriodTotalKernelTime")]+[(n,D) for n in ("TotalPageFaultCount","TotalProcesses","ActiveProcesses","TotalTerminatedProcesses")]
+        class Associate(C.Structure):_fields_=[("key",P),("port",H)]
+        create=bind("CreateJobObjectW",H,(P,w.LPCWSTR));configure=bind("SetInformationJobObject",B,(H,C.c_int,P,D));assign=bind("AssignProcessToJobObject",B,(H,H));term=bind("TerminateJobObject",B,(H,w.UINT));query=bind("QueryInformationJobObject",B,(H,C.c_int,P,D,C.POINTER(D)));resume=bind("ResumeThread",D,(H,))
+        peek=bind("PeekNamedPipe",B,(H,P,D,C.POINTER(D),C.POINTER(D),C.POINTER(D)));create_port=bind("CreateIoCompletionPort",H,(H,H,C.c_size_t,D));pop=bind("GetQueuedCompletionStatus",B,(H,C.POINTER(D),C.POINTER(C.c_size_t),C.POINTER(P),D))
+        job=port=process=thread=reader=writer=errreader=errwriter=None;dups=[];members={};member_rows={};observer=None;assigned=False;complete=False;out=bytearray();err=bytearray();eof=[False,False]
+        def close(h):
+            if h is not None:_winapi.CloseHandle(h)
+        def duplicate(h):
+            current=_winapi.GetCurrentProcess();x=_winapi.DuplicateHandle(current,h,current,0,True,_winapi.DUPLICATE_SAME_ACCESS);dups.append(x);return x
+        def accounting():
+            info=Accounting();need(query(job,1,C.byref(info),C.sizeof(info),None),"product Job accounting");return int(info.TotalProcesses),int(info.ActiveProcesses)
+        def validate_image(pid,row):
+            path,held=observer.material[pid];name=path.name.lower()
+            need(name in images and path==images[name][0] and held[1]==images[name][1] and row["imageSha256"]==images[name][2]["sha256"] and row["size"]==images[name][2]["bytes"],"unknown product member image")
+            return {**row,"signatureSha256":images[name][2]["signatureSha256"]}
+        try:
+            job=create(None,None);need(bool(job),"product Job create")
+            limits=Extended();limits.BasicLimitInformation.LimitFlags=0x2000;need(configure(job,9,C.byref(limits),C.sizeof(limits)),"product Job kill-on-close")
+            port=create_port(P(-1).value,None,0,1);need(bool(port),"product completion port")
+            assoc=Associate(KEY,port);need(configure(job,7,C.byref(assoc),C.sizeof(assoc)),"product Job completion port association")
+            reader,writer=_winapi.CreatePipe(None,0);errreader,errwriter=_winapi.CreatePipe(None,0)
+            with open(os.devnull,"rb") as nullin:
+                stdin=duplicate(msvcrt.get_osfhandle(nullin.fileno()));stdout=duplicate(writer);stderr=duplicate(errwriter)
+                startup=subprocess.STARTUPINFO(dwFlags=_winapi.STARTF_USESTDHANDLES,hStdInput=stdin,hStdOutput=stdout,hStdError=stderr,lpAttributeList={"handle_list":[stdin,stdout,stderr]})
+                exe=str(linker);process,thread,pid,_=_winapi.CreateProcess(exe,subprocess.list2cmdline([exe,*argv]),None,None,True,0x4|0x08000000,run_env,str(cwd),startup)
+                need(assign(job,process),"product assign suspended root");assigned=True
+                observer=T["ActiveJobObserver"](K,job,api,exe,policy["linker"]["sha256"]);birth=observer.birth(process,int(pid));observer.bind_root(process,int(pid),birth);root=validate_image(int(pid),observer.root)
+                life=Lifetime(int(pid),policy["maxMembers"]);members[int(pid)]=process;member_rows[int(pid)]=root
+                need(time.monotonic()<deadline and resume(thread)==1,"product resume")
+            close(thread);thread=None
+            for h in dups:close(h)
+            dups.clear();close(writer);writer=None;close(errwriter);errwriter=None
+            def events():
+                # Drain only the exact owned Job completion port; unknown/short
+                # lived members fail rather than infer that they were benign.
+                for _ in range(EVENT_CAP):
+                    msg=D();key=C.c_size_t();ptr=P();C.set_last_error(0)
+                    if not pop(port,C.byref(msg),C.byref(key),C.byref(ptr),0):
+                        need(C.get_last_error()==258,"product Job completion query");return
+                    member_pid=int(ptr.value or 0)
+                    if life.event(int(key.value),int(msg.value),member_pid):
+                        handle=observer.open(0x1000|0x100000,False,member_pid);need(bool(handle),"product observed child unavailable")
+                        try:
+                            need(observer.wait(handle,0)==258,"product child exited before exact observation")
+                            member_rows[member_pid]=validate_image(member_pid,observer.observe(handle,member_pid));members[member_pid]=handle;handle=None
+                        finally:close(handle)
+                need(False,"product Job completion event bound")
+            while True:
+                need(time.monotonic()<deadline,"product root deadline")
+                events()
+                for i,(h,buf) in enumerate(((reader,out),(errreader,err))):
+                    if eof[i]:continue
+                    count=D()
+                    if not peek(h,None,0,None,C.byref(count),None):
+                        need(C.get_last_error() in (109,232),"product pipe error");eof[i]=True
+                    elif count.value:
+                        chunk,rc=_winapi.ReadFile(h,min(count.value,STREAM_CAP-len(buf)+1,65536));need(rc==0 and chunk,"product stream read");buf.extend(chunk);need(len(buf)<=STREAM_CAP,"product stream cap")
+                total,active=accounting();need(1<=total<=policy["maxMembers"] and 0<=active<=total,"product accounting bound")
+                if active==0 and all(eof) and life.zero:
+                    events();rows={}
+                    for p,h in members.items():
+                        need(_winapi.WaitForSingleObject(h,0)==_winapi.WAIT_OBJECT_0,"product member not exited")
+                        rows[p]=_winapi.GetExitCodeProcess(h)
+                    life.finish(total,active,rows);need(accounting()==(total,0) and time.monotonic()<deadline,"product final accounting")
+                    result={"rootIdentitySha256":root["identitySha256"],"assignedBeforeResume":True,"rootExitCode":rows[int(pid)],"jobTotal":total,"jobActive":0,"allLifetimeMembersObserved":True,"stdoutEof":True,"stderrEof":True,"stdout":{"bytes":len(out),"sha256":sha(out)},"stderr":{"bytes":len(err),"sha256":sha(err)},"naturalDrain":True,"forcedTermination":False,"controlledAuxiliaryDrain":False}
+                    complete=True;return result,bytes(out),bytes(err),[{**member_rows[p],"exitCode":rows[p],"newObserved":True} for p in sorted(member_rows)]
+                time.sleep(.01)
+        finally:
+            ok=True
+            if process is not None and not complete:
+                try:
+                    if assigned:ok=bool(term(job,1)) and ok
+                    else:_winapi.TerminateProcess(process,1)
+                except Exception:ok=False
+            # The only possible termination is failed *owned* Job cleanup. Never
+            # signal a member to obtain a success. Kill-on-close remains active.
+            if assigned and not complete:
+                try:
+                    until=time.monotonic()+5
+                    while accounting()[1]!=0 and time.monotonic()<until:time.sleep(.02)
+                    ok=(accounting()[1]==0) and ok
+                except Exception:ok=False
+            try:close(job)
+            except Exception:ok=False
+            if process is not None and not complete:
+                try:ok=(_winapi.WaitForSingleObject(process,5000)==_winapi.WAIT_OBJECT_0) and ok
+                except Exception:ok=False
+            if observer is not None:
+                try:observer.close()
+                except Exception:ok=False
+            for h in [*members.values(),thread,reader,writer,errreader,errwriter,port,*dups]:
+                try:close(h)
+                except Exception:ok=False
+            if process is not None and process not in members.values():
+                try:close(process)
+                except Exception:ok=False
+            need(ok,"product owned cleanup unverified")
+
+    if kind=="product":return _capture_product_link(*args,capture_owned=capture_owned)
+    if kind=="probe":
+        P=load_exact("windows-0111-product-managed-probe.py",MANAGED_PROBE_SOURCE_SHA)
+        return P["run_fixture"](globals(),*args,capture_owned=capture_owned)
+    raise ValueError("unknown exact managed Job route")
+
+def _capture_product_link(policy,env,linker_path,role,original_argv,original_responses,first_binding,scratch,work,target,actual_out,map_path,cwd,roots,held_directories,first_context_sha,direct_held,recovered_held,second_argument,deadline,*,capture_owned):
     # No APIs, native imports, file reads or callbacks before dormant gate.
     policy_gate(policy,env);run_env=dict(env);policy_fixed=body(policy)
     need(os.name=="nt" and role in ("first","second"),"exact Windows product role")
@@ -206,118 +370,7 @@ def capture_product_link(policy,env,linker_path,role,original_argv,original_resp
             need(search_binding(plan["firstExpandedProjection"],plan["secondArgs"],env,cwd,roots,held_directories,S["P"]["path"])==search,"product search scope changed")
             if role=="second":need(S["held_argument_response"](second_argument,plan)==replay_binding,"product second argument response changed")
         before_after()
-        def capture_owned():
-            # Low-level scoped launch follows reviewed tiny capture: suspended root,
-            # private kill-on-close Job, three explicit inherited handles, polling both
-            # pipe EOFs. Product-specific NEW/EXIT IOCP evidence is mandatory.
-            import _winapi,msvcrt
-            from ctypes import wintypes as w
-            K=C.WinDLL("kernel32.dll",use_last_error=True,winmode=0x800)
-            def bind(n,res,args):
-                f=getattr(K,n);f.restype=res;f.argtypes=args;return f
-            H=w.HANDLE;D=w.DWORD;B=w.BOOL;P=C.c_void_p
-            class Basic(C.Structure):
-                _fields_=[("PerProcessUserTimeLimit",C.c_longlong),("PerJobUserTimeLimit",C.c_longlong),("LimitFlags",D),("MinimumWorkingSetSize",C.c_size_t),("MaximumWorkingSetSize",C.c_size_t),("ActiveProcessLimit",D),("Affinity",C.c_size_t),("PriorityClass",D),("SchedulingClass",D)]
-            class Io(C.Structure):_fields_=[(n,C.c_ulonglong) for n in ("ReadOperationCount","WriteOperationCount","OtherOperationCount","ReadTransferCount","WriteTransferCount","OtherTransferCount")]
-            class Extended(C.Structure):_fields_=[("BasicLimitInformation",Basic),("IoInfo",Io),*((n,C.c_size_t) for n in ("ProcessMemoryLimit","JobMemoryLimit","PeakProcessMemoryUsed","PeakJobMemoryUsed"))]
-            class Accounting(C.Structure):_fields_=[(n,C.c_longlong) for n in ("TotalUserTime","TotalKernelTime","ThisPeriodTotalUserTime","ThisPeriodTotalKernelTime")]+[(n,D) for n in ("TotalPageFaultCount","TotalProcesses","ActiveProcesses","TotalTerminatedProcesses")]
-            class Associate(C.Structure):_fields_=[("key",P),("port",H)]
-            create=bind("CreateJobObjectW",H,(P,w.LPCWSTR));configure=bind("SetInformationJobObject",B,(H,C.c_int,P,D));assign=bind("AssignProcessToJobObject",B,(H,H));term=bind("TerminateJobObject",B,(H,w.UINT));query=bind("QueryInformationJobObject",B,(H,C.c_int,P,D,C.POINTER(D)));resume=bind("ResumeThread",D,(H,))
-            peek=bind("PeekNamedPipe",B,(H,P,D,C.POINTER(D),C.POINTER(D),C.POINTER(D)));create_port=bind("CreateIoCompletionPort",H,(H,H,C.c_size_t,D));pop=bind("GetQueuedCompletionStatus",B,(H,C.POINTER(D),C.POINTER(C.c_size_t),C.POINTER(P),D))
-            job=port=process=thread=reader=writer=errreader=errwriter=None;dups=[];members={};member_rows={};observer=None;assigned=False;complete=False;out=bytearray();err=bytearray();eof=[False,False]
-            def close(h):
-                if h is not None:_winapi.CloseHandle(h)
-            def duplicate(h):
-                current=_winapi.GetCurrentProcess();x=_winapi.DuplicateHandle(current,h,current,0,True,_winapi.DUPLICATE_SAME_ACCESS);dups.append(x);return x
-            def accounting():
-                info=Accounting();need(query(job,1,C.byref(info),C.sizeof(info),None),"product Job accounting");return int(info.TotalProcesses),int(info.ActiveProcesses)
-            def validate_image(pid,row):
-                path,held=observer.material[pid];name=path.name.lower()
-                need(name in images and path==images[name][0] and held[1]==images[name][1] and row["imageSha256"]==images[name][2]["sha256"] and row["size"]==images[name][2]["bytes"],"unknown product member image")
-                return {**row,"signatureSha256":images[name][2]["signatureSha256"]}
-            try:
-                job=create(None,None);need(bool(job),"product Job create")
-                limits=Extended();limits.BasicLimitInformation.LimitFlags=0x2000;need(configure(job,9,C.byref(limits),C.sizeof(limits)),"product Job kill-on-close")
-                port=create_port(P(-1).value,None,0,1);need(bool(port),"product completion port")
-                assoc=Associate(KEY,port);need(configure(job,7,C.byref(assoc),C.sizeof(assoc)),"product Job completion port association")
-                reader,writer=_winapi.CreatePipe(None,0);errreader,errwriter=_winapi.CreatePipe(None,0)
-                with open(os.devnull,"rb") as nullin:
-                    stdin=duplicate(msvcrt.get_osfhandle(nullin.fileno()));stdout=duplicate(writer);stderr=duplicate(errwriter)
-                    startup=subprocess.STARTUPINFO(dwFlags=_winapi.STARTF_USESTDHANDLES,hStdInput=stdin,hStdOutput=stdout,hStdError=stderr,lpAttributeList={"handle_list":[stdin,stdout,stderr]})
-                    exe=str(linker);process,thread,pid,_=_winapi.CreateProcess(exe,subprocess.list2cmdline([exe,*argv]),None,None,True,0x4|0x08000000,run_env,str(cwd),startup)
-                    need(assign(job,process),"product assign suspended root");assigned=True
-                    observer=T["ActiveJobObserver"](K,job,api,exe,policy["linker"]["sha256"]);birth=observer.birth(process,int(pid));observer.bind_root(process,int(pid),birth);root=validate_image(int(pid),observer.root)
-                    life=Lifetime(int(pid),policy["maxMembers"]);members[int(pid)]=process;member_rows[int(pid)]=root
-                    need(time.monotonic()<deadline and resume(thread)==1,"product resume")
-                close(thread);thread=None
-                for h in dups:close(h)
-                dups.clear();close(writer);writer=None;close(errwriter);errwriter=None
-                def events():
-                    # Drain only the exact owned Job completion port; unknown/short
-                    # lived members fail rather than infer that they were benign.
-                    for _ in range(EVENT_CAP):
-                        msg=D();key=C.c_size_t();ptr=P();C.set_last_error(0)
-                        if not pop(port,C.byref(msg),C.byref(key),C.byref(ptr),0):
-                            need(C.get_last_error()==258,"product Job completion query");return
-                        member_pid=int(ptr.value or 0)
-                        if life.event(int(key.value),int(msg.value),member_pid):
-                            handle=observer.open(0x1000|0x100000,False,member_pid);need(bool(handle),"product observed child unavailable")
-                            try:
-                                need(observer.wait(handle,0)==258,"product child exited before exact observation")
-                                member_rows[member_pid]=validate_image(member_pid,observer.observe(handle,member_pid));members[member_pid]=handle;handle=None
-                            finally:close(handle)
-                    need(False,"product Job completion event bound")
-                while True:
-                    need(time.monotonic()<deadline,"product root deadline")
-                    events()
-                    for i,(h,buf) in enumerate(((reader,out),(errreader,err))):
-                        if eof[i]:continue
-                        count=D()
-                        if not peek(h,None,0,None,C.byref(count),None):
-                            need(C.get_last_error() in (109,232),"product pipe error");eof[i]=True
-                        elif count.value:
-                            chunk,rc=_winapi.ReadFile(h,min(count.value,STREAM_CAP-len(buf)+1,65536));need(rc==0 and chunk,"product stream read");buf.extend(chunk);need(len(buf)<=STREAM_CAP,"product stream cap")
-                    total,active=accounting();need(1<=total<=policy["maxMembers"] and 0<=active<=total,"product accounting bound")
-                    if active==0 and all(eof) and life.zero:
-                        events();rows={}
-                        for p,h in members.items():
-                            need(_winapi.WaitForSingleObject(h,0)==_winapi.WAIT_OBJECT_0,"product member not exited")
-                            rows[p]=_winapi.GetExitCodeProcess(h)
-                        life.finish(total,active,rows);need(accounting()==(total,0) and time.monotonic()<deadline,"product final accounting")
-                        result={"rootIdentitySha256":root["identitySha256"],"assignedBeforeResume":True,"rootExitCode":rows[int(pid)],"jobTotal":total,"jobActive":0,"allLifetimeMembersObserved":True,"stdoutEof":True,"stderrEof":True,"stdout":{"bytes":len(out),"sha256":sha(out)},"stderr":{"bytes":len(err),"sha256":sha(err)},"naturalDrain":True,"forcedTermination":False,"controlledAuxiliaryDrain":False}
-                        complete=True;return result,bytes(out),bytes(err),[{**member_rows[p],"exitCode":rows[p],"newObserved":True} for p in sorted(member_rows)]
-                    time.sleep(.01)
-            finally:
-                ok=True
-                if process is not None and not complete:
-                    try:
-                        if assigned:ok=bool(term(job,1)) and ok
-                        else:_winapi.TerminateProcess(process,1)
-                    except Exception:ok=False
-                # The only possible termination is failed *owned* Job cleanup. Never
-                # signal a member to obtain a success. Kill-on-close remains active.
-                if assigned and not complete:
-                    try:
-                        until=time.monotonic()+5
-                        while accounting()[1]!=0 and time.monotonic()<until:time.sleep(.02)
-                        ok=(accounting()[1]==0) and ok
-                    except Exception:ok=False
-                try:close(job)
-                except Exception:ok=False
-                if process is not None and not complete:
-                    try:ok=(_winapi.WaitForSingleObject(process,5000)==_winapi.WAIT_OBJECT_0) and ok
-                    except Exception:ok=False
-                if observer is not None:
-                    try:observer.close()
-                    except Exception:ok=False
-                for h in [*members.values(),thread,reader,writer,errreader,errwriter,port,*dups]:
-                    try:close(h)
-                    except Exception:ok=False
-                if process is not None and process not in members.values():
-                    try:close(process)
-                    except Exception:ok=False
-                need(ok,"product owned cleanup unverified")
-        result,raw,err,member_rows=capture_owned()
+        result,raw,err,member_rows=capture_owned(policy,run_env,argv,cwd,images,api,T,linker,deadline)
         before_after()
     # The Win32 capture returns only after natural accounting/EOF and all own
     # handle cleanup. Image hold contexts have also completed their checks.

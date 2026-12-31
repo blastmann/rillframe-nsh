@@ -58,7 +58,7 @@ class Tests(unittest.TestCase):
     original=runpy.run_path
     def load(path,*args,**kwargs):
         return real if pathlib.Path(path).name=="windows-0111-source-first-composite.py" else original(path,*args,**kwargs)
-    self.assertEqual(real["POLICY_SHA256"],real["sha"](real["canonical"](real["policy"]())));self.assertIsNone(real["PROBE_POLICY_SHA256"])
+    self.assertIsNone(real["POLICY_SHA256"]);self.assertIsNone(real["PROBE_POLICY_SHA256"])
     ordinary=real["sha"](real["canonical"](real["policy"]()));probe=real["sha"](real["canonical"](real["probe_policy"]()))
     with patch.dict(g,{"APPROVED_COMPOSITE_BOUNDARY_SHA256":pin}),patch.object(ctypes,"WinDLL",side_effect=AssertionError("no Win32")) as native:
         for changed in ({**env,"RF_EXACT_SOURCE_FIRST_LAYOUT_0111":"false"},{**env,"RF_STANDARD_USER_NATIVE_0111":"false"},{**env,"RF_STANDARD_USER_LOCALE_LOADER_PROBE_0111":"false"},{**env,"RF_COMPOSITE_LAYOUT_PROBE_0111":"invalid"}):
@@ -68,11 +68,10 @@ class Tests(unittest.TestCase):
         for mode in (env,{**env,"RF_COMPOSITE_LAYOUT_PROBE_0111":"false"},{**env,"RF_COMPOSITE_LAYOUT_PROBE_0111":"true"}):
             with patch.dict(real["require"].__globals__,{"POLICY_SHA256":None,"PROBE_POLICY_SHA256":None}),patch.dict(os.environ,mode,clear=True),patch.object(runpy,"run_path",side_effect=load):
                 with self.assertRaises(ValueError):M["require_composite"]()
-        # Actual source admits only ordinary, including absent child selector.
-        for mode in (env,{**env,"RF_COMPOSITE_LAYOUT_PROBE_0111":"false"}):
-            with patch.dict(os.environ,mode,clear=True):M["require_composite"]()
-        with patch.dict(os.environ,{**env,"RF_COMPOSITE_LAYOUT_PROBE_0111":"true"},clear=True):
-            with self.assertRaises(ValueError):M["require_composite"]()
+        # Actual union parks both roles, including absent ordinary selector.
+        for mode in (env,{**env,"RF_COMPOSITE_LAYOUT_PROBE_0111":"false"},{**env,"RF_COMPOSITE_LAYOUT_PROBE_0111":"true"}):
+            with patch.dict(os.environ,mode,clear=True):
+                with self.assertRaises(ValueError):M["require_composite"]()
         # Synthetic exact F admission per role, including absent→ordinary.
         for mode in (env,{**env,"RF_COMPOSITE_LAYOUT_PROBE_0111":"false"},{**env,"RF_COMPOSITE_LAYOUT_PROBE_0111":"true"}):
             isprobe=mode.get("RF_COMPOSITE_LAYOUT_PROBE_0111","false")=="true"

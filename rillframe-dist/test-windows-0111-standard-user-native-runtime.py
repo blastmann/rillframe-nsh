@@ -179,7 +179,12 @@ class Tests(unittest.TestCase):
             with patch.dict(F["require"].__globals__,{"POLICY_SHA256":F["sha"](F["canonical"](F["policy"]()))}),patch.object(runpy,"run_path",side_effect=current_composite):
                 self.assertEqual(N["require_admission"](base),N["native_policy"]())
                 with self.assertRaises(ValueError):N["require_admission"]({**base,"RF_EXACT_SOURCE_FIRST_LAYOUT_0111":"true"})
+            # Exact current union must deny; same source hypothetical ordinary pin
+            # preserves pure gate coverage without any product, Cargo or native authority.
+            self.assertIsNone(F["POLICY_SHA256"]);self.assertIsNone(F["PROBE_POLICY_SHA256"])
             with patch.dict(os.environ,base,clear=True):
+                with self.assertRaises(ValueError):G["require_native_admission"](base)
+            with patch.dict(os.environ,base,clear=True),patch.dict(F["require"].__globals__,{"POLICY_SHA256":F["sha"](F["canonical"](F["policy"]()))}),patch.object(runpy,"run_path",side_effect=current_composite):
                 actual=G["require_native_admission"](base)
                 self.assertFalse(actual["cargoAuthorized"]);self.assertFalse(actual["nativeLoadAuthorized"]);self.assertFalse(actual["releaseAuthorized"])
             api.assert_not_called();spawn.assert_not_called()
@@ -196,9 +201,11 @@ class Tests(unittest.TestCase):
                 with self.assertRaises(ValueError):G["validate_child_profile_mode"](env,a,b)
         with self.assertRaises(ValueError):G["validate_child_profile_mode"](default,False,False)
         with patch.object(ctypes,"WinDLL",side_effect=AssertionError("no actual API"),create=True) as api,patch.object(subprocess,"Popen",side_effect=AssertionError("no actual spawn")) as spawn:
-            # Only current explicit composite may reuse its exact new shared
-            # source projection; old historical CPWL remains closed.
+            # Current exact union denies; hypothetical reviewed ordinary pin may
+            # reuse exact new shared source projection, old historical CPWL closed.
             with patch.dict(os.environ,base,clear=True):
+                with self.assertRaises(ValueError):G["require_cpwl_compatible_admission"](base)
+            with patch.dict(os.environ,base,clear=True),patch.dict(F["require"].__globals__,{"POLICY_SHA256":F["sha"](F["canonical"](F["policy"]()))}),patch.object(runpy,"run_path",side_effect=current_composite):
                 actual=G["require_cpwl_compatible_admission"](base);self.assertFalse(actual["cargoAuthorized"]);self.assertFalse(actual["nativeLoadAuthorized"]);self.assertFalse(actual["releaseAuthorized"])
             with patch.dict(os.environ,old,clear=True):
                 with self.assertRaises(ValueError):G["require_cpwl_compatible_admission"](old)

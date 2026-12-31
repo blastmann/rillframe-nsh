@@ -90,10 +90,10 @@ class Cases(unittest.TestCase):
     w=(H.parent/".github/workflows/rillframe-windows-desktop-release-r2.yml").read_text()
     self.assertIn("steps.observe.outcome == 'failure' && steps.observe.outputs.host_git_core_observation_ready == 'true' && steps.observe.outputs.run_id == github.run_id",w)
     self.assertIn("/nsh-0111-git-core-host-${{ github.run_id }}/host-git-core-observation.json",w)
-    self.assertEqual(M["APPROVED_HOST_GIT_CORE_OBSERVATION_SHA256"],M["sha"](M["canonical"](M["policy"]())))
+    self.assertIsNone(M["APPROVED_HOST_GIT_CORE_OBSERVATION_SHA256"])
     # Actual reviewed host source gates, no native or Cargo operation. Source
     # compile admission and old observation remain parked for this exact role.
-    M["admit"](self.env())
+    with self.assertRaises(ValueError):M["admit"](self.env())
     D=runpy.run_path(str(H/"windows-0111-source-compile-diagnostic.py"))
     with self.assertRaises(ValueError):D["require_source_first_admission"](self.env())
     G=runpy.run_path(str(H/"windows-0111-source-first-git-core.py"))

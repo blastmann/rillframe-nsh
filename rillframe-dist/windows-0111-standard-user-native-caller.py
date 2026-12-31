@@ -132,7 +132,11 @@ def foreign_series():
     need(plan["currentSameRun"]["currentLayoutReceiptSha256"]==sha(raw) and plan["currentSameRun"]["currentLayoutExternalStepSha256"]==sha(G["canonical"](step)))
     receipt=read_raw(work/"evidence/producer-evidence.json",4<<20);graph=read_raw(work/"evidence/cargo-review.json",4<<20)
     Q=runpy.run_path(str(HERE/"windows-0111-standard-user-native-plan.py"));prior=Q["HISTORY"]
-    recomputed=Q["bind_current_layout"](Q["build_plan"](receipt,graph,(prior/"standard-user-cpwl-preflight.json").read_bytes(),(prior/"external-caller-observation.json").read_bytes()),raw,step)
+    transport=runpy.run_path(str(HERE/"windows-0111-product-evidence-transport.py"));product=transport["selected"](os.environ)
+    product_inputs=transport["evidence_inputs"](work,graph,raw,G["canonical"](step)) if product else None
+    if product:
+        need(read_raw(work/"product-layout.json",4<<20)==raw and read_raw(work/"product-layout-step.json",256<<10)==G["canonical"](step))
+    recomputed=Q["bind_current_layout"](Q["build_plan"](receipt,graph,(prior/"standard-user-cpwl-preflight.json").read_bytes(),(prior/"external-caller-observation.json").read_bytes(),product=product,product_inputs=product_inputs),raw,step)
     # Recompute the exact same held direct MAP+PE+VC evidence instead of
     # trusting the serialized plan or dropping the original blocker list.
     MP=runpy.run_path(str(HERE/"windows-0111-map-member-proof.py"));bound=MP["bind_current_work"](work,Q["M"]["strict_json"](receipt));recomputed=N["bind_current_map"](recomputed,bound);need(recomputed==plan)

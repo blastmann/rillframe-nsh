@@ -173,7 +173,11 @@ class Tests(unittest.TestCase):
         self.assertLess(call("run_source_first")[0],call("source_capture_commands")[0])
         t=ast.parse(inspect.getsource(M["_source_capture_commands"]));branch=next(n for n in ast.walk(t) if isinstance(n,ast.If) and ast.unparse(n.test)=="standard" and n.orelse)
         self.assertIn("precompiled.verify",ast.unparse(branch));self.assertNotIn("--compile-source",ast.unparse(ast.Module(body=branch.body,type_ignores=[])));self.assertIn("--compile-source",ast.unparse(ast.Module(body=branch.orelse,type_ignores=[])))
-        w=(H.parent/".github/workflows/rillframe-windows-desktop-release-r2.yml").read_text();self.assertIn("inputs.observe_0111_standard_user_native && 150 || 90",w);self.assertEqual(w.count("/standard-source-first.json"),1)
+        w=(H.parent/".github/workflows/rillframe-windows-desktop-release-r2.yml").read_text();self.assertIn("inputs.observe_0111_standard_user_native && 150 || 90",w);self.assertEqual(w.count("/standard-source-first.json"),2)
+        legacy=w.split("- name: Upload only sanitized standard source-first compile metadata",1)[1].split("\n      - name:",1)[0]
+        product=w.split("- name: Upload separately validated product replay metadata only",1)[1].split("\n      - name:",1)[0]
+        self.assertEqual(legacy.count("/standard-source-first.json"),1);self.assertEqual(product.count("/standard-source-first.json"),1)
+        self.assertIn("inputs.observe_0111_product_replay && steps.observe.outputs.product_evidence_ready == 'true'",product)
     def test_descriptor_diagnostic_strict_three_cases(self):
         def pe(names):
             raw=bytearray(1536);raw[:2]=b"MZ";struct.pack_into("<I",raw,0x3c,0x80);raw[0x80:0x84]=b"PE\0\0"
@@ -404,7 +408,7 @@ class Tests(unittest.TestCase):
 
     def test_composite_retains_exact_prior_and_exclusive_dormant_gate(self):
         F=runpy.run_path(str(H/"windows-0111-source-first-composite.py"));G=runpy.run_path(str(H/"windows-0111-standard-user-contract.py"))
-        self.assertEqual(F["POLICY_SHA256"],F["sha"](F["canonical"](F["policy"]())));self.assertIsNone(F["PROBE_POLICY_SHA256"])
+        self.assertIsNone(F["POLICY_SHA256"]);self.assertIsNone(F["PROBE_POLICY_SHA256"])
         self.assertEqual(F["policy"]()["historicalLocaleRawSha256"],F["LOCALE_PRIOR_SHA"])
         env={"GITHUB_ACTIONS":"true","RUNNER_ENVIRONMENT":"github-hosted","RUNNER_OS":"Windows","GITHUB_REPOSITORY":O["REPO"],"GITHUB_REF":O["COMBINED_REF"],"GITHUB_WORKFLOW_REF":O["REPO"]+"/"+O["WORKFLOW"]+"@"+O["COMBINED_REF"],"GITHUB_EVENT_NAME":"workflow_dispatch","GITHUB_RUN_ATTEMPT":"1","GITHUB_SHA":"a"*40,"RF_EXPECTED_RECIPE_SHA":"a"*40,"RF_EXPECTED_RECIPE_TREE":"b"*40,"GITHUB_RUN_ID":"123",F["MODE"]:"true",**{k:"false" for k in F["OTHERS"]}}
         with patch.dict(F["require"].__globals__,{"POLICY_SHA256":None}):
@@ -757,7 +761,7 @@ class Tests(unittest.TestCase):
     def test_composite_probe_only_dormant_and_exclusive(self):
         F=runpy.run_path(str(H/"windows-0111-source-first-composite.py"));G=runpy.run_path(str(H/"windows-0111-standard-user-contract.py"))
         env={"GITHUB_ACTIONS":"true","RUNNER_ENVIRONMENT":"github-hosted","RUNNER_OS":"Windows","GITHUB_REPOSITORY":O["REPO"],"GITHUB_REF":O["COMBINED_REF"],"GITHUB_WORKFLOW_REF":O["REPO"]+"/"+O["WORKFLOW"]+"@"+O["COMBINED_REF"],"GITHUB_EVENT_NAME":"workflow_dispatch","GITHUB_RUN_ATTEMPT":"1","GITHUB_SHA":"a"*40,"RF_EXPECTED_RECIPE_SHA":"a"*40,"RF_EXPECTED_RECIPE_TREE":"b"*40,"GITHUB_RUN_ID":"123",F["MODE"]:"false",F["PROBE_MODE"]:"true",**{k:"false" for k in F["OTHERS"]}}
-        self.assertIsNone(F["PROBE_POLICY_SHA256"]);self.assertEqual(F["POLICY_SHA256"],F["sha"](F["canonical"](F["policy"]())))
+        self.assertIsNone(F["PROBE_POLICY_SHA256"]);self.assertIsNone(F["POLICY_SHA256"])
         for wrong in (None,"0"*64):
             with patch.dict(F["require_probe_external"].__globals__,{"PROBE_POLICY_SHA256":wrong}):
                 with self.assertRaises(ValueError):F["require_probe_external"](env)

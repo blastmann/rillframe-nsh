@@ -108,21 +108,31 @@ class Tests(unittest.TestCase):
             for n in names:
                 p=source/n;p.parent.mkdir(parents=True,exist_ok=True);raw=(HERE/n).read_bytes()
                 if n=="windows-0111-source-first-composite.py":
-                    self.assertEqual(F["POLICY_SHA256"],ordinary);self.assertIsNone(F["PROBE_POLICY_SHA256"])
+                    self.assertIsNone(F["POLICY_SHA256"]);self.assertIsNone(F["PROBE_POLICY_SHA256"])
                 p.write_bytes(raw)
             env={**host,"SystemRoot":os.environ["SystemRoot"],"WINDIR":os.environ["SystemRoot"],"PATH":"","USERPROFILE":str(root/"profile"),"TEMP":str(root/"temp"),"TMP":str(root/"temp")}
             cmd=[sys.executable,"-I","-S","-B","-c",probe,str(source/"windows-0111-standard-user-cpwl.py")]
-            # Exact active files admit ordinary only; old A remains parked.
+            # Exact dormant union files deny both ordinary and probe.
             actual={**env,"RF_COMPOSITE_LAYOUT_PROBE_0111":"false"}
-            good=subprocess.run(cmd,cwd=root,env=actual,capture_output=True,timeout=60);self.assertEqual(good.returncode,0,good.stderr.decode("utf8",errors="replace"))
+            bad=subprocess.run(cmd,cwd=root,env=actual,capture_output=True,timeout=60);self.assertNotEqual(bad.returncode,0);self.assertIn(b"EXACT_COMPOSITE_SOURCE_FIRST_NONPASS",bad.stderr)
+            # Hypothetical ordinary pin may admit ordinary only; never product/native/Cargo.
+            p=source/"windows-0111-source-first-composite.py";raw=p.read_bytes();p.write_bytes(raw.replace(b"POLICY_SHA256=None", ('POLICY_SHA256="'+ordinary+'"').encode("ascii"),1))
+            good=subprocess.run(cmd,cwd=root,env=actual,capture_output=True,timeout=60);self.assertEqual(good.returncode,0,good.stderr.decode("utf8",errors="replace"));p.write_bytes(raw)
             bad=subprocess.run(cmd,cwd=root,env=env,capture_output=True,timeout=60);self.assertNotEqual(bad.returncode,0);self.assertIn(b"EXACT_COMPOSITE_SOURCE_FIRST_NONPASS",bad.stderr)
-            # Existing old probe structural checks remain synthetic-only.
-            p=source/"windows-0111-source-first-composite.py";raw=p.read_bytes();p.write_bytes(raw.replace(b"PROBE_POLICY_SHA256=None",('PROBE_POLICY_SHA256="'+hypothetical+'"').encode("ascii"),1))
+            # Existing old per-role structural checks remain synthetic-only; opposite selector must deny.
+            p=source/"windows-0111-source-first-composite.py";raw=p.read_bytes()
             for probe_flag in ("true","false"):
+                pin=hypothetical if probe_flag=="true" else ordinary
+                key=b"PROBE_POLICY_SHA256" if probe_flag=="true" else b"POLICY_SHA256"
+                p.write_bytes(raw.replace(key+b"=None",key+b"=\""+pin.encode("ascii")+b"\"",1))
+                wrong={**env,"RF_COMPOSITE_LAYOUT_PROBE_0111":"false" if probe_flag=="true" else "true"}
+                bad=subprocess.run(cmd,cwd=root,env=wrong,capture_output=True,timeout=60);self.assertNotEqual(bad.returncode,0);self.assertIn(b"EXACT_COMPOSITE_SOURCE_FIRST_NONPASS",bad.stderr)
                 for_internal={**env,"RF_COMPOSITE_LAYOUT_PROBE_0111":probe_flag}
                 for mode in (for_internal,{**for_internal,"RF_STANDARD_USER_LOCALE_LOADER_PROBE_0111":"false","RF_EXACT_SOURCE_FIRST_LAYOUT_0111":"false"}):
                     good=subprocess.run(cmd,cwd=root,env=mode,capture_output=True,timeout=60)
                     self.assertEqual(good.returncode,0,good.stderr.decode("utf8",errors="replace"));self.assertEqual(good.stdout,b"");self.assertEqual(good.stderr,b"")
+            # Exact probe hypothetical pin, and mutate witness to prove source-only negative.
+            p.write_bytes(raw.replace(b"PROBE_POLICY_SHA256=None",('PROBE_POLICY_SHA256="'+hypothetical+'"').encode("ascii"),1))
             witness=source/F["OFFICIAL_WITNESS"];raw=witness.read_bytes();witness.write_bytes(raw+b" ")
             bad=subprocess.run(cmd,cwd=root,env=env,capture_output=True,timeout=60);self.assertNotEqual(bad.returncode,0);self.assertIn(b"EXACT_COMPOSITE_SOURCE_FIRST_NONPASS",bad.stderr)
     def test_failure_receipt_closed_authority_privacy(self):

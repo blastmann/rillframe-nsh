@@ -67,7 +67,7 @@ def verify_graph(raw,receipt):
     need(all(r.get("sourceArchiveVerified") is True and digest(r.get("sourceArchiveSha256")) for r in registries),"same-run selected archive verification incomplete")
     return {"registryArchiveCount":431,"workspaceCount":10,"actualGraphSha256":sha(raw),"availabilityReference":{"selected431ReceiptSha256":"c00aa044426349d3d0e9758aa1dbc8d9bf31b2252a79b6b9f1a8dd308b519e69","selectedArchiveBytes":58204881,"scope":"prior public archive availability only"},"linkedMaterialComplete":False,"rightsApproved":False}
 
-def build_same_run_plan(receipt,graph_raw):
+def build_same_run_plan(receipt,graph_raw,*,product=False,product_inputs=None):
     """Pure metadata contract; cannot grant native, release or retention authority."""
     need(receipt["schema"]=="nsh-windows-0111-producer-observation-v6" and receipt["status"]=="IMPORT_REVIEW_REQUIRED" and receipt["failedStage"] is None and receipt["combinedSourceRevision"]==SOURCE and receipt["combinedSourceTree"]==TREE and receipt["cargoLockSha256"]==LOCK and receipt["target"]==TARGET and receipt["features"]==FEATURES.split(",") and receipt["cHeaderChecks"]=="3/3 passed","exact completed v6 candidate metadata")
     need(all(receipt[k] is False for k in AUTH_FIELDS),"historical v6 authority changed")
@@ -79,7 +79,14 @@ def build_same_run_plan(receipt,graph_raw):
     need(exact_meta(cli) and exact_meta(dll) and set(fixtures)=={"generic","d3d11"} and all(exact_meta(m) and m["bytes"]<=16<<20 for m in fixtures.values()) and receipt["cli"]["version"]=="nsh 0.11.1 ("+receipt["recipeHeadSha"][:7]+")","same-run compiler/fixture metadata")
     need(receipt["dllSha256"]==dll["sha256"],"same-run DLL SHA")
     graph=verify_graph(graph_raw,receipt)
-    v6=runpy.run_path(str(HERE/"windows-0111-v6-validation.py"));v6["validate_v6"](receipt)
+    v6=runpy.run_path(str(HERE/"windows-0111-v6-validation.py"))
+    product_review_sha=None
+    if product:
+        need(type(product_inputs) is tuple and len(product_inputs)==6 and product_inputs[2]==graph_raw,"exact product plan graph")
+        product_review_sha=runpy.run_path(str(HERE/"windows-0111-product-evidence-transport.py"))["verify"](receipt,product=True,inputs=product_inputs)
+    else:
+        need(product_inputs is None,"Unexpected product proof for historical plan")
+        v6["validate_v6"](receipt)
     need(receipt["directRootLink"]["rootDll"]==dll and receipt_meta(receipt["stagedCandidate"])==dll,"direct/Cargo/staged exact same DLL")
     pe=runpy.run_path(str(HERE/"windows-0111-pe-review.py"))
     detailed={**receipt["dll"],"runtimeImportedSymbols":receipt["runtimeObservation"]["symbols"]}
@@ -100,7 +107,7 @@ def build_same_run_plan(receipt,graph_raw):
     if sig["runtimeSha256"]!=receipt["runtimeObservation"]["systemRuntime"]["sha256"]:blockers.append("RUNTIME_HELD_BYTES")
     return {"schema":1,"status":"PLAN_ONLY_NOT_ADMITTED","recipeHead":receipt["recipeHeadSha"],"recipeTree":receipt["recipeTree"],"runId":receipt["runId"],"producerReceiptSha256":sha(canonical(receipt)),
             "source":SOURCE,"tree":TREE,"lockSha256":LOCK,"cli":cli,"dll":dll,"fixtures":fixtures,"graph":graph,
-            "proofDigests":{"directLink":sha(canonical(direct)),"stageAccess":sha(canonical(access)),"runtimeTrust":sha(canonical(sig)),"linkedObservation":sha(canonical(link))},
+            "proofDigests":{"directLink":sha(canonical(direct)),"stageAccess":sha(canonical(access)),"runtimeTrust":sha(canonical(sig)),"linkedObservation":sha(canonical(link)),**({"productStructuralReview":product_review_sha} if product else {})},
             "sourceTestCount":27,"d3dFixtureCount":1,"foreignCount":3,"nativeAdmissionBlockers":blockers,
             "nativeLoadAuthorized":False,"actualRustTests":False,"actualD3dFixture":False,"actualForeignAbi":False,"hardwareAcceptance":False,"releaseAuthorized":False,"retentionAuthorized":False}
 

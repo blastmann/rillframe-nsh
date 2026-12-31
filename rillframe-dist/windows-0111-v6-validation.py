@@ -49,6 +49,14 @@ def _validate_direct_projection(direct,tools,dll,*,product):
     rows=m["archiveOriginNameHashes"];need(type(rows) is list and len(rows)<=4096 and all(type(r) is list and len(r)==2 and h(r[0]) and n(r[1],1,m["addressRows"]) for r in rows) and len({r[0] for r in rows})==len(rows) and sum(r[1] for r in rows)+m["rowsWithoutArchiveOrigin"]+m["unparsedAddressRows"]==m["addressRows"],"direct map rows")
 
 def validate_v6(receipt):
+    return _validate_v6(receipt,product=False)
+
+def validate_product_v6(receipt):
+    """Full v6 envelope checks, with explicitly product-v2 direct projection."""
+    need(receipt.get("directRootLink") is not None,"product direct receipt required")
+    return _validate_v6(receipt,product=True)
+
+def _validate_v6(receipt,*,product):
     direct=receipt["directRootLink"];staged=receipt["stagedCandidate"]
     dll=receipt["dll"];stage=receipt["failedStage"];status=receipt["status"]
     # A captured link is required after locked-dll; static PE/stage may fail
@@ -57,7 +65,8 @@ def validate_v6(receipt):
     need((direct is not None)==(stage not in before),"direct link stage coherence")
     need((staged is not None)==(dll is not None),"staged product stage coherence")
     if direct is None:return
-    validate_direct_projection(direct,receipt["toolchainPreflight"],dll)
+    if product:validate_product_direct_projection(direct,receipt["toolchainPreflight"],dll)
+    else:validate_direct_projection(direct,receipt["toolchainPreflight"],dll)
     if staged is not None:
         need(exact(staged,"status sha256 size nativeLoadAuthorized completeTrustVerified") and staged["status"]=="PROTECTED_DACL_STAGED_BYTES_MATCH" and staged["sha256"]==dll["sha256"] and type(staged["size"]) is int and staged["size"]==dll["size"] and staged["nativeLoadAuthorized"] is False and staged["completeTrustVerified"] is False,"stage product identity")
     tool=receipt["toolchainObservation"]

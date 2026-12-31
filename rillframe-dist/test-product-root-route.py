@@ -23,7 +23,7 @@ class Route(unittest.TestCase):
     self.assertLess(funcs["finish"].index("bounded_read(p, result['productReplay'])"),funcs["finish"].index("verify_local_receipt"))
     self.assertIn("product_env is not None",funcs["finish"])
  def test_policy_material_no_self_reference(self):
-    g=O["policy_gate"].__globals__;policy={"schema":1,"scope":"EXACT_DORMANT_PRODUCT_LINK_JOB","recipe":"a"*40,"tree":"b"*40,"linker":{"bytes":1,"sha256":"a"*64},"gitExecutable":{"bytes":1,"sha256":"c"*64},"imagePins":{"link.exe":{"bytes":1,"sha256":"a"*64,"signatureSha256":"b"*64}},"maxSeconds":10,"maxMembers":1,"controlledAuxiliaryAllowed":False,"releaseAuthorized":False}
+    g=O["policy_gate"].__globals__;policy={"schema":1,"scope":"EXACT_DORMANT_PRODUCT_LINK_JOB","recipe":"a"*40,"tree":"b"*40,"linker":{"bytes":1,"sha256":"a"*64},"gitExecutable":O["exact_host_git_pin"](),"imagePins":{"link.exe":{"bytes":1,"sha256":"a"*64,"signatureSha256":"b"*64}},"maxSeconds":10,"maxMembers":1,"controlledAuxiliaryAllowed":False,"releaseAuthorized":False}
     digest=O["sha"](O["body"]({k:v for k,v in policy.items() if k not in ("recipe","tree")}))
     env={"GITHUB_ACTIONS":"true","RUNNER_ENVIRONMENT":"github-hosted","RUNNER_OS":"Windows","GITHUB_REPOSITORY":"blastmann/rillframe-nsh","GITHUB_REF":"refs/heads/dot/windows-0111-notice-candidate-intake","GITHUB_EVENT_NAME":"workflow_dispatch","GITHUB_RUN_ATTEMPT":"1","GITHUB_SHA":policy["recipe"],"RF_EXPECTED_RECIPE_SHA":policy["recipe"],"RF_EXPECTED_RECIPE_TREE":policy["tree"],"RF_PRODUCT_FULLPATH_REPLAY_0111":"true","RF_STANDARD_USER_NATIVE_0111":"true","RF_EXACT_SOURCE_FIRST_LAYOUT_0111":"false"}
     with patch.dict(g,{"APPROVED_PRODUCT_JOB_SHA256":digest}):

@@ -4,7 +4,7 @@ import ctypes as C,hashlib,json,os,runpy,time
 from ctypes import wintypes as W
 from pathlib import Path
 HERE=Path(__file__).resolve().parent
-POLICY_SHA256="8fffcffce7660b6bf322fa057bc03ee57c9149d54373b7973d83fa3e08f54a9d" # parked after current composite claim-bind NONPASS
+POLICY_SHA256=None # dormant product/managed union; ordinary historical evidence retained
 PROBE_POLICY_SHA256=None # historical actual A completed; ordinary role source review only
 LOCALE_PRIOR="windows-0111-locale-loader-actual-pass-52885954049.json"
 LOCALE_PRIOR_SHA="9106b80ce4cdd4d5540021e178430ad459f3b0f73b2bccd0d955c6d1492e1ed3"
@@ -33,7 +33,7 @@ LOCALE_TIMEOUT_PRIOR_SHA="bf41ce4b949585bd312b8814be93f5249f933eba56cca03f79d45e
 STATIC_POLICY_SHA="6c59a614b6eafb1090556c4985a0a129517ab1c1324c53bc2fd1d4c941e5aead"
 DIRECT_PINS={'oleacc.dll': {'relative': 'oleacc.dll', 'size': 491520, 'sha256': '957915a0b89517a6b5ccac4aaa1b1305b0d525917fa57e2ca6f56b8037628d78', 'signatureSha256': '9aa104c677b88e894fc1fd0fd60be0a4c9e445bc6fa799378f61b17a664c231a'}, 'propsys.dll': {'relative': 'propsys.dll', 'size': 1095384, 'sha256': 'ddc4ec5f2915efbbbccd8e3c47c790bde2a214977b55bd6e5a26630cd4d57368', 'signatureSha256': 'e342353786eed68afeb1aa326360a71496934f9a80b9cc1cb03a9810bd2b8c04'}}
 SHARED_PINS={'windows-0111-standard-user-cpwl-child.py': 'd8f807873d66f1f23bc82e4c44eb553f507bb3ec4c342e95fa5bf9cdeff34016', 'windows-0111-standard-user-cpwl.py': 'c6a7f0a2c5a322e1783cd59e27596d74b5a347e83f23b68fb503ba633b358747'}
-EXTRA_PINS={'windows-0111-standard-user-native-caller.py': '97b8ee72d10ce1b8d9d93e3d7975b5ec8242d5831e60c4f8506b036bda4d815c', 'windows-0111-standard-user-native-child.py': 'f3595a1713a51f0596c667a03ba3e2143112234a2e0a7f77922c6907eba7f7e0', 'windows-0111-standard-user-native-runtime.py': 'e60678d09a87c6083190e143df573677c91a9b05ee4ce8718f3f755caa5a9b56'}
+EXTRA_PINS={'windows-0111-standard-user-native-caller.py': '5a143f7d4a2160ae20d9a93de28faf92dc88570b31768092b75ad2907905145e', 'windows-0111-standard-user-native-child.py': 'f3595a1713a51f0596c667a03ba3e2143112234a2e0a7f77922c6907eba7f7e0', 'windows-0111-standard-user-native-runtime.py': 'e60678d09a87c6083190e143df573677c91a9b05ee4ce8718f3f755caa5a9b56'}
 LOCALE="RF_STANDARD_USER_LOCALE_LOADER_PROBE_0111"
 OTHERS=("RF_NATIVE_0111","RF_NATIVE_HOST_0111","RF_NATIVE_BASELINE_0111","RF_STANDARD_USER_PREFLIGHT_0111","RF_STANDARD_USER_CPWL_0111","RF_LINK_FORMAT_FIXTURE_0111","RF_SOURCE_COMPILE_DIAGNOSTIC_0111")
 def need(ok):

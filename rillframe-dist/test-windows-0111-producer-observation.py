@@ -608,6 +608,7 @@ class Producer(unittest.TestCase):
             "Separate exact composite layout claim diagnostic only":25,
             "Separate exact CPWL system locale loader only":10,
             "Separate tiny MSVC link format fixture only":20,
+            "Separate exact cheap product managed linker probe":5,
             "Separate harmless CPWL standard-user preflight":8,
             "Separate current CPWL native-layout preflight":25,
             "Separate exact source-test compile diagnostic only":82,
@@ -647,7 +648,7 @@ class Producer(unittest.TestCase):
         self.assertNotIn("nsh_platform_windows.dll", workflow)
         for name in M["EVIDENCE_NAMES"] | {"SHA256SUMS"}:
             self.assertIn("/evidence/" + name, workflow)
-        self.assertEqual(workflow.count("actions/upload-artifact@"), 15)
+        self.assertEqual(workflow.count("actions/upload-artifact@"), 18)
         composite=workflow.split("      - name: Separate exact composite layout claim diagnostic only",1)[1].split("      - name: Separate exact CPWL system locale loader only",1)[0]
         self.assertIn("timeout-minutes: 25",composite)
         self.assertIn("path: ${{ runner.temp }}/nsh-0111-composite-layout-probe-${{ github.run_id }}/${{ steps.composite_layout_probe.outcome != 'success' && steps.composite_layout_probe.outputs.layout_pending_evidence_ready == 'true' && 'layout-probe-pending.json' || 'layout-probe.json' }}",composite)
@@ -678,7 +679,7 @@ class Producer(unittest.TestCase):
             self.assertEqual(workflow.count("/standard-user-foreign-evidence/"+name),1)
         self.assertNotIn("/standard-user-foreign-evidence/*",workflow)
         self.assertIn("observe_0111_native_host:",workflow)
-        self.assertIn("if: '!inputs.observe_0111_native_host && !inputs.observe_0111_standard_user_preflight && !inputs.observe_0111_standard_user_cpwl && !inputs.observe_0111_link_format_fixture && !inputs.observe_0111_source_compile_diagnostic && !inputs.observe_0111_locale_loader_probe && !inputs.observe_0111_composite_layout_probe'",workflow)
+        self.assertIn("if: ${{ !inputs.observe_0111_native_host && !inputs.observe_0111_standard_user_preflight && !inputs.observe_0111_standard_user_cpwl && !inputs.observe_0111_link_format_fixture && !inputs.observe_0111_source_compile_diagnostic && !inputs.observe_0111_locale_loader_probe && !inputs.observe_0111_composite_layout_probe && inputs.observe_0111_managed_probe == 'off' }}",workflow)
         self.assertEqual(workflow.count("/evidence/host-pins.json"),1)
         self.assertIn("observe_0111_native:",workflow)
         self.assertIn("inputs.observe_0111_native && steps.observe.outputs.native_evidence_ready == 'true'",workflow)

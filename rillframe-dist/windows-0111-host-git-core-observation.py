@@ -2,8 +2,8 @@
 import ctypes,hashlib,json,os,re,runpy,stat
 from pathlib import Path
 HERE=Path(__file__).resolve().parent
-APPROVED_HOST_GIT_CORE_OBSERVATION_SHA256="5c19c13cbb0cfc1cc792d164437edc23c1e3035afa3caed02b52bad41b91202f"
-DEPS={"windows-0111-standard-user-native-caller.py":"97b8ee72d10ce1b8d9d93e3d7975b5ec8242d5831e60c4f8506b036bda4d815c","windows-0111-final-link-proof.py":"c24a79aee9a38105723e5cf6acc305738164cc5a37196eab4f483cc2d886da08","windows-0111-source-import-exact-acceptance.py":"941cc2e098a3a8f2fde985e9c4d92d136de3e6b63aa8dd1f4c2b94ff7d62b40f","windows-0111-source-compile-diagnostic.py":"ca1480b93b749a7e8a12406a97523a4fc30ca3af3ecad00abcbad272e99d30a0","windows-0111-held-signature-observation.py":"db38285d102bb59c5666a70d1e92602c8613dc28decd170c034dd76cb6de812b","windows-0111-native-host-preflight.py":"1ed5197811d1447d0adc8b43df1b0d2acefa520fb9dff84ee4fc05cbdef56615","windows-0111-source-first-git-core.py":"95e49ecb77600a1c624dfca6f8026172c52b1aa8c0b824e69717e5c32f2439d8"}
+APPROVED_HOST_GIT_CORE_OBSERVATION_SHA256=None
+DEPS={"windows-0111-standard-user-native-caller.py":"5a143f7d4a2160ae20d9a93de28faf92dc88570b31768092b75ad2907905145e","windows-0111-final-link-proof.py":"c24a79aee9a38105723e5cf6acc305738164cc5a37196eab4f483cc2d886da08","windows-0111-source-import-exact-acceptance.py":"941cc2e098a3a8f2fde985e9c4d92d136de3e6b63aa8dd1f4c2b94ff7d62b40f","windows-0111-source-compile-diagnostic.py":"ca1480b93b749a7e8a12406a97523a4fc30ca3af3ecad00abcbad272e99d30a0","windows-0111-held-signature-observation.py":"db38285d102bb59c5666a70d1e92602c8613dc28decd170c034dd76cb6de812b","windows-0111-native-host-preflight.py":"1ed5197811d1447d0adc8b43df1b0d2acefa520fb9dff84ee4fc05cbdef56615","windows-0111-source-first-git-core.py":"5389e3fece2607808dd71b9c50a0bfc08ba6943b64fac3d033c0ffb26d3eca9e"}
 SCOPE="EXACT_CURRENT_NATIVE_LAYOUT_HOST_GIT_CORE_OBSERVATION_ONLY"
 NEGATIVE=("sourceFirstCompileAuthorized","sourceFirstCompileInvoked","graphVerified","gitExecuted","productBuildAuthorized","rightsApproved","releaseAuthorized")
 MAX_BYTES=64<<20
@@ -29,38 +29,15 @@ def admit(env):
     need(load("windows-0111-source-import-exact-acceptance.py")["POLICY_SHA256"] is None)
     need(load("windows-0111-source-compile-diagnostic.py")["SOURCE_FIRST_POLICY_SHA256"] is None)
     need(load("windows-0111-source-first-git-core.py")["APPROVED_GIT_CORE_OBSERVATION_SHA256"] is None)
-def choose_core(program,F):
-    root=Path(program)/"Git"
-    need(root.is_absolute() and F["canonical"](root)==root and root.is_dir())
-    found=[]
-    for role in CORE_ROLES:
-        p=root.joinpath(*role.split("/"))
-        # Missing components are the only permitted reason to skip a role;
-        # reject reparse points including dangling links, nonordinary objects,
-        # permission errors and ambiguous installed core paths.
-        for q in (p,*p.parents):
-            try:st=q.lstat()
-            except FileNotFoundError:continue
-            need(not stat.S_ISLNK(st.st_mode) and not getattr(st,"st_file_attributes",0)&0x400)
-        try:st=p.lstat()
-        except FileNotFoundError:continue
-        need(stat.S_ISREG(st.st_mode) and F["canonical"](p)==p)
-        found.append((role,p))
-    need(len(found)==1)
-    return found[0]
-def observe_signature(W,N,p,h):
-    info=W["FILE_INFO"](ctypes.sizeof(W["FILE_INFO"]),str(p),h["handle"],None)
-    sig=N["signature_projection"](W["APIs"]().verify(1,info))
-    need(N["coherent_signature"](sig) and valid_signature(sig))
-    return sig
-def valid_signature(sig):
-    keys="status winVerifyTrustStatus subjectMode wholeChainRevocationRequested noUI signer timestamps catalog"
-    if type(sig) is not dict or set(sig)!=set(keys.split()):return False
-    if not (sig["status"]=="OBSERVED" and type(sig["winVerifyTrustStatus"]) is int and sig["winVerifyTrustStatus"]==0 and sig["subjectMode"]=="embedded" and sig["wholeChainRevocationRequested"] is sig["noUI"] is True and sig["catalog"] is None and type(sig["timestamps"]) is list and len(sig["timestamps"])<=4):return False
-    for c in [sig["signer"],*sig["timestamps"]]:
-        if type(c) is not dict or set(c)!=set("derSha256 trustedRoot chainErrorStatus policyError providerError policyApiSuccess elementErrors".split()):return False
-        if not (type(c["derSha256"]) is list and 1<=len(c["derSha256"])<=16 and all(digest(x) for x in c["derSha256"]) and c["trustedRoot"] is c["policyApiSuccess"] is True and all(type(c[k]) is int and c[k]==0 for k in ("chainErrorStatus","policyError","providerError")) and type(c["elementErrors"]) is list and len(c["elementErrors"])==len(c["derSha256"]) and all(type(v) is list and len(v)==3 and all(type(n) is int and n==0 for n in v) for v in c["elementErrors"])):return False
-    return True
+# Shared leaf contains only reviewed role/signature validators, never downstream admission.
+LEAF_SHA256="0db5eaa02fc3155af9e4fcc3122c3139a9a361f714d645edb8ff41305e14da59"
+_leaf=HERE/"windows-0111-host-git-core-validation.py"
+need(sha(_leaf.read_bytes())==LEAF_SHA256)
+_shared=runpy.run_path(str(_leaf))
+need(_shared["CORE_ROLES"]==CORE_ROLES)
+choose_core=_shared["choose_core"]
+observe_signature=_shared["observe_signature"]
+valid_signature=_shared["valid_signature"]
 def validate(row,base,layout,step):
     keys="schema scope status recipeHead recipeTree runId runAttempt layoutReceiptSha256 layoutStepSha256 gitExecutable "+" ".join(NEGATIVE)
     need(type(row) is dict and set(row)==set(keys.split()) and type(row["schema"]) is int and row["schema"]==1 and row["scope"]==SCOPE and row["status"]=="OBSERVED_ONLY_REVIEW_REQUIRED")

@@ -1,5 +1,5 @@
 """Synthetic source-only profile checks; optional old actual relink replay."""
-import copy,json,os,unittest
+import copy,json,os,tempfile,unittest
 from pathlib import Path
 import android_0111_frozen_pair_inputs as F
 import android_0111_frozen_promotion as M
@@ -19,7 +19,7 @@ def macro():
 class QuickjsFormalTests(unittest.TestCase):
     def test_exact_new_profile_same_recipe_only_distinct_invocations(self):
         p,raw,c=candidate_pair();self.assertEqual(F.read_pair(raw,P.sha(raw)),p);M.bind_pair(c,raw)
-        old=F.read_pair(F.PAIR_FILE.read_bytes(),F.REVIEWED_PAIR_SHA);self.assertNotEqual(old['producers']['android']['recipe'],old['producers']['linux']['recipe']);self.assertIsNone(F.NATIVE_PAIR_ADMITTED_SHA);self.assertIsNone(M.APPROVED_FINAL_CLAIM_SHA)
+        old=F.read_pair(F.PAIR_FILE.read_bytes(),F.REVIEWED_PAIR_SHA);self.assertNotEqual(old['producers']['android']['recipe'],old['producers']['linux']['recipe']);self.assertIsNone(F.NATIVE_PAIR_ADMITTED_SHA)
         for field,value in (("recipe","9"*40),("tree","9"*40),("artifactName",F.ARTIFACT_NAMES["linux"]),("run",p['producers']['android']['run']),("job",p['producers']['android']['job']),("artifactId",p['producers']['android']['artifactId']),("zipSha256",p['producers']['android']['zipSha256']),("productSha256",p['producers']['android']['productSha256'])):
             bad=copy.deepcopy(p);bad['producers']['linux'][field]=value;b=P.pack(bad)
             with self.assertRaises(ValueError):F.read_pair(b,P.sha(b))
@@ -27,6 +27,16 @@ class QuickjsFormalTests(unittest.TestCase):
         with self.assertRaises(ValueError):F.read_pair(b,P.sha(b))
         bad=copy.deepcopy(old);bad['producers']['android']['recipe']=bad['producers']['linux']['recipe'];b=P.pack(bad)
         with self.assertRaises(ValueError):F.read_pair(b,P.sha(b))
+    def test_valid_synthetic_quickjs_claim_is_not_the_reviewed_candidate(self):
+        _, _, claim = candidate_pair()
+        raw = P.pack(claim)
+        self.assertEqual(M.claim_shape(raw, P.sha(raw)), claim)
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "claim.json"
+            path.write_bytes(raw)
+            with self.assertRaisesRegex(ValueError, "input digest mismatch"):
+                M.admit_claim(path)
+
     def test_exact_new_profile_linux_rebuild_still_distinct_and_byte_equal(self):
         p,raw,c=candidate_pair();pin=copy.deepcopy(p['producers']['linux']);pin.update(run=p['producers']['android']['run']+100,job=99999990100,artifactId=99999990101,zipSha256='9'*64);c['rebuildProducers']={'linux':pin};M.bind_pair(c,raw)
         for field,value in (("run",p['producers']['linux']['run']),("recipe","9"*40),("productSha256","9"*64)):

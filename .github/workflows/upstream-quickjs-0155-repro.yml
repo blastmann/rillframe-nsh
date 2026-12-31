@@ -45,6 +45,28 @@ jobs:
               pub const PROBE_GOLF: u32 = 7;
               pub const PROBE_HOTEL: u32 = 8;
           }
+          #[derive(rquickjs::class::Trace, rquickjs::JsLifetime)]
+          #[rquickjs::class]
+          pub struct ProbeGetters;
+          #[rquickjs::methods]
+          impl ProbeGetters {
+              #[qjs(get, rename = "PROBE_GET_ALPHA")] 
+              pub fn alpha(&self) -> u32 { 1 }
+              #[qjs(get, rename = "PROBE_GET_BRAVO")] 
+              pub fn bravo(&self) -> u32 { 2 }
+              #[qjs(get, rename = "PROBE_GET_CHARLIE")] 
+              pub fn charlie(&self) -> u32 { 3 }
+              #[qjs(get, rename = "PROBE_GET_DELTA")] 
+              pub fn delta(&self) -> u32 { 4 }
+              #[qjs(get, rename = "PROBE_GET_ECHO")] 
+              pub fn echo(&self) -> u32 { 5 }
+              #[qjs(get, rename = "PROBE_GET_FOXTROT")] 
+              pub fn foxtrot(&self) -> u32 { 6 }
+              #[qjs(get, rename = "PROBE_GET_GOLF")] 
+              pub fn golf(&self) -> u32 { 7 }
+              #[qjs(get, rename = "PROBE_GET_HOTEL")] 
+              pub fn hotel(&self) -> u32 { 8 }
+          }
           EOF
           cargo generate-lockfile
           python3 - <<'PY'
@@ -67,13 +89,20 @@ jobs:
           import pathlib, re
           expected = {"PROBE_" + n for n in ("ALPHA","BRAVO","CHARLIE","DELTA","ECHO","FOXTROT","GOLF","HOTEL")}
           orders = set()
+          getter_orders = set()
+          expected_getters = {n.replace("PROBE_", "PROBE_GET_") for n in expected}
           for p in sorted(pathlib.Path(".").glob("expanded-*.rs")):
               order = tuple(re.findall(r'_declare\s*\.\s*declare\s*\(\s*"(PROBE_[A-Z]+)"', p.read_text()))
               assert len(order) == len(expected) and set(order) == expected, (p, order)
               print(p.name, " -> ".join(order))
               orders.add(order)
+              getters = tuple(re.findall(r'_proto\s*\.\s*prop\s*\(\s*"(PROBE_GET_[A-Z]+)"', p.read_text()))
+              assert len(getters) == len(expected_getters) and set(getters) == expected_getters, (p, getters)
+              print(p.name, "GETTERS:", " -> ".join(getters))
+              getter_orders.add(getters)
           assert len(list(pathlib.Path(".").glob("expanded-*.rs"))) == 6
           print("Distinct actual module declaration orders:", len(orders))
+          print("Distinct actual class accessor orders:", len(getter_orders))
           print("REPRODUCED_RANDOMIZED_MODULE_ORDER" if len(orders) > 1 else "NOT_REPRODUCED")
           PY
           sha256sum Cargo.toml Cargo.lock src/lib.rs

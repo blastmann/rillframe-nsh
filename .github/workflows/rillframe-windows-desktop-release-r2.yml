@@ -179,6 +179,10 @@ jobs:
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           python -B rillframe-dist/test-windows-0111-link-format-fixture.py
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          python -B rillframe-dist/test-windows-0111-fullpath-rsp.py
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          python -B rillframe-dist/test-windows-0111-tiny-fullpath-probe.py
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           python -B -c "import runpy,os; o=runpy.run_path('rillframe-dist/observe-windows-0111-producer.py'); o['attest_source_paths'](); None if any(os.environ.get(k)=='true' for k in ('RF_LINK_FORMAT_FIXTURE_0111','RF_SOURCE_COMPILE_DIAGNOSTIC_0111','RF_STANDARD_USER_LOCALE_LOADER_PROBE_0111','RF_COMPOSITE_LAYOUT_PROBE_0111')) else (o['standard_preflight']() if os.environ.get('RF_STANDARD_USER_CPWL_0111')=='true' else (o['native_preflight'](),o['baseline_only_preflight']()))"
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           if ($env:RF_SOURCE_COMPILE_DIAGNOSTIC_0111 -eq 'true') {
@@ -195,7 +199,7 @@ jobs:
           }
       - name: Separate exact composite layout claim diagnostic only
         if: inputs.observe_0111_composite_layout_probe
-        timeout-minutes: 8
+        timeout-minutes: 10
         id: composite_layout_probe
         run: python -I -S -B rillframe-dist/windows-0111-standard-user-native-caller.py composite-probe
       - name: Upload sanitized composite layout claim diagnostic only

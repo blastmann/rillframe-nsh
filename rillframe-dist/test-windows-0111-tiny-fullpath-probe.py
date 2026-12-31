@@ -1,0 +1,86 @@
+import ast
+import hashlib
+import runpy
+import unittest
+from pathlib import Path
+
+HERE=Path(__file__).resolve().parent
+M=runpy.run_path(str(HERE/"windows_0111_tiny_fullpath_probe.py"))
+P=M["sha"](M["canonical"](M["policy"]()))
+OLD=M["ORIGINAL_TINY_POLICY_SHA"]
+LINK={**M["F"]["LINKER"],"bannerSha256":"a"*64}
+LINK["size"]=LINK.pop("bytes")
+ROLES=M["ROLES"]
+PATHS=dict(zip(ROLES,(r"C:\work\fixture_entry.obj",r"C:\work\fixture_guard.lib",
+    r"C:\vc\vcruntime.lib",r"C:\vc\msvcrt.lib",r"C:\sdk\ucrt.lib")))
+RSP=r"C:\work\root-link-inputs.rsp"
+ARGV=[r"C:\vc\link.exe","/DLL","/NODEFAULTLIB",*PATHS.values()]
+def rsp(*names):
+    return ("\r\n".join('"'+p+'"' for p in names)+"\r\n").encode("ascii")
+def fixture():
+    data={k:k.encode() for k in ROLES}
+    meta={k:{"bytes":len(data[k]),"sha256":M["sha"](data[k])} for k in ROLES}
+    held={k:{"path":PATHS[k],"meta":meta[k],"chunks":lambda k=k: iter((data[k],))} for k in ROLES}
+    return data,meta,held
+
+class TestTiny(unittest.TestCase):
+    def test_policy_parked_and_exact_tool(self):
+        self.assertFalse(M["admitted"](None,OLD))
+        self.assertTrue(M["admitted"](P,OLD))
+        M["preflight"](P,OLD,LINK)
+        for pin,old,actual in ((None,OLD,LINK),("0"*64,OLD,LINK),(P,"0"*64,LINK),
+                               (P,OLD,{**LINK,"version":"14.10"}),(P,OLD,{**LINK,"size":1})):
+            with self.assertRaises(ValueError):M["preflight"](pin,old,actual)
+    def test_exact_one_option_preserves_original_roles(self):
+        self.assertEqual(M["prepare"](P,ARGV,RSP,PATHS,{}),[*ARGV,"/LINKREPROFULLPATHRSP:"+RSP])
+        for pin,argv,out,paths,env in ((None,ARGV,RSP,PATHS,{}),(P,ARGV,RSP,PATHS,{"LiNK":"/OUT:x"}),
+                  (P,[*ARGV,"/LINKREPRO:other"],RSP,PATHS,{}),(P,ARGV,r"C:\foreign\root-link-inputs.rsp",PATHS,{}),
+                  (P,[*ARGV[:-2],ARGV[-1],ARGV[-2]],RSP,PATHS,{})):
+            with self.assertRaises(ValueError):M["prepare"](pin,argv,out,paths,env)
+    def test_actual_response_order_and_every_input_rehash(self):
+        _,meta,held=fixture()
+        out=M["evaluate"](rsp(*reversed(list(PATHS.values()))),PATHS,meta,held)
+        self.assertEqual(out["actualInputCount"],5)
+        self.assertEqual(out["orderedRoleSha256"],M["sha"](M["canonical"](list(reversed(ROLES)))))
+        self.assertTrue(out["exactFivePrePostHeldInputs"])
+        self.assertFalse(out["release"])
+        self.assertFalse(out["relink"])
+        self.assertNotIn("C:\\",str(out))
+        self.assertNotIn("entry.obj",str(out))
+    def test_missing_extra_duplicate_alias_response_rejected(self):
+        _,meta,held=fixture()
+        names=list(PATHS.values())
+        for raw in (rsp(*names[:-1]),rsp(*names,"C:\\unknown\\other.obj"),rsp(*names[:-1],names[0]),
+                    rsp(*[names[0].upper(),*names[1:]]),b"unknown"):
+            with self.assertRaises(ValueError):M["evaluate"](raw,PATHS,meta,held)
+            negative=M["failure"](raw)
+            self.assertFalse(negative["release"])
+            self.assertNotIn("C:\\",str(negative))
+    def test_non_map_file_and_changed_stream_no_waiver(self):
+        _,meta,held=fixture()
+        # Root entry is not inferred from MAP; it is one of five required files.
+        bad=dict(held);del bad["root-entry"]
+        with self.assertRaises(ValueError):M["evaluate"](rsp(*PATHS.values()),PATHS,meta,bad)
+        bad=dict(held);bad["root-entry"]={**bad["root-entry"],"chunks":lambda: iter((b"changed",))}
+        with self.assertRaises(ValueError):M["evaluate"](rsp(*PATHS.values()),PATHS,meta,bad)
+    def test_failure_retains_bounded_numeric_grammar_no_names(self):
+        raw=b"unsupported row\r\nsecond row\r\n"
+        result=M["failure"](raw)
+        self.assertEqual(result["physicalLineCount"],2)
+        self.assertIsNone(result["parsedInputCount"])
+        self.assertEqual(result["response"]["sha256"],hashlib.sha256(raw).hexdigest())
+        self.assertNotIn("unsupported row",str(result))
+        with self.assertRaises(ValueError):M["failure"](b"x"*(M["MAX_RSP"]+1))
+    def test_fixture_source_dormant_and_pre_signal_post_link(self):
+        src=(HERE/"windows-0111-link-format-fixture.py").read_text(encoding="utf-8")
+        tree=ast.parse(src)
+        slots=[n for n in tree.body if isinstance(n,ast.Assign) and any(isinstance(t,ast.Name) and t.id=="FULLPATH_TINY_POLICY_SHA256" for t in n.targets)]
+        self.assertEqual(len(slots),1)
+        self.assertIsNone(ast.literal_eval(slots[0].value))
+        self.assertLess(src.index('if FULLPATH_TINY_POLICY_SHA256 is not None:'),src.index('tool_substage="discover";paths,tc='))
+        self.assertLess(src.index('probe["preflight"]('),src.index('for tag,argv in commands(paths,lib,work,vc_lib,ucrt):'))
+        self.assertLess(src.index('stack.enter_context(F["held_identity"](api,path,limit=probe_meta[role]["bytes"]))'),src.index('try:obs=capture(tag'))
+        self.assertLess(src.index('proof=verify_fixture_link_outputs(data,mr)'),src.index('if probe is not None:observe_tiny_response()'))
+        self.assertIn('if probe is not None:observe_tiny_response()\n                result["observations"]["commands"]',src)
+        self.assertLess(src.index('need(probe_result is not None);result["observations"]["fullpathProbe"]=probe_result'),src.index('stage="post-source";finalize_success'))
+if __name__=="__main__":unittest.main()

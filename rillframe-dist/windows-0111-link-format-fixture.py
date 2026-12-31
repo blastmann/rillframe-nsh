@@ -19,6 +19,7 @@ RESIDUAL_IMAGE_SHA256="726bdba9ae9c4de7a1085825bed6bdb6daee5d41e117059d634cecd5d
 RESIDUAL_IMAGE_SIZE=521696
 RESIDUAL_CANDIDATE_NAMES=("vctip.exe","mspdbsrv.exe","mspdbcmf.exe","c1.exe","c1xx.exe","c2.exe","cl.exe","link.exe","lib.exe","dumpbin.exe")
 UCRT_POLICY={"sdkVersion":"10.0.26100.0","imageVersion":"20261213.340.1","runnerManifestCommit":"e0e698c0069024388ecf0f892e63270d337dc4ca","runnerManifestBlob":"f323ae11dc12da17d98245bad897ad977790cc93","archiveSha256":"7ef4eac926bf597d2f243f16cdfed7e0db22cb3ca34a1d7e088a84c994a03d66","archiveSize":285588,"freeMemberSha256":"4e2c510aa4e43c38f3512d6926c048329393e3214b9ce47e02b7554dbd5d4bea","freeMemberSize":56,"freeMemberOffset":137658,"freeImportDll":"api-ms-win-crt-heap-l1-1-0.dll","previousFailedLinkReceiptSha256":"c01886f63b955550b2d2838e32cf8ee6e37dc43b929d77b4d2aeb16f3f457c63"}
+FULLPATH_TINY_POLICY_SHA256=None
 GUARD_SHA="80ef189f8abea60b17d2bcea028ce9a49a7e23584466f26555d89061a214c666"
 ENTRY=b'extern "C" int nsh_cxx_guard(void (*body)(void*), void* context);\nextern "C" __declspec(dllexport) int rf_fixture_entry(void (*body)(void*), void* context) { return nsh_cxx_guard(body, context); }\n'
 MAX_TEXT=256<<10;MAX_LINES=128;MAX_SHAPE=512
@@ -408,6 +409,9 @@ def finalize_success(result,attest):
     result["status"]="ACTUAL_FORMAT_OBSERVED_REVIEW_REQUIRED"
 def main():
     require_admission(os.environ);need(os.name=="nt")
+    probe=None
+    if FULLPATH_TINY_POLICY_SHA256 is not None:
+        probe=runpy.run_path(str(HERE/"windows_0111_tiny_fullpath_probe.py"));need(probe["admitted"](FULLPATH_TINY_POLICY_SHA256,POLICY_SHA256))
     O=runpy.run_path(str(HERE/"observe-windows-0111-producer.py"));head=O["run"](["git","rev-parse","HEAD"]);tree=O["run"](["git","rev-parse","HEAD^{tree}"]);identity=O["hosted_identity"](os.environ,head,tree);O["attest_source_paths"]()
     runner=F["canonical"](Path(os.environ["RUNNER_TEMP"]).resolve(strict=True));work=runner/("nsh-0111-link-format-"+str(identity["runId"]));need(not work.exists() and not (runner/"nsh-desktop-cargo").exists());work.mkdir(exist_ok=False)
     stage="tools";tool_substage="environment";result={"schema":1,"scope":"TINY_HOSTED_MSVC_LINK_FORMAT_ONLY",**identity,"status":"NONPASS","failedStage":None,"candidateLoaded":False,"cargoInvoked":False,"fixtureExecuted":False,"releaseAuthorized":False,"linkedClosureVerified":False,"policySha256":POLICY_SHA256,"observations":{}}
@@ -417,11 +421,13 @@ def main():
         tool_substage="stable-projection";H=runpy.run_path(str(HERE/"windows-0111-native-host-preflight.py"));N=runpy.run_path(str(HERE/"windows-0111-standard-user-native-runtime.py"));native=N["native_policy"]()
         comparison=validate_stable_comparison(stable_comparison(tc,native["stableToolchain"],H))
         result["observations"]["toolchain"]=tc;result["observations"]["stableToolchainComparison"]=comparison;need(comparison["matches"])
+        if probe is not None:probe["preflight"](FULLPATH_TINY_POLICY_SHA256,POLICY_SHA256,tc["tools"]["link.exe"])
         tool_substage="lib-canonical";link=paths["link.exe"];lib=F["canonical"](link.parent/"lib.exe");need(lib.parent==link.parent)
         tool_substage="vc-dir-canonical";vc_lib=F["canonical"](link.parents[3]/"lib/x64")
         tool_substage="access-api";api=F["api_scope"]()
         tool_substage="signature-api";S=runpy.run_path(str(HERE/"windows-0111-held-signature-observation.py"));trust=S["APIs"]()
         tool_substage="capture-helper";C=runpy.run_path(str(HERE/"windows-0111-owned-fixture-capture.py"));capture=C["capture_fixture_proof"];need(reviewed_link_residual((HERE/"windows-0111-link-format-actual-nonpass-52800826278.json").read_bytes(),C))
+        probe_result=None
         with ExitStack() as stack:
             try:
                 held={};link_signer=None
@@ -465,8 +471,34 @@ def main():
                 # Subsequent exact outputs are held before use. All commands are
                 # bounded owned Job children; no invocation of the resulting DLL.
                 outputs={"guard":"0000000000000000-cxx_guard.o","entry":"fixture_entry.obj","archive":"fixture_guard.lib","link":"fixture.dll"};observations={};raws={};result["observations"]["commands"]=observations
+                probe_rsp_handle=None;probe_held={};probe_expected={};probe_meta={};probe_rsp=work/"root-link-inputs.rsp"
+                def observe_tiny_response():
+                    nonlocal probe_rsp_handle,probe_result
+                    try:
+                        if probe_rsp_handle is None:
+                            actual=F["canonical"](probe_rsp);need(actual==probe_rsp)
+                            probe_rsp_handle=stack.enter_context(F["held_identity"](api,actual,limit=probe["MAX_RSP"]))
+                        raw=b"".join(probe_rsp_handle["chunks"]());need(probe_rsp_handle["meta"]=={"bytes":len(raw),"sha256":sha(raw)})
+                    except (OSError,ValueError):
+                        result["observations"]["fullpathProbeFailure"]={"status":"TINY_RESPONSE_ABSENT_OR_UNREADABLE","response":None,"physicalLineCount":None,"parsedInputCount":None,"rawPathsIncluded":False,"release":False};raise
+                    try:current=probe["evaluate"](raw,probe_expected,probe_meta,probe_held)
+                    except ValueError:
+                        result["observations"]["fullpathProbeFailure"]=probe["failure"](raw);raise
+                    if probe_result is not None and probe_result!=current:
+                        result["observations"]["fullpathProbeFailure"]=probe["failure"](raw);need(False)
+                    probe_result=current
                 for tag,argv in commands(paths,lib,work,vc_lib,ucrt):
                     stage=tag
+                    if tag=="link" and probe is not None:
+                        expected_paths=[work/"fixture_entry.obj",work/"fixture_guard.lib",vc_lib/"vcruntime.lib",vc_lib/"msvcrt.lib",ucrt]
+                        originals=[observations["entry"]["output"],observations["archive"]["output"],result["observations"]["vcruntime.lib"],result["observations"]["msvcrt.lib"],result["observations"]["ucrt.lib"]]
+                        F["exact_new_path"](probe_rsp)
+                        stack.enter_context(F["held_parents"](api,[*expected_paths,probe_rsp]))
+                        for role,path,previous in zip(probe["ROLES"],expected_paths,originals):
+                            need(F["canonical"](path)==path)
+                            probe_expected[role]=str(path);probe_meta[role]={"bytes":previous["size"],"sha256":previous["sha256"]}
+                            h=stack.enter_context(F["held_identity"](api,path,limit=probe_meta[role]["bytes"]));need(h["meta"]==probe_meta[role]);probe_held[role]=h
+                        argv=probe["prepare"](FULLPATH_TINY_POLICY_SHA256,[str(x) for x in argv],str(probe_rsp),probe_expected,env)
                     expected_root=held[Path(argv[0]).name][2]
                     control=None;verified_control_output=None
                     if tag in ("guard","entry","link"):
@@ -476,6 +508,7 @@ def main():
                             if tag=="link":
                                 mp=F["canonical"](work/"fixture.map");mh=stack.enter_context(api.held(mp,False));mr=file_raw(mp,MAX_TEXT);need(mh[2]==sha(mr))
                                 proof=verify_fixture_link_outputs(data,mr)
+                                if probe is not None:observe_tiny_response()
                             else:
                                 verify_fixture_object(data);proof={"sha256":h[2],"size":len(data)}
                             if verified_control_output is not None:need(proof==verified_control_output)
@@ -505,6 +538,7 @@ def main():
                     if tag=="link":
                         mp=F["canonical"](work/"fixture.map");h=stack.enter_context(api.held(mp,False));map_raw=file_raw(mp,MAX_TEXT);need(h[2]==sha(map_raw))
                         if obs["controlledAuxiliaryDrain"]:need(verified_control_output==verify_fixture_link_outputs(data,map_raw)==obs["controlledAuxiliary"]["output"])
+                        if probe is not None:observe_tiny_response()
                 result["observations"]["commands"]=observations
                 stage="projection";obj=file_raw(work/"0000000000000000-cxx_guard.o",16<<20);archive=file_raw(work/"fixture_guard.lib",16<<20)
                 result["observations"]["archiveMember"]=T["verify_coff_archive_member"](obj,archive,"0000000000000000-cxx_guard.o")
@@ -524,6 +558,8 @@ def main():
             except Exception as problem:
                 if stage=="tools":result["observations"]["toolFailure"]=validate_tool_failure(tool_failure(tool_substage,problem))
                 raise
+        if probe is not None:
+            need(probe_result is not None);result["observations"]["fullpathProbe"]=probe_result
         stage="post-source";finalize_success(result,O["attest_source_paths"]);code=0
     except Exception as problem:
         result["failedStage"]=stage;code=2

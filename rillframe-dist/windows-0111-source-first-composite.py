@@ -5,7 +5,7 @@ from ctypes import wintypes as W
 from pathlib import Path
 HERE=Path(__file__).resolve().parent
 POLICY_SHA256=None # parked after current composite claim-bind NONPASS
-PROBE_POLICY_SHA256=None # parked after actual root157; new boundary diagnostic dormant
+PROBE_POLICY_SHA256="6b8ca29862ea00f26c6175724867f7aace342e3d683a33307769e2676eec3b58" # exact isolated composite-locale boundary diagnostic only
 LOCALE_PRIOR="windows-0111-locale-loader-actual-pass-52885954049.json"
 LOCALE_PRIOR_SHA="9106b80ce4cdd4d5540021e178430ad459f3b0f73b2bccd0d955c6d1492e1ed3"
 OFFICIAL_WITNESS="windows-0111-locale-loader-official-witness-52885954049.json"
@@ -25,7 +25,7 @@ READ_NO_RESULT_PRIOR_SHA="6e0e020fb6fa26304c6ab12f42f47139683e298d67f758ab3af081
 LOCALE_BOUNDARY_PRIOR="windows-0111-composite-locale-boundary-actual-nonpass-52912299902.json"
 LOCALE_BOUNDARY_PRIOR_SHA="cd12f2f2e5650afcb7ff2282f54227f58aa1fb797abfe17bdf1572af17b2f45d"
 LOCALE_BOUNDARY_SOURCE="windows-0111-composite-locale-boundaries.py"
-LOCALE_BOUNDARY_SOURCE_SHA="58a5e62164b4fe56f4300ba37b5ba90b0b207bebbaa8247ba2eec5e22d21897b"
+LOCALE_BOUNDARY_SOURCE_SHA="e23524082773d4aec3023cc5618b9b106e078ed269c4b43949067a7e9b2616fa"
 STATIC_POLICY_SHA="6c59a614b6eafb1090556c4985a0a129517ab1c1324c53bc2fd1d4c941e5aead"
 DIRECT_PINS={'oleacc.dll': {'relative': 'oleacc.dll', 'size': 491520, 'sha256': '957915a0b89517a6b5ccac4aaa1b1305b0d525917fa57e2ca6f56b8037628d78', 'signatureSha256': '9aa104c677b88e894fc1fd0fd60be0a4c9e445bc6fa799378f61b17a664c231a'}, 'propsys.dll': {'relative': 'propsys.dll', 'size': 1095384, 'sha256': 'ddc4ec5f2915efbbbccd8e3c47c790bde2a214977b55bd6e5a26630cd4d57368', 'signatureSha256': 'e342353786eed68afeb1aa326360a71496934f9a80b9cc1cb03a9810bd2b8c04'}}
 SHARED_PINS={'windows-0111-standard-user-cpwl-child.py': 'd8f807873d66f1f23bc82e4c44eb553f507bb3ec4c342e95fa5bf9cdeff34016', 'windows-0111-standard-user-cpwl.py': '16daf80b668348d59b4f248481b984c2f5db5363404f55d154a9b79bb82dadc4'}

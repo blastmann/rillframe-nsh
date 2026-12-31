@@ -1,0 +1,163 @@
+"""Pure source candidate tests; no native API, actual LINK or product claims."""
+import hashlib,pathlib,runpy,time,unittest
+from contextlib import contextmanager
+from unittest.mock import patch
+H=pathlib.Path(__file__).resolve().parent
+D=runpy.run_path(str(H/"windows-0111-product-debug-plan.py"));P=D["P"];F=D["F"]
+WORK=r"C:\owner\work";TARGET=WORK+r"\cargo";OUT=TARGET+r"\x86_64-pc-windows-msvc\release\deps\nsh_platform_windows.dll";MAP=WORK+r"\desktop-link.map";RUST=r"C:\pinned\rust"
+ENTRY=WORK+r"\final-link-scratch\root.obj";ARCH=TARGET+r"\libdemo.rlib";SDK=r"C:\sdk\ucrt\ucrt.lib";ATL=r"C:\vs\atlmfc\lib\x64\atl.lib";DEF=WORK+r"\final-link-scratch\exports.def"
+ROOTS={"target":TARGET,"owned-root-scratch":WORK+r"\final-link-scratch","sdk-ucrt":r"C:\sdk\ucrt","msvc-atlmfc-lib":r"C:\vs\atlmfc\lib\x64"}
+W=D["basis"]((H/D["TINY_FILE"]).read_bytes())
+NAMES=[RUST+r"\lib\rustlib\etc"+"\\"+n for n in D["NATVIS"]]
+DEBUG={n:{"meta":{k:W["debuggerInputs"][leaf][k] for k in ("bytes","sha256")},"identitySha256":hashlib.sha256(n.encode()).hexdigest()} for n,leaf in zip(NAMES,D["NATVIS"])}
+ARGS=["/NOLOGO","/DLL","/MACHINE:X64","/INCREMENTAL:NO","/VERBOSE:LIB","/OPT:REF,ICF","/DEBUG",D["PDBALT"][0],*("/NATVIS:"+n for n in NAMES),"/OUT:"+OUT,"/MAP:"+MAP,"/IMPLIB:"+OUT+".lib","/DEF:"+DEF,ENTRY,ARCH,"ucrt.lib",D["PDBALT"][1],"/Brepro"]
+DIRECT={n:F["meta"](n.encode()) for n in (ENTRY,ARCH,DEF)}
+TOKENS=[*("/NATVIS:"+n for n in NAMES),"/DEF:"+DEF,ENTRY,ARCH,SDK,ATL,ARCH]
+def rsp(tokens):return P["response_bytes"](tokens)
+def plan(args=ARGS,debug=DEBUG):return D["debug_plan"](args,WORK,TARGET,OUT,MAP,{},RUST,debug)
+def handle(n,raw,i):
+    return {"path":n,"meta":F["meta"](raw),"identity":(1,0,i,len(raw),0,1),"chunks":lambda:iter((raw,))}
+def sides(p):
+    a={k:handle(n,k.encode(),i+1) for i,(k,n) in enumerate(p["firstOutputs"].items())}
+    b={k:handle(n,(k+"diff").encode() if k in ("pdb","exp") else k.encode(),i+7) for i,(k,n) in enumerate(p["secondOutputs"].items())}
+    return a,b
+class DebugPlan(unittest.TestCase):
+ def test_actual_basis_and_old_red_new_green(self):
+    self.assertFalse(D["ADMITTED"])
+    self.assertEqual(W["runId"],53030199545)
+    with self.assertRaises(ValueError):P["plan"](ARGS,WORK,TARGET,OUT,MAP,{})
+    p=plan();self.assertEqual(p["firstExpandedProjection"],ARGS+[p["firstExtraOption"]])
+    self.assertEqual(p["debuggerInputs"],NAMES)
+    self.assertEqual(p["explicitInputs"],[DEF,ENTRY,ARCH])
+    self.assertEqual(p["firstOutputs"]["exp"],OUT+".exp")
+    self.assertEqual(p["firstOutputs"]["pdb"],OUT.removesuffix(".dll")+".pdb")
+    self.assertEqual(len(set(p["firstOutputs"].values())|set(p["secondOutputs"].values())),12)
+    self.assertFalse(p["actualProductAuthorized"]);self.assertFalse(p["releaseAuthorized"])
+    for k in ("dll","map","implib"):
+        self.assertEqual(sum(a.startswith("/"+{"dll":"OUT","map":"MAP","implib":"IMPLIB"}[k]+":") for a in p["secondArgs"]),1)
+    self.assertEqual([a for a in p["secondArgs"] if a.startswith("/PDBALTPATH")],list(D["PDBALT"]))
+    self.assertEqual([a for a in p["secondArgs"] if a.startswith("/NATVIS:")],["/NATVIS:"+n for n in NAMES])
+ def test_direct_debug_negative(self):
+    for extra in (["/DEBUG"],["/DEBUG:NONE"],["/PDB:"+OUT],["/PDBALTPATH:unknown"],["/NATVIS:"+NAMES[0]],["/NATVIS:C:\\alien.natvis"],["/BREPRO"],["/DEF:"+DEF],["/IMPLIB:"+OUT+".lib"],[OUT+".exp"],[OUT.removesuffix(".dll")+".pdb"],["/UNKNOWN"]):
+        with self.subTest(extra=extra),self.assertRaises(ValueError):plan(ARGS+extra)
+    for gone in ("/DEBUG",D["PDBALT"][0],D["PDBALT"][1],"/Brepro","/IMPLIB:"+OUT+".lib","/DEF:"+DEF,"/NATVIS:"+NAMES[0]):
+        with self.subTest(gone=gone),self.assertRaises(ValueError):plan([a for a in ARGS if a!=gone])
+    for args in ([D["PDBALT"][1],*ARGS[:-2],"/Brepro"],[a.replace("/NATVIS:"+NAMES[0],"/NATVIS:"+NAMES[1]) for a in ARGS],[a.replace("/IMPLIB:"+OUT+".lib","/IMPLIB:"+OUT.removesuffix(".dll")+".lib") for a in ARGS]):
+        with self.assertRaises(ValueError):plan(args)
+    bad={**DEBUG,NAMES[0]:{**DEBUG[NAMES[0]],"meta":F["meta"](b"alien")}}
+    with self.assertRaises(ValueError):plan(debug=bad)
+ def test_typed_response_old_red_new_green_order(self):
+    raw=rsp(TOKENS)
+    with self.assertRaises(ValueError):F["parse_rsp"](raw)
+    p=plan();args,rows=D["replay_arguments"](p,raw,ROOTS,DIRECT)
+    self.assertEqual(args,p["secondArgs"]);self.assertEqual(len(rows),10)
+    self.assertEqual([r[1] for r in rows[:4]],list(D["DEBUG_ROLES"]))
+    self.assertEqual([r[2] for r in rows[4:]],[DEF,ENTRY,ARCH,SDK,ATL,ARCH])
+    self.assertEqual(rows[-2][1],"msvc-atlmfc-lib")
+    self.assertEqual(D["compare_returned_rsp"](p,raw,raw,ROOTS,DIRECT),rows)
+    self.assertEqual(D["typed_rsp"](rsp([t.replace("/NATVIS:","/natvis:").replace("/DEF:","/def:") for t in TOKENS]),p,ROOTS,DIRECT),rows)
+    self.assertEqual(args.count(ARCH),1);self.assertEqual(args.count("ucrt.lib"),1)
+    self.assertNotIn(SDK,args);self.assertNotIn(ATL,args)
+ def test_typed_response_negatives(self):
+    p=plan();bad=[TOKENS[1:],TOKENS[:4]+[DEF]+TOKENS[5:],TOKENS[:4]+["/DEF:"+DEF.upper()]+TOKENS[5:],TOKENS+[TOKENS[0]],TOKENS+[r"C:\unknown\alien.lib"],TOKENS+[ENTRY.upper()],TOKENS+[ENTRY.replace("\\root.obj","\\.\\root.obj")],TOKENS+[OUT+".exp"],TOKENS+[OUT.removesuffix(".dll")+".pdb"],TOKENS+["/DEFAULTLIB:"+SDK],TOKENS+[r"\\?\C:\foo.lib"],TOKENS+["../foo.lib"],TOKENS[:1]+[TOKENS[2],TOKENS[1]]+TOKENS[3:],TOKENS+[DEF]]
+    for a in bad:
+        with self.subTest(a=a),self.assertRaises(ValueError):D["typed_rsp"](rsp(a),p,ROOTS,DIRECT)
+    for raw in (rsp(TOKENS)[2:],b"\xff\xfe\x01",b"\xff\xfe\0\0"):
+        with self.assertRaises(ValueError):D["typed_rsp"](raw,p,ROOTS,DIRECT)
+    with self.assertRaises(ValueError):D["typed_rsp"](rsp(TOKENS),p,{k:v for k,v in ROOTS.items() if k!="msvc-atlmfc-lib"},DIRECT)
+    with self.assertRaises(ValueError):D["typed_rsp"](rsp(TOKENS),p,{**ROOTS,"rust-target-lib":TARGET},DIRECT)
+    with self.assertRaises(ValueError):D["compare_returned_rsp"](p,rsp(TOKENS),rsp(TOKENS[:-3]+list(reversed(TOKENS[-3:]))),ROOTS,DIRECT)
+    with self.assertRaises(ValueError):D["compare_returned_rsp"](p,rsp(TOKENS),rsp([t.replace("/NATVIS:","/natvis:") for t in TOKENS]),ROOTS,DIRECT)
+ def test_existing_explicit_exp_input_never_generated_sidecar(self):
+    exp=TARGET+r"\explicit.exp";p=plan(ARGS+[exp])
+    direct={**DIRECT,exp:F["meta"](b"held explicit exp")}
+    rows=D["typed_rsp"](rsp(TOKENS+[exp]),p,ROOTS,direct)
+    self.assertEqual(rows[-1],("linked","target",exp))
+    with self.assertRaises(ValueError):D["typed_rsp"](rsp(TOKENS+[exp]),plan(),ROOTS,DIRECT)
+    with self.assertRaises(ValueError):D["typed_rsp"](rsp(TOKENS+[exp.upper()]),p,ROOTS,direct)
+    with self.assertRaises(ValueError):plan(ARGS+[OUT+".exp"])
+ def test_actual_debugger_pin_rejects_wrong_bytes(self):
+    fake={n:handle(n,n.encode(),i+20) for i,n in enumerate(NAMES)}
+    with self.assertRaisesRegex(ValueError,"EXACT_CURRENT_NATVIS_BYTES"):
+        D["debugger_holds"](RUST,fake,deadline=time.monotonic()+30)
+ def test_pure_recovered_hold_scope_and_exact_identity_rechecks(self):
+    p=plan();raw=rsp(TOKENS);allnames=[DEF,ENTRY,ARCH,SDK,ATL]
+    allheld={n:handle(n,n.encode(),i+1) for i,n in enumerate(allnames)}
+    direct={n:allheld[n] for n in DIRECT};debug={n:handle(n,n.encode(),i+20) for i,n in enumerate(NAMES)}
+    synthetic_basis={"debuggerInputs":{leaf:debug[n]["meta"] for leaf,n in zip(D["NATVIS"],NAMES)}}
+    # Unit stand-in replaces only historical byte basis; actual pin rejection
+    # tested separately. Real native owner and package are never invoked.
+    opened=[]
+    @contextmanager
+    def parents(names):
+        self.assertEqual(set(names),set(allnames));opened.append("parents")
+        try:yield
+        finally:opened.pop()
+    @contextmanager
+    def held(n,root,cap):
+        self.assertIn("parents",opened);self.assertTrue(D["path"](n).is_relative_to(D["path"](root)));opened.append(n)
+        try:yield allheld[n]
+        finally:opened.pop()
+    g=D["debugger_holds"].__globals__
+    with patch.dict(g,{"basis":lambda raw:synthetic_basis}):
+        with D["held_typed_recovered"](p,raw,ROOTS,direct,debug,RUST,{},parents,held,deadline=time.monotonic()+30) as state:
+            self.assertFalse(state["closed"]);self.assertEqual(len(state["linkedRows"]),6);self.assertEqual(len(state["handles"]),5);self.assertEqual(len(state["debuggerRows"]),4)
+            self.assertFalse(set(state["handles"])&set(debug));self.assertEqual(len(opened),6)
+        self.assertTrue(state["closed"]);self.assertEqual(state["handles"],{});self.assertEqual(opened,[])
+        with self.assertRaises(ValueError):
+            with D["held_typed_recovered"](p,raw,ROOTS,direct,debug,RUST,{},parents,held,deadline=time.monotonic()+30) as state:
+                state["handles"][ARCH]["identity"]=(1,0,99,len(ARCH.encode()),0,1)
+        self.assertEqual(opened,[])
+ def test_historical_package_role_policy_is_not_admission(self):
+    q=D["output_policy"]()
+    self.assertEqual(q["historicalRuntimePackage"]["memberCount"],859)
+    self.assertEqual(q["mandatoryRawEquality"],["dll","rsp"])
+    self.assertEqual(q["generatedDebugOutputsNotAdmittedAsInputs"],["pdb","exp"])
+    self.assertTrue(all(q[k] is False for k in ("shippingAllowlistCurrentVerified","debugSidecarsSemanticEquivalenceVerified","allOutputReproducibilityVerified","actualProductAuthorized","retentionAuthorized","rightsApproved","releaseAuthorized")))
+ def test_bare_archive_requires_exact_unique_recovered(self):
+    p=plan()
+    with self.assertRaises(ValueError):D["replay_arguments"](p,rsp([t for t in TOKENS if t!=SDK]),ROOTS,DIRECT)
+    with self.assertRaises(ValueError):D["replay_arguments"](p,rsp(TOKENS+[TARGET+r"\ucrt.lib"]),ROOTS,DIRECT)
+ def test_six_held_outputs_raw_differences_observation_only(self):
+    p=plan();a,b=sides(p);deadline=time.monotonic()+30
+    x=D["output_snapshot"](p,"first",a,deadline=deadline);y=D["output_snapshot"](p,"second",b,deadline=deadline)
+    equal=D["compare_output_bytes"](p,a,b,x,y,deadline=deadline)
+    self.assertEqual(equal,dict.fromkeys(D["FILE_ROLES"],True)|{"pdb":False,"exp":False})
+    r=D["close_output_projection"](x,x,x,y,y,y)
+    self.assertEqual(r["rawDigestEquality"],equal);self.assertFalse(r["allOutputDigestEqual"])
+    self.assertFalse(r["fullRawByteEqualityVerified"]);self.assertFalse(r["productReplayQualified"]);self.assertFalse(r["releaseAuthorized"])
+ def test_pair_adapter_raw_different_sidecars_and_exact_codeview(self):
+    T=runpy.run_path(str(H/"test-product-debug-identity.py"));p=plan();a,b=sides(p)
+    def pair(h,role,raw,i):
+        v=handle(h[role]["path"],raw,i);v["read_at"]=T["reader"](raw);h[role]=v
+    firstdll=T["dll"]();firstpdb=T["pdb"]();secondpdb=bytearray(firstpdb);secondpdb[-1]=1
+    pair(a,"dll",firstdll,1);pair(b,"dll",firstdll,7);pair(a,"pdb",firstpdb,6);pair(b,"pdb",bytes(secondpdb),12)
+    deadline=time.monotonic()+30
+    x=D["output_snapshot"](p,"first",a,deadline=deadline);y=D["output_snapshot"](p,"second",b,deadline=deadline)
+    r=D["observe_held_pairs"](p,a,b,first_before=x,first_after=x,second_before=y,second_after=y,deadline=deadline)
+    self.assertEqual(r["rawByteEquality"],dict.fromkeys(D["FILE_ROLES"],True)|{"pdb":False,"exp":False})
+    self.assertTrue(r["codeviewIdentityEqual"]);self.assertTrue(r["reproEqual"])
+    self.assertFalse(r["fullRawByteEqualityVerified"]);self.assertFalse(r["fullPairSymbolTrustVerified"]);self.assertFalse(r["productReplayQualified"])
+    pair(b,"pdb",T["pdb"](guid=bytes(range(2,18))),12)
+    z=D["output_snapshot"](p,"second",b,deadline=deadline)
+    with self.assertRaises(ValueError):D["observe_held_pairs"](p,a,b,first_before=x,first_after=x,second_before=z,second_after=z,deadline=deadline)
+    no_repro=T["edit"](firstdll,0x98+112+6*8+4,"<I",28)
+    pair(a,"dll",no_repro,1);pair(b,"dll",no_repro,7);pair(b,"pdb",bytes(secondpdb),12)
+    x2=D["output_snapshot"](p,"first",a,deadline=deadline);y2=D["output_snapshot"](p,"second",b,deadline=deadline)
+    with self.assertRaisesRegex(ValueError,"EXACT_ONE_REPRO"):D["observe_held_pairs"](p,a,b,first_before=x2,first_after=x2,second_before=y2,second_after=y2,deadline=deadline)
+ def test_six_output_negative(self):
+    p=plan();a,b=sides(p);deadline=time.monotonic()+30
+    for role in D["FILE_ROLES"]:
+        with self.assertRaises(ValueError):D["output_snapshot"](p,"first",{k:v for k,v in a.items() if k!=role},deadline=deadline)
+    with self.assertRaises(ValueError):D["output_snapshot"](p,"first",{**a,"pdb":{**a["pdb"],"path":OUT}},deadline=deadline)
+    x=D["output_snapshot"](p,"first",a,deadline=deadline);y=D["output_snapshot"](p,"second",b,deadline=deadline)
+    with self.assertRaises(ValueError):D["close_output_projection"](x,x,y,y,y,y)
+    with self.assertRaises(ValueError):D["close_output_projection"](x,x,x,x,x,x)
+    for role in ("dll","rsp"):
+        bad={**b,role:handle(b[role]["path"],b"different",100)}
+        z=D["output_snapshot"](p,"second",bad,deadline=deadline)
+        with self.assertRaises(ValueError):D["compare_output_bytes"](p,a,bad,x,z,deadline=deadline)
+        with self.assertRaises(ValueError):D["close_output_projection"](x,x,x,z,z,z)
+    bad={**b,"pdb":{**b["pdb"],"chunks":lambda:iter((b"tampered",))}}
+    with self.assertRaises(ValueError):D["compare_output_bytes"](p,a,bad,x,y,deadline=deadline)
+if __name__=="__main__":unittest.main()

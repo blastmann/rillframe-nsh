@@ -568,7 +568,7 @@ class Tests(unittest.TestCase):
     def test_self_direct_actual_sequence_pure(self):
         import ctypes,os
         F=runpy.run_path(str(H/"windows-0111-source-first-composite.py"));G=runpy.run_path(str(H/"windows-0111-standard-user-contract.py"));prior=json.loads((H/F["LOCALE_PRIOR"]).read_bytes())["owned"]
-        actual=prior["actualChildToken"];claim={"nonce":prior["nonce"],"token":actual};baseline=prior["childProof"];rid=F["sha"](F["canonical"]([os.getpid(),"7"]))
+        actual=prior["actualChildToken"];claim={"nonce":prior["nonce"],"token":actual};baseline=prior["childProof"];rid=F["sha"](G["canonical"]([os.getpid(),"7"]));old_no_lf=F["sha"](F["canonical"]([os.getpid(),"7"]));self.assertNotEqual(rid,old_no_lf)
         parent={"schema":2,"rootIdentitySha256":rid,"rows":[{**pin,"identitySha256":str(i+1)*64} for i,pin in enumerate(F["DIRECT_PINS"].values())]}
         byname={p["relative"]:p for p in parent["rows"]};events=[];system=Path("C:/Windows/System32")
         def times(h,*ts):ts[0]._obj.dwLowDateTime=7;return True
@@ -607,8 +607,9 @@ class Tests(unittest.TestCase):
             api=Fake();locale_row,proof=F["self_child"](api,claim,parent,baseline)
             self.assertEqual(locale_row,prior["localeLoader"]);self.assertEqual(api.assert_mask,(77,0xA));self.assertEqual(F["validate_self_child"](proof,parent,actual),proof)
             i=events.index("locale");self.assertEqual([x for x in events[:i] if type(x) is tuple and x[0]=="read"],[("read","oleacc.dll"),("read","propsys.dll")]);self.assertEqual([x for x in events[i+1:] if type(x) is tuple and x[0]=="read"],[("read","oleacc.dll"),("read","propsys.dll")]);self.assertEqual(events[-2:],[("close",102),("close",101)])
-            with self.assertRaises(F["SelfFailure"]) as e:F["self_child"](api,claim,{**parent,"rootIdentitySha256":"f"*64},baseline)
-            self.assertEqual(e.exception.code,F["SELF_EXIT"]["child-own-root"])
+            for wrong in ("f"*64,old_no_lf):
+                with self.assertRaises(F["SelfFailure"]) as e:F["self_child"](api,claim,{**parent,"rootIdentitySha256":wrong},baseline)
+                self.assertEqual(e.exception.code,F["SELF_EXIT"]["child-own-root"])
             class Denied(Fake):
                 def effective_access(self,*a):return {"maximumAllowedMappedAccess":0x1301bf}
             before=events.count("locale")

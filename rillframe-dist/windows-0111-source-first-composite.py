@@ -211,7 +211,7 @@ def self_child(api,claim,parent,baseline):
     try:
         need(baseline["nonce"]==claim["nonce"] and baseline["token"]==claim["token"])
         k=C.WinDLL("kernel32.dll",winmode=0x800,use_last_error=True);get_times=R["api"](k,"GetProcessTimes",W.BOOL,[W.HANDLE,*([C.POINTER(W.FILETIME)]*4)])
-        times=[W.FILETIME() for _ in range(4)];need(get_times(api.process(),*[C.byref(t) for t in times]));birth=int(times[0].dwHighDateTime)<<32|int(times[0].dwLowDateTime);need(birth>0 and parent["rootIdentitySha256"]==sha(canonical([os.getpid(),str(birth)])))
+        times=[W.FILETIME() for _ in range(4)];need(get_times(api.process(),*[C.byref(t) for t in times]));birth=int(times[0].dwHighDateTime)<<32|int(times[0].dwLowDateTime);need(birth>0 and parent["rootIdentitySha256"]==sha(G["canonical"]([os.getpid(),str(birth)])))
         stage="child-own-token";need(L["current_token_matches"](api,claim));probe=U["StartupAPIs"](api,R);probe.no_thread_token()
         with _own_read_handles(api) as (primary,imp,phase):
             stage=phase

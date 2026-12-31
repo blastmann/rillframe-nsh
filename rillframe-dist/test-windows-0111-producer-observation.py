@@ -576,7 +576,7 @@ class Producer(unittest.TestCase):
             self.assertEqual(workflow.count("/standard-user-foreign-evidence/"+name),1)
         self.assertNotIn("/standard-user-foreign-evidence/*",workflow)
         self.assertIn("observe_0111_native_host:",workflow)
-        self.assertIn("if: '!inputs.observe_0111_native_host && !inputs.observe_0111_standard_user_preflight && !inputs.observe_0111_standard_user_cpwl && !inputs.observe_0111_link_format_fixture && !inputs.observe_0111_source_compile_diagnostic'",workflow)
+        self.assertIn("if: '!inputs.observe_0111_native_host && !inputs.observe_0111_standard_user_preflight && !inputs.observe_0111_standard_user_cpwl && !inputs.observe_0111_link_format_fixture && !inputs.observe_0111_source_compile_diagnostic && !inputs.observe_0111_locale_loader_probe'",workflow)
         self.assertEqual(workflow.count("/evidence/host-pins.json"),1)
         self.assertIn("observe_0111_native:",workflow)
         self.assertIn("inputs.observe_0111_native && steps.observe.outputs.native_evidence_ready == 'true'",workflow)

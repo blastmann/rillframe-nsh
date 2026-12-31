@@ -9,7 +9,15 @@ H=lambda x:hashlib.sha256(x.encode()).hexdigest()
 class Policy(unittest.TestCase):
     def test_exact_policy_and_prior_nonpass(self):
         raw=(HERE/"windows-0111-standard-user-policy-proposal.json").read_bytes()
-        doc=P["verify"](raw);self.assertEqual(hashlib.sha256(raw).hexdigest(),P["PROPOSAL_SHA256"])
+        doc=json.loads(raw);self.assertEqual(raw,G["canonical"](doc));self.assertEqual(hashlib.sha256(raw).hexdigest(),P["PROPOSAL_SHA256"])
+        # Exact historical proposal remains immutable; new shared typed source
+        # deliberately cannot be admitted by that old material projection.
+        with self.assertRaises(ValueError):P["verify"](raw)
+        L=runpy.run_path(str(HERE/"windows-0111-source-locale-loader-probe.py"));current=P["project"]();self.assertEqual(current,{**doc,"sourcePins":{**doc["sourcePins"],**L["SHARED_PINS"]}})
+        with patch.dict(L["material"].__globals__,{"require_admission":lambda env,**kw:None}):
+            self.assertEqual(L["material"](raw,current,{}),current)
+            for bad in ({**current,"nativeLoadAuthorized":True},{**current,"sourcePins":{**current["sourcePins"],"windows-0111-standard-user-cpwl.py":"0"*64}}):
+                with self.assertRaises(ValueError):L["material"](raw,bad,{})
         self.assertEqual(doc["restrictedBaseline"]["status"],"NOT_PASS");self.assertEqual(len(doc["modulePins"]),79)
         self.assertEqual(doc["privilegeRows"],[{"name":"SeChangeNotifyPrivilege","attributes":3},{"name":"SeIncreaseWorkingSetPrivilege","attributes":0}])
         self.assertEqual(doc["previousExactPrivilegeNonpass"]["status"],"NOT_PASS")
@@ -413,6 +421,6 @@ class Policy(unittest.TestCase):
         self.assertIn("Separate CPWL only",raw)
         self.assertIn("test-windows-0111-standard-user-cpwl.py",raw)
         self.assertIn("run: python -I -S -B rillframe-dist/windows-0111-standard-user-cpwl-caller.py",raw)
-        self.assertIn("name: Use exact compiler\n        if: '!inputs.observe_0111_standard_user_preflight && !inputs.observe_0111_standard_user_cpwl && !inputs.observe_0111_link_format_fixture'",raw)
-        self.assertIn("if: '!inputs.observe_0111_native_host && !inputs.observe_0111_standard_user_preflight && !inputs.observe_0111_standard_user_cpwl && !inputs.observe_0111_link_format_fixture && !inputs.observe_0111_source_compile_diagnostic'",raw)
+        self.assertIn("name: Use exact compiler\n        if: '!inputs.observe_0111_standard_user_preflight && !inputs.observe_0111_standard_user_cpwl && !inputs.observe_0111_link_format_fixture && !inputs.observe_0111_locale_loader_probe'",raw)
+        self.assertIn("if: '!inputs.observe_0111_native_host && !inputs.observe_0111_standard_user_preflight && !inputs.observe_0111_standard_user_cpwl && !inputs.observe_0111_link_format_fixture && !inputs.observe_0111_source_compile_diagnostic && !inputs.observe_0111_locale_loader_probe'",raw)
 if __name__=="__main__":unittest.main()

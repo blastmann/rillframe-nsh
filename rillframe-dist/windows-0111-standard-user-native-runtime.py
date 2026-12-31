@@ -27,6 +27,7 @@ def require_admission(env=None):
     G["need"](POLICY_SHA256 is not None,"STANDARD_USER_NATIVE_BACKEND_NOT_ADMITTED")
     env=os.environ if env is None else env;G["require_context"](env)
     need(env.get("RF_STANDARD_USER_NATIVE_0111")=="true" and env.get("RF_STANDARD_USER_CPWL_0111")=="false" and env.get("RF_STANDARD_USER_PREFLIGHT_0111")=="false")
+    if env.get("RF_STANDARD_USER_LOCALE_LOADER_PROBE_0111")=="true":runpy.run_path(str(HERE/"windows-0111-source-locale-loader-probe.py"))["require_admission"](env,internal=True)
     raw=(HERE/"windows-0111-standard-user-native-policy.json").read_bytes();need(sha(raw)==POLICY_SHA256 and raw==G["canonical"](native_policy()))
     return json.loads(raw)
 def native_policy():
@@ -41,10 +42,12 @@ def layout_pins():
     pins=[r for r in old if r!=LOCAL_VC]
     need(len(pins)==78 and sum(r["base"]=="python" for r in pins)==10 and len({(r["base"],r["relative"]) for r in pins})==78 and all(not(r["base"]=="python" and Path(r["relative"]).name.casefold() in ("vcruntime140.dll","vcruntime140_1.dll")) for r in pins))
     return pins
+def layout_extra_source_names():
+    return EXTRA_SOURCE_NAMES+(("windows-0111-source-locale-loader-probe.py",) if os.environ.get("RF_STANDARD_USER_LOCALE_LOADER_PROBE_0111")=="true" and os.environ.get("RF_STANDARD_USER_NATIVE_0111")=="true" else ())
 def layout_source_names():
-    old=runtime()["source_inventory_names"]()
-    need(not set(old)&set(EXTRA_SOURCE_NAMES))
-    names=sorted(old+list(EXTRA_SOURCE_NAMES))
+    old=runtime()["source_inventory_names"]();extra=layout_extra_source_names()
+    need(not set(old)&set(extra))
+    names=sorted(old+list(extra))
     need(len(names)<=128 and len(set(names))==len(names))
     return names
 def selected_rows(pins,subset):
@@ -191,6 +194,7 @@ def actual_ordinary_stage_access(api,token,work,expected_files,stack):
     return before,observation
 
 def foreign_intent(plan,expected,case,work,source_observation_sha):
+    need(os.environ.get("RF_STANDARD_USER_LOCALE_LOADER_PROBE_0111","false")=="false")
     need(G["exact"](expected,"recipeHead recipeTree runId nonce policySha256") and case in CASES and plan["status"]=="NOT_ADMITTED" and G["digest"](source_observation_sha))
     current=plan["currentSameRun"];candidate=current["candidatePlan"]
     require_current_map(candidate)
@@ -204,6 +208,7 @@ def bind_foreign_claim(intent,expected,harmless,manifest,root_identity,module_sh
     return {"harmlessClaim":harmless,"nativeClaim":body}
 @contextmanager
 def held_foreign_stage(api,probe,resources,work,parent,user,token,intent,manifest):
+    need(os.environ.get("RF_STANDARD_USER_LOCALE_LOADER_PROBE_0111","false")=="false")
     require_admission()
     # Exact independent new stage, no mutation of toolcache, source build or
     # standard harmless runtime. Every byte comes from a held source file.
@@ -238,6 +243,7 @@ def held_foreign_stage(api,probe,resources,work,parent,user,token,intent,manifes
             resources.no_launch_if_fresh();resources.child_closed()
             sources.close();destination.close();stage.clean()
 def actual_foreign_case(claim,expected,plan,work,baseline_proof,manifest,api):
+    need(os.environ.get("RF_STANDARD_USER_LOCALE_LOADER_PROBE_0111","false")=="false")
     """Future exact standard-user child. Admission hardfalse before APIs.
     No restricted-generation policy or caller-supplied module handle.
     """

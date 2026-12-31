@@ -149,13 +149,20 @@ class OwnedCapture:
 
 def validate_file_proof(raw,claim):
     return J["validate_proof"](raw,claim)
-def validate_capture_receipt(row,raw,claim_raw,*,native_plan=None):
+def locale_result(raw,claim):
+    record=json.loads(raw);need(raw==G["canonical"](record) and G["exact"](record,"baselineProof localeLoader"))
+    proof=validate_file_proof(G["canonical"](record["baselineProof"]),claim)
+    L=runpy.run_path(str(HERE/"windows-0111-source-locale-loader-probe.py"));L["validate_result"](record["localeLoader"],claim,proof)
+    return record
+def validate_capture_receipt(row,raw,claim_raw,*,native_plan=None,locale=False):
     need(G["exact"](row,"schema mode claimSize claimSha256 resultSize resultSha256 claimIdentitySha256 resultIdentitySha256 noDeleteHold noWriteFinalHold naturalDrain") and type(row["schema"]) is int and row["schema"]==1 and row["mode"]=="OWNED_FILE_CAPTURE")
     need(type(raw) is bytes and type(claim_raw) is bytes and 0<len(raw)<=CAP and 0<len(claim_raw)<=CAP)
     need(type(row["claimSize"]) is int and row["claimSize"]==len(claim_raw) and row["claimSha256"]==sha(claim_raw) and type(row["resultSize"]) is int and row["resultSize"]==len(raw) and row["resultSha256"]==sha(raw))
     need(all(row[k] is True for k in ("noDeleteHold","noWriteFinalHold","naturalDrain")) and all(G["digest"](row[k]) for k in ("claimIdentitySha256","resultIdentitySha256")) and row["claimIdentitySha256"]!=row["resultIdentitySha256"])
     env=json.loads(claim_raw);need(claim_raw==G["canonical"](env) and G["exact"](env,"schema claim claimIdentitySha256 resultIdentitySha256") and type(env["schema"]) is int and env["schema"]==1 and all(env[k]==row[k] for k in ("claimIdentitySha256","resultIdentitySha256")))
-    if native_plan is None:validate_file_proof(raw,env["claim"])
+    need(type(locale) is bool and (not locale or native_plan is None))
+    if locale:locale_result(raw,env["claim"])
+    elif native_plan is None:validate_file_proof(raw,env["claim"])
     else:
         N=runpy.run_path(str(HERE/"windows-0111-standard-user-native-runtime.py"));typed=env["claim"];need(G["exact"](typed,"harmlessClaim nativeClaim"))
         native=typed["nativeClaim"];N["validate_foreign_claim"](native,{k:native[k] for k in ("recipeHead","recipeTree","runId","nonce")},native_plan)
@@ -232,8 +239,12 @@ def _run_cpwl(ledger,api,stage,credential,name,identity,old,privileges,desktop,p
     a=api.a;exe=U["canonical"](Path(policy["pythonPath"]));source=U["canonical"](Path(policy["sourceRoot"]));work=U["canonical"](work)
     need(exe==work/"runtime"/"python"/"python.exe" and source==work/"runtime"/"source")
     entry=U["canonical"](source/("windows-0111-standard-user-native-child.py" if native_layout else "windows-0111-standard-user-cpwl-child.py"))
+    locale=os.environ.get("RF_STANDARD_USER_LOCALE_LOADER_PROBE_0111","false")=="true"
+    if locale:
+        need(native_layout and native_intent is None);runpy.run_path(str(HERE/"windows-0111-source-locale-loader-probe.py"))["require_admission"](os.environ,internal=True)
     env=J["child_environment"](os.environ,U["canonical"](a.system_root()).parent,U["canonical"](profile),U["canonical"](temp))
-    cmd=C.create_unicode_buffer(subprocess.list2cmdline([str(exe),"-I","-S","-B",str(entry),*(["foreign" if native_intent else "baseline"] if native_layout else []),claim["nonce"]]))
+    if locale:env["RF_STANDARD_USER_LOCALE_LOADER_PROBE_0111"]="true"
+    cmd=C.create_unicode_buffer(subprocess.list2cmdline([str(exe),"-I","-S","-B",str(entry),*(["locale" if locale else "foreign" if native_intent else "baseline"] if native_layout else []),claim["nonce"]]))
     envbuf=C.create_unicode_buffer("\0".join(f"{k}={v}" for k,v in sorted(env.items(),key=lambda r:r[0].casefold()))+"\0\0")
     k=C.WinDLL("kernel32.dll",winmode=0x800,use_last_error=True);adv=C.WinDLL("advapi32.dll",winmode=0x800,use_last_error=True);bind=A["bind"]
     create=bind(adv,"CreateProcessWithLogonW",B,list(CPWL_ARGS));createjob=bind(k,"CreateJobObjectW",H,[P,W.LPCWSTR]);setjob=bind(k,"SetInformationJobObject",B,[H,C.c_int,P,D]);assign=bind(k,"AssignProcessToJobObject",B,[H,H]);query=bind(k,"QueryInformationJobObject",B,[H,C.c_int,P,D,C.POINTER(D)])
@@ -323,14 +334,16 @@ def _run_cpwl(ledger,api,stage,credential,name,identity,old,privileges,desktop,p
         natural=True
         # No stdout/stderr claim. Actual owned files are the only output.
         trace.begin("result");raw,again=cap.finish();need(again==claim_raw and getpid(proc)==pi.pid and birth(birthp,proc)==pb)
-        foreign=None
-        if native_intent is None:proof=validate_file_proof(raw,bound)
+        foreign=None;locale_row=None
+        if locale:locale_row=locale_result(raw,bound);proof=locale_row["baselineProof"]
+        elif native_intent is None:proof=validate_file_proof(raw,bound)
         else:
             foreign=N["foreign_result"](raw,bound["nativeClaim"]);proof=validate_file_proof(G["canonical"](foreign["baselineProof"]),bound["harmlessClaim"]);need(api.token_row(primary,identity,privileges,old["sessionId"])==actual and access_recheck()==access_proof)
         runtime["verify_subset"](manifest["modules"],proof["moduleSubset"],native_layout=native_layout);runtime["verify_subset"](manifest["stdlib"],proof["stdlibSubset"])
         receipt={"schema":1,"mode":"OWNED_FILE_CAPTURE","claimSize":len(claim_raw),"claimSha256":sha(claim_raw),"resultSize":len(raw),"resultSha256":sha(raw),"claimIdentitySha256":physical_digest(cap.rows["claim"][1]),"resultIdentitySha256":physical_digest(cap.rows["result"][1]),"noDeleteHold":True,"noWriteFinalHold":True,"naturalDrain":True}
-        validate_capture_receipt(receipt,raw,claim_raw,**({"native_plan":intent["plan"]} if native_intent is not None else {}))
+        validate_capture_receipt(receipt,raw,claim_raw,locale=locale,**({"native_plan":intent["plan"]} if native_intent is not None else {}))
         result={"actualChildToken":actual,"childProof":proof,"fileCapture":receipt,"memberDiagnostic":trace.memberDiagnostic,"job":{"rootIdentitySha256":sha(G["canonical"]([int(pi.pid),str(pb)])),"executableSha256":eh[2],"assignedBeforeResume":True,"rootExit":0,"totalProcesses":2,"activeProcesses":0,"naturalDrain":True,"timeout":False,"forcedTermination":False}}
+        if locale:result["localeLoader"]=locale_row["localeLoader"]
         if foreign is not None:result["typedForeign"]={"claim":bound["nativeClaim"],"result":foreign,"ordinaryStageAccess":access_proof,"ordinaryStagePostDrainVerified":True}
     except Exception as problem:trace.capture(problem);raise
     finally:
@@ -366,11 +379,13 @@ def require_credential_completion(credential,capture_removed):
 
 def validate_pending(row,expected,*,native_layout=False):
     return _validate_pending_common(row,expected,native_layout=native_layout,foreign=False)
-def _validate_pending_common(row,expected,*,native_layout=False,foreign=False):
-    need(type(native_layout) is bool and type(foreign) is bool and (not foreign or native_layout))
+def validate_locale_pending(row,expected):
+    return _validate_pending_common(row,expected,native_layout=True,locale=True)
+def _validate_pending_common(row,expected,*,native_layout=False,foreign=False,locale=False):
+    need(type(native_layout) is bool and type(foreign) is bool and type(locale) is bool and (not foreign or native_layout) and (not locale or native_layout and not foreign))
     need(G["exact"](expected,"recipeHead recipeTree runId nonce policySha256") and G["commit"](expected["recipeHead"]) and G["commit"](expected["recipeTree"]) and G["uint"](expected["runId"],10**19-1) and expected["runId"]>0 and G["nonce"](expected["nonce"]) and G["digest"](expected["policySha256"]))
-    need(G["exact"](row,"schema memberDiagnostic userenvObservation status recipeHead recipeTree runId nonce policySha256 restrictedBaseline previousCpasNonpass account token actualChildToken membershipProvisioning ownedUI profileIdentitySha256 runtimeManifest job fileCapture childProof cleanup externalCallerVerified cargoInvoked candidateLoaded nativeLoadAuthorized releaseAuthorized retentionAuthorized"+(" typedForeign" if foreign else "")) and type(row["schema"]) is int and row["schema"]==(6 if foreign else 4 if native_layout else 3) and all(type(row[k]) is type(v) and row[k]==v for k,v in expected.items()))
-    need(row["status"]==("STANDARD_USER_NATIVE_FOREIGN_PENDING_EXTERNAL_CALLER" if foreign else "STANDARD_USER_NATIVE_LAYOUT_PENDING_EXTERNAL_CALLER" if native_layout else "STANDARD_USER_CPWL_PENDING_EXTERNAL_CALLER") and row["candidateLoaded"] is foreign and all(row[k] is False for k in ("externalCallerVerified","cargoInvoked","nativeLoadAuthorized","releaseAuthorized","retentionAuthorized")))
+    need(G["exact"](row,"schema memberDiagnostic userenvObservation status recipeHead recipeTree runId nonce policySha256 restrictedBaseline previousCpasNonpass account token actualChildToken membershipProvisioning ownedUI profileIdentitySha256 runtimeManifest job fileCapture childProof cleanup externalCallerVerified cargoInvoked candidateLoaded nativeLoadAuthorized releaseAuthorized retentionAuthorized"+(" typedForeign" if foreign else " localeLoader" if locale else "")) and type(row["schema"]) is int and row["schema"]==(7 if locale else 6 if foreign else 4 if native_layout else 3) and all(type(row[k]) is type(v) and row[k]==v for k,v in expected.items()))
+    need(row["status"]==("STANDARD_USER_LOCALE_LOADER_PENDING_EXTERNAL_CALLER" if locale else "STANDARD_USER_NATIVE_FOREIGN_PENDING_EXTERNAL_CALLER" if foreign else "STANDARD_USER_NATIVE_LAYOUT_PENDING_EXTERNAL_CALLER" if native_layout else "STANDARD_USER_CPWL_PENDING_EXTERNAL_CALLER") and row["candidateLoaded"] is foreign and all(row[k] is False for k in ("externalCallerVerified","cargoInvoked","nativeLoadAuthorized","releaseAuthorized","retentionAuthorized")))
     need(row["restrictedBaseline"]=={"status":"NOT_PASS","runId":G["RESTRICTED_RUN"],"jobId":G["RESTRICTED_JOB"],"artifactId":G["RESTRICTED_ARTIFACT"],"receiptSha256":G["RESTRICTED_RECEIPT"]})
     need(row["previousCpasNonpass"]=={"runId":52746097448,"status":"NOT_PASS","win32Error":1314,"receiptSha256":"1771d3ba6592c088359985a3837c89c2e0be3230b93ced9b2877bda25d38fde6"})
     account=row["account"];need(G["exact"](account,"newAccount createdByOwner userSidSha256 localAccount nonexistingBefore builtinUsersOnly credentialRedacted") and all(account[k] is True for k in account if k!="userSidSha256") and G["digest"](account["userSidSha256"]))
@@ -389,7 +404,7 @@ def _validate_pending_common(row,expected,*,native_layout=False,foreign=False):
     need(proof["sourceMaterialSha256"]==sha(G["canonical"](manifest["sources"])))
     runtime["verify_subset"](manifest["stdlib"],proof["stdlibSubset"]);runtime["verify_subset"](manifest["modules"],proof["moduleSubset"],native_layout=native_layout)
     if not foreign:
-        c=row["fileCapture"];env={"schema":1,"claim":claim,"claimIdentitySha256":c["claimIdentitySha256"],"resultIdentitySha256":c["resultIdentitySha256"]};validate_capture_receipt(c,raw,G["canonical"](env))
+        c=row["fileCapture"];env={"schema":1,"claim":claim,"claimIdentitySha256":c["claimIdentitySha256"],"resultIdentitySha256":c["resultIdentitySha256"]};validate_capture_receipt(c,G["canonical"]({"baselineProof":proof,"localeLoader":row["localeLoader"]}) if locale else raw,G["canonical"](env),locale=locale)
     clean=row["cleanup"];need(G["exact"](clean,"accountDeletedExactSid accountAbsent profileOwned profileRemoved stageOwned stageRemoved stationClosed desktopClosed originalStationRestored originalDesktopRestored allHandlesClosed captureRemoved credentialWiped") and all(v is True for v in clean.values()))
     return row
 def validate_detail(row):
@@ -534,6 +549,8 @@ def _run_preflight(policy,expected,cpwl_trace,details,*,native_layout=False,nati
     if native_intent is not None:
         result.update(schema=6,status="STANDARD_USER_NATIVE_FOREIGN_PENDING_EXTERNAL_CALLER",candidateLoaded=True)
         return validate_typed_foreign_pending(result,expected,native_intent)
+    if os.environ.get("RF_STANDARD_USER_LOCALE_LOADER_PROBE_0111","false")=="true":
+        need(native_layout and native_intent is None);result.update(schema=7,status="STANDARD_USER_LOCALE_LOADER_PENDING_EXTERNAL_CALLER");return validate_locale_pending(result,expected)
     return validate_pending(result,expected,native_layout=native_layout)
 def validate_typed_foreign_pending(row,expected,intent):
     N=runpy.run_path(str(HERE/"windows-0111-standard-user-native-runtime.py"));need("typedForeign" in row)

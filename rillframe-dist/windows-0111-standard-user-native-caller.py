@@ -7,11 +7,13 @@ C=runpy.run_path(str(HERE/"windows-0111-standard-user-caller.py"));P=runpy.run_p
 sha=N["sha"]
 def effective_policy(policy,head):
     base=C["runtime_policy"](policy,head);extra={}
-    for n in N["EXTRA_SOURCE_NAMES"]:
+    for n in N["layout_extra_source_names"]():
         raw=subprocess.check_output(["git","show",head+":rillframe-dist/"+n],cwd=HERE.parent,timeout=30)
         p=C["ordinary"](HERE/n,False);need(0<len(raw)<=1<<20 and p.read_bytes()==raw);extra[n]=sha(raw)
     row={**base,"modulePins":N["layout_pins"](),"sourcePins":{**base["sourcePins"],**extra}}
-    need(sorted(row["sourcePins"])==N["layout_source_names"]());N["preload_fixture_source"]();return row
+    need(sorted(row["sourcePins"])==N["layout_source_names"]())
+    if os.environ.get("RF_STANDARD_USER_LOCALE_LOADER_PROBE_0111","false")=="false":N["preload_fixture_source"]()
+    return row
 def read_raw(path,cap):
     p=C["ordinary"](path,False);n=p.stat().st_size;need(0<n<=cap)
     raw=p.read_bytes();need(len(raw)==n);return raw
@@ -32,6 +34,7 @@ def workflow_output(runner,values):
     with out.open("a",encoding="ascii",newline="\n") as f:
         for k,v in values.items():f.write(k+"="+str(v)+"\n")
 def baseline():
+    need(os.environ.get("RF_STANDARD_USER_LOCALE_LOADER_PROBE_0111","false")=="false")
     observer,base,runner=identity();policy=G["require_native_admission"](os.environ);scope=expected(base,policy)
     dest=runner/f"nsh-0111-standard-native-layout-{base['runId']}";need(not dest.exists() and not (runner/"nsh-desktop-cargo").exists() and not (runner/f"nsh-0111-producer-{base['runId']}").exists());dest.mkdir(exist_ok=False)
     try:
@@ -42,6 +45,22 @@ def baseline():
         row=P["failure"](scope,problem);status=2
     digest=save(dest/"native-layout.json",row);workflow_output(runner,{"layout_evidence_ready":"true","run_id":base["runId"],"layout_receipt_sha":digest})
     return status
+def locale_only():
+    L=runpy.run_path(str(HERE/"windows-0111-source-locale-loader-probe.py"));L["require_admission"](os.environ)
+    # Internal native-layout context only in this process and exact child.
+    # The workflow's full-native input remains false, no product fallthrough.
+    os.environ["RF_STANDARD_USER_NATIVE_0111"]="true"
+    try:
+        L["require_admission"](os.environ,internal=True);observer,base,runner=identity();policy=G["require_native_admission"](os.environ);scope=expected(base,policy)
+        dest=runner/f"nsh-0111-locale-loader-{base['runId']}";need(not dest.exists() and not (runner/"nsh-desktop-cargo").exists() and not (runner/f"nsh-0111-producer-{base['runId']}").exists());dest.mkdir(exist_ok=False)
+        try:
+            row=P["run_preflight"](effective_policy(policy,base["recipeHead"]),scope,native_layout=True);P["validate_locale_pending"](row,scope)
+            observer["attest_source_paths"]();need(not (runner/"nsh-desktop-cargo").exists() and not (runner/( "rf-standard-preflight-"+scope["nonce"])).exists() and not (runner/f"nsh-0111-producer-{base['runId']}").exists());status=0
+        except Exception as problem:
+            row=P["failure"](scope,problem);P["validate_failure"](row,scope);status=2
+        report={"schema":1,"scope":"EXACT_CPWL_SYSTEM_LOADER_ONLY","status":"PENDING_EXTERNAL_CALLER" if status==0 else "NONPASS","recipe":base,"localePolicySha256":L["POLICY_SHA256"],"owned":row,"externalCallerVerified":False,"cargoInvoked":False,"candidateLoaded":False,"nativeProductAuthorized":False,"releaseAuthorized":False}
+        digest=save(dest/"locale-loader.json",report);workflow_output(runner,{"locale_evidence_ready":"true","run_id":base["runId"],"locale_receipt_sha":digest});return status
+    finally:os.environ["RF_STANDARD_USER_NATIVE_0111"]="false"
 def layout_step(base,runner,env):
     need(env.get("RF_STANDARD_LAYOUT_OUTCOME")=="success" and env.get("RF_STANDARD_LAYOUT_RUN_ID")==str(base["runId"]) and G["digest"](env.get("RF_STANDARD_LAYOUT_RECEIPT_SHA")))
     raw=read_raw(runner/f"nsh-0111-standard-native-layout-{base['runId']}"/"native-layout.json",128<<10);need(sha(raw)==env["RF_STANDARD_LAYOUT_RECEIPT_SHA"])
@@ -49,6 +68,7 @@ def layout_step(base,runner,env):
     step={**base,"runAttempt":1,"jobName":"observe-windows-0111-producer","stepName":"Separate current CPWL native-layout preflight","outcome":"success","receiptSha256":sha(raw)}
     return raw,step
 def foreign_series():
+    need(os.environ.get("RF_STANDARD_USER_LOCALE_LOADER_PROBE_0111","false")=="false")
     observer,base,runner=identity();policy=G["require_native_admission"](os.environ);raw,step=layout_step(base,runner,os.environ)
     # Only the one same-job producer work root and canonical plan; no arbitrary
     # path or untrusted user argument is accepted. The caller later requires
@@ -83,6 +103,9 @@ def foreign_series():
     return 0 if pending["status"]=="PENDING_EXTERNAL_CALLER" else 2
 if __name__=="__main__":
     try:
-        N["require_admission"]();need(len(sys.argv)==2 and sys.argv[1] in ("baseline","foreign"));code=baseline() if sys.argv[1]=="baseline" else foreign_series()
+        need(len(sys.argv)==2 and sys.argv[1] in ("baseline","foreign","locale"))
+        if sys.argv[1]=="locale":code=locale_only()
+        else:
+            need(os.environ.get("RF_STANDARD_USER_LOCALE_LOADER_PROBE_0111","false")=="false");N["require_admission"]();code=baseline() if sys.argv[1]=="baseline" else foreign_series()
     except Exception:code=2;print("STANDARD_USER_NATIVE_NOT_ADMITTED_OR_NONPASS")
     raise SystemExit(code)

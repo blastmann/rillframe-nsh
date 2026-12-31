@@ -317,16 +317,49 @@ class Tests(unittest.TestCase):
         self.assertIsNone(L["POLICY_SHA256"])
         with self.assertRaises(ValueError):run()
         self.assertEqual(calls,[])
-        with patch.dict(L["observe_exact"].__globals__,{"require_admission":lambda env:None}):
+        with patch.dict(L["observe_exact"].__globals__,{"require_admission":lambda env,**kw:None}):
             actual=run();self.assertEqual(actual["observedHost"],"ucrtbase.dll");self.assertFalse(actual["runtimeTrustAuthorized"]);self.assertEqual(calls.count(("load",L["CONTRACT"],None,0x800)),1);self.assertEqual(calls.count(("release",42)),1)
             calls.clear()
-            with self.assertRaises(ValueError):run(Fake(returned=43))
+            with self.assertRaises(L["ProbeFailure"]) as caught:run(Fake(returned=43))
+            self.assertEqual(caught.exception.code,L["EXIT_CODES"]["unexpected-handle"])
             self.assertEqual(calls.count(("release",43)),1)
             calls.clear()
             with self.assertRaises(ValueError):run(token=lambda:False)
             self.assertEqual(calls,[])
             for fake,inv,token,clock in ((Fake(released=False),lambda:{"exact":1},lambda:True,lambda:0),(Fake(),iter((1,2)).__next__,lambda:True,lambda:0),(Fake(),lambda:1,lambda:True,iter((0,31)).__next__)):
                 with self.assertRaises(ValueError):run(fake,inv,token,clock)
+    def test_locale_mode_excludes_all_product_and_foreign(self):
+        L=runpy.run_path(str(H/"windows-0111-source-locale-loader-probe.py"));env={"RF_STANDARD_USER_LOCALE_LOADER_PROBE_0111":"true","RF_STANDARD_USER_NATIVE_0111":"false"}
+        with self.assertRaises(ValueError):L["require_admission"](env)
+        with patch.dict(L["require_admission"].__globals__,{"POLICY_SHA256":L["sha"](L["canonical"](L["policy"]())),"G":{**L["G"],"require_context":lambda env:None}}):
+            L["require_admission"](env)
+            with self.assertRaises(ValueError):L["require_admission"](env,internal=True)
+            for k in D["OTHERS"]:
+                if k==L["MODE"]:continue
+                with self.assertRaises(ValueError):L["require_admission"]({**env,k:"true"})
+            L["require_admission"]({**env,"RF_STANDARD_USER_NATIVE_0111":"true"},internal=True)
+        with self.assertRaises(ValueError):O["dispatch_options"](env)
+        workflow=(H.parent/".github/workflows/rillframe-windows-desktop-release-r2.yml").read_text()
+        self.assertIn("observe_0111_locale_loader_probe:",workflow)
+        self.assertIn("windows-0111-standard-user-native-caller.py locale",workflow)
+        self.assertIn("!inputs.observe_0111_source_compile_diagnostic && !inputs.observe_0111_locale_loader_probe",workflow)
+        self.assertIn("!inputs.observe_0111_link_format_fixture && !inputs.observe_0111_locale_loader_probe",workflow)
+    def test_locale_owned_typed_result_exact_pin(self):
+        L=runpy.run_path(str(H/"windows-0111-source-locale-loader-probe.py"))
+        pins=L["N"]["layout_pins"]();subset={"indexes":list(range(len(pins))),"count":len(pins),"sha256":L["sha"](L["canonical"](pins))}
+        claim={"nonce":"a"*32};baseline={"nonce":claim["nonce"],"token":{"synthetic":"not actual"},"moduleSubset":subset}
+        class Fake:
+            def verify_backing(self,*a):pass
+            def load(self,*a):return 42
+            def release(self,*a):return True
+        with patch.dict(L["observe_exact"].__globals__,{"require_admission":lambda env,**kw:None}):
+            row=L["observe_exact"](Fake(),Path("C:/Windows/System32/ucrtbase.dll"),{},42,lambda:subset,lambda:True,lambda:0,{})
+        row.update(nonce=claim["nonce"],baselineSha256=L["sha"](L["canonical"](baseline)),moduleSubsetSha256=subset["sha256"],tokenSha256=L["sha"](L["canonical"](baseline["token"])),hostIdentitySha256="b"*64)
+        self.assertEqual(L["validate_result"](row,claim,baseline),row)
+        for k,v in (("observedHost","foreign.dll"),("hostPinSha256","0"*64),("hostIdentitySha256","not digest"),("baselineSha256","0"*64),("targetExportsCalled",True),("candidateLoaded",True),("sameInventory",False),("acquiredReferenceReleased",False)):
+            bad={**row,k:v}
+            with self.assertRaises(ValueError):L["validate_result"](bad,claim,baseline)
+        self.assertIn("locale_result(raw,env",inspect.getsource(runpy.run_path(str(H/"windows-0111-standard-user-cpwl.py"))["validate_capture_receipt"]))
     def test_workflow(self):
         w=(H.parent/".github/workflows/rillframe-windows-desktop-release-r2.yml").read_text()
         self.assertIn("observe_0111_source_compile_diagnostic:",w);self.assertIn("!inputs.observe_0111_source_compile_diagnostic",w)

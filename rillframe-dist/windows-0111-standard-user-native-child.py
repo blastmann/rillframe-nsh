@@ -11,15 +11,25 @@ def main():
     N["require_admission"]()
     C=runpy.run_path(str(HERE/"windows-0111-standard-user-cpwl-child.py"))
     P=C["P"];P["require_admission"]()
-    need(len(sys.argv)==3 and sys.argv[1] in ("baseline","foreign") and G["nonce"](sys.argv[2]))
+    need(len(sys.argv)==3 and sys.argv[1] in ("baseline","foreign","locale") and G["nonce"](sys.argv[2]))
     case,nonce=sys.argv[1:];work=Path.cwd();U=N["U"]
     need(HERE==work/"runtime"/"source" and Path(sys.executable)==work/"runtime"/"python"/"python.exe")
     R=runpy.run_path(str(HERE/"windows-0111-restricted-access-observation.py"));api=R["APIs"]()
-    N["preload_fixture_source"]()
+    locale=os.environ.get("RF_STANDARD_USER_LOCALE_LOADER_PROBE_0111","false")=="true";need((case=="locale") is locale)
+    if locale:L=runpy.run_path(str(HERE/"windows-0111-source-locale-loader-probe.py"));L["require_admission"](os.environ,internal=True)
+    else:N["preload_fixture_source"]()
     collect=runpy.run_path(str(HERE/"windows-0111-standard-user-child.py"))["collect_proof"]
     claim=U["canonical"](work/"cpwl-claim.json");result=U["canonical"](work/"cpwl-result.json")
     with contextmanager(C["read_claim"])(api,claim) as env:
-        if case=="baseline":
+        if case=="locale":
+            raw,failed=C["collect_bound"](env,nonce,lambda raw,n,**kw:collect(raw,n,native_layout=True,**kw))
+            if not failed:
+                harmless=json.loads(raw)
+                try:probe=L["actual_child"](api,env["claim"],harmless,collect)
+                except L["ProbeFailure"] as problem:raise SystemExit(problem.code) from None
+                except Exception:raise SystemExit(L["EXIT_CODES"]["pre-probe"]) from None
+                raw=G["canonical"]({"baselineProof":harmless,"localeLoader":probe})
+        elif case=="baseline":
             raw,failed=C["collect_bound"](env,nonce,lambda raw,n,**kw:collect(raw,n,native_layout=True,**kw))
         else:
             typed=env["claim"];need(G["exact"](typed,"harmlessClaim nativeClaim"))

@@ -38,13 +38,9 @@ def main():
                 except L["ProbeFailure"] as problem:raise SystemExit(problem.code) from None
                 except Exception as problem:
                     if composite and isinstance(problem,(F["SelfFailure"],F["CompositeLocaleFailure"])):
-                        if isinstance(problem,F["SelfFailure"]) and problem.code==154 and problem.diagnostic is not None:
-                            # Exact bound child/root/token and pre-read first
-                            # failure only; no success marker or raw error.
-                            try:
-                                failure=F["validate_read_failure"](problem.diagnostic,F["read_binding"](child_env["claim"],env["claim"]["directClaim"]))
-                                C["write_owned_result"](api,result,G["canonical"](failure),env)
-                            except Exception:pass # absent/partial diagnostic stays NONPASS; no replacement exit
+                        if isinstance(problem,F["SelfFailure"]) and problem.code==154:
+                            code=F["emit_read_failure"](problem,lambda:F["read_binding"](child_env["claim"],env["claim"]["directClaim"]),lambda raw:C["write_owned_result"](api,result,raw,env))
+                            raise SystemExit(code) from None
                         raise SystemExit(problem.code) from None
                     raise SystemExit(L["EXIT_CODES"]["pre-probe"]) from None
                 raw=G["canonical"]({"baselineProof":harmless,"localeLoader":probe,**({"directChildProof":direct} if composite else {})})

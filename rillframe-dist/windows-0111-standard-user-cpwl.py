@@ -369,19 +369,21 @@ def _run_cpwl(ledger,api,stage,credential,name,identity,old,privileges,desktop,p
                                 trace.childDiagnostic={"proof":diag,"size":len(first),"sha256":sha(first)};trace.childCapture={"status":"VALID","size":size}
                         except Exception:pass
                     capture_mark("root-qualified");M["exact_two_drained"](trace.memberDiagnostic,int(ec.value),actual["sessionId"])
-                    if composite and ec.value in F["SELF_EXIT"].values():
-                        phase=next(k for k,v in F["SELF_EXIT"].items() if v==ec.value)
+                    if composite and (ec.value in F["SELF_EXIT"].values() or F["decode_exit_projection"](int(ec.value)) is not None):
+                        phase="child-own-pre-read" if F["decode_exit_projection"](int(ec.value)) is not None else next(k for k,v in F["SELF_EXIT"].items() if v==ec.value)
                         F["mark_claim"](trace.directClaim,phase,round="post" if phase in ("child-own-post-read","child-own-close") else "pre");F["fail_claim"](trace.directClaim,ValueError("EXACT_CHILD_SELF_ACCESS_NONPASS"))
-                        if ec.value==154:
-                            # Exact natural two-member drain was already
-                            # proved above. Only the fixed owned result and
-                            # unchanged original held claim may carry failure
-                            # evidence; absent/invalid remains NONPASS.
+                        if F["decode_exit_projection"](int(ec.value)) is not None:
+                            # Natural exact root/member drain qualified above.
+                            # Claim remains held, even when result is empty.
                             try:
-                                if 0<cap.poll_size()<=CAP:
+                                again=cap.read("claim",cap.claim)
+                                trace.directClaim["childReadExitFallback"]=F["read_exit_fallback"](int(ec.value),again,claim_raw,trace.directClaim["childReadBinding"],trace.row,trace.memberDiagnostic)
+                            except Exception:pass # no fallback without current held claim
+                            try:
+                                if trace.directClaim["childReadExitFallback"] is not None and 0<cap.poll_size()<=CAP:
                                     failure_raw,again=cap.finish()
-                                    trace.directClaim["childReadCapture"]=F["read_capture"](failure_raw,again,claim_raw,trace.directClaim["childReadBinding"],trace.row,trace.memberDiagnostic)
-                            except Exception:pass
+                                    trace.directClaim["childReadCapture"]=F["read_capture"](failure_raw,again,claim_raw,trace.directClaim["childReadBinding"],trace.row,trace.memberDiagnostic,root_exit=int(ec.value))
+                            except Exception:pass # finite root exit remains NONPASS
                     need(ec.value==0)
                     break
                 # Diagnostic-only bounded wait for the already-owned Job to

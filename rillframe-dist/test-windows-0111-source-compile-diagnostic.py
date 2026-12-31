@@ -404,7 +404,7 @@ class Tests(unittest.TestCase):
 
     def test_composite_retains_exact_prior_and_exclusive_dormant_gate(self):
         F=runpy.run_path(str(H/"windows-0111-source-first-composite.py"));G=runpy.run_path(str(H/"windows-0111-standard-user-contract.py"))
-        self.assertIsNone(F["POLICY_SHA256"]);self.assertEqual(F["PROBE_POLICY_SHA256"],F["sha"](F["canonical"](F["probe_policy"]())))
+        self.assertIsNone(F["POLICY_SHA256"]);self.assertIsNone(F["PROBE_POLICY_SHA256"])
         self.assertEqual(F["policy"]()["historicalLocaleRawSha256"],F["LOCALE_PRIOR_SHA"])
         env={"GITHUB_ACTIONS":"true","RUNNER_ENVIRONMENT":"github-hosted","RUNNER_OS":"Windows","GITHUB_REPOSITORY":O["REPO"],"GITHUB_REF":O["COMBINED_REF"],"GITHUB_WORKFLOW_REF":O["REPO"]+"/"+O["WORKFLOW"]+"@"+O["COMBINED_REF"],"GITHUB_EVENT_NAME":"workflow_dispatch","GITHUB_RUN_ATTEMPT":"1","GITHUB_SHA":"a"*40,"RF_EXPECTED_RECIPE_SHA":"a"*40,"RF_EXPECTED_RECIPE_TREE":"b"*40,"GITHUB_RUN_ID":"123",F["MODE"]:"true",**{k:"false" for k in F["OTHERS"]}}
         with patch.dict(F["require"].__globals__,{"POLICY_SHA256":None}):
@@ -594,7 +594,11 @@ class Tests(unittest.TestCase):
             def effective_access(self,key,imp):self_test.assertEqual(imp.value,102);return {"accessCheckApiSuccess":True,"accessStatus":True,"maximumAllowedMappedAccess":0x120089}
         self_test=self
         class LoaderFailure(ValueError):pass
-        def locale(*a):events.append("locale");return prior["localeLoader"]
+        locale_problem=[None]
+        def locale(*a):
+            events.append("locale")
+            if locale_problem[0] is not None:raise locale_problem[0]
+            return prior["localeLoader"]
         read_only=runpy.run_path(str(H/"windows-0111-standard-user-runtime.py"))["read_only_mask"]
         real=runpy.run_path
         def mocked(path):
@@ -620,7 +624,46 @@ class Tests(unittest.TestCase):
             self.assertEqual(diagnostic["firstFailure"]["phase"],"access-mask");self.assertEqual(diagnostic["firstFailure"]["role"],"oleacc.dll")
             self.assertEqual({k:diagnostic["rows"]["oleacc.dll"][k] for k in ("accessCheckApiSuccess","accessStatus","maximumAllowedMappedAccess")},{"accessCheckApiSuccess":True,"accessStatus":True,"maximumAllowedMappedAccess":0x1301bf})
             self.assertFalse(diagnostic["authority"])
+            fallback=e.exception
+            projection=F["fallback_projection"](diagnostic)
+            self.assertEqual(projection,{"phase":"access-mask","role":"oleacc.dll","kind":"VALIDATION","error":"NONE","access":"ALLOWED_MASK_REJECTED"})
+            failed=lambda *_:(_ for _ in ()).throw(OSError("private"))
+            code=F["emit_read_failure"](fallback,lambda:F["read_binding"](claim,parent),failed)
+            self.assertEqual(F["decode_exit_projection"](code),{**projection,"disposition":"WRITER_FAILED"})
+            with patch.dict(F["emit_read_failure"].__globals__,{"validate_read_failure":failed}):
+                validation=F["emit_read_failure"](fallback,lambda:F["read_binding"](claim,parent),failed)
+            self.assertEqual(F["decode_exit_projection"](validation),{**projection,"disposition":"VALIDATION_FAILED"})
+            result=[];written=F["emit_read_failure"](fallback,lambda:F["read_binding"](claim,parent),result.append)
+            self.assertEqual(F["decode_exit_projection"](written),{**projection,"disposition":"WRITER_RETURNED"})
+            self.assertEqual(result,[G["canonical"](diagnostic)])
+            locale_problem[0]=ValueError("unexpected private locale")
+            with self.assertRaises(F["SelfFailure"]) as x:F["self_child"](Fake(),claim,parent,baseline)
+            self.assertEqual(x.exception.code,157);self.assertIsNone(x.exception.diagnostic)
+            loader=LoaderFailure("known");loader.code=143;locale_problem[0]=loader
+            with self.assertRaises(F["CompositeLocaleFailure"]) as x:F["self_child"](Fake(),claim,parent,baseline)
+            self.assertEqual(x.exception.code,143)
+
         packed=F["canonical"]({"baselineProof":baseline,"localeLoader":locale_row,"directChildProof":proof});self.assertLessEqual(len(packed),4096)
+    def test_current_finite_exit_fallback_claim_and_old_receipt(self):
+        F=runpy.run_path(str(H/"windows-0111-source-first-composite.py"));G=runpy.run_path(str(H/"windows-0111-standard-user-contract.py"));raw=(H/F["READ_NO_RESULT_PRIOR"]).read_bytes()
+        self.assertEqual((len(raw),F["sha"](raw)),(8326,F["READ_NO_RESULT_PRIOR_SHA"]))
+        previous=json.loads(raw);old=previous["directClaimDiagnostic"];j=copy.deepcopy(previous["owned"]["jobDiagnostic"]);m=j["memberDiagnostic"]
+        self.assertEqual(F["validate_claim_diagnostic"](old),old);self.assertEqual(j["rootExit"],154);self.assertIsNone(old["childReadCapture"])
+        claim={"nonce":previous["owned"]["nonce"],"token":{"synthetic":True}}
+        parent={"schema":2,"rootIdentitySha256":old["childReadBinding"]["rootIdentitySha256"],"rows":[{**pin,"identitySha256":str(i+1)*64} for i,pin in enumerate(F["DIRECT_PINS"].values())]}
+        binding=F["read_binding"](claim,parent);d=F["read_diagnostic"](claim,parent);F["mark_read"](d,"held-open","propsys.dll");F["fail_read"](d,ValueError("private"))
+        code=F["encode_exit_projection"](F["fallback_projection"](d),"WRITER_RETURNED");j["rootExit"]=code;next(x for x in m["members"] if x["role"]=="ROOT")["exitCode"]=code
+        held=G["canonical"]({"schema":1,"claim":{"harmlessClaim":claim,"directClaim":parent},"claimIdentitySha256":"a"*64,"resultIdentitySha256":"b"*64})
+        fb=F["read_exit_fallback"](code,held,held,binding,j,m);capture=F["read_capture"](G["canonical"](d),held,held,binding,j,m,root_exit=code)
+        current={**old,"schema":3,"childReadBinding":binding,"childReadExitFallback":fb,"childReadCapture":capture}
+        self.assertEqual(F["validate_claim_diagnostic"](current),current);self.assertFalse(fb["authority"])
+        for bad in (held[:-1],held+b" "):
+            with self.assertRaises(ValueError):F["read_exit_fallback"](code,bad,held,binding,j,m)
+        with self.assertRaises(ValueError):F["read_exit_fallback"](code,held,held,binding,{**j,"activeProcesses":1},m)
+        with self.assertRaises(ValueError):F["validate_claim_diagnostic"]({**current,"childReadExitFallback":None})
+        with self.assertRaises(ValueError):F["validate_claim_diagnostic"]({**current,"childReadExitFallback":{**fb,"claimSha256":"a"*64}})
+        self.assertIsNone(F["decode_exit_projection"](154));self.assertIsNone(F["decode_exit_projection"](2**31-1))
+
     def test_claim_diagnostic_exact_prior_and_first_subphase(self):
         F=runpy.run_path(str(H/"windows-0111-source-first-composite.py"));raw=(H/F["CLAIM_NONPASS"]).read_bytes();self.assertEqual(F["sha"](raw),F["CLAIM_NONPASS_SHA"])
         prior=json.loads(raw);P=runpy.run_path(str(H/"windows-0111-standard-user-cpwl.py"));scope={k:prior[k] for k in ("recipeHead","recipeTree","runId","nonce","policySha256")};self.assertEqual(P["validate_failure"](prior,scope),prior)
@@ -636,11 +679,11 @@ class Tests(unittest.TestCase):
     def test_composite_probe_only_dormant_and_exclusive(self):
         F=runpy.run_path(str(H/"windows-0111-source-first-composite.py"));G=runpy.run_path(str(H/"windows-0111-standard-user-contract.py"))
         env={"GITHUB_ACTIONS":"true","RUNNER_ENVIRONMENT":"github-hosted","RUNNER_OS":"Windows","GITHUB_REPOSITORY":O["REPO"],"GITHUB_REF":O["COMBINED_REF"],"GITHUB_WORKFLOW_REF":O["REPO"]+"/"+O["WORKFLOW"]+"@"+O["COMBINED_REF"],"GITHUB_EVENT_NAME":"workflow_dispatch","GITHUB_RUN_ATTEMPT":"1","GITHUB_SHA":"a"*40,"RF_EXPECTED_RECIPE_SHA":"a"*40,"RF_EXPECTED_RECIPE_TREE":"b"*40,"GITHUB_RUN_ID":"123",F["MODE"]:"false",F["PROBE_MODE"]:"true",**{k:"false" for k in F["OTHERS"]}}
-        self.assertEqual(F["PROBE_POLICY_SHA256"],F["sha"](F["canonical"](F["probe_policy"]())));self.assertIsNone(F["POLICY_SHA256"])
+        self.assertIsNone(F["PROBE_POLICY_SHA256"]);self.assertIsNone(F["POLICY_SHA256"])
         for wrong in (None,"0"*64):
             with patch.dict(F["require_probe_external"].__globals__,{"PROBE_POLICY_SHA256":wrong}):
                 with self.assertRaises(ValueError):F["require_probe_external"](env)
-        self.assertEqual(F["require_probe_external"](env),F["probe_policy"]())
+        with self.assertRaises(ValueError):F["require_probe_external"](env)
         with self.assertRaises(ValueError):F["require_probe_external"]({**env,"RF_LINK_FORMAT_FIXTURE_0111":"true"})
         with patch.dict(F["require_probe_external"].__globals__,{"PROBE_POLICY_SHA256":F["sha"](F["canonical"](F["probe_policy"]()))}):
             self.assertEqual(F["require_probe_external"](env),F["probe_policy"]())

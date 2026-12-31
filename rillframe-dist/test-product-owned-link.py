@@ -3,11 +3,17 @@ import ast,inspect,pathlib,runpy,unittest,unittest.mock
 from contextlib import contextmanager
 HERE=pathlib.Path(__file__).resolve().parent
 M=runpy.run_path(str(HERE/"windows-0111-product-owned-link.py"));L=M["Lifetime"];KEY=M["KEY"]
+def fixture_core(program=None):
+    import os
+    H=M["load_exact"]("windows-0111-host-git-core-validation.py",M["HOST_SOURCE_SHA256"])
+    F=M["load_exact"]("windows-0111-final-link-proof.py",M["DEPENDENCIES"]["windows-0111-final-link-proof.py"])
+    return H["choose_core"](program if program is not None else os.environ["ProgramFiles"],F)
+
 @contextmanager
-def synthetic_core(exe,pin):
+def synthetic_core(role,exe,pin):
     import os
     env={"ProgramFiles":os.environ["ProgramFiles"]}
-    role="mingw64/bin/git.exe";sig={"synthetic":True}
+    sig={"synthetic":True}
     pin={**pin,"role":role,"signatureSha256":M["sha"](b"synthetic")}
     ident=(1,2,3,pin["bytes"])
     @contextmanager
@@ -105,7 +111,7 @@ class Owner(unittest.TestCase):
     # Real read-only Git identity check on two tiny synthetic repos. Never
     # authorize installed local Git as the future hosted product pin.
     import os,tempfile,subprocess,hashlib
-    exe=pathlib.Path(os.environ["ProgramFiles"])/"Git"/"mingw64"/"bin"/"git.exe"
+    role,exe=fixture_core()
     pin={"bytes":exe.stat().st_size,"sha256":hashlib.sha256(exe.read_bytes()).hexdigest()}
     clean=M["git_env"]({})
     with tempfile.TemporaryDirectory(prefix="rf-product-git-pure-") as tmp:
@@ -113,7 +119,7 @@ class Owner(unittest.TestCase):
         for repo in (one,two):
             subprocess.check_output([str(exe),"init","--quiet",str(repo)],env=clean)
             subprocess.check_output([str(exe),"-C",str(repo),"-c","user.name=Fixture","-c","user.email=fixture@example.invalid","commit","--quiet","--allow-empty","-m",repo.name],env=clean)
-        with synthetic_core(exe,pin) as (env,pin):
+        with synthetic_core(role,exe,pin) as (env,pin):
             good=M["exact_git"](one,env,pin);foreign=M["exact_git"](two,env,pin)
             self.assertNotEqual(good("rev-parse","HEAD"),foreign("rev-parse","HEAD"))
             redirects={"GIT_DIR":str(two/".git"),"GIT_WORK_TREE":str(two),"GIT_INDEX_FILE":str(two/".git/index")}
@@ -128,7 +134,7 @@ class Owner(unittest.TestCase):
             with self.assertRaisesRegex(ValueError,"commondir"):M["exact_git"](one,env,pin)
  def test_actual_tracked_bytes_even_if_index_assume_unchanged(self):
     import os,tempfile,subprocess,hashlib
-    exe=pathlib.Path(os.environ["ProgramFiles"])/"Git"/"mingw64"/"bin"/"git.exe";pin={"bytes":exe.stat().st_size,"sha256":hashlib.sha256(exe.read_bytes()).hexdigest()};clean=M["git_env"]({})
+    role,exe=fixture_core();pin={"bytes":exe.stat().st_size,"sha256":hashlib.sha256(exe.read_bytes()).hexdigest()};clean=M["git_env"]({})
     node=ast.parse(inspect.getsource(M["exact_recipe"]));names=next(tuple(M["HOST_RECEIPT"] if isinstance(y,ast.Name) and y.id=="HOST_RECEIPT" else ast.literal_eval(y) for y in x.value.elts) for x in ast.walk(node) if isinstance(x,ast.Assign) and any(isinstance(t,ast.Name) and t.id=="names" for t in x.targets))
     with tempfile.TemporaryDirectory(prefix="rf-product-tracked-pure-") as tmp:
         root=pathlib.Path(tmp).resolve();here=root/"rillframe-dist";here.mkdir()
@@ -137,7 +143,7 @@ class Owner(unittest.TestCase):
         for n in names:(here/n).write_bytes(b"synthetic tracked fixture\n")
         git("add","rillframe-dist");git("-c","user.name=Fixture","-c","user.email=fixture@example.invalid","commit","--quiet","-m","fixture")
         policy={"recipe":git("rev-parse","HEAD"),"tree":git("rev-parse","HEAD^{tree}"),"gitExecutable":pin}
-        with synthetic_core(exe,pin) as (env,pin),unittest.mock.patch.dict(M["exact_recipe"].__globals__,{"HERE":here}):
+        with synthetic_core(role,exe,pin) as (env,pin),unittest.mock.patch.dict(M["exact_recipe"].__globals__,{"HERE":here}):
             policy["gitExecutable"]=pin
             M["exact_recipe"](policy,env)
             git("update-index","--assume-unchanged","rillframe-dist/"+names[0]);(here/names[0]).write_bytes(b"changed tracked fixture\n")
@@ -154,6 +160,26 @@ class Owner(unittest.TestCase):
             old_git("replace","-d",original)
             with self.assertRaisesRegex(ValueError,"tracked product source bytes"):M["exact_recipe"](policy,env)
 
+ def test_fixture_core_actual_selector_ucrt_only_rejects_ambiguity_and_reparse(self):
+    # Reproduce the hosted layout that previously failed the hard-coded test.
+    import tempfile,types,stat
+    with tempfile.TemporaryDirectory(prefix="rf-fixture-core-role-") as tmp:
+        root=pathlib.Path(tmp).resolve();program=root/"Program Files"
+        ucrt=program/"Git"/"ucrt64"/"bin"/"git.exe";ucrt.parent.mkdir(parents=True);ucrt.write_bytes(b"pure ucrt fixture")
+        mingw=program/"Git"/"mingw64"/"bin"/"git.exe"
+        with self.assertRaises(FileNotFoundError):mingw.stat() # RED former fixed path
+        self.assertEqual(fixture_core(program),("ucrt64/bin/git.exe",ucrt))
+        mingw.parent.mkdir(parents=True);mingw.write_bytes(b"ambiguous fixture")
+        with self.assertRaises(ValueError):fixture_core(program)
+        mingw.unlink()
+        original=pathlib.Path.lstat
+        def reparse(path,*args,**kwargs):
+            st=original(path,*args,**kwargs)
+            if path==ucrt.parent:return types.SimpleNamespace(st_mode=st.st_mode,st_file_attributes=0x400)
+            return st
+        with unittest.mock.patch.object(pathlib.Path,"lstat",reparse):
+            with self.assertRaises(ValueError):fixture_core(program)
+        self.assertEqual(fixture_core(program),("ucrt64/bin/git.exe",ucrt))
  def test_actual_host_pin_and_mutations(self):
     pin=M["exact_host_git_pin"]()
     self.assertEqual(pin["role"],"ucrt64/bin/git.exe")

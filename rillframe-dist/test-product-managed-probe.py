@@ -1,18 +1,50 @@
 """Source-only managed-probe tests; never invoke Win32 or actual linker."""
-import ast,hashlib,inspect,pathlib,runpy,struct,unittest,unittest.mock
+import ast,copy,hashlib,inspect,pathlib,runpy,struct,unittest,unittest.mock
 HERE=pathlib.Path(__file__).resolve().parent
 O=runpy.run_path(str(HERE/"windows-0111-product-owned-link.py"))
 P=runpy.run_path(str(HERE/"windows-0111-product-managed-probe.py"))
 class ManagedProbe(unittest.TestCase):
- def test_closed_probe_gates_and_no_raw_launcher(self):
-    self.assertIsNone(P["METADATA_POLICY_SHA256"]);self.assertIsNone(P["FIXTURE_POLICY_SHA256"]);self.assertIsNone(P["METADATA_MATERIAL"]);self.assertIsNone(P["FIXTURE_MATERIAL"])
+ def test_exact_fixture_only_active_and_no_raw_launcher(self):
+    self.assertIsNone(P["METADATA_POLICY_SHA256"]);self.assertIsNone(P["METADATA_MATERIAL"])
+    self.assertEqual(P["FIXTURE_POLICY_SHA256"],"7e7796bf2c345fcfbb2f9464bd892782d507be9efc9692512c481033ff5e305e")
+    self.assertEqual(P["sha"](P["canonical"](P["FIXTURE_MATERIAL"])),P["FIXTURE_POLICY_SHA256"])
     self.assertIsNone(O["APPROVED_PRODUCT_JOB_SHA256"])
     self.assertNotIn("capture_owned",O);self.assertNotIn("_capture_owned",O)
     with unittest.mock.patch.object(O["C"],"WinDLL") as native:
-        with self.assertRaisesRegex(ValueError,"DORMANT"):O["capture_probe_fixture"]({})
+        with self.assertRaisesRegex(ValueError,"exact hosted metadata/fixture role"):O["capture_probe_fixture"]({})
         with self.assertRaisesRegex(ValueError,"DORMANT"):P["observe_metadata"](O,{})
-        with self.assertRaisesRegex(ValueError,"DORMANT"):P["run_fixture"](O,{},capture_owned=lambda *_:self.fail("actual capture"))
+        with self.assertRaisesRegex(ValueError,"exact hosted metadata/fixture role"):P["run_fixture"](O,{},capture_owned=lambda *_:self.fail("actual capture"))
         native.assert_not_called()
+ def test_exact_fixture_activation_admission_and_mutations(self):
+    # The admitted recipe is synthetic; the exact source bytes/material checks
+    # are real, no Win32, Git subprocess, locator or linker invocation.
+    head="a"*40;tree="b"*40
+    env={P["MODE"]:"fixture","GITHUB_ACTIONS":"true","RUNNER_ENVIRONMENT":"github-hosted","RUNNER_OS":"Windows","GITHUB_REPOSITORY":"blastmann/rillframe-nsh","GITHUB_REF":"refs/heads/dot/windows-0111-notice-candidate-intake","GITHUB_WORKFLOW_REF":"blastmann/rillframe-nsh/.github/workflows/rillframe-windows-desktop-release-r2.yml@refs/heads/dot/windows-0111-notice-candidate-intake","GITHUB_EVENT_NAME":"workflow_dispatch","GITHUB_RUN_ATTEMPT":"1","GITHUB_RUN_ID":"42","GITHUB_SHA":head,"RF_EXPECTED_RECIPE_SHA":head,"RF_EXPECTED_RECIPE_TREE":tree}
+    material=P["FIXTURE_MATERIAL"];self.assertEqual(material["maxSeconds"],90);self.assertEqual(material["maxMembers"],2)
+    self.assertEqual(material["gitExecutable"],O["exact_host_git_pin"]());self.assertEqual(material["imagePins"],P["historical_image_pins"]())
+    def git(*args):
+        if args==("rev-parse","HEAD"):return head
+        if args==("rev-parse","HEAD^{tree}"):return tree
+        return args[1].split(":rillframe-dist/",1)[1]
+    def immutable(_git,kind,oid):return (HERE/oid).read_bytes() if kind=="blob" else b"synthetic"
+    call=unittest.mock.Mock(return_value=git)
+    owner={**O,"exact_git":call,"immutable_git_object":immutable}
+    self.assertEqual(P["require"](owner,env,"fixture"),(material,{"recipeHead":head,"recipeTree":tree,"runId":42,"runAttempt":1}))
+    call.assert_called_once_with(HERE.parent,env,material["gitExecutable"]);call.reset_mock()
+    for role in ("off","metadata","invalid"):
+        with self.assertRaises(ValueError):P["require"](owner,{**env,P["MODE"]:role},"fixture")
+    with self.assertRaisesRegex(ValueError,"DORMANT"):P["require"](owner,{**env,P["MODE"]:"metadata"},"metadata")
+    for role in ("RF_PRODUCT_FULLPATH_REPLAY_0111","RF_STANDARD_USER_NATIVE_0111","RF_EXACT_SOURCE_FIRST_LAYOUT_0111","RF_NATIVE_0111","RF_NATIVE_HOST_0111","RF_NATIVE_BASELINE_0111","RF_STANDARD_USER_PREFLIGHT_0111","RF_STANDARD_USER_CPWL_0111","RF_LINK_FORMAT_FIXTURE_0111","RF_COMPOSITE_LAYOUT_PROBE_0111","RF_STANDARD_USER_LOCALE_LOADER_PROBE_0111","RF_SOURCE_COMPILE_DIAGNOSTIC_0111"):
+        with self.subTest(role=role),self.assertRaisesRegex(ValueError,"separate cheap role"):P["require"](owner,{**env,role:"true"},"fixture")
+    for key,value in (("GITHUB_RUN_ATTEMPT","2"),("GITHUB_SHA","c"*40),("RF_EXPECTED_RECIPE_TREE","bad"),("GITHUB_WORKFLOW_REF","wrong"),("GITHUB_RUN_ID","0")):
+        with self.subTest(key=key),self.assertRaises(ValueError):P["require"](owner,{**env,key:value},"fixture")
+    with self.assertRaisesRegex(ValueError,"product job must stay parked"):P["require"]({**owner,"APPROVED_PRODUCT_JOB_SHA256":"1"*64},env,"fixture")
+    globals_=P["require"].__globals__
+    for key in ("FIXTURE_MATERIAL","FIXTURE_POLICY_SHA256"):
+        with unittest.mock.patch.dict(globals_,{key:None}),self.assertRaisesRegex(ValueError,"DORMANT"):P["require"](owner,env,"fixture")
+    for key,value in (("maxSeconds",91),("maxMembers",3),("fixtureObjectSha256","0"*64),("gitExecutable",{}),("imagePins",{})):
+        with unittest.mock.patch.dict(globals_,{"FIXTURE_MATERIAL":{**material,key:value}}),self.assertRaisesRegex(ValueError,"DORMANT"):P["require"](owner,env,"fixture")
+    call.assert_not_called()
  def test_direct_product_owner_rejects_any_mixed_probe_even_with_hypothetical_pin(self):
     policy={"schema":1,"scope":"EXACT_DORMANT_PRODUCT_LINK_JOB","recipe":"a"*40,"tree":"b"*40,"linker":{"bytes":1,"sha256":"a"*64},"gitExecutable":O["exact_host_git_pin"](),"imagePins":{"link.exe":{"bytes":1,"sha256":"a"*64,"signatureSha256":"b"*64}},"maxSeconds":10,"maxMembers":1,"controlledAuxiliaryAllowed":False,"releaseAuthorized":False}
     pin=O["sha"](O["body"]({k:v for k,v in policy.items() if k not in ("recipe","tree")}))

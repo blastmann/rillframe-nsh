@@ -47,6 +47,7 @@ def project_env(env,canonical_path,identity):
             "sdkDirNonempty":bool(sdkdir),"sdkVersionNonempty":bool(sdkver),"libKeyCount":key_count(env,"LIB"),
             "libRows":rows,"pairedSdkRoles":pair,"sdkEnvMatchesPair":env_pair,"ambientLinkOptions":bool(key_count(env,"LINK") or key_count(env,"_LINK_"))}
 PROFILE_SCOPE="EXACT_PROFILE_ROOT_LINKER_ENV_ONLY"
+PROFILE_SCOPE_V2="EXACT_PROFILE_ROOT_LINKER_ENV_V2_ONLY"
 FIXTURE_WORKSPACE=b'[workspace]\nmembers=["crates/probe"]\nresolver="2"\n[profile.release]\nopt-level=3\nlto="fat"\ncodegen-units=1\n'
 FIXTURE_PACKAGE=b'[package]\nname="rf-root-linker-env-probe"\nversion="0.1.0"\nedition="2021"\n[lib]\nname="nsh_platform_windows"\n'
 PROFILE={"scope":"CONFIGURED_MANIFEST_AND_ENV_FLAGS","optLevel":3,"lto":"fat","codegenUnits":1,"incremental":False,
@@ -56,13 +57,17 @@ PROFILE={"scope":"CONFIGURED_MANIFEST_AND_ENV_FLAGS","optLevel":3,"lto":"fat","c
 NATVIS_ROLES=frozenset(("intrinsic.natvis","liballoc.natvis","libcore.natvis","libstd.natvis"))
 OPTION_CLASSES=("DEBUG_BARE","NATVIS_EXACT_TOOLCHAIN","NATVIS_OTHER","OTHER")
 def empty_option_projection():
-    return {"optionClasses":{k:0 for k in OPTION_CLASSES},"natvisHeld":[],"pdbAltPathProducerCount":0,"pdbAltPathOtherCount":0,"breproCount":0}
+    return {"optionClasses":{k:0 for k in OPTION_CLASSES},"natvisHeld":[],"pdbAltPathProducerCount":0,"pdbAltPathOtherCount":0,"breproCount":0,"pdbAltPathRoles":[]}
+PDB_ALT_ROLES=frozenset(("RUST_DEFAULT_EXACT","PRODUCER_EXACT","OTHER"))
 def project_options(args,plain,observe_natvis):
     result=empty_option_projection();counts=result["optionClasses"]
     for a in args:
         u=a.upper();key=a.split(":",1)[0].upper()
         if key=="/PDBALTPATH":
-            result["pdbAltPathProducerCount" if a=="/PDBALTPATH:nsh_platform_windows.pdb" else "pdbAltPathOtherCount"]+=1
+            role=("PRODUCER_EXACT" if a=="/PDBALTPATH:nsh_platform_windows.pdb" else
+                  "RUST_DEFAULT_EXACT" if a=="/PDBALTPATH:%_PDB%" else "OTHER")
+            result["pdbAltPathRoles"].append(role)
+            result["pdbAltPathProducerCount" if role=="PRODUCER_EXACT" else "pdbAltPathOtherCount"]+=1
         if u=="/BREPRO":result["breproCount"]+=1
         if not a.startswith(("/","-")) or u in plain or key in ("/OUT","/MAP","/IMPLIB","/PDBALTPATH","/LIBPATH","/DEF","/DEFAULTLIB","/NODEFAULTLIB","/WHOLEARCHIVE"):continue
         if a=="/DEBUG":counts["DEBUG_BARE"]+=1
@@ -116,24 +121,61 @@ def valid_root_search(row):
 VSWHERE_SHA="c54f3b7c9164ea9a0db8641e81ecdda80c2664ef5a47c4191406f848cc07c662"
 VC_CONFIG_SHA="ffd7b8b8e9100069d8c64df4984d8c6fef2087958dd4b91b7cc71d8468e46e8f"
 VC_TOOLSET="14.52.37025"
-def selected_msvc_root(F,env,work,stack,api):
+# Exact published image tag win25-vs2026/20261213.340, README blob
+# f323ae11dc12da17d98245bad897ad977790cc93, image 20261213.340.1:
+# Visual Studio Enterprise 2026 18.13.12503.80 uses .../18/Enterprise.
+# This is a finite current hosted image role, not a general numeric path.
+IDENTITY_SEQUENCE=("NOT_RUN","ENV_ROOTS","LOCATOR_PATH","LOCATOR_HELD","LOCATOR_PIN","LOCATOR_QUERY","VS_SHAPE","VS_CANONICAL","CONFIG_PATH","CONFIG_HELD","CONFIG_PIN","TOOLSET_VERSION","TOOLSET_ROOT","LIB_MATCH","LINKER_PATH","LINKER_HELD","LINKER_PIN","INPUT_ROOTS","SEARCH_NAMES","HELD_SCOPE","COMPLETE")
+IDENTITY_STAGES=frozenset(IDENTITY_SEQUENCE)
+def empty_locator_evidence():
+    return {"stage":"NOT_RUN","locatorSha256":None,"configSha256":None,"vsRole":"NOT_RUN","toolsetVersionExact":False,"linker":None}
+def valid_locator_evidence(row,root):
+    if not(type(row) is dict and set(row)=={"stage","locatorSha256","configSha256","vsRole","toolsetVersionExact","linker"} and type(row["stage"]) is str and row["stage"] in IDENTITY_STAGES and row["vsRole"] in ("NOT_RUN","OTHER","VS2026_ENTERPRISE_18") and type(row["toolsetVersionExact"]) is bool):return False
+    def digest(v):return type(v) is str and re.fullmatch(r"[0-9a-f]{64}",v) is not None
+    if not all(row[k] is None or digest(row[k]) for k in ("locatorSha256","configSha256")):return False
+    if row["linker"] is not None and not(type(row["linker"]) is dict and set(row["linker"])=={"bytes","sha256"} and type(row["linker"]["bytes"]) is int and 0<row["linker"]["bytes"]<=64<<20 and digest(row["linker"]["sha256"])):return False
+    at=IDENTITY_SEQUENCE.index(row["stage"])
+    def before(stage):return at<IDENTITY_SEQUENCE.index(stage)
+    def after(stage):return at>IDENTITY_SEQUENCE.index(stage)
+    for stage,key,expected in (("LOCATOR_PIN","locatorSha256",VSWHERE_SHA),("CONFIG_PIN","configSha256",VC_CONFIG_SHA)):
+        if before(stage) and row[key] is not None:return False
+        if not before(stage) and row[key] is None:return False
+        if after(stage) and row[key]!=expected:return False
+    expected_vs="NOT_RUN" if before("VS_SHAPE") else "OTHER" if row["stage"]=="VS_SHAPE" else "VS2026_ENTERPRISE_18"
+    if row["vsRole"]!=expected_vs or row["toolsetVersionExact"]!= (not before("TOOLSET_ROOT")):return False
+    if before("LINKER_PIN") != (row["linker"] is None):return False
+    if after("LINKER_PIN") and row["linker"]!={"bytes":3592544,"sha256":"5aaf9365fabd86eb2a7f3fccd85c835e1453c462a93d44270058ba583414c276"}:return False
+    if root["status"]=="NOT_RUN":return row==empty_locator_evidence()
+    stages={"INPUT_ROOTS_REFUSED":"INPUT_ROOTS","SEARCH_NAMES_REFUSED":"SEARCH_NAMES","HELD_SCOPE_REFUSED":"HELD_SCOPE","ACTUAL_PROFILE_ROOT_SEARCH_HELD":"COMPLETE"}
+    if root["status"] in stages:return (row["stage"]==stages[root["status"]] and row["locatorSha256"]==VSWHERE_SHA and row["configSha256"]==VC_CONFIG_SHA and row["vsRole"]=="VS2026_ENTERPRISE_18" and row["toolsetVersionExact"] is True and row["linker"]=={"bytes":3592544,"sha256":"5aaf9365fabd86eb2a7f3fccd85c835e1453c462a93d44270058ba583414c276"})
+    return root["status"]=="LINKER_IDENTITY_REFUSED" and row["stage"] not in ("NOT_RUN",*stages.values())
+def selected_msvc_root(F,env,work,stack,api,trace=None):
+    trace=empty_locator_evidence() if trace is None else trace;trace["stage"]="ENV_ROOTS"
     program,program86=value(env,"ProgramFiles"),value(env,"ProgramFiles(x86)")
     need(type(program) is str and program and type(program86) is str and program86)
     pf=F["canonical"](Path(program));pf86=F["canonical"](Path(program86))
+    trace["stage"]="LOCATOR_PATH"
     locator=F["canonical"](pf86/"Microsoft Visual Studio"/"Installer"/"vswhere.exe")
-    stack.enter_context(F["held_parents"](api,[locator]))
-    h=stack.enter_context(F["held_identity"](api,locator,limit=64<<20));need(h["meta"]["sha256"]==VSWHERE_SHA)
+    stack.enter_context(F["held_parents"](api,[locator]));trace["stage"]="LOCATOR_HELD"
+    h=stack.enter_context(F["held_identity"](api,locator,limit=64<<20));trace.update(stage="LOCATOR_PIN",locatorSha256=h["meta"]["sha256"]);need(h["meta"]["sha256"]==VSWHERE_SHA)
+    trace["stage"]="LOCATOR_QUERY"
     raw=subprocess.check_output([str(locator),"-latest","-products","*","-requires","Microsoft.VisualStudio.Component.VC.Tools.x86.x64","-property","installationPath"],cwd=work,env=env,timeout=20,stderr=subprocess.DEVNULL)
     need(0<len(raw)<=4096);lines=raw.decode("utf-8-sig").strip().splitlines();need(len(lines)==1)
     # Check lexical allowed installation shape BEFORE resolving/opening it.
     dest=Path(lines[0]);candidates=[p/"Microsoft Visual Studio" for p in (pf,pf86)]
     relative=[dest.relative_to(v) for v in candidates if dest.is_relative_to(v)]
-    need(len(relative)==1 and len(relative[0].parts)==2 and re.fullmatch(r"20[0-9]{2}",relative[0].parts[0]) is not None and relative[0].parts[1] in ("Enterprise","Professional","Community","BuildTools","Preview"))
+    trace.update(stage="VS_SHAPE",vsRole="OTHER")
+    # Current exact image documents ProgramFiles (not x86) / 18 / Enterprise.
+    need(dest==pf/"Microsoft Visual Studio"/"18"/"Enterprise" and len(relative)==1 and relative[0].parts==("18","Enterprise"))
+    trace.update(stage="VS_CANONICAL",vsRole="VS2026_ENTERPRISE_18")
     vs=F["canonical"](dest);need(str(vs).casefold()==lines[0].casefold())
+    trace["stage"]="CONFIG_PATH"
     config=F["canonical"](vs/"VC"/"Auxiliary"/"Build"/"Microsoft.VCToolsVersion.default.txt")
-    stack.enter_context(F["held_parents"](api,[config]))
-    h=stack.enter_context(F["held_identity"](api,config,limit=4096))
-    content=b"".join(h["chunks"]());need(h["meta"]["sha256"]==VC_CONFIG_SHA and hashlib.sha256(content).hexdigest()==VC_CONFIG_SHA and content.decode("utf-8-sig").strip()==VC_TOOLSET)
+    stack.enter_context(F["held_parents"](api,[config]));trace["stage"]="CONFIG_HELD"
+    h=stack.enter_context(F["held_identity"](api,config,limit=4096));trace.update(stage="CONFIG_PIN",configSha256=h["meta"]["sha256"])
+    content=b"".join(h["chunks"]());need(h["meta"]["sha256"]==VC_CONFIG_SHA and hashlib.sha256(content).hexdigest()==VC_CONFIG_SHA)
+    trace["stage"]="TOOLSET_VERSION";need(content.decode("utf-8-sig").strip()==VC_TOOLSET)
+    trace.update(stage="TOOLSET_ROOT",toolsetVersionExact=True)
     return F["canonical"](vs/"VC"/"Tools"/"MSVC"/VC_TOOLSET)
 def profile_environment(env):
     # Match the producer's explicit removal of LTO/codegen overrides, but
@@ -142,10 +184,10 @@ def profile_environment(env):
     excluded={"CARGO_PROFILE_RELEASE_LTO","CARGO_PROFILE_RELEASE_CODEGEN_UNITS"}
     need(all(k.upper() in excluded for k in env if k.upper().startswith("CARGO_PROFILE_RELEASE_")))
     return {k:v for k,v in env.items() if k.upper() not in excluded}
-def profile_root_search(F,P,env,work,cwd,expanded):
+def profile_root_search(F,P,env,work,cwd,expanded,trace=None):
     # Distinct metadata-only check of the new exact environment/root guards.
     # No launch/loaded candidate, no product admission, no raw roots in receipt.
-    row=empty_root_search();row["status"]="LINKER_IDENTITY_REFUSED"
+    row=empty_root_search();row["status"]="LINKER_IDENTITY_REFUSED";trace=empty_locator_evidence() if trace is None else trace;trace["stage"]="ENV_ROOTS"
     try:
         raw=value(env,"LIB");need(type(raw) is str)
         need(Path(cwd)==work/"fixture")
@@ -153,31 +195,32 @@ def profile_root_search(F,P,env,work,cwd,expanded):
         expected={k:material["linker"][k] for k in ("bytes","sha256")}
         api=F["api_scope"]()
         with ExitStack() as stack:
-            vc=selected_msvc_root(F,env,work,stack,api);lib=F["canonical"](vc/"lib"/"x64")
+            vc=selected_msvc_root(F,env,work,stack,api,trace);trace["stage"]="LIB_MATCH";lib=F["canonical"](vc/"lib"/"x64")
             # Only the selected installation's exact case spelling may match.
             # Never canonicalize an arbitrary LIB candidate to derive a tool.
             found=[token for token in raw.split(";") if token.casefold()==str(lib).casefold()]
             need(len(found)==1 and F["canonical"](Path(found[0]))==lib)
-            linker=F["canonical"](vc/"bin"/"Hostx64"/"x64"/"link.exe")
-            stack.enter_context(F["held_parents"](api,[linker]))
-            h=stack.enter_context(F["held_identity"](api,linker,limit=64<<20));need(h["meta"]==expected)
-            row["exactLinkerBytesMatched"]=True;row["status"]="INPUT_ROOTS_REFUSED"
+            trace["stage"]="LINKER_PATH";linker=F["canonical"](vc/"bin"/"Hostx64"/"x64"/"link.exe")
+            stack.enter_context(F["held_parents"](api,[linker]));trace["stage"]="LINKER_HELD"
+            h=stack.enter_context(F["held_identity"](api,linker,limit=64<<20));trace.update(stage="LINKER_PIN",linker=h["meta"].copy());need(h["meta"]==expected)
+            row["exactLinkerBytesMatched"]=True;row["status"]="INPUT_ROOTS_REFUSED";trace["stage"]="INPUT_ROOTS"
             R=runpy.run_path(str(HERE/"windows-0111-product-root-route.py"));O=runpy.run_path(str(HERE/"windows-0111-product-owned-link.py"))
             roots=R["input_roots"](F,env,linker,work/"cargo",work/"scratch")
-            row["status"]="SEARCH_NAMES_REFUSED"
+            row["status"]="SEARCH_NAMES_REFUSED";trace["stage"]="SEARCH_NAMES"
             names,binding=O["search_names"](expanded,expanded,env,cwd,roots,P["path"])
-            row["status"]="HELD_SCOPE_REFUSED"
+            row["status"]="HELD_SCOPE_REFUSED";trace["stage"]="HELD_SCOPE"
             stack.enter_context(F["held_parents"](api,[Path(n) for n in names]))
             dirs={n:stack.enter_context(F["held_identity"](api,Path(n),True)) for n in sorted(names)}
             need(O["search_binding"](expanded,expanded,env,cwd,roots,dirs,P["path"])==binding and R["input_roots"](F,env,linker,work/"cargo",work/"scratch")==roots)
-        row.update(status="ACTUAL_PROFILE_ROOT_SEARCH_HELD",heldRootRoles=sorted(roots),heldSearchDirectoryCount=len(dirs))
+        row.update(status="ACTUAL_PROFILE_ROOT_SEARCH_HELD",heldRootRoles=sorted(roots),heldSearchDirectoryCount=len(dirs));trace["stage"]="COMPLETE"
     except (OSError,ValueError,KeyError,subprocess.SubprocessError):pass
     need(valid_root_search(row));return row
 def validate_row(row,env):
     keys="sdkDirKeyCount sdkVersionKeyCount sdkDirNonempty sdkVersionNonempty libKeyCount libRows pairedSdkRoles sdkEnvMatchesPair ambientLinkOptions responseFileCount expandedArgumentCount unknownOptionCount responseParsed cwdRole scope rootLinkIntentionallyRefused probeRootLinkInvoked bootstrapProxyLinked productBuildAuthorized releaseAuthorized recipe tree runId runAttempt"
-    need(type(row) is dict and row.get("scope") in ("EXACT_ROOT_LINKER_ENV_ONLY",PROFILE_SCOPE))
-    profile=row["scope"]==PROFILE_SCOPE
+    need(type(row) is dict and row.get("scope") in ("EXACT_ROOT_LINKER_ENV_ONLY",PROFILE_SCOPE,PROFILE_SCOPE_V2))
+    profile=row["scope"] in (PROFILE_SCOPE,PROFILE_SCOPE_V2);v2=row["scope"]==PROFILE_SCOPE_V2
     if profile:keys+=" profile optionClasses natvisHeld pdbAltPathProducerCount pdbAltPathOtherCount breproCount rootSearch"
+    if v2:keys+=" locatorEvidence pdbAltPathRoles"
     need(set(row)==set(keys.split()))
     need(all(type(row[k]) is int and 0<=row[k]<=2 for k in ("sdkDirKeyCount","sdkVersionKeyCount","libKeyCount")))
     need(all(type(row[k]) is bool for k in ("sdkDirNonempty","sdkVersionNonempty","pairedSdkRoles","sdkEnvMatchesPair","ambientLinkOptions","responseParsed")))
@@ -189,6 +232,8 @@ def validate_row(row,env):
     need(row["cwdRole"] in ("WORKSPACE_ROOT","PACKAGE_ROOT","OTHER") and (row["responseParsed"] or row["expandedArgumentCount"]==row["unknownOptionCount"]==0))
     need(row["recipe"]==env["RF_EXPECTED_RECIPE_SHA"] and row["tree"]==env["RF_EXPECTED_RECIPE_TREE"] and type(row["runId"]) is int and str(row["runId"])==env["GITHUB_RUN_ID"] and type(row["runAttempt"]) is int and row["runAttempt"]==1 and env["GITHUB_RUN_ATTEMPT"]=="1")
     if profile:need(type(row["profile"]) is dict and row["profile"]==PROFILE and type(row["profile"]["optLevel"]) is int and type(row["profile"]["codegenUnits"]) is int and row["profile"]["incremental"] is False and valid_option_projection(row) and valid_root_search(row["rootSearch"]) and (row["responseParsed"] or row["rootSearch"]==empty_root_search()) and (row["cwdRole"]=="WORKSPACE_ROOT" or row["rootSearch"]==empty_root_search()))
+    if v2:
+        roles=row["pdbAltPathRoles"];need(type(roles) is list and len(roles)<=32 and all(type(x) is str and x in PDB_ALT_ROLES for x in roles) and roles.count("PRODUCER_EXACT")==row["pdbAltPathProducerCount"] and len(roles)-roles.count("PRODUCER_EXACT")==row["pdbAltPathOtherCount"] and len(roles)+row["unknownOptionCount"]+row["breproCount"]<=row["expandedArgumentCount"] and valid_locator_evidence(row["locatorEvidence"],row["rootSearch"]))
     return row
 def require(env):
     need(env.get(MODE)=="linker-env" and all(env.get(k)=="false" for k in FALSE_ROLES))
@@ -207,7 +252,7 @@ def child(env,args):
         p=F["canonical"](p)
         return p.resolve(strict=True)
     need((work/"fixture"/"Cargo.toml").read_bytes()==FIXTURE_WORKSPACE and (work/"fixture"/"crates"/"probe"/"Cargo.toml").read_bytes()==FIXTURE_PACKAGE)
-    row=project_env(env,resolved,physical)
+    row=project_env(env,resolved,physical);trace=empty_locator_evidence()
     row["responseFileCount"]=min(129,sum(a.startswith("@") for a in args))
     try:expanded,_=F["expand_root_args"](args,work/"scratch")
     except (OSError,ValueError,KeyError):row.update(empty_option_projection(),responseParsed=False,expandedArgumentCount=0,unknownOptionCount=0,rootSearch=empty_root_search())
@@ -220,8 +265,8 @@ def child(env,args):
             # Held file failure stays an option observation, never a claim of
             # exact toolchain file identity or unobserved response grammar.
             options=project_options(expanded,P["PLAIN"],lambda _:None)
-        row.update(options,expandedArgumentCount=len(expanded),unknownOptionCount=sum(options["optionClasses"].values()),responseParsed=True,rootSearch=profile_root_search(F,P,env,work,str(cwd),expanded) if cwd_role=="WORKSPACE_ROOT" else empty_root_search())
-    row.update(scope=PROFILE_SCOPE,profile=PROFILE,rootLinkIntentionallyRefused=True,probeRootLinkInvoked=False,bootstrapProxyLinked=True,productBuildAuthorized=False,releaseAuthorized=False,cwdRole=cwd_role,recipe=env["RF_EXPECTED_RECIPE_SHA"],tree=env["RF_EXPECTED_RECIPE_TREE"],runId=int(env["GITHUB_RUN_ID"]),runAttempt=1)
+        row.update(options,expandedArgumentCount=len(expanded),unknownOptionCount=sum(options["optionClasses"].values()),responseParsed=True,rootSearch=profile_root_search(F,P,env,work,str(cwd),expanded,trace) if cwd_role=="WORKSPACE_ROOT" else empty_root_search())
+    row.update(scope=PROFILE_SCOPE_V2,profile=PROFILE,locatorEvidence=trace,rootLinkIntentionallyRefused=True,probeRootLinkInvoked=False,bootstrapProxyLinked=True,productBuildAuthorized=False,releaseAuthorized=False,cwdRole=cwd_role,recipe=env["RF_EXPECTED_RECIPE_SHA"],tree=env["RF_EXPECTED_RECIPE_TREE"],runId=int(env["GITHUB_RUN_ID"]),runAttempt=1)
     validate_row(row,env)
     with (work/"probe.json").open("xb") as out:out.write(canonical(row))
     return 91
@@ -251,7 +296,7 @@ def main(env):
     e.update(NSH_PRELINK_PYTHON=str(Path(sys.executable).resolve(strict=True)),NSH_PRELINK_HELPER=str(Path(__file__).resolve()),RF_LINKER_ENV_PROBE_CHILD=str(work))
     proc=subprocess.run([str(cargo),"rustc","--locked","--offline","--release","--target",TARGET,"-p","rf-root-linker-env-probe","--lib","--no-default-features","--crate-type","cdylib","--","-C","linker="+str(shim),"-C","link-arg=/MAP:"+str(work/"desktop-link.map"),"-C","link-arg=/VERBOSE:LIB"],cwd=fixture,env=e,timeout=90,stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL)
     need(proc.returncode!=0 and (work/"probe.json").is_file() and not (work/"desktop-link.map").exists() and not list((work/"cargo").rglob("*.dll")) and not list((work/"cargo").rglob("*.pdb")))
-    raw=(work/"probe.json").read_bytes();need(0<len(raw)<=16384);row=validate_row(json.loads(raw),env);need(raw==canonical(row) and row["scope"]==PROFILE_SCOPE)
+    raw=(work/"probe.json").read_bytes();need(0<len(raw)<=16384);row=validate_row(json.loads(raw),env);need(raw==canonical(row) and row["scope"]==PROFILE_SCOPE_V2)
     print(raw.decode("ascii").strip())
     with Path(env["GITHUB_OUTPUT"]).open("a",encoding="ascii") as f:f.write("linker_env_ready=true\n")
 if __name__=="__main__":

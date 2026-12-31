@@ -65,14 +65,26 @@ class TestProbe(unittest.TestCase):
     self.assertEqual(hashlib.sha256(raw).hexdigest(),"dd5e7ca22cb006c5c3c5b9490344cc1175fd30f5ae6fad49336c14c8b6458560")
     old=json.loads(raw);old_env={"RF_EXPECTED_RECIPE_SHA":old["recipe"],"RF_EXPECTED_RECIPE_TREE":old["tree"],"GITHUB_RUN_ID":str(old["runId"]),"GITHUB_RUN_ATTEMPT":"1"}
     self.assertEqual(L["validate_row"](old,old_env),old)
+    prior_raw=(HERE/"windows-0111-root-linker-profile-actual-53017063224.json").read_bytes()
+    self.assertEqual(hashlib.sha256(prior_raw).hexdigest(),"8e219c8e424bfbc13f7642209f6449a9a39b97314d56d7b88ded55aaa9306aca")
+    prior=json.loads(prior_raw);prior_env={"RF_EXPECTED_RECIPE_SHA":prior["recipe"],"RF_EXPECTED_RECIPE_TREE":prior["tree"],"GITHUB_RUN_ID":str(prior["runId"]),"GITHUB_RUN_ATTEMPT":"1"}
+    self.assertEqual(L["validate_row"](prior,prior_env),prior);self.assertEqual(prior["pdbAltPathOtherCount"],1);self.assertNotIn("pdbAltPathRoles",prior)
+
     meta={"role":"intrinsic.natvis","bytes":3,"sha256":"a"*64,"heldIdentitySha256":"b"*64}
-    opts=L["project_options"](["/DEBUG","/NATVIS:C:\\toolchain\\intrinsic.natvis","/NATVIS:C:\\private\\other.natvis","/PDBALTPATH:nsh_platform_windows.pdb","/PDBALTPATH:SECRET","/Brepro","/WHATEVER:SECRET","/MAP:C:\\private\\map"],{"/BREPRO"},lambda raw:meta if raw.endswith("intrinsic.natvis") else None)
+    opts=L["project_options"](["/DEBUG","/NATVIS:C:\\toolchain\\intrinsic.natvis","/NATVIS:C:\\private\\other.natvis","/PDBALTPATH:%_PDB%","/PDBALTPATH:nsh_platform_windows.pdb","/PDBALTPATH:SECRET","/Brepro","/WHATEVER:SECRET","/MAP:C:\\private\\map"],{"/BREPRO"},lambda raw:meta if raw.endswith("intrinsic.natvis") else None)
     self.assertEqual(opts["optionClasses"],{"DEBUG_BARE":1,"NATVIS_EXACT_TOOLCHAIN":1,"NATVIS_OTHER":1,"OTHER":1})
-    self.assertEqual(opts["natvisHeld"],[meta]);self.assertEqual((opts["pdbAltPathProducerCount"],opts["pdbAltPathOtherCount"],opts["breproCount"]),(1,1,1))
+    self.assertEqual(opts["natvisHeld"],[meta]);self.assertEqual((opts["pdbAltPathProducerCount"],opts["pdbAltPathOtherCount"],opts["breproCount"]),(1,2,1))
+    self.assertEqual(opts["pdbAltPathRoles"],["RUST_DEFAULT_EXACT","PRODUCER_EXACT","OTHER"])
     self.assertNotIn("private",str(opts));self.assertNotIn("SECRET",str(opts))
-    row={**old,**opts,"scope":L["PROFILE_SCOPE"],"profile":L["PROFILE"],"unknownOptionCount":4,"expandedArgumentCount":8,"rootSearch":L["empty_root_search"]()}
+    row={**old,**opts,"scope":L["PROFILE_SCOPE_V2"],"profile":L["PROFILE"],"unknownOptionCount":4,"expandedArgumentCount":9,"rootSearch":L["empty_root_search"](),"locatorEvidence":L["empty_locator_evidence"]()}
     self.assertEqual(L["validate_row"](row,old_env),row)
-    for delta in ({"unknownOptionCount":5},{"natvisHeld":[{**meta,"role":"SECRET"}]},{"responseParsed":False},{"profile":{**L["PROFILE"],"incremental":0}},{"probeRootLinkInvoked":True}):
+    # PDBALTPATH, unknown and Brepro are disjoint actual argv categories.
+    # Even individually-valid counts cannot collectively exceed expanded argv.
+    impossible={**row,"expandedArgumentCount":28,"pdbAltPathRoles":["RUST_DEFAULT_EXACT"]*31+["PRODUCER_EXACT"],"pdbAltPathOtherCount":31}
+    with self.assertRaises(ValueError):L["validate_row"](impossible,old_env)
+    with self.assertRaises(ValueError):L["validate_row"]({**row,"expandedArgumentCount":7},old_env)
+
+    for delta in ({"unknownOptionCount":5},{"natvisHeld":[{**meta,"role":"SECRET"}]},{"responseParsed":False},{"profile":{**L["PROFILE"],"incremental":0}},{"probeRootLinkInvoked":True},{"pdbAltPathRoles":["PRIVATE"]},{"pdbAltPathProducerCount":0}):
         with self.assertRaises(ValueError):L["validate_row"]({**row,**delta},old_env)
     self.assertTrue(L["valid_root_search"](L["empty_root_search"]()))
     self.assertFalse(L["valid_root_search"]({**L["empty_root_search"](),"status":"ACTUAL_PROFILE_ROOT_SEARCH_HELD"}))
@@ -136,7 +148,7 @@ class TestProbe(unittest.TestCase):
     from unittest.mock import patch
     import hashlib
     path=pathlib.Path;pf=path(r"C:\Program Files");pf86=path(r"C:\Program Files (x86)")
-    vs=pf/"Microsoft Visual Studio"/"2026"/"Enterprise";vc=vs/"VC"/"Tools"/"MSVC"/L["VC_TOOLSET"]
+    vs=pf/"Microsoft Visual Studio"/"18"/"Enterprise";vc=vs/"VC"/"Tools"/"MSVC"/L["VC_TOOLSET"]
     locator=pf86/"Microsoft Visual Studio"/"Installer"/"vswhere.exe";cfg=vs/"VC"/"Auxiliary"/"Build"/"Microsoft.VCToolsVersion.default.txt"
     config=(L["VC_TOOLSET"]+"\n").encode();sha=hashlib.sha256(config).hexdigest();events=[]
     def canonical(p):events.append(("canonical",p));return p
@@ -150,13 +162,17 @@ class TestProbe(unittest.TestCase):
     env={"ProgramFiles":str(pf),"ProgramFiles(x86)":str(pf86)}
     g=L["selected_msvc_root"].__globals__
     with patch.dict(g,{"VC_CONFIG_SHA":sha}),patch.object(g["subprocess"],"check_output",return_value=(str(vs)+"\n").encode()) as query:
-        with ExitStack() as stack:self.assertEqual(L["selected_msvc_root"](F,env,path(r"D:\owned"),stack,None),vc)
+        trace=L["empty_locator_evidence"]()
+        with ExitStack() as stack:self.assertEqual(L["selected_msvc_root"](F,env,path(r"D:\owned"),stack,None,trace),vc)
+        self.assertEqual(trace["stage"],"TOOLSET_ROOT");self.assertEqual(trace["vsRole"],"VS2026_ENTERPRISE_18")
+        self.assertTrue(trace["toolsetVersionExact"]);self.assertEqual(trace["configSha256"],sha)
         self.assertEqual(query.call_args.kwargs["stderr"],g["subprocess"].DEVNULL)
-    alien=path(r"D:\private\Microsoft Visual Studio\2026\Enterprise")
-    before=len(events)
-    with patch.dict(g,{"VC_CONFIG_SHA":sha}),patch.object(g["subprocess"],"check_output",return_value=str(alien).encode()):
-        with ExitStack() as stack,self.assertRaises(ValueError):L["selected_msvc_root"](F,env,path(r"D:\owned"),stack,None)
-    self.assertFalse(any(event[0]=="canonical" and event[1]==alien for event in events[before:]))
+    for alien in (path(r"D:\private\Microsoft Visual Studio\18\Enterprise"),pf/"Microsoft Visual Studio"/"2026"/"Enterprise",pf/"Microsoft Visual Studio"/"19"/"Enterprise",pf/"Microsoft Visual Studio"/"18"/"Community",pf86/"Microsoft Visual Studio"/"18"/"Enterprise",pf/"Microsoft Visual Studio"/"18"/".."/"18"/"Enterprise"):
+        before=len(events);trace=L["empty_locator_evidence"]()
+        with patch.dict(g,{"VC_CONFIG_SHA":sha}),patch.object(g["subprocess"],"check_output",return_value=str(alien).encode()):
+            with ExitStack() as stack,self.assertRaises(ValueError):L["selected_msvc_root"](F,env,path(r"D:\owned"),stack,None,trace)
+        self.assertEqual(trace["stage"],"VS_SHAPE");self.assertEqual(trace["vsRole"],"OTHER")
+        self.assertFalse(any(event[0]=="canonical" and event[1]==alien for event in events[before:]))
     def failed_locator(*args,**kw):
         self.assertEqual(kw["stderr"],g["subprocess"].DEVNULL)
         raise g["subprocess"].CalledProcessError(1,args[0],stderr=b"PRIVATE PATH")
@@ -169,4 +185,9 @@ class TestProbe(unittest.TestCase):
     with self.assertRaises(ValueError):L["profile_environment"]({"CARGO_PROFILE_RELEASE_DEBUG":"true"})
     self.assertFalse(L["valid_root_search"]({**L["empty_root_search"](),"exactLinkerBytesMatched":True}))
     self.assertFalse(L["valid_root_search"]({**L["empty_root_search"](),"status":"INPUT_ROOTS_REFUSED"}))
+    refused={"status":"LINKER_IDENTITY_REFUSED","exactLinkerBytesMatched":False,"heldRootRoles":[],"heldSearchDirectoryCount":0}
+    self.assertTrue(L["valid_locator_evidence"]({**L["empty_locator_evidence"](),"stage":"LOCATOR_PIN","locatorSha256":"b"*64},refused))
+    self.assertFalse(L["valid_locator_evidence"]({**L["empty_locator_evidence"](),"stage":"PRIVATE"},refused))
+    self.assertFalse(L["valid_locator_evidence"]({**L["empty_locator_evidence"](),"stage":"COMPLETE"},refused))
+    self.assertFalse(L["valid_locator_evidence"]({**L["empty_locator_evidence"](),"stage":"INPUT_ROOTS"}, {**refused,"status":"INPUT_ROOTS_REFUSED","exactLinkerBytesMatched":True}))
 if __name__=="__main__":unittest.main()

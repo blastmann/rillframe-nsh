@@ -1,7 +1,7 @@
 """Dormant composite-only finite locale boundary diagnostics; standalone unchanged."""
 import hashlib,json,os,time,runpy
 from pathlib import Path
-APPROVED_COMPOSITE_BOUNDARY_SHA256=None
+APPROVED_COMPOSITE_BOUNDARY_SHA256="7be54bca0f872d77e911b5213f32c655c0a1320e1bfc9c9e2873b16a0c682119"
 PHASES=("admission","claim","layout-pin","system-path","win-bind","host-handle","runtime-bind","held-open","held-pre-meta","initial-inventory-observe","initial-inventory-mismatch","loader-envelope","held-post-meta","held-close","result-assembly","result-validation")
 CODES={phase:158+i for i,phase in enumerate(PHASES)}
 ALLOWED_ADDITION_INDEX=48

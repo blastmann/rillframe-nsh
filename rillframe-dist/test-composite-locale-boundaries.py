@@ -45,7 +45,7 @@ class Tests(unittest.TestCase):
     with patch.dict(M["actual_child"].__globals__,{"admit":lambda:None,"require_composite":lambda:None}):
         return M["actual_child"](f.L,f,f.claim,f.baseline)
  def test_dormant_and_unique_codes(self):
-    self.assertIsNone(M["APPROVED_COMPOSITE_BOUNDARY_SHA256"])
+    self.assertEqual(M["APPROVED_COMPOSITE_BOUNDARY_SHA256"],M["sha"](M["canonical"](M["policy"]())))
     with patch.dict(M["actual_child"].__globals__,{"APPROVED_COMPOSITE_BOUNDARY_SHA256":None}):
         with self.assertRaises(ValueError):M["actual_child"](None,None,None,None)
     self.assertEqual(len(set(M["CODES"].values())),len(M["PHASES"]))
@@ -63,7 +63,7 @@ class Tests(unittest.TestCase):
         with patch.dict(os.environ,env,clear=True):
             with self.assertRaises(ValueError):M["actual_child"](None,None,None,None)
             real=runpy.run_path(str(H/"windows-0111-source-first-composite.py"))
-            self.assertIsNone(real["PROBE_POLICY_SHA256"])
+            self.assertEqual(real["PROBE_POLICY_SHA256"],real["sha"](real["canonical"](real["probe_policy"]())))
             with patch.dict(real["require"].__globals__,{"PROBE_POLICY_SHA256":None}),patch.object(runpy,"run_path",return_value=real):
                 with self.assertRaises(ValueError):M["actual_child"](None,None,None,None)
         native.assert_not_called()

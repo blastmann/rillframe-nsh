@@ -7,7 +7,7 @@ from contextlib import ExitStack
 from pathlib import Path
 HERE=Path(__file__).resolve().parent
 APPROVED_PRODUCT_JOB_SHA256=None
-MANAGED_PROBE_SOURCE_SHA="5209985fff6ecb6247f9a5b4da0937e16d247fe2b51cb113523ae0d8d51e4327"
+MANAGED_PROBE_SOURCE_SHA="bf393d2407610a6e5c5d9d1265635ee04022389678c311ad4380337a8c245742"
 SEAM_SHA="428dc85514dcc6dc86622a4edb8d30ddbc4c2cd32e7e58b57a84a02164a59119"
 DEPENDENCIES={"windows-0111-owned-fixture-capture.py":"a697b8bc58c6e8804973498b27cbc11f24252b411cb522d3a31f810a3a8a8356","windows-0111-held-signature-observation.py":"db38285d102bb59c5666a70d1e92602c8613dc28decd170c034dd76cb6de812b","windows-0111-native-host-preflight.py":"1ed5197811d1447d0adc8b43df1b0d2acefa520fb9dff84ee4fc05cbdef56615","windows-0111-final-link-proof.py":"c24a79aee9a38105723e5cf6acc305738164cc5a37196eab4f483cc2d886da08"}
 HOST_RECEIPT="windows-0111-host-git-core-actual-52971651576.json"
@@ -59,6 +59,28 @@ def policy_gate(policy,env):
         need(type(n) is str and re.fullmatch(r"[a-z0-9_.-]{1,100}\.exe",n) and exact(p,"bytes sha256 signatureSha256") and type(p["bytes"]) is int and 0<p["bytes"]<=128<<20 and digest(p["sha256"]) and digest(p["signatureSha256"]),"exact product image pin")
     need({k:pins["link.exe"][k] for k in ("bytes","sha256")}=={k:policy["linker"][k] for k in ("bytes","sha256")},"exact root image pin")
     return policy
+# Failure-only public names; this is a disclosure vocabulary, not image authority.
+PUBLIC_DIAGNOSTIC_BASENAMES=frozenset(("link.exe","vctip.exe","conhost.exe","mspdbsrv.exe"))
+def validate_member_image(path,held,row,images,mismatch=None):
+    name=path.name.lower()
+    pin=images.get(name)
+    checks={"namePinned":pin is not None,"pathMatches":pin is not None and path==pin[0],
+            "heldIdentityMatches":pin is not None and held[1]==pin[1],
+            "imageShaMatches":pin is not None and row["imageSha256"]==pin[2]["sha256"],
+            "sizeMatches":pin is not None and row["size"]==pin[2]["bytes"]}
+    if not all(checks.values()):
+        if mismatch is not None:
+            # Only this already-observed private Job member. Never disclose a
+            # path, PID, arbitrary basename, native exception or process args.
+            need(not mismatch and row["role"] in ("ROOT","TOOLSET_SIBLING","OTHER_OWNED_IMAGE")
+                 and all(digest(x) for x in (row["identitySha256"],row["imageSha256"],held[1]))
+                 and type(row["size"]) is int and 0<row["size"]<=128<<20,"bounded member diagnostic")
+            mismatch["member"]={"role":row["role"],"publicBasename":name if name in PUBLIC_DIAGNOSTIC_BASENAMES else None,
+                  "basenameSha256":sha(name.encode("utf-8","surrogatepass")),
+                  "identitySha256":row["identitySha256"],"heldIdentitySha256":held[1],
+                  "imageSha256":row["imageSha256"],"size":row["size"],"checks":checks}
+        raise ValueError("unknown product member image")
+    return {**row,"signatureSha256":pin[2]["signatureSha256"]}
 class Lifetime:
     """IOCP event ledger; no sampling-only success and no unknown child."""
     def __init__(self,root,max_members):
@@ -182,7 +204,8 @@ def capture_product_link(policy,env,linker_path,role,original_argv,original_resp
 def capture_probe_fixture(env):
     return _managed_entry("probe",(env,))
 def _managed_entry(kind,args):
-    def capture_owned(policy,run_env,argv,cwd,images,api,T,linker,deadline):
+    def capture_owned(policy,run_env,argv,cwd,images,api,T,linker,deadline,*,mismatch=None):
+        need(mismatch is None or (type(mismatch) is dict and not mismatch and policy["scope"]=="EXACT_NATURAL_TINY_MANAGED_JOB_ONLY"),"fixture-only diagnostic sink")
         # Low-level scoped launch follows reviewed tiny capture: suspended root,
         # private kill-on-close Job, three explicit inherited handles, polling both
         # pipe EOFs. Product-specific NEW/EXIT IOCP evidence is mandatory.
@@ -208,9 +231,8 @@ def _managed_entry(kind,args):
         def accounting():
             info=Accounting();need(query(job,1,C.byref(info),C.sizeof(info),None),"product Job accounting");return int(info.TotalProcesses),int(info.ActiveProcesses)
         def validate_image(pid,row):
-            path,held=observer.material[pid];name=path.name.lower()
-            need(name in images and path==images[name][0] and held[1]==images[name][1] and row["imageSha256"]==images[name][2]["sha256"] and row["size"]==images[name][2]["bytes"],"unknown product member image")
-            return {**row,"signatureSha256":images[name][2]["signatureSha256"]}
+            path,held=observer.material[pid]
+            return validate_member_image(path,held,row,images,mismatch)
         try:
             job=create(None,None);need(bool(job),"product Job create")
             limits=Extended();limits.BasicLimitInformation.LimitFlags=0x2000;need(configure(job,9,C.byref(limits),C.sizeof(limits)),"product Job kill-on-close")
@@ -292,6 +314,10 @@ def _managed_entry(kind,args):
             if process is not None and process not in members.values():
                 try:close(process)
                 except Exception:ok=False
+            if mismatch is not None and "member" in mismatch:
+                # A rejected member never yields natural success. Only the
+                # existing failed-owned-Job cleanup and handle checks may attest.
+                mismatch["cleanup"]="OWNED_FAILURE_TERMINATION_AND_DRAIN_VERIFIED" if ok and assigned and not complete else "OWNED_FAILURE_CLEANUP_UNVERIFIED"
             need(ok,"product owned cleanup unverified")
 
     if kind=="product":return _capture_product_link(*args,capture_owned=capture_owned)

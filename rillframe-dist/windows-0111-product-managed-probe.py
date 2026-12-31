@@ -171,6 +171,26 @@ FAILURE_CLASSES={
 def failure_class(problem):
     # Finite reviewed labels; never export arbitrary exception text or raw paths.
     return FAILURE_CLASSES.get(str(problem),"EXACT_PROBE_STAGE_NONPASS")
+def mismatch_receipt(O,mismatch,problem):
+    # First held mismatch only. Finite schema; no expansion of image admission.
+    need(exact(mismatch,"member cleanup"),"exact mismatch diagnostic")
+    row=mismatch["member"];checks=row["checks"]
+    need(exact(row,"role publicBasename basenameSha256 identitySha256 heldIdentitySha256 imageSha256 size checks")
+         and row["role"] in ("ROOT","TOOLSET_SIBLING","OTHER_OWNED_IMAGE")
+         and (row["publicBasename"] is None or row["publicBasename"] in O["PUBLIC_DIAGNOSTIC_BASENAMES"])
+         and all(digest(row[k]) for k in ("basenameSha256","identitySha256","heldIdentitySha256","imageSha256"))
+         and type(row["size"]) is int and 0<row["size"]<=128<<20
+         and exact(checks,"namePinned pathMatches heldIdentityMatches imageShaMatches sizeMatches")
+         and all(type(b) is bool for b in checks.values()) and not all(checks.values()),"bounded held mismatch fields")
+    need(row["publicBasename"] is None or sha(row["publicBasename"].encode("utf-8"))==row["basenameSha256"],"exact public basename digest")
+    need(checks["namePinned"] or not any(checks.values()),"unknown name cannot match a pinned predicate")
+    cleanup=mismatch["cleanup"]
+    need(cleanup in ("OWNED_FAILURE_TERMINATION_AND_DRAIN_VERIFIED","OWNED_FAILURE_CLEANUP_UNVERIFIED"),"finite cleanup state")
+    need((cleanup=="OWNED_FAILURE_TERMINATION_AND_DRAIN_VERIFIED" and failure_class(problem)=="UNKNOWN_MEMBER_IMAGE")
+         or (cleanup=="OWNED_FAILURE_CLEANUP_UNVERIFIED" and failure_class(problem)=="OWNED_FAILURE_CLEANUP_UNVERIFIED"),"exact mismatch failure class")
+    result={"member":row,"cleanup":cleanup,"naturalComplete":False,"imageAdmissionAuthorized":False}
+    need(len(canonical(result))<=2048,"bounded mismatch report")
+    return result
 def run_fixture(O,env,*,capture_owned):
     # The private capture closure is created only inside owner dispatcher.
     # All material/role/recipe/source checks precede any Win32 API.
@@ -180,6 +200,7 @@ def run_fixture(O,env,*,capture_owned):
     fixture=fixture_object();obj=work/"fixture_entry.obj"
     with obj.open("xb") as f:f.write(fixture)
     row={"schema":1,"scope":"EXACT_TINY_PRODUCT_MANAGED_JOB_ONLY",**ident,"status":"NONPASS","stage":"held-input-and-images","evidenceBasis":material["evidenceBasis"],"basisSha256":material["basisSha256"],"actualNaturalComplete":False,**dict.fromkeys(NEGATIVE,False)}
+    mismatch={}
     try:
         with ExitStack() as stack:
             images,helds=hold_images(F,W,H,api,stack,linker,material)
@@ -187,7 +208,7 @@ def run_fixture(O,env,*,capture_owned):
             args=fixture_args(work)
             # Exactly the same nested natural IOCP lifecycle core as product.
             row["stage"]="natural-managed-job";row["commandDigest"]=sha(canonical(args))
-            result,stdout,stderr,members=capture_owned(material,dict(env),args,work,helds,api,T,linker,time.monotonic()+material["maxSeconds"])
+            result,stdout,stderr,members=capture_owned(material,dict(env),args,work,helds,api,T,linker,time.monotonic()+material["maxSeconds"],mismatch=mismatch)
             need(result["naturalDrain"] is result["allLifetimeMembersObserved"] is True and result["forcedTermination"] is result["controlledAuxiliaryDrain"] is False and result["stdoutEof"] is result["stderrEof"] is True and not stderr and result["rootExitCode"]==0,"strict actual natural Job nonpass")
             row["memberScope"]=natural_member_scope(result,members,material["imagePins"])
             row["stage"]="held-output-proof"
@@ -202,6 +223,11 @@ def run_fixture(O,env,*,capture_owned):
         # A finite NONPASS is not a claim that any output or child is trusted.
         row.pop("job",None);row.pop("members",None);row.pop("outputs",None);row.pop("generatedObject",None);row.pop("memberScope",None)
         row.update(status="NONPASS",actualNaturalComplete=False,failureClass=failure_class(problem),failedOwnedCleanupAuthority=False)
+        if mismatch:
+            # A malformed/incomplete diagnostic never replaces the original
+            # finite NONPASS. It also never creates any acceptance authority.
+            try:row["heldMemberMismatch"]=mismatch_receipt(O,mismatch,problem)
+            except (ValueError,KeyError,TypeError):pass
         publish(O,work,row,env);raise ValueError("managed natural fixture NONPASS") from None
     row.update(stage=None,status="ACTUAL_NATURAL_TINY_REVIEW_REQUIRED",actualNaturalComplete=True)
     publish(O,work,row,env);return row

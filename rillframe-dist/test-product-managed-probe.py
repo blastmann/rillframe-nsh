@@ -60,7 +60,7 @@ class ManagedProbe(unittest.TestCase):
  def test_same_nested_job_body_no_natural_gate_weakened(self):
     # AST positions locate the same direct nested definition; hash its exact
     # lexical source, not version-dependent ast.dump serialization of fields.
-    expected="a70636539664215de07155664e4794e9f90f4a96e5ed097f056e78870f1ac313"
+    expected="8fdaadb675e9ef09d4c7c7252a58c3bc3e4664ba35dae3eab3966f4f65d758b6"
     src=inspect.getsource(O["_managed_entry"])
     def nested_source_sha(source):
         dispatcher=ast.parse(source).body[0]
@@ -77,6 +77,64 @@ class ManagedProbe(unittest.TestCase):
         self.assertNotEqual(nested_source_sha(changed),expected)
     self.assertIn('return _capture_product_link(*args,capture_owned=capture_owned)',src);self.assertIn('return P["run_fixture"](globals(),*args,capture_owned=capture_owned)',src)
     self.assertNotIn("terminate_exact",src);self.assertNotIn("controlled_cleanup",src)
+ def test_held_member_failure_only_witness(self):
+    path=pathlib.PureWindowsPath(r"C:\MSVC\bin\link.exe")
+    pin={"bytes":3,"sha256":"a"*64,"signatureSha256":"b"*64};held=(None,"c"*64,"a"*64)
+    images={"link.exe":(path,held[1],pin)}
+    root={"role":"ROOT","identitySha256":"d"*64,"imageSha256":"a"*64,"size":3}
+    self.assertEqual(O["validate_member_image"](path,held,root,images),{**root,"signatureSha256":"b"*64})
+    for candidate,held_,row,check in ((path.with_name("vctip.exe"),held,{**root,"role":"TOOLSET_SIBLING"},"namePinned"),
+        (path.with_name("private-user-secret.exe"),held,{**root,"role":"OTHER_OWNED_IMAGE"},"namePinned"),
+        (pathlib.PureWindowsPath(r"C:\elsewhere\link.exe"),held,root,"pathMatches"),
+        (path,(None,"e"*64,"a"*64),root,"heldIdentityMatches"),
+        (path,held,{**root,"imageSha256":"f"*64},"imageShaMatches"),
+        (path,held,{**root,"size":4},"sizeMatches")):
+        sink={}
+        with self.subTest(check=check,candidate=candidate),self.assertRaisesRegex(ValueError,"unknown product member image"):O["validate_member_image"](candidate,held_,row,images,sink)
+        self.assertFalse(sink["member"]["checks"][check])
+        self.assertEqual(sink["member"]["role"],row["role"])
+        self.assertEqual(sink["member"]["identitySha256"],row["identitySha256"])
+        self.assertEqual(sink["member"]["imageSha256"],row["imageSha256"])
+        if "private-user-secret" in candidate.name:
+            self.assertIsNone(sink["member"]["publicBasename"]);self.assertNotIn(b"private-user-secret",P["canonical"](sink))
+        self.assertNotIn(str(candidate).encode(),P["canonical"](sink))
+        sink["cleanup"]="OWNED_FAILURE_TERMINATION_AND_DRAIN_VERIFIED"
+        receipt=P["mismatch_receipt"](O,sink,ValueError("unknown product member image"))
+        self.assertFalse(receipt["naturalComplete"]);self.assertFalse(receipt["imageAdmissionAuthorized"])
+        self.assertLessEqual(len(P["canonical"](receipt)),2048)
+        sink["cleanup"]="OWNED_FAILURE_CLEANUP_UNVERIFIED"
+        receipt=P["mismatch_receipt"](O,sink,ValueError("product owned cleanup unverified"))
+        self.assertEqual(receipt["cleanup"],"OWNED_FAILURE_CLEANUP_UNVERIFIED")
+        with self.assertRaises(ValueError):P["mismatch_receipt"](O,sink,ValueError("unknown product member image"))
+        with self.assertRaises(ValueError):O["validate_member_image"](candidate,held_,row,images)
+        sink["member"]["publicBasename"]="private-user-secret.exe"
+        with self.assertRaises(ValueError):P["mismatch_receipt"](O,sink,ValueError("product owned cleanup unverified"))
+    with self.assertRaises(ValueError):P["mismatch_receipt"](O,{"member":{}},ValueError("unknown product member image"))
+ def test_run_fixture_publishes_only_sanitized_nonpass_diagnostic(self):
+    import tempfile
+    from contextlib import contextmanager
+    material=P["FIXTURE_MATERIAL"];ident={"runId":42,"recipeHead":"a"*40,"recipeTree":"b"*40,"runAttempt":1}
+    with tempfile.TemporaryDirectory(prefix="rf-member-diagnostic-pure-") as tmp:
+        work=pathlib.Path(tmp).resolve();linker=work/"link.exe";observed=work/"private-unknown-tool.exe"
+        @contextmanager
+        def held(*args):yield (None,"a"*64,P["sha"](P["fixture_object"]()))
+        api=type("Synthetic",(),{"held":staticmethod(held)})()
+        captured=[]
+        def reject(*args,mismatch):
+            with self.assertRaisesRegex(ValueError,"unknown product member image"):
+                O["validate_member_image"](observed,(None,"b"*64,"c"*64),{"role":"OTHER_OWNED_IMAGE","identitySha256":"d"*64,"imageSha256":"c"*64,"size":4},{},mismatch)
+            mismatch["cleanup"]="OWNED_FAILURE_TERMINATION_AND_DRAIN_VERIFIED"
+            raise ValueError("unknown product member image")
+        replacements={"require":lambda *_:(material,ident),"source_deps":lambda *_:({"api_scope":lambda:api,"canonical":lambda p:p},{},{},{}),
+                      "locate_linker":lambda *_:linker,"create_work":lambda *_:work,"hold_images":lambda *_:({},{}),
+                      "publish":lambda _owner,_work,row,_env:captured.append(row)}
+        with unittest.mock.patch.dict(P["run_fixture"].__globals__,replacements):
+            with self.assertRaisesRegex(ValueError,"managed natural fixture NONPASS"):P["run_fixture"](O,{},capture_owned=reject)
+        self.assertEqual(len(captured),1);row=captured[0];self.assertEqual(row["status"],"NONPASS");self.assertEqual(row["failureClass"],"UNKNOWN_MEMBER_IMAGE")
+        self.assertTrue(all(row[k] is False for k in P["NEGATIVE"]));self.assertFalse(row["actualNaturalComplete"]);self.assertFalse(row["failedOwnedCleanupAuthority"])
+        self.assertFalse(row["heldMemberMismatch"]["naturalComplete"]);self.assertFalse(row["heldMemberMismatch"]["imageAdmissionAuthorized"])
+        raw=P["canonical"](row);self.assertNotIn(b"private-unknown-tool",raw);self.assertNotIn(str(work).encode(),raw)
+        self.assertFalse(any(k in row for k in ("job","members","outputs","generatedObject","memberScope")))
  def test_fixed_no_entry_fixture_and_map_contract(self):
     raw=P["fixture_object"]();self.assertEqual(raw,P["fixture_object"]())
     machine,sections,stamp,symbol_at,num_syms,opt,flags=struct.unpack_from("<HHIIIHH",raw)

@@ -244,6 +244,49 @@ class Fixture(unittest.TestCase):
                 self.assertNotIn("private/unknown",json.dumps(diag))
             diag={};X["verify_payloads"](good,parser,{"parse_rsp":parse},{},obj,d,diag)
             self.assertEqual(diag["outputCheckpoint"],"RECOVERED_ORDER");self.assertEqual(diag["responseRoles"],["OBJECT"])
+    def test_actual_prior_rsp_nonpass_only(self):
+        raw=(HERE/X["PRIOR_RSP_NONPASS"]).read_bytes();row=X["prior_rsp_nonpass"](raw,42)
+        self.assertEqual(row["diagnostic"]["outputReason"],"noncanonical linker path");self.assertFalse(row["actualFixtureComplete"]);self.assertNotIn("jobs",row)
+        self.assertEqual(row["outputCallbackFailureCleanup"],"OWNED_FAILURE_TERMINATION_AND_DRAIN_VERIFIED")
+        with self.assertRaises(ValueError):X["prior_rsp_nonpass"](raw+b"\n",42)
+        with self.assertRaises(ValueError):X["prior_rsp_nonpass"](raw,53025883414)
+    def test_finite_rsp_lexical_roles_no_raw_access_or_admission(self):
+        obj=r"C:\owned\fixture_entry.obj";nat=r"C:\toolchain\intrinsic.natvis";known={"FIXTURE_OBJ":obj,"DEBUGGER_INTRINSIC":nat}
+        values=[obj,obj.lower(),r"\\?\C:\owned\fixture_entry.obj",obj.replace("\\","/"),"fixture_entry.obj",r".\fixture_entry.obj","/NATVIS:"+nat,'/NATVIS:"'+nat+'"',r"\\server\share\private.obj",r"\\.\C:\owned\fixture_entry.obj",r"C:\private\secret.lib",r"C:\owned\..\fixture_entry.obj",r"C:\owned\NUL.obj"]
+        raw=b"\xff\xfe"+("\r\n".join('"'+v+'"' for v in values)+"\r\n").encode("utf-16-le")
+        parser=O["load_exact"](X["RSP_SOURCE"],X["RSP_SHA"])["parse_rsp"]
+        with unittest.mock.patch("pathlib.Path.open",side_effect=AssertionError("must not open arbitrary path")):
+            projection=X["rsp_grammar_projection"](raw,known)
+        self.assertFalse(projection["authority"]);self.assertEqual(projection["encoding"],"UTF16_LE_BOM");rows=projection["rows"];self.assertEqual([r["index"] for r in rows],list(range(len(values))))
+        self.assertEqual([(r["knownRole"],r["knownMatch"]) for r in rows[:8]],[("FIXTURE_OBJ","EXACT_LEXICAL"),("FIXTURE_OBJ","CASE_ONLY_LEXICAL"),("FIXTURE_OBJ","EXTENDED_PREFIX_LEXICAL"),("FIXTURE_OBJ","FORWARD_SLASH_LEXICAL"),("FIXTURE_OBJ","BASENAME_ONLY_NOT_IDENTITY"),("FIXTURE_OBJ","DOT_LEAF_NOT_IDENTITY"),("DEBUGGER_INTRINSIC","EXACT_LEXICAL"),("DEBUGGER_INTRINSIC","QUOTED_OPERAND_LEXICAL")])
+        self.assertEqual(rows[6]["optionRole"],"NATVIS");self.assertIn("EXTRA_COLON",rows[6]["rawTokenFailedChecks"]);self.assertEqual(rows[6]["failedChecks"],[])
+        self.assertEqual(rows[8]["pathShape"],"UNC");self.assertEqual(rows[9]["pathShape"],"DEVICE");self.assertEqual(rows[10]["knownRole"],"OTHER");self.assertEqual(rows[10]["suffixRole"],"LIB")
+        self.assertIn("DOT_SEGMENT",rows[11]["failedChecks"]);self.assertIn("DEVICE_STEM",rows[12]["failedChecks"])
+        rendered=json.dumps(projection)
+        for private in ("owned","toolchain","secret","server","private","fixture_entry","intrinsic.natvis"):self.assertNotIn(private,rendered)
+        self.assertEqual(parser(('"' + obj + '"\r\n').encode()),[obj])
+        for alias in (values[2],values[3],values[4],values[6],values[7],values[8],values[9],values[11],values[12]):
+            with self.subTest(alias=alias),self.assertRaises(ValueError):parser(('"' + alias + '"\r\n').encode())
+    def test_rsp_projection_bounds_quote_and_encoding(self):
+        known={"FIXTURE_OBJ":r"C:\owned\fixture_entry.obj"}
+        result=X["rsp_grammar_projection"](b"\xef\xbb\xbf"+b'"C:\\owned\\fixture_entry.obj"\n"bad\nnoquote\n',known)
+        self.assertEqual(result["encoding"],"UTF8_BOM");self.assertEqual(result["rows"][0]["quoteShape"],"PAIRED");self.assertEqual(result["rows"][1]["quoteShape"],"INCOMPLETE_OR_NONE")
+        bad=X["rsp_grammar_projection"](b"\xff\xfe\x01",known);self.assertEqual(bad["status"],"DECODE_REFUSED");self.assertFalse(bad["authority"])
+        bound=X["rsp_grammar_projection"]((b'"secret"\n')*40,{})
+        self.assertEqual(bound["rowCount"],40);self.assertEqual(len(bound["rows"]),32);self.assertTrue(bound["truncated"]);self.assertNotIn("secret",json.dumps(bound))
+        with self.assertRaises(ValueError):X["rsp_grammar_projection"](b"x",{"arbitrary/path":"C:/secret"})
+    def test_diagnostic_projection_does_not_change_strict_rsp_gate(self):
+        obj=pathlib.PureWindowsPath("C:/owned/fixture_entry.obj");d=pathlib.PureWindowsPath("C:/owned/fixture.def");nat=r"C:\toolchain\intrinsic.natvis"
+        good={"implib":b"!<arch>\n","exp":b"d\x86"+bytes(18),"dll":dll(),"pdb":pdb(),"map":b"fixture map","rsp":('"/NATVIS:'+nat+'"\r\n').encode()}
+        parser={"pe_identity":D.pe_identity,"pdb_identity":D.pdb_identity}
+        R=O["load_exact"](X["RSP_SOURCE"],X["RSP_SHA"])
+        diag={}
+        with unittest.mock.patch.dict(X["verify_payloads"].__globals__,{"verify_dll_map":lambda *_:None}):
+            with self.assertRaisesRegex(ValueError,"noncanonical linker path"):
+                X["verify_payloads"](good,parser,R,{},obj,d,diag,{"FIXTURE_OBJ":str(obj),"DEBUGGER_INTRINSIC":nat})
+        self.assertEqual(diag["outputCheckpoint"],"RSP_PARSE")
+        self.assertFalse(diag["rspGrammarProjection"]["authority"])
+        self.assertEqual(diag["rspGrammarProjection"]["rows"][0]["knownRole"],"DEBUGGER_INTRINSIC")
     def test_legacy_capture_body_only_cleanup_diagnostic_clause(self):
         import ast
         source=(HERE/"windows-0111-product-owned-link.py").read_text()

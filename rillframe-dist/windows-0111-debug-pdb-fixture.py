@@ -1,5 +1,5 @@
 """Exact two-link tiny debug fixture only. Never a product replay or rights proof."""
-import hashlib,itertools,json,os,re,struct,subprocess,time
+import hashlib,itertools,json,os,re,struct,subprocess,time,unicodedata
 from contextlib import ExitStack
 from pathlib import Path
 HERE=Path(__file__).resolve().parent
@@ -7,6 +7,8 @@ RECEIPT="windows-0111-root-linker-profile-actual-53020011732.json"
 RECEIPT_SHA="329146df495ed31a50604366f7f74ece0babac3aaf5eb0368dc47ae22af785aa"
 PRIOR_NONPASS="windows-0111-debug-pdb-fixture-actual-nonpass-53023783115.json"
 PRIOR_NONPASS_SHA="852bd3f1d11ff87de8c061b011f0d7e6c5047297f5d666844f159cc874b75373"
+PRIOR_RSP_NONPASS="windows-0111-debug-pdb-rsp-nonpass-53025883414.json"
+PRIOR_RSP_NONPASS_SHA="6f5c10db4c2308da47282bb5521d8e29543f194d20e433cea84a7f0b3d3a1fd6"
 PROFILE_SOURCE="windows-0111-root-linker-env-probe.py"
 PROFILE_SHA="b05ec13917012a038391fd2521aee83e8cf04e558553734a0a2e537ed0d18fb2"
 IDENTITY_SOURCE="windows_0111_debug_pdb_identity.py"
@@ -50,6 +52,14 @@ def prior_nonpass(raw,current_run):
     need(row["status"]=="NONPASS" and row["stage"]=="FIRST_JOB" and row["failureClass"]=="EXACT_PROBE_STAGE_NONPASS" and row["diagnostic"]=={"presentOutputRoles":sorted(FILES),"unknownOutputCount":0} and "jobs" not in row and all(row[k] is False for k in ("actualFixtureComplete","actualProductProofVerified","candidateLoaded","cargoInvoked","productInputsUsed","productReplayQualified","publicationAllowed","releaseAuthorized","rightsApproved")),"EXACT_PRIOR_SIX_NAMES_NOT_HELD_PROOF")
     return row
 
+def prior_rsp_nonpass(raw,current_run):
+    need(type(raw) is bytes and sha(raw)==PRIOR_RSP_NONPASS_SHA,"EXACT_PRIOR_RSP_NONPASS")
+    row=json.loads(raw)
+    need(raw==canonical(row) and row["recipeHead"]=="d68c357e56af8c347bad17add0082437b1e688bb" and row["recipeTree"]=="bcef4fbe8f7909d25e76624ae3be182c8435619a" and row["runId"]==53025883414!=current_run and row["runAttempt"]==1 and row["profileReceiptSha256"]==RECEIPT_SHA and row["priorFixtureNonpassSha256"]==PRIOR_NONPASS_SHA,"EXACT_PRIOR_RSP_NONPASS_ORIGIN")
+    diag=row["diagnostic"]
+    need(row["status"]=="NONPASS" and row["stage"]=="FIRST_JOB" and row["failureClass"]=="EXACT_PROBE_STAGE_NONPASS" and diag["outputCheckpoint"]=="RSP_PARSE" and diag["outputReason"]=="noncanonical linker path" and diag["presentOutputRoles"]==sorted(FILES) and diag["unknownOutputCount"]==0 and set(diag["observedHeldByteDigests"])==set(FILES) and row["outputCallbackFailureCleanup"]=="OWNED_FAILURE_TERMINATION_AND_DRAIN_VERIFIED" and "jobs" not in row and all(row[k] is False for k in ("actualFixtureComplete","actualProductProofVerified","candidateLoaded","cargoInvoked","productInputsUsed","productReplayQualified","publicationAllowed","releaseAuthorized","rightsApproved")),"EXACT_PRIOR_RSP_FAILURE_NOT_PRODUCT_PROOF")
+    return row
+
 def require(O,M,env):
     need(os.name=="nt" and "RF_PRODUCT_LINK_JOB_POLICY_JSON" not in env and env.get(MODE)==ROLE and all(env.get(k,"false")=="false" for k in ("RF_PRODUCT_FULLPATH_REPLAY_0111","RF_STANDARD_USER_NATIVE_0111","RF_EXACT_SOURCE_FIRST_LAYOUT_0111","RF_NATIVE_0111","RF_NATIVE_HOST_0111","RF_NATIVE_BASELINE_0111","RF_STANDARD_USER_PREFLIGHT_0111","RF_STANDARD_USER_CPWL_0111","RF_LINK_FORMAT_FIXTURE_0111","RF_COMPOSITE_LAYOUT_PROBE_0111","RF_STANDARD_USER_LOCALE_LOADER_PROBE_0111","RF_SOURCE_COMPILE_DIAGNOSTIC_0111")),"EXCLUSIVE_DEBUG_FIXTURE_ROLE")
     need(all(env.get(k)==v for k,v in {"GITHUB_ACTIONS":"true","RUNNER_ENVIRONMENT":"github-hosted","RUNNER_OS":"Windows","GITHUB_REPOSITORY":"blastmann/rillframe-nsh","GITHUB_REF":"refs/heads/dot/windows-0111-notice-candidate-intake","GITHUB_WORKFLOW_REF":"blastmann/rillframe-nsh/.github/workflows/rillframe-windows-desktop-release-r2.yml@refs/heads/dot/windows-0111-notice-candidate-intake","GITHUB_EVENT_NAME":"workflow_dispatch","GITHUB_RUN_ATTEMPT":"1"}.items()),"EXACT_HOSTED_DEBUG_FIXTURE")
@@ -62,11 +72,11 @@ def require(O,M,env):
     need(git("rev-parse","HEAD")==h and git("rev-parse","HEAD^{tree}")==t,"EXACT_DEBUG_CHECKOUT")
     O["immutable_git_object"](git,"commit",h);O["immutable_git_object"](git,"tree",t)
     Ctl=O["load_exact"]("windows-0111-product-controlled-evidence.py",O["CONTROLLED_LEAF_SHA"])
-    tracked=("windows-0111-product-controlled-evidence.py",Ctl["RECEIPT"],PRIOR_NONPASS,Path(__file__).name,MANAGED_SOURCE,M["OWNER"],RECEIPT,PROFILE_SOURCE,IDENTITY_SOURCE,RSP_SOURCE,M["CALLER"],M["FORMAT_SOURCE"],M["TINY"],M["NATIVE_POLICY_FILE"],O["HOST_RECEIPT"],M["CONHOST_PRIOR"],M["CONHOST_MISMATCH"],M["CONHOST_SIGNED"],M["CONTROLLED_DEADLINE_RECEIPT"])
+    tracked=("windows-0111-product-controlled-evidence.py",Ctl["RECEIPT"],PRIOR_NONPASS,PRIOR_RSP_NONPASS,Path(__file__).name,MANAGED_SOURCE,M["OWNER"],RECEIPT,PROFILE_SOURCE,IDENTITY_SOURCE,RSP_SOURCE,M["CALLER"],M["FORMAT_SOURCE"],M["TINY"],M["NATIVE_POLICY_FILE"],O["HOST_RECEIPT"],M["CONHOST_PRIOR"],M["CONHOST_MISMATCH"],M["CONHOST_SIGNED"],M["CONTROLLED_DEADLINE_RECEIPT"])
     for name in tracked:
         need((HERE/name).read_bytes()==O["immutable_git_object"](git,"blob",git("rev-parse",h+":rillframe-dist/"+name)),"EXACT_TRACKED_DEBUG_SOURCE")
     P=O["load_exact"](PROFILE_SOURCE,PROFILE_SHA)
-    row=basis((HERE/RECEIPT).read_bytes(),P,int(run));prior_nonpass((HERE/PRIOR_NONPASS).read_bytes(),int(run))
+    row=basis((HERE/RECEIPT).read_bytes(),P,int(run));prior_nonpass((HERE/PRIOR_NONPASS).read_bytes(),int(run));prior_rsp_nonpass((HERE/PRIOR_RSP_NONPASS).read_bytes(),int(run))
     need(row["locatorEvidence"]["linker"]=={k:material["linker"][k] for k in ("bytes","sha256")} and row["locatorEvidence"]["configSha256"]==M["tiny_reference"]()["toolsetConfigSha256"],"EXACT_CURRENT_TOOLCHAIN_BASIS")
     M["signed_console_evidence"](O,material);M["require_controlled_deadline"](material,int(run))
     expected_images={**material["imagePins"],"conhost.exe":{k:material["systemConsole"][k] for k in ("bytes","sha256","signatureSha256")}}
@@ -186,7 +196,78 @@ def collect_outputs(directory,key,outputs,F,api,stack,diagnostic):
     need(set(files)==set(FILES) and len(observed)==len(FILES),"EXACT_HELD_OUTPUT")
     return files
 
-def verify_payloads(files,D,R,Fmt,obj,definition,diagnostic):
+RSP_PROJECTION_ROWS=32
+RSP_KNOWN_ROLES=frozenset(("FIXTURE_OBJ","FIXTURE_DEF","DEBUGGER_INTRINSIC","DEBUGGER_LIBALLOC","DEBUGGER_LIBCORE","DEBUGGER_LIBSTD","OUTPUT_DLL","OUTPUT_MAP","OUTPUT_RSP","OUTPUT_IMPLIB","OUTPUT_EXP","OUTPUT_PDB"))
+RSP_OPTION_ROLES=("/NATVIS:","/DEF:","/PDB:","/PDBALTPATH:","/OUT:","/IMPLIB:","/MAP:","/LIBPATH:","/LINKREPROFULLPATHRSP:")
+RSP_SUFFIX_ROLES={".obj":"OBJ",".o":"OBJ",".lib":"LIB",".rlib":"RLIB",".def":"DEF",".exp":"EXP",".natvis":"NATVIS",".pdb":"PDB",".dll":"DLL",".map":"MAP",".rsp":"RSP",".res":"RES"}
+
+def rsp_lexical_shape(value):
+    # Mirror only the existing strict path-literal predicates as a diagnostic
+    # projection. No normalization, path access or new parser admission.
+    checks=[]
+    if not 4<=len(value)<=32760:checks.append("LENGTH")
+    if re.fullmatch(r"[A-Za-z]:\\[^\\]+(?:\\[^\\]+)*",value) is None:checks.append("DRIVE_FORM")
+    if any(ord(c)<32 or ord(c)==127 or unicodedata.category(c).startswith("C") for c in value):checks.append("CONTROL")
+    if any(c in '/"<>|?*' for c in value):checks.append("FORBIDDEN_CHARACTER")
+    if ":" in value[2:]:checks.append("EXTRA_COLON")
+    if any(p in (".","..") for p in value.split("\\")):checks.append("DOT_SEGMENT")
+    if any(p.endswith(("."," ")) and p not in (".","..") for p in value[3:].split("\\")):checks.append("AMBIGUOUS_END")
+    if value.upper().startswith("\\\\?\\UNC\\"):shape="EXTENDED_UNC"
+    elif value.startswith("\\\\?\\"):shape="EXTENDED_PREFIX"
+    elif value.startswith(("\\\\.\\","\\??\\")):shape="DEVICE"
+    elif value.startswith("\\\\"):shape="UNC"
+    elif re.match(r"^[A-Za-z]:\\",value):shape="DRIVE_ABSOLUTE"
+    elif re.match(r"^[A-Za-z]:/",value):shape="FORWARD_SLASH_DRIVE"
+    elif re.match(r"^[A-Za-z]:",value):shape="DRIVE_RELATIVE"
+    elif value.startswith(("/","-")):shape="OPTION_OR_ABSOLUTE_SLASH"
+    elif value.startswith("\\"):shape="ROOT_RELATIVE"
+    else:shape="RELATIVE_OR_OTHER"
+    if any(p.split(".",1)[0].upper() in {"CON","PRN","AUX","NUL","CLOCK$","CONIN$","CONOUT$"} or re.fullmatch(r"(?:COM|LPT)[1-9¹²³]",p.split(".",1)[0].upper()) for p in value[3:].split("\\")):checks.append("DEVICE_STEM")
+    return shape,checks
+
+def rsp_grammar_projection(raw,known):
+    # Known is a fixed typed role -> exact string of an already-held fixture
+    # input or output. No file is opened or resolved by this projection.
+    need(type(known) is dict and set(known)<=RSP_KNOWN_ROLES and all(type(v) is str and 4<=len(v)<=32760 for v in known.values()) and len({v.casefold() for v in known.values()})==len(known),"EXACT_TYPED_RSP_PROJECTION")
+    base={"authority":False,"encoding":"NOT_DECODED","rowCount":0,"rows":[],"truncated":False,"status":"DECODE_REFUSED"}
+    if type(raw) is not bytes or not 0<len(raw)<=CAPS["rsp"]:return base
+    try:
+        if raw.startswith(b"\xff\xfe"):encoding="UTF16_LE_BOM";value=raw[2:].decode("utf-16-le","strict")
+        elif raw.startswith(b"\xef\xbb\xbf"):encoding="UTF8_BOM";value=raw[3:].decode("utf-8","strict")
+        else:encoding="ASCII";value=raw.decode("ascii","strict")
+    except UnicodeError:return base
+    base["encoding"]=encoding
+    lines=value.replace("\r\n","\n").split("\n")
+    if lines and lines[-1]=="":lines.pop()
+    base.update(rowCount=len(lines),truncated=len(lines)>RSP_PROJECTION_ROWS,status="LEXICAL_ROWS_OBSERVED")
+    for i,line in enumerate(lines[:RSP_PROJECTION_ROWS]):
+        quoted=len(line)>=2 and line.startswith('"') and line.endswith('"')
+        quote="PAIRED" if quoted and '"' not in line[1:-1] else "PAIRED_WITH_INTERNAL_QUOTE" if quoted else "INCOMPLETE_OR_NONE"
+        raw_token=line[1:-1] if quoted else line
+        raw_shape,raw_checks=rsp_lexical_shape(raw_token)
+        operand=raw_token
+        option="NONE"
+        for prefix in RSP_OPTION_ROLES:
+            if operand.upper().startswith(prefix):
+                option=prefix[1:-1];operand=operand[len(prefix):];break
+            if operand.upper().startswith("-"+prefix[1:]):
+                option=prefix[1:-1]+"_DASH";operand=operand[len(prefix):];break
+        if option=="NONE" and operand.startswith(("/","-")):option="OTHER"
+        shape,checks=rsp_lexical_shape(operand)
+        role="OTHER";match="NONE"
+        for key,exact in known.items():
+            if operand==exact:role,match=key,"EXACT_LEXICAL";break
+            if operand.casefold()==exact.casefold():role,match=key,"CASE_ONLY_LEXICAL";break
+            if operand=="\\\\?\\"+exact:role,match=key,"EXTENDED_PREFIX_LEXICAL";break
+            if operand==exact.replace("\\","/"):role,match=key,"FORWARD_SLASH_LEXICAL";break
+            if operand=='"'+exact+'"':role,match=key,"QUOTED_OPERAND_LEXICAL";break
+            if operand==exact.rsplit("\\",1)[-1]:role,match=key,"BASENAME_ONLY_NOT_IDENTITY";break
+            if operand==".\\"+exact.rsplit("\\",1)[-1]:role,match=key,"DOT_LEAF_NOT_IDENTITY";break
+        suffix=next((label for tail,label in RSP_SUFFIX_ROLES.items() if operand.casefold().endswith(tail)),"OTHER")
+        base["rows"].append({"index":i,"quoteShape":quote,"optionRole":option,"rawTokenShape":raw_shape,"rawTokenFailedChecks":raw_checks,"pathShape":shape,"failedChecks":checks,"knownRole":role,"knownMatch":match,"suffixRole":suffix,"characterCount":min(len(operand),32761)})
+    return base
+
+def verify_payloads(files,D,R,Fmt,obj,definition,diagnostic,known=None):
     output_checkpoint(diagnostic,"IMPLIB_ARCHIVE")
     need(files["implib"].startswith(b"!<arch>\n"),"EXACT_IMPLIB_ARCHIVE")
     output_checkpoint(diagnostic,"EXP_COFF")
@@ -195,7 +276,9 @@ def verify_payloads(files,D,R,Fmt,obj,definition,diagnostic):
     output_checkpoint(diagnostic,"PDB_MSF_INFO");pdb=D["pdb_identity"](files["pdb"])
     output_checkpoint(diagnostic,"PDB_IDENTITY_MATCH");need(pe==pdb,"PDB_CODEVIEW_MISMATCH")
     output_checkpoint(diagnostic,"DLL_EXPORT_MAP");verify_dll_map(files["dll"],files["map"],Fmt)
-    output_checkpoint(diagnostic,"RSP_PARSE");rows=R["parse_rsp"](files["rsp"])
+    output_checkpoint(diagnostic,"RSP_PARSE")
+    if known is not None:diagnostic["rspGrammarProjection"]=rsp_grammar_projection(files["rsp"],known)
+    rows=R["parse_rsp"](files["rsp"])
     output_checkpoint(diagnostic,"RECOVERED_ORDER");recovered_roles(rows,obj,definition,diagnostic)
 
 def callback_cleanup_projection(mismatch):
@@ -214,7 +297,7 @@ def run_fixture(O,env,*,capture_owned):
     obj=work/"fixture_entry.obj";definition=work/"fixture.def";argument=work/"second-link-arguments.rsp"
     for path,raw in ((obj,M["fixture_object"]()),(definition,DEF)):
         with path.open("xb") as out:out.write(raw)
-    row={"schema":1,"scope":"EXACT_TINY_DEBUG_PDB_TWO_LINK_OBSERVATION_ONLY",**ident,"status":"NONPASS","stage":"HELD_TOOLCHAIN","profileReceiptSha256":RECEIPT_SHA,"priorFixtureNonpassSha256":PRIOR_NONPASS_SHA,**dict.fromkeys(M["NEGATIVE"],False),"productReplayQualified":False,"publicationAllowed":False,"actualFixtureComplete":False}
+    row={"schema":1,"scope":"EXACT_TINY_DEBUG_PDB_TWO_LINK_OBSERVATION_ONLY",**ident,"status":"NONPASS","stage":"HELD_TOOLCHAIN","profileReceiptSha256":RECEIPT_SHA,"priorFixtureNonpassSha256":PRIOR_NONPASS_SHA,"priorRspNonpassSha256":PRIOR_RSP_NONPASS_SHA,**dict.fromkeys(M["NEGATIVE"],False),"productReplayQualified":False,"publicationAllowed":False,"actualFixtureComplete":False}
     mismatch={};phase="FIRST_JOB";diagnostic={}
     try:
         with ExitStack() as stack:
@@ -260,11 +343,12 @@ def run_fixture(O,env,*,capture_owned):
                     return fresh["vctip.exe"]
             outputs={};jobs={};raws={}
             def verify(directory,key):
-                for field in ("observedHeldByteDigests","outputReason","presentOutputRoles","unknownOutputCount","responseInputCount","responseRoles","responseRolesTruncated"):
+                for field in ("observedHeldByteDigests","outputReason","presentOutputRoles","unknownOutputCount","responseInputCount","responseRoles","responseRolesTruncated","rspGrammarProjection"):
                     diagnostic.pop(field,None)
                 output_checkpoint(diagnostic,"CHECK_INPUTS");check_inputs()
                 files=collect_outputs(directory,key,outputs,F,api,stack,diagnostic)
-                verify_payloads(files,D,R,Fmt,obj,definition,diagnostic)
+                known={"FIXTURE_OBJ":str(obj),"FIXTURE_DEF":str(definition),**{"DEBUGGER_"+p.name.split(".")[0].upper():str(p) for p in natvis},**{"OUTPUT_"+k.upper():str(directory/n) for k,n in FILES.items()}}
+                verify_payloads(files,D,R,Fmt,obj,definition,diagnostic,known)
                 output_checkpoint(diagnostic,"HELD_OUTPUT_STABILITY")
                 if key in raws:need(raws[key]==files,"EXACT_HELD_OUTPUT_CHANGED")
                 raws[key]=files;output_checkpoint(diagnostic,"COMPLETE")

@@ -1,0 +1,79 @@
+name: Upstream QuickJS 0.15.5 macro ordering reproduction
+on:
+  push:
+    branches: [codex/upstream-quickjs-0155-repro]
+    paths:
+      - '.github/workflows/upstream-quickjs-0155-repro.yml'
+permissions:
+  contents: read
+jobs:
+  reproduce:
+    if: github.repository == 'blastmann/rillframe-nsh'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    env:
+      RUSTUP_TOOLCHAIN: '1.99.1'
+      CARGO_BUILD_JOBS: '4'
+      CARGO_INCREMENTAL: '0'
+      CARGO_PROFILE_DEV_DEBUG: '0'
+    steps:
+      - name: Reproduce official macro token order using the exact published dependency
+        shell: bash
+        run: |
+          set -euo pipefail
+          rustup toolchain install "$RUSTUP_TOOLCHAIN" --profile minimal
+          rustc --version
+          mkdir -p "$RUNNER_TEMP/quickjs-order-probe/src"
+          cd "$RUNNER_TEMP/quickjs-order-probe"
+          cat > Cargo.toml <<'EOF'
+          [package]
+          name = "probe"
+          version = "0.1.0"
+          edition = "2021"
+          [dependencies]
+          rquickjs = { package = "quickjs-jit", version = "=0.15.5", default-features = false, features = ["std", "macro"] }
+          EOF
+          cat > src/lib.rs <<'EOF'
+          #[rquickjs::module]
+          mod ordering {
+              pub const PROBE_ALPHA: u32 = 1;
+              pub const PROBE_BRAVO: u32 = 2;
+              pub const PROBE_CHARLIE: u32 = 3;
+              pub const PROBE_DELTA: u32 = 4;
+              pub const PROBE_ECHO: u32 = 5;
+              pub const PROBE_FOXTROT: u32 = 6;
+              pub const PROBE_GOLF: u32 = 7;
+              pub const PROBE_HOTEL: u32 = 8;
+          }
+          EOF
+          cargo generate-lockfile
+          python3 - <<'PY'
+          import tomllib
+          lock = tomllib.load(open("Cargo.lock", "rb"))
+          row = next(p for p in lock["package"] if p["name"] == "quickjs-jit-macro")
+          assert row["version"] == "0.15.5"
+          assert row["checksum"] == "30f1ffae2df36220c7b5c319b425814ca0b153b63b3386df11751ea5d52f0ec1"
+          print("Macro pin:", row["version"], row["checksum"])
+          PY
+          cargo fetch --locked
+          sha256sum Cargo.toml Cargo.lock src/lib.rs
+          for i in $(seq 1 6); do
+            # -Zunpretty prints the actual procedural macro output. Bootstrap is
+            # restricted to this disposable fixture crate for the diagnostic.
+            # The unique metadata flag forces a new rustc process.
+            RUSTC_BOOTSTRAP=probe cargo rustc --locked --offline --lib -- -Zunpretty=expanded -C "metadata=order_probe_${i}" > "expanded-$i.rs"
+          done
+          python3 - <<'PY'
+          import pathlib, re
+          expected = {"PROBE_" + n for n in ("ALPHA","BRAVO","CHARLIE","DELTA","ECHO","FOXTROT","GOLF","HOTEL")}
+          orders = set()
+          for p in sorted(pathlib.Path(".").glob("expanded-*.rs")):
+              order = tuple(re.findall(r'_declare\s*\.\s*declare\s*\(\s*"(PROBE_[A-Z]+)"', p.read_text()))
+              assert len(order) == len(expected) and set(order) == expected, (p, order)
+              print(p.name, " -> ".join(order))
+              orders.add(order)
+          assert len(list(pathlib.Path(".").glob("expanded-*.rs"))) == 6
+          print("Distinct actual module declaration orders:", len(orders))
+          print("REPRODUCED_RANDOMIZED_MODULE_ORDER" if len(orders) > 1 else "NOT_REPRODUCED")
+          PY
+          sha256sum Cargo.toml Cargo.lock src/lib.rs

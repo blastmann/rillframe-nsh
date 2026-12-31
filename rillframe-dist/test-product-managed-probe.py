@@ -58,10 +58,24 @@ class ManagedProbe(unittest.TestCase):
             with self.assertRaisesRegex(ValueError,"exclusive product role"):O["capture_product_link"](*([policy,mixed,None,"bad"]+[None]*16))
         native.assert_not_called()
  def test_same_nested_job_body_no_natural_gate_weakened(self):
-    dispatcher=ast.parse(inspect.getsource(O["_managed_entry"]));inner=next(n for n in ast.walk(dispatcher) if isinstance(n,ast.FunctionDef) and n.name=="capture_owned")
-    actual=hashlib.sha256(ast.dump(ast.Module(inner.body,[]),include_attributes=False).encode()).hexdigest()
-    self.assertEqual(actual,"0f4b7ee49a867a527725009a993811d3bd4a615af6af1a40e42d40f8d4c4e751")
-    src=inspect.getsource(O["_managed_entry"]);self.assertIn('return _capture_product_link(*args,capture_owned=capture_owned)',src);self.assertIn('return P["run_fixture"](globals(),*args,capture_owned=capture_owned)',src)
+    # AST positions locate the same direct nested definition; hash its exact
+    # lexical source, not version-dependent ast.dump serialization of fields.
+    expected="a70636539664215de07155664e4794e9f90f4a96e5ed097f056e78870f1ac313"
+    src=inspect.getsource(O["_managed_entry"])
+    def nested_source_sha(source):
+        dispatcher=ast.parse(source).body[0]
+        inner=[n for n in dispatcher.body if isinstance(n,ast.FunctionDef) and n.name=="capture_owned"]
+        self.assertEqual(len(inner),1)
+        segment=ast.get_source_segment(source,inner[0])
+        self.assertIsNotNone(segment)
+        return hashlib.sha256(segment.encode("utf-8")).hexdigest()
+    # A version-specific serializer is deliberately unavailable here.
+    with unittest.mock.patch.object(ast,"dump",side_effect=AssertionError("must not serialize AST")):
+        self.assertEqual(nested_source_sha(src),expected)
+        self.assertEqual(src.count("term(job,1)"),1)
+        changed=src.replace("term(job,1)","term(job,0)")
+        self.assertNotEqual(nested_source_sha(changed),expected)
+    self.assertIn('return _capture_product_link(*args,capture_owned=capture_owned)',src);self.assertIn('return P["run_fixture"](globals(),*args,capture_owned=capture_owned)',src)
     self.assertNotIn("terminate_exact",src);self.assertNotIn("controlled_cleanup",src)
  def test_fixed_no_entry_fixture_and_map_contract(self):
     raw=P["fixture_object"]();self.assertEqual(raw,P["fixture_object"]())

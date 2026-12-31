@@ -317,11 +317,31 @@ class Producer(unittest.TestCase):
         eval(expression, scope, {"version": f"nsh 0.11.1 ({SHA[:7]})", "head": SHA})
         with self.assertRaises(ValueError):
             eval(expression, scope, {"version": f'nsh 0.11.1 ({M["SOURCE"][:7]})', "head": SHA})
-        env, = [node for node in ast.walk(main) if isinstance(node, ast.Assign)
-                and any(isinstance(target, ast.Name) and target.id == "env" for target in node.targets)
-                and isinstance(node.value, ast.Call)]
+        assignments = [node for node in ast.walk(main) if isinstance(node, ast.Assign)
+                       and any(isinstance(target, ast.Name) and target.id == "env" for target in node.targets)]
+        def is_dict_from(node, source):
+            return (isinstance(node.value, ast.Call) and isinstance(node.value.func, ast.Name)
+                    and node.value.func.id == "dict" and len(node.value.args) == 1
+                    and ast.dump(node.value.args[0]) == ast.dump(ast.parse(source, mode="eval").body))
+        env, = [node for node in assignments if is_dict_from(node, "os.environ")]
         self.assertTrue(any(keyword.arg == "NSH_CHANNEL" and isinstance(keyword.value, ast.Constant)
                             and keyword.value.value == "stable" for keyword in env.value.keywords))
+        product_env, = [node for node in assignments if is_dict_from(node, "env")]
+        self.assertEqual(len(assignments), 2)
+        self.assertEqual([keyword.arg for keyword in product_env.value.keywords],
+                         ["RF_PRODUCT_SOURCE_FIRST_SHA256"])
+        self.assertEqual(ast.dump(product_env.value.keywords[0].value),
+                         ast.dump(ast.parse('product_source["proof"]["receiptSha256"]', mode="eval").body))
+        product_if, = [node for node in ast.walk(main) if isinstance(node, ast.If)
+                       and product_env in node.body]
+        self.assertEqual(ast.dump(product_if.test), ast.dump(ast.parse("product_mode", mode="eval").body))
+        fixture, = [node for node in ast.walk(main) if isinstance(node, ast.Call)
+                    and node.args and isinstance(node.args[0], ast.List)
+                    and any(isinstance(item, ast.Constant) and item.value == "build" for item in node.args[0].elts)
+                    and ast.dump(node.args[0].elts[0]) == ast.dump(ast.parse("str(cli)", mode="eval").body)]
+        self.assertTrue(env.lineno < gate.lineno < fixture.lineno < product_env.lineno)
+        self.assertTrue(any(keyword.arg == "env" and isinstance(keyword.value, ast.Name)
+                            and keyword.value.id == "env" for keyword in fixture.keywords))
 
     def test_resealed_fixture_compiler_identity_stays_recipe_bound(self):
         paths = {"require_no_private_paths": lambda raw: None}

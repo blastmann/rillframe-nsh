@@ -79,6 +79,10 @@ X=runpy.run_path(str(HERE/"windows-0111-debug-pdb-fixture.py"))
 M=runpy.run_path(str(HERE/"windows-0111-product-managed-probe.py"))
 O=runpy.run_path(str(HERE/"windows-0111-product-owned-link.py"))
 P=runpy.run_path(str(HERE/"windows-0111-root-linker-env-probe.py"))
+def typed_tokens(obj,definition,natvis):
+    return ["/NATVIS:"+str(p) for p in natvis]+["/DEF:"+str(definition),str(obj)]
+def typed_raw(obj,definition,natvis):
+    return X["response_bytes"](typed_tokens(obj,definition,natvis))
 class Fixture(unittest.TestCase):
     def test_basis_actual_and_fail_closed(self):
         raw=(HERE/X["RECEIPT"]).read_bytes()
@@ -92,8 +96,14 @@ class Fixture(unittest.TestCase):
         self.assertEqual(row["diagnostic"],{"presentOutputRoles":sorted(X["FILES"]),"unknownOutputCount":0})
         with self.assertRaises(ValueError):X["prior_nonpass"](raw+b"\n",42)
         with self.assertRaises(ValueError):X["prior_nonpass"](raw,53023783115)
+    def test_actual_prior_grammar_witness(self):
+        raw=(HERE/X["PRIOR_GRAMMAR_NONPASS"]).read_bytes();row=X["prior_grammar_nonpass"](raw,42)
+        self.assertEqual([r["knownRole"] for r in row["diagnostic"]["rspGrammarProjection"]["rows"]],[r for r,_,_ in X["TYPED_INPUTS"]])
+        self.assertFalse(row["actualFixtureComplete"]);self.assertNotIn("jobs",row)
+        with self.assertRaises(ValueError):X["prior_grammar_nonpass"](raw+b"\n",42)
+        with self.assertRaises(ValueError):X["prior_grammar_nonpass"](raw,53028175869)
     def test_exact_path_order_and_response(self):
-        w=pathlib.Path("C:/owned/work") if os.name=="nt" else pathlib.Path("/owned/work")
+        w=pathlib.PureWindowsPath("C:/owned/work")
         obj=w/"fixture_entry.obj";d=w/"fixture.def";n=[w/"sysroot"/p for p in X["NATVIS"]]
         args=X["args_for"](w/"first",obj,d,n);second=X["args_for"](w/"second",obj,d,n)
         self.assertEqual([i for i,(a,b) in enumerate(zip(args,second)) if a!=b],[15,16,17,20])
@@ -102,18 +112,18 @@ class Fixture(unittest.TestCase):
         self.assertEqual(args.count("/DEBUG"),1);self.assertEqual(args.count("/Brepro"),1)
         s=O["load_exact"]("windows-0111-product-fullpath-seam.py",O["SEAM_SHA"])
         self.assertEqual(s["response_parser"]()(X["response_bytes"](second)),second)
-        self.assertEqual(X["replay_arguments"](args,w/"second",b"rsp",lambda _:[str(d),str(obj)],obj,d,n),second)
-        with self.assertRaises(ValueError):X["replay_arguments"](args,w/"second",b"rsp",lambda _:[str(obj),str(d)],obj,d,n)
+        R=O["load_exact"](X["RSP_SOURCE"],X["RSP_SHA"])
+        raw=typed_raw(obj,d,n)
+        self.assertEqual(X["replay_arguments"](args,w/"second",raw,R,obj,d,n),second)
+        bad=args.copy();bad[7]="/DEBUG:NONE"
+        with self.assertRaises(ValueError):X["replay_arguments"](bad,w/"second",raw,R,obj,d,n)
+        bad=args.copy();bad[18]=bad[9]
+        with self.assertRaises(ValueError):X["replay_arguments"](bad,w/"second",raw,R,obj,d,n)
+        with self.assertRaises(ValueError):X["replay_arguments"](args,w/"second",typed_raw(obj,d,list(reversed(n))),R,obj,d,n)
         for bad in ('@x','a"b','a\n','a\0'):
             with self.assertRaises(ValueError):X["response_bytes"]([bad])
         with self.assertRaises(ValueError):X["args_for"](w/"invalid",obj,d,n)
         with self.assertRaises(ValueError):X["args_for"](w/"first",obj,d,list(reversed(n)))
-    def test_exact_recovered_roles_and_reject_unknown(self):
-        obj=pathlib.PureWindowsPath("C:/owned/fixture_entry.obj");d=pathlib.PureWindowsPath("C:/owned/fixture.def")
-        for names,roles in (([str(obj)],["OBJECT"]),([str(d),str(obj)],["DEF","OBJECT"])):
-            self.assertEqual(X["recovered_order"](b"x",lambda _:names,obj,d),roles)
-        for names in ([str(obj),str(d)],[str(obj),str(obj)],["C:\\private\\outside.lib"],[]):
-            with self.assertRaises(ValueError):X["recovered_order"](b"x",lambda _:names,obj,d)
     def test_exact_output_closure(self):
         with tempfile.TemporaryDirectory() as t:
             p=pathlib.Path(t)
@@ -225,25 +235,24 @@ class Fixture(unittest.TestCase):
                             self.assertNotIn(role,diag.get("observedHeldByteDigests",{}))
                     self.assertNotIn(str(p),json.dumps(diag))
     def test_payload_each_guard_checkpoint_and_success(self):
-        d=pathlib.PureWindowsPath("C:/owned/fixture.def");obj=pathlib.PureWindowsPath("C:/owned/fixture_entry.obj")
-        good={"implib":b"!<arch>\n","exp":b"d\x86"+bytes(18),"dll":dll(),"pdb":pdb(),"map":b"fixture map","rsp":b"fixture rsp"}
-        parser={"pe_identity":D.pe_identity,"pdb_identity":D.pdb_identity}
+        w=pathlib.PureWindowsPath("C:/owned");d=w/"fixture.def";obj=w/"fixture_entry.obj";nat=[w/"toolchain"/n for n in X["NATVIS"]]
+        known=X["known_rsp_roles"](obj,d,nat,w/"first")
+        good={"implib":b"!<arch>\n","exp":b"d\x86"+bytes(18),"dll":dll(),"pdb":pdb(),"map":b"fixture map","rsp":typed_raw(obj,d,nat)}
+        parser={"pe_identity":D.pe_identity,"pdb_identity":D.pdb_identity};R=O["load_exact"](X["RSP_SOURCE"],X["RSP_SHA"])
         def mock_map(dll,mapped,fmt):
             if mapped!=b"fixture map":raise ValueError("EXACT_DEBUG_FIXTURE_PROOF")
-        def parse(raw):
-            if raw==b"parse fail":raise ValueError("unknown response encoding")
-            return [str(obj)] if raw==b"fixture rsp" else ["C:/private/unknown.lib"]
-        cases=(("implib",b"x","IMPLIB_ARCHIVE","EXACT_IMPLIB_ARCHIVE"),("exp",b"x","EXP_COFF","EXACT_EXP_COFF"),("dll",b"x","PE_CODEVIEW","PE_HEADER"),("pdb",b"x","PDB_MSF_INFO","MSF_HEADER"),("pdb",pdb(age=2),"PDB_IDENTITY_MATCH","PDB_CODEVIEW_MISMATCH"),("map",b"x","DLL_EXPORT_MAP","EXACT_DEBUG_FIXTURE_PROOF"),("rsp",b"parse fail","RSP_PARSE","unknown response encoding"),("rsp",b"other","RECOVERED_ORDER","EXACT_FIXTURE_RECOVERED_INPUTS"))
+        wrong=typed_tokens(obj,d,nat);wrong[0]=wrong[1]
+        cases=(("implib",b"x","IMPLIB_ARCHIVE","EXACT_IMPLIB_ARCHIVE"),("exp",b"x","EXP_COFF","EXACT_EXP_COFF"),("dll",b"x","PE_CODEVIEW","PE_HEADER"),("pdb",b"x","PDB_MSF_INFO","MSF_HEADER"),("pdb",pdb(age=2),"PDB_IDENTITY_MATCH","PDB_CODEVIEW_MISMATCH"),("map",b"x","DLL_EXPORT_MAP","EXACT_DEBUG_FIXTURE_PROOF"),("rsp",b"parse fail","RSP_PARSE","EXACT_TYPED_RSP_ENCODING"),("rsp",X["response_bytes"](wrong),"RSP_PARSE","EXACT_TYPED_RSP_OPERAND_ORDER"))
         with unittest.mock.patch.dict(X["verify_payloads"].__globals__,{"verify_dll_map":mock_map}):
             for role,value,checkpoint,reason in cases:
                 diag={}
                 with self.subTest(checkpoint=checkpoint),self.assertRaises(ValueError) as e:
-                    X["verify_payloads"]({**good,role:value},parser,{"parse_rsp":parse},{},obj,d,diag)
+                    X["verify_payloads"]({**good,role:value},parser,R,{},obj,d,diag,known)
                 self.assertEqual(diag["outputCheckpoint"],checkpoint);self.assertIsNone(diag["sidecarRole"])
                 self.assertEqual(X["output_reason"](e.exception),reason)
-                self.assertNotIn("private/unknown",json.dumps(diag))
-            diag={};X["verify_payloads"](good,parser,{"parse_rsp":parse},{},obj,d,diag)
-            self.assertEqual(diag["outputCheckpoint"],"RECOVERED_ORDER");self.assertEqual(diag["responseRoles"],["OBJECT"])
+                self.assertNotIn("C:\\owned",json.dumps(diag))
+            diag={};X["verify_payloads"](good,parser,R,{},obj,d,diag,known)
+            self.assertEqual(diag["outputCheckpoint"],"RECOVERED_ORDER");self.assertEqual(diag["responseRoles"],[r for r,_,_ in X["TYPED_INPUTS"]])
     def test_actual_prior_rsp_nonpass_only(self):
         raw=(HERE/X["PRIOR_RSP_NONPASS"]).read_bytes();row=X["prior_rsp_nonpass"](raw,42)
         self.assertEqual(row["diagnostic"]["outputReason"],"noncanonical linker path");self.assertFalse(row["actualFixtureComplete"]);self.assertNotIn("jobs",row)
@@ -275,18 +284,38 @@ class Fixture(unittest.TestCase):
         bound=X["rsp_grammar_projection"]((b'"secret"\n')*40,{})
         self.assertEqual(bound["rowCount"],40);self.assertEqual(len(bound["rows"]),32);self.assertTrue(bound["truncated"]);self.assertNotIn("secret",json.dumps(bound))
         with self.assertRaises(ValueError):X["rsp_grammar_projection"](b"x",{"arbitrary/path":"C:/secret"})
-    def test_diagnostic_projection_does_not_change_strict_rsp_gate(self):
-        obj=pathlib.PureWindowsPath("C:/owned/fixture_entry.obj");d=pathlib.PureWindowsPath("C:/owned/fixture.def");nat=r"C:\toolchain\intrinsic.natvis"
-        good={"implib":b"!<arch>\n","exp":b"d\x86"+bytes(18),"dll":dll(),"pdb":pdb(),"map":b"fixture map","rsp":('"/NATVIS:'+nat+'"\r\n').encode()}
-        parser={"pe_identity":D.pe_identity,"pdb_identity":D.pdb_identity}
-        R=O["load_exact"](X["RSP_SOURCE"],X["RSP_SHA"])
-        diag={}
-        with unittest.mock.patch.dict(X["verify_payloads"].__globals__,{"verify_dll_map":lambda *_:None}):
-            with self.assertRaisesRegex(ValueError,"noncanonical linker path"):
-                X["verify_payloads"](good,parser,R,{},obj,d,diag,{"FIXTURE_OBJ":str(obj),"DEBUGGER_INTRINSIC":nat})
-        self.assertEqual(diag["outputCheckpoint"],"RSP_PARSE")
-        self.assertFalse(diag["rspGrammarProjection"]["authority"])
-        self.assertEqual(diag["rspGrammarProjection"]["rows"][0]["knownRole"],"DEBUGGER_INTRINSIC")
+    def test_fixture_typed_rsp_green_original_parser_red(self):
+        w=pathlib.PureWindowsPath("C:/owned");d=w/"fixture.def";obj=w/"fixture_entry.obj";nat=[w/"toolchain"/n for n in X["NATVIS"]]
+        known=X["known_rsp_roles"](obj,d,nat,w/"first");raw=typed_raw(obj,d,nat);R=O["load_exact"](X["RSP_SOURCE"],X["RSP_SHA"])
+        with self.assertRaisesRegex(ValueError,"noncanonical linker path"):R["parse_rsp"](raw)
+        rows=X["typed_debug_rsp"](raw,R,known)
+        self.assertEqual([r["role"] for r in rows],[r for r,_,_ in X["TYPED_INPUTS"]])
+        self.assertEqual([r["operand"] for r in rows],[str(p) for p in [*nat,d,obj]])
+        lower=[t.replace("/NATVIS:","/natvis:").replace("/DEF:","/def:") for t in typed_tokens(obj,d,nat)]
+        self.assertEqual(X["typed_debug_rsp"](X["response_bytes"](lower),R,known),rows)
+        tests=[]
+        tokens=typed_tokens(obj,d,nat)
+        for i in range(6):
+            bad=tokens.copy();bad[i]=tokens[(i+1)%6];tests.append(bad)
+        wrong=tokens.copy();wrong[0]="/NATVIS:"+str(nat[0]).lower();tests.append(wrong)
+        wrong=tokens.copy();wrong[0]="/NATVIS:"+str(nat[0]).replace("\\","/");tests.append(wrong)
+        wrong=tokens.copy();wrong[0]="/NATVIS:\\\\?\\"+str(nat[0]);tests.append(wrong)
+        wrong=tokens.copy();wrong[0]="-NATVIS:"+str(nat[0]);tests.append(wrong)
+        wrong=tokens.copy();wrong[0]="/NATV\u0131S:"+str(nat[0]);tests.append(wrong)
+        wrong=tokens.copy();wrong[4]="/DEF:C:\\private\\foreign.def";tests.append(wrong)
+        wrong=tokens.copy();wrong[5]="fixture_entry.obj";tests.append(wrong)
+        wrong=tokens.copy();wrong[5]=r"\\.\C:\owned\fixture_entry.obj";tests.append(wrong)
+        tests.extend([tokens[:-1],[*tokens,"/NATVIS:"+str(nat[0])]])
+        for bad in tests:
+            with self.assertRaises(ValueError):X["typed_debug_rsp"](X["response_bytes"](bad),R,known)
+        for invalid in (raw[2:],raw+b"\0\0",b"\xff\xfe"+raw[2:-2]):
+            with self.assertRaises(ValueError):X["typed_debug_rsp"](invalid,R,known)
+    def test_fixture_exact_known_operand_path_literal_still_required(self):
+        w=pathlib.PureWindowsPath("C:/owned");d=w/"fixture.def";obj=w/"fixture_entry.obj";nat=[w/"toolchain"/n for n in X["NATVIS"]]
+        known=X["known_rsp_roles"](obj,d,nat,w/"first");R=O["load_exact"](X["RSP_SOURCE"],X["RSP_SHA"])
+        # Even a supplied lexical expected role cannot make a dot alias canonical.
+        aliased=r"C:\owned\..\fixture_entry.obj";known["FIXTURE_OBJ"]=aliased;parts=typed_tokens(obj,d,nat);parts[-1]=aliased
+        with self.assertRaises(ValueError):X["typed_debug_rsp"](X["response_bytes"](parts),R,known)
     def test_legacy_capture_body_only_cleanup_diagnostic_clause(self):
         import ast
         source=(HERE/"windows-0111-product-owned-link.py").read_text()

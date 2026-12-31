@@ -153,6 +153,8 @@ jobs:
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           python -B rillframe-dist/test-source-first-git-core.py
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          python -B rillframe-dist/test-host-git-core-observation.py
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           python -B rillframe-dist/test-windows-0111-same-run-native.py
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           python -B rillframe-dist/test-windows-0111-native-host-preflight.py
@@ -320,6 +322,14 @@ jobs:
           RF_STANDARD_LAYOUT_RUN_ID: ${{ steps.native_layout.outputs.run_id }}
           RF_STANDARD_LAYOUT_RECEIPT_SHA: ${{ steps.native_layout.outputs.layout_receipt_sha }}
         run: python -B rillframe-dist/observe-windows-0111-producer.py
+      - name: Upload only sanitized current-layout host Git identity metadata
+        if: always() && inputs.observe_0111_standard_user_native && steps.observe.outcome == 'failure' && steps.observe.outputs.host_git_core_observation_ready == 'true' && steps.observe.outputs.run_id == github.run_id
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+        with:
+          name: nsh-windows-0111-current-layout-host-git-core-only
+          path: ${{ runner.temp }}/nsh-0111-git-core-host-${{ github.run_id }}/host-git-core-observation.json
+          if-no-files-found: error
+          retention-days: 7
       - name: Upload only sanitized standard source-first compile metadata
         if: always() && inputs.observe_0111_standard_user_native && steps.observe.outputs.source_first_evidence_ready == 'true' && steps.observe.outputs.run_id == github.run_id
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a

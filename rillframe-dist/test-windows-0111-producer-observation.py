@@ -616,7 +616,7 @@ class Producer(unittest.TestCase):
         self.assertNotIn("nsh_platform_windows.dll", workflow)
         for name in M["EVIDENCE_NAMES"] | {"SHA256SUMS"}:
             self.assertIn("/evidence/" + name, workflow)
-        self.assertEqual(workflow.count("actions/upload-artifact@"), 14)
+        self.assertEqual(workflow.count("actions/upload-artifact@"), 15)
         composite=workflow.split("      - name: Separate exact composite layout claim diagnostic only",1)[1].split("      - name: Separate exact CPWL system locale loader only",1)[0]
         self.assertIn("timeout-minutes: 25",composite)
         self.assertIn("path: ${{ runner.temp }}/nsh-0111-composite-layout-probe-${{ github.run_id }}/${{ steps.composite_layout_probe.outcome != 'success' && steps.composite_layout_probe.outputs.layout_pending_evidence_ready == 'true' && 'layout-probe-pending.json' || 'layout-probe.json' }}",composite)

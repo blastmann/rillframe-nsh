@@ -70,7 +70,7 @@ class Tests(unittest.TestCase):
     w=(H.parent/".github/workflows/rillframe-windows-desktop-release-r2.yml").read_text()
     start=w.index("      - name: Require exact independently reviewed non-main recipe");end=w.index("\n      - name:",start+1);lines=w[start:end].splitlines()
     calls=[i for i,line in enumerate(lines) if re.fullmatch(r"          python -B rillframe-dist/test-[a-z0-9-]+\.py",line)]
-    self.assertEqual(len(calls),29)
+    self.assertEqual(len(calls),30)
     for i in calls:
         with self.subTest(test=lines[i]):self.assertEqual(lines[i+1],"          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }")
 

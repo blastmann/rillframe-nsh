@@ -5,7 +5,7 @@ from ctypes import wintypes as W
 from pathlib import Path
 HERE=Path(__file__).resolve().parent
 POLICY_SHA256=None # parked after current composite claim-bind NONPASS
-PROBE_POLICY_SHA256=None # parked after actual composite outer source-finalization NONPASS
+PROBE_POLICY_SHA256="153a9121870c85b7ddb521c0e90a2125b46d540df2228a1815f079a71e7dabea" # exact composite outer source-finalization probe only
 LOCALE_PRIOR="windows-0111-locale-loader-actual-pass-52885954049.json"
 LOCALE_PRIOR_SHA="9106b80ce4cdd4d5540021e178430ad459f3b0f73b2bccd0d955c6d1492e1ed3"
 OFFICIAL_WITNESS="windows-0111-locale-loader-official-witness-52885954049.json"

@@ -6,7 +6,7 @@ This subvalidator only verifies exact typed-input and six-output projections.
 """
 import hashlib,re
 
-DEBUG_PLAN_SHA256="fd89f4c972a784ed2fe0b1c913ad26c2e838862355c7979263fd288c79923748"
+DEBUG_PLAN_SHA256="dc8dede74533845283f1675347b0734e679728df9f3a973f8e6fc2451c62d3fe"
 TINY_SHA256="5e161f9d9eef806ae3442056d14be4aee55d17c76effdfeeec326ae5678053dd"
 FILE_ROLES=("dll","map","rsp","implib","exp","pdb")
 CAPS={"dll":128<<20,"map":64<<20,"rsp":16<<20,"implib":128<<20,"exp":128<<20,"pdb":512<<20}
@@ -15,7 +15,13 @@ DEBUG_META={
     "DEBUGGER_LIBALLOC":{"bytes":8033,"sha256":"aa59eb147bedcc03a7596e4b08ff386290d824dbd6b60a4076b9c593d84749c6"},
     "DEBUGGER_LIBCORE":{"bytes":4461,"sha256":"840c5d32034d0881337a749a371fda83090a6e871c73c79fce30addf74f72c7a"},
     "DEBUGGER_LIBSTD":{"bytes":4773,"sha256":"2752f6eb93700921f0a08881c8abd9aa6a7354e1c962825070ebe7410dd7f16a"},
+    "DEBUGGER_WINDOWS_CORE":{"bytes":530,"sha256":"4edd10bdfc6827212e412e57e24f184182035d871c8bb859c6eaccc2ad8d258e"},
+    "DEBUGGER_WINDOWS_STRINGS":{"bytes":2166,"sha256":"e1461f43c6789279ca04cc34e0d614f26162265c862e9c111d251efb843a3798"},
+    "DEBUGGER_WINDOWS_RESULT":{"bytes":689,"sha256":"bf9b0a697612a38d1edb2396c09ad136cd98a2e34bd0132c57adc6a486fe03fe"},
 }
+SYSROOT_ROLES=tuple(DEBUG_META)[:4]
+DEPENDENCY_ROLES=tuple(DEBUG_META)[4:]
+DEBUGGER_COUNT=len(DEBUG_META)
 LINKED_ROLES=frozenset(("target","rust-target-lib","msvc-lib","msvc-atlmfc-lib","sdk-um","sdk-ucrt","owned-root-scratch"))
 SUFFIXES=frozenset((".obj",".o",".lib",".rlib",".def",".exp"))
 OUTPUT_KEYS="schema scope rawDigestEquality allOutputDigestEqual first second fullRawByteEqualityVerified productReplayQualified rightsApproved publicationAllowed releaseAuthorized rawByteEquality identityObservation codeviewIdentityEqual reproEqual fullPairSymbolTrustVerified actualProductProofVerified"
@@ -48,7 +54,7 @@ def validate_debug(side,D):
     qualification. Metadata equality is a claim from the pinned owner, not a
     replacement for its independently checked actual byte/handle comparison.
     """
-    need(type(D) is dict and D["ADMITTED"] is False and D["TINY_SHA"]==TINY_SHA256 and D["FILE_ROLES"]==FILE_ROLES and D["CAPS"]==CAPS and tuple(D["DEBUG_ROLES"])==tuple(DEBUG_META),"EXACT_DEBUG_PLAN_DEPENDENCY")
+    need(type(D) is dict and D["ADMITTED"] is False and D["TINY_SHA"]==TINY_SHA256 and D["FILE_ROLES"]==FILE_ROLES and D["CAPS"]==CAPS and tuple(D["DEBUG_ROLES"])==SYSROOT_ROLES and tuple(D["PRODUCT_DEBUG_ROLES"])==tuple(DEBUG_META),"EXACT_DEBUG_PLAN_DEPENDENCY")
     need(type(side) is dict and type(side.get("schema")) is int and side["schema"]==2 and side.get("debugPlanSha256")==DEBUG_PLAN_SHA256,"EXACT_DEBUG_SIDECAR_VERSION")
     o=side["debugObservation"]
     need(exact(o,OUTPUT_KEYS) and type(o["schema"]) is int and o["schema"]==2 and o["scope"]=="HELD_SIX_OUTPUT_METADATA_OBSERVATION_ONLY" and all(o[k] is False for k in FALSE_OUTPUT),"EXACT_DEBUG_OUTPUT_OBSERVATION")
@@ -78,14 +84,18 @@ def validate_debug(side,D):
     pair=o["identityObservation"]
     need(exact(pair,"first second") and identity_pair(pair["first"])==identity_pair(pair["second"]) and o["codeviewIdentityEqual"] is o["reproEqual"] is True,"EXACT_DEBUG_PAIR_EQUALITY")
     debugger=side["debuggerRows"]
-    need(type(debugger) is list and len(debugger)==4,"EXACT_DEBUGGER_ROWS")
+    need(type(debugger) is list and len(debugger)==DEBUGGER_COUNT,"EXACT_DEBUGGER_ROWS")
     debug_inverse=[]
-    for expected,row in zip(DEBUG_META,debugger):
-        need(exact(row,"role pathSha256 meta identitySha256") and row["role"]==expected and meta(row["meta"],1<<20) and row["meta"]==DEBUG_META[expected] and digest(row["pathSha256"]) and row["pathSha256"] not in paths,"EXACT_DEBUGGER_ROW")
+    roles=[]
+    for row in debugger:
+        need(exact(row,"role pathSha256 meta identitySha256") and type(row["role"]) is str and row["role"] in DEBUG_META,"EXACT_DEBUGGER_ROLE")
+        expected=row["role"];roles.append(expected)
+        need(meta(row["meta"],1<<20) and row["meta"]==DEBUG_META[expected] and digest(row["pathSha256"]) and row["pathSha256"] not in paths,"EXACT_DEBUGGER_ROW")
         unique_identity(row["identitySha256"]);paths.add(row["pathSha256"])
         debug_inverse.append(("debugger",expected,row["pathSha256"]))
+    need(set(roles[:4])==set(SYSROOT_ROLES) and tuple(roles[4:])==DEPENDENCY_ROLES,"EXACT_DEBUGGER_ROLE_ORDER")
     linked=side["inputRows"]
-    need(type(linked) is list and 1<=len(linked)<=MAX_ROWS-4,"EXACT_DEBUG_LINKED_ROWS")
+    need(type(linked) is list and 1<=len(linked)<=MAX_ROWS-DEBUGGER_COUNT,"EXACT_DEBUG_LINKED_ROWS")
     bypath={};linked_inverse=[];total=0;definitions=0
     for i,row in enumerate(linked):
         need(exact(row,"ordinal pathSha256 role suffix bytes sha256 physicalIdentitySha256 sourceEvidenceSha256") and type(row["ordinal"]) is int and row["ordinal"]==i and row["role"] in LINKED_ROLES and row["suffix"] in SUFFIXES and digest(row["pathSha256"]) and digest(row["physicalIdentitySha256"]) and meta({k:row[k] for k in ("bytes","sha256")},512<<20) and row["sourceEvidenceSha256"] is None,"EXACT_DEBUG_LINKED_ROW")
@@ -99,7 +109,7 @@ def validate_debug(side,D):
         linked_inverse.append(("linked",row["role"],p))
     need(definitions==1 and uint(side["uniqueInputCount"],1,MAX_FILES) and side["uniqueInputCount"]==len(bypath) and uint(side["unattributedInputCount"],1,MAX_ROWS) and side["unattributedInputCount"]==len(linked) and total<=4<<30,"EXACT_DEBUG_LINKED_COUNTS")
     typed=side["typedRows"]
-    need(type(typed) is list and len(typed)==len(linked)+4 and len(typed)<=MAX_ROWS,"EXACT_DEBUG_TYPED_ROWS")
+    need(type(typed) is list and len(typed)==len(linked)+DEBUGGER_COUNT and len(typed)<=MAX_ROWS,"EXACT_DEBUG_TYPED_ROWS")
     seen={"debugger":[],"linked":[]}
     for i,row in enumerate(typed):
         need(exact(row,"ordinal kind role pathSha256") and type(row["ordinal"]) is int and row["ordinal"]==i and row["kind"] in seen and digest(row["pathSha256"]),"EXACT_DEBUG_TYPED_ROW")

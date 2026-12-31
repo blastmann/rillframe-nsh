@@ -181,4 +181,54 @@ class DebugPlan(unittest.TestCase):
         with self.assertRaises(ValueError):D["close_output_projection"](x,x,x,z,z,z)
     bad={**b,"pdb":{**b["pdb"],"chunks":lambda:iter((b"tampered",))}}
     with self.assertRaises(ValueError):D["compare_output_bytes"](p,a,bad,x,y,deadline=deadline)
+
+class ProductVisualizers(unittest.TestCase):
+    def profile(self,sysnames=NAMES):
+        generated=str(pathlib.PureWindowsPath(OUT).parent/"rustcAb123Z")
+        names=list(sysnames)+[generated+"\\nsh_platform_windows-"+str(i)+".natvis" for i in range(3)]
+        definition=generated+"\\lib.def"
+        args=[a for a in ARGS if not a.startswith("/NATVIS:")]
+        at=args.index(D["PDBALT"][0])+1
+        args[at:at]=["/NATVIS:"+n for n in names]
+        args[args.index("/DEF:"+DEF)]="/DEF:"+definition
+        projection={n:DEBUG[n] for n in sysnames}
+        projection.update({n:{"meta":{"bytes":x[4],"sha256":x[5]},"identitySha256":D["sha"](n.encode())} for n,x in zip(names[4:],D["DEPENDENCY_VISUALIZERS"])})
+        return args,projection,definition
+    def test_all_24_actual_sysroot_orders_preserved(self):
+        import itertools
+        for names in itertools.permutations(NAMES):
+            args,projection,definition=self.profile(names)
+            p=D["debug_plan"](args,WORK,TARGET,OUT,MAP,{},RUST,projection,product=True)
+            self.assertEqual(p["firstExpandedProjection"],args+[p["firstExtraOption"]])
+            self.assertEqual([a for a in p["secondArgs"] if a.startswith("/NATVIS:")],[a for a in args if a.startswith("/NATVIS:")])
+            direct={n:F["meta"](n.encode()) for n in (ENTRY,ARCH,definition)}
+            rows=D["typed_rsp"](rsp([*("/NATVIS:"+n for n in projection),"/DEF:"+definition,ENTRY,ARCH,SDK]),p,ROOTS,direct)
+            self.assertEqual([role for kind,role,_ in rows if kind=="debugger"],list(p["debuggerRoles"].values()))
+    def test_scope_digest_order_and_finite_refusals(self):
+        args,projection,definition=self.profile()
+        names=list(projection);base=D["debugger_candidates"](args,RUST,OUT)
+        self.assertEqual(list(base.values()),list(D["PRODUCT_DEBUG_ROLES"]))
+        cases=[]
+        for before,after in ((names[6],names[5]),(names[6],names[6].replace("rustcAb","rustcAB")),(names[6],r"C:\foreign\untrusted.natvis"),(names[6],names[6].replace("-2","-3"))):
+            cases.append([a.replace(before,after) if a.startswith("/NATVIS:") else a for a in args])
+        wrong_order=list(args);i=wrong_order.index("/NATVIS:"+names[4]);wrong_order[i],wrong_order[i+1]=wrong_order[i+1],wrong_order[i];cases.append(wrong_order)
+        cases.append([a.replace(definition,DEF) if a.startswith("/DEF:") else a for a in args])
+        cases.append(args+["/NATVIS:"+names[0]])
+        cases.append(args+[r"C:\foreign\symbols.o"])
+        self.assertEqual(D["debugger_candidates"](args+[str(pathlib.PureWindowsPath(definition).parent/"symbols.o")],RUST,OUT),base)
+        for bad in cases:
+            with self.assertRaises(ValueError) as caught:D["debugger_candidates"](bad,RUST,OUT)
+            row=caught.exception.debug_profile
+            self.assertLessEqual(len(row["orderedRoles"]),24)
+            self.assertNotIn("foreign",repr(row));self.assertNotIn("rustcAb",repr(row))
+        bad=dict(projection);bad[names[-1]]={**bad[names[-1]],"meta":dict(bad[names[-1]]["meta"],sha256="0"*64)}
+        with self.assertRaisesRegex(ValueError,"EXACT_DEBUGGER_BOUND_PROJECTION"):D["debug_plan"](args,WORK,TARGET,OUT,MAP,{},RUST,bad,product=True)
+    def test_exact_current_graph_basis(self):
+        import copy
+        graph={"cargoLockSha256":D["DEBUG_SOURCE_LOCK"],"packages":[{"name":x[0],"version":x[1],"sourceArchiveSha256":x[2],"sourceArchiveVerified":True,"scope":"normal","source":"registry+https://github.com/rust-lang/crates.io-index"} for x in D["DEPENDENCY_VISUALIZERS"]]}
+        self.assertTrue(D["source_debugger_basis"](graph))
+        for key,value in (("scope","build"),("sourceArchiveVerified",False),("sourceArchiveSha256","0"*64),("version","0.0.0")):
+            bad=copy.deepcopy(graph);bad["packages"][0][key]=value
+            with self.assertRaises(ValueError):D["source_debugger_basis"](bad)
+        with self.assertRaises(ValueError):D["source_debugger_basis"]({**graph,"cargoLockSha256":"0"*64})
 if __name__=="__main__":unittest.main()

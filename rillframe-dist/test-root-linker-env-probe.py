@@ -15,6 +15,14 @@ class TestProbe(unittest.TestCase):
     self.assertTrue(q["pairedSdkRoles"]);self.assertFalse(q["sdkEnvMatchesPair"])
     e.update(WindowsSdkDir="C:\\Program Files (x86)\\Windows Kits\\10\\",WindowsSDKVersion="10.0.26100.0\\")
     self.assertTrue(L["project_env"](e,lambda p:p,lambda p:str(p).casefold())["sdkEnvMatchesPair"])
+ def test_bounded_debug_profile_no_raw_fields(self):
+    import copy
+    roles=["DEBUG","ALT_DEFAULT","DEBUGGER_INTRINSIC","NATVIS_OTHER","ALT_PRODUCER","BREPRO"]
+    profile={"debugCount":1,"breproCount":1,"altDefaultCount":1,"altProducerCount":1,"altOtherCount":0,"natvisCount":2,"unknownNatvisCount":1,"duplicateNatvisCount":0,"definitionAnchor":False,"orderedRoles":roles}
+    row={"kind":"VALIDATION","frames":[{"role":"DEBUG_PRODUCT_PLAN","line":80}],"debugProfile":profile}
+    self.assertTrue(F["valid_failure_projection"](row))
+    for mutate in (lambda r:r.update(frames=None),lambda r:r.update(frames=[]),lambda r:r["debugProfile"].update(orderedRoles=["C:\\private"]),lambda r:r["debugProfile"].update(natvisCount=0),lambda r:r["debugProfile"].update(secret="raw"),lambda r:r["debugProfile"].update(debugCount=True)):
+        bad=copy.deepcopy(row);mutate(bad);self.assertFalse(F["valid_failure_projection"](bad))
  def test_failure_projection_no_text(self):
     try:raise ValueError("secret C:\\Users\\someone\\file")
     except ValueError as exc:q=F["failure_projection"](exc)

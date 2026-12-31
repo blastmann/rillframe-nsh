@@ -7,13 +7,13 @@ from contextlib import ExitStack
 from pathlib import Path
 HERE=Path(__file__).resolve().parent
 APPROVED_PRODUCT_JOB_SHA256="4d2c7c8ad2c1e5b7664903150eddea2c6467d765cc3e71658cf545c02cc7aec5"
-APPROVED_DEBUG_PRODUCT_JOB_SHA256="dcccea67943516041ce422b2ee886f1b35e389f7f4adc3935657d1381e34bbfb"
-DEBUG_PRODUCT_PLAN_SHA="fd89f4c972a784ed2fe0b1c913ad26c2e838862355c7979263fd288c79923748"
+APPROVED_DEBUG_PRODUCT_JOB_SHA256="734539a644eabef150d56627401dd12c73a4a2d08446b99787cb4566a66c24bf"
+DEBUG_PRODUCT_PLAN_SHA="dc8dede74533845283f1675347b0734e679728df9f3a973f8e6fc2451c62d3fe"
 DEBUG_PDB_FIXTURE_SOURCE_SHA="c2d274f0cbaaa7a142be589284b7cacae111ea3df674e4b74122eedd80360757"
 MANAGED_PROBE_SOURCE_SHA="561736e78ae46d7c229227175f4ccee19d2554f229c14836f67ce3d500d53f7a"
 CONTROLLED_LEAF_SHA="957e73ffbced5789acea845100939a972ab735f66348d59580542a8d20bd6ccc"
 SEAM_SHA="2f1b8042f9068257385e354925cca6487d0fc256a14e4a8edf85fb4da40226c6"
-DEPENDENCIES={"windows-0111-owned-fixture-capture.py":"a697b8bc58c6e8804973498b27cbc11f24252b411cb522d3a31f810a3a8a8356","windows-0111-held-signature-observation.py":"db38285d102bb59c5666a70d1e92602c8613dc28decd170c034dd76cb6de812b","windows-0111-native-host-preflight.py":"1ed5197811d1447d0adc8b43df1b0d2acefa520fb9dff84ee4fc05cbdef56615","windows-0111-final-link-proof.py":"4c67abe24c8014aaf11b5930a27fa6d536bae9fbe174fe22d9258e9235192af9"}
+DEPENDENCIES={"windows-0111-owned-fixture-capture.py":"a697b8bc58c6e8804973498b27cbc11f24252b411cb522d3a31f810a3a8a8356","windows-0111-held-signature-observation.py":"db38285d102bb59c5666a70d1e92602c8613dc28decd170c034dd76cb6de812b","windows-0111-native-host-preflight.py":"1ed5197811d1447d0adc8b43df1b0d2acefa520fb9dff84ee4fc05cbdef56615","windows-0111-final-link-proof.py":"e288ca8870d1ff7f07e397cd4c5b5018f9dc74e3f38d649d1d0c137a4d04ba5a"}
 HOST_RECEIPT="windows-0111-host-git-core-actual-52971651576.json"
 HOST_RECEIPT_SHA256="b231985e45a0ad70e855e077c60361db5f03be48479ae6064c0917490b827f94"
 HOST_SOURCE_SHA256="0db5eaa02fc3155af9e4fcc3122c3139a9a361f714d645edb8ff41305e14da59"
@@ -544,9 +544,10 @@ def _capture_product_link(policy,env,linker_path,role,original_argv,original_res
     if debug:
         compiler=F["canonical"](Path(env["RUSTC"]));need(compiler.name.casefold()=="rustc.exe" and compiler.parent.name=="bin","exact current Rust compiler for debugger hold")
         sysroot=str(F["canonical"](compiler.parent.parent));dbg=debug_context["debuggerHeld"]
-        debug_binding=D["debugger_holds"](sysroot,dbg,deadline=deadline)
+        debugger_roles=D["debugger_candidates"](expanded,sysroot,actual_out)
+        debug_binding=D["debugger_holds"](sysroot,dbg,deadline=deadline,product_paths=debugger_roles)
         compiler_held=debug_context["compilerHeld"];need(str(compiler_held["path"])==str(compiler),"exact current compiler hold")
-        plan=D["debug_plan"](expanded,work,target,actual_out,map_path,env,sysroot,debug_binding)
+        plan=D["debug_plan"](expanded,work,target,actual_out,map_path,env,sysroot,debug_binding,product=True)
     else:plan=S["P"]["plan"](expanded,work,target,actual_out,map_path,env)
     context=S["execution_binding"](cwd,env,roots,held_directories);need(context==first_context_sha,"first cwd/env/roots changed")
     search=search_binding(plan["firstExpandedProjection"],plan["secondArgs"],env,cwd,roots,held_directories,S["P"]["path"])
@@ -589,7 +590,8 @@ def _capture_product_link(policy,env,linker_path,role,original_argv,original_res
     else:need(type(recovered_held) is dict and set(direct_held)<=set(recovered_held) and len(recovered_held)<=1056,"exact recovered held scope")
 
     with ExitStack() as stack:
-        stack.enter_context(route["held_source_first"](F,env,work_path,api,source_sha))
+        held_source=stack.enter_context(route["held_source_first"](F,env,work_path,api,source_sha))
+        if debug:D["source_debugger_basis"](held_source["graph"])
         # Exact named image set; no filesystem sweep, broad native scope, or
         # use of prior tiny termination admission. Hold and verify signatures.
         images={};controlled=policy.get("controlledAuxiliaryAllowed") is True
@@ -620,7 +622,7 @@ def _capture_product_link(policy,env,linker_path,role,original_argv,original_res
             if debug:
                 live_hold(str(compiler),compiler_held)
                 for n,h in dbg.items():live_hold(n,h)
-                need(D["debugger_holds"](sysroot,dbg,deadline=deadline)==debug_binding,"exact current debugger identity changed")
+                need(D["debugger_holds"](sysroot,dbg,deadline=deadline,product_paths=debugger_roles)==debug_binding,"exact current debugger identity changed")
                 if role=="first":D["physical_roles_disjoint"](direct_held,dbg,original_responses,{"compiler":compiler_held})
                 else:
                     for k,h in debug_context["firstOutputHandles"].items():live_hold(plan["firstOutputs"][k],h)

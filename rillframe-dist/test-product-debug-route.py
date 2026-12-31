@@ -40,7 +40,9 @@ class Cases(unittest.TestCase):
         def write(p,v):p.write_bytes(v);return p
         write(compiler,b"synthetic compiler");write(linker,b"synthetic linker")
         dbg=[write(rust/"lib"/"rustlib"/"etc"/n,n.encode()) for n in D["NATVIS"]]
-        definition=write(scratch/"exports.def",b"definition");obj=write(scratch/"symbols.o",b"object");archive=write(target/"root.rlib",b"archive");syslib=write(sdk/"ucrt.lib",b"system")
+        generated=actual.parent/"rustcABC123";generated.mkdir()
+        dbg += [write(generated/f"nsh_platform_windows-{i}.natvis",f"dependency-{i}".encode()) for i in range(3)]
+        definition=write(generated/"lib.def",b"definition");obj=write(generated/"symbols.o",b"object");archive=write(target/"root.rlib",b"archive");syslib=write(sdk/"ucrt.lib",b"system")
         roots={"target":str(target),"owned-root-scratch":str(scratch),"sdk-ucrt":str(sdk)}
         env={"RUSTC":str(compiler),R["SOURCE_SHA_ENV"]:"a"*64}
         policy={"schema":2,"debugPlanSha256":J["DEBUG_PLAN_SHA"],"controlledAuxiliaryAllowed":True,"maxSeconds":120,"linker":D["F"]["LINKER"]}
@@ -66,13 +68,13 @@ class Cases(unittest.TestCase):
             self.assertFalse(pathlib.Path(p).exists());self.assertTrue(pathlib.Path(p).parent.is_dir())
         F={"canonical":lambda p:pathlib.Path(p).resolve(strict=True),"held_parents":scope,"held_identity":hold,"exact_new_path":new}
         @contextmanager
-        def source(*args):yield {"proof":{"syntheticSourceFirstOnly":True}}
+        def source(*args):yield {"proof":{"syntheticSourceFirstOnly":True},"graph":{"cargoLockSha256":D["DEBUG_SOURCE_LOCK"],"packages":[{"name":x[0],"version":x[1],"sourceArchiveSha256":x[2],"sourceArchiveVerified":True,"scope":"normal","source":"registry+https://github.com/rust-lang/crates.io-index"} for x in D["DEPENDENCY_VISUALIZERS"]]}}
         Rfake={**R,"exact_product_paths":lambda *a:None,"held_source_first":source,"input_roots":lambda *a:roots}
         calls=[]
         def capture(policy,e,link,tag,original,responses,binding,scratch_arg,work_arg,target_arg,out,map_arg,cwd,roots_arg,dirs,context,direct,recovered,argument,deadline,debug):
             calls.append(tag);self.assertEqual(original,args);self.assertEqual(roots_arg,roots)
-            db=debug["debuggerHeld"];projection=D["debugger_holds"](str(rust),db,deadline=deadline)
-            plan=D["debug_plan"](args,str(work),str(target),str(actual),str(mapped),e,str(rust),projection)
+            db=debug["debuggerHeld"];roles=D["debugger_candidates"](args,str(rust),str(actual));projection=D["debugger_holds"](str(rust),db,deadline=deadline,product_paths=roles)
+            plan=D["debug_plan"](args,str(work),str(target),str(actual),str(mapped),e,str(rust),projection,product=True)
             raw_rsp=S["P"]["response_bytes"](typed)
             # Test double mints synthetic actual-file data and owner metadata.
             # Actual Win32 Job owner/controlled termination is NOT run.
@@ -94,7 +96,8 @@ class Cases(unittest.TestCase):
         # Exact actual input pins are independently tested; synthetic basis
         # only enables small deterministic files in this route unit.
         fake_basis={"debuggerInputs":{n.name:D["F"]["meta"](n.read_bytes()) for n in dbg}}
-        with patch.dict(D["debugger_holds"].__globals__,{"basis":lambda raw:fake_basis}):
+        fake_deps=tuple((*x[:4],len(n.read_bytes()),D["sha"](n.read_bytes())) for x,n in zip(D["DEPENDENCY_VISUALIZERS"],dbg[4:]))
+        with patch.dict(D["debugger_holds"].__globals__,{"basis":lambda raw:fake_basis,"DEPENDENCY_VISUALIZERS":fake_deps}):
             if bad:
                 with self.assertRaises(ValueError):J["run"](Rfake,{**O,"capture_product_link":capture},S,F,D,policy,(H/S["TINY_FILE"]).read_bytes(),env,args,linker,scratch,target,actual,mapped,receipt,None,{})
                 self.assertFalse(active)
@@ -105,7 +108,7 @@ class Cases(unittest.TestCase):
         self.assertTrue(side["strictBinaryBytesEqual"]);self.assertFalse(side["firstImplicitPreheld"]);self.assertFalse(side["completeLinkedClosureVerified"]);self.assertFalse(side["rightsApproved"]);self.assertFalse(side["releaseAuthorized"])
         # Reuse exact helper projection; substitute only synthetic debugger
         # byte pins for this intentionally fake unit invocation.
-        with patch.dict(V["validate_debug"].__globals__,{"DEBUG_META":{role:fake_basis["debuggerInputs"][n.name] for role,n in zip(D["DEBUG_ROLES"],dbg)}}):
+        with patch.dict(V["validate_debug"].__globals__,{"DEBUG_META":{role:fake_basis["debuggerInputs"][n.name] for role,n in zip(D["PRODUCT_DEBUG_ROLES"],dbg)}}):
             self.assertTrue(V["validate_debug"](side,D))
         return calls
  def test_exact_new_output_parent_closure(self):

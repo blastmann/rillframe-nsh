@@ -7,7 +7,7 @@ attribution, retention, publication or release authority.
 import hashlib,json,time
 from contextlib import ExitStack,contextmanager
 from pathlib import Path
-DEBUG_PLAN_SHA="fd89f4c972a784ed2fe0b1c913ad26c2e838862355c7979263fd288c79923748"
+DEBUG_PLAN_SHA="dc8dede74533845283f1675347b0734e679728df9f3a973f8e6fc2451c62d3fe"
 def need(ok,code):
     if not ok:raise ValueError(code)
 def sha(raw):return hashlib.sha256(raw).hexdigest()
@@ -35,14 +35,17 @@ def run(R,O,S,F,D,policy,tiny,effective,args,linker,scratch,target,actual,mapped
         compiler=F["canonical"](Path(R["exact_env"](effective,"RUSTC")))
         need(compiler.name.casefold()=="rustc.exe" and compiler.parent.name=="bin","DEBUG_EXACT_CURRENT_RUSTC")
         sysroot=F["canonical"](compiler.parent.parent)
-        dbgpaths=[F["canonical"](sysroot/"lib"/"rustlib"/"etc"/name) for name in D["NATVIS"]]
+        D["source_debugger_basis"](source["graph"])
+        debugger_roles=D["debugger_candidates"](expanded,str(sysroot),str(actual))
+        dbgpaths=[F["canonical"](Path(n)) for n in debugger_roles]
+        need([str(p) for p in dbgpaths]==list(debugger_roles),"DEBUG_EXACT_GENERATED_LEXICAL_IDENTITY")
         live.enter_context(F["held_parents"](api,[compiler,*dbgpaths]))
-        # Actual presently selected Rust compiler path and all four data files
+        # Actual presently selected Rust compiler path and all seven exact data files
         # stay held through both links; content matches exact prior public pins.
         compiler_held=live.enter_context(F["held_identity"](api,compiler,limit=64<<20))
         debugger={str(p):live.enter_context(F["held_identity"](api,p,limit=1<<20)) for p in dbgpaths}
-        debug_binding=D["debugger_holds"](str(sysroot),debugger,deadline=deadline)
-        plan=D["debug_plan"](expanded,str(work),str(target),str(actual),str(mapped),effective,str(sysroot),debug_binding)
+        debug_binding=D["debugger_holds"](str(sysroot),debugger,deadline=deadline,product_paths=debugger_roles)
+        plan=D["debug_plan"](expanded,str(work),str(target),str(actual),str(mapped),effective,str(sysroot),debug_binding,product=True)
         plan_fixed=body({k:v for k,v in plan.items() if k!="secondResponse"});response_fixed=plan["secondResponse"]
         names,_=O["search_names"](plan["firstExpandedProjection"],plan["secondArgs"],effective,cwd,roots,S["P"]["path"])
         replay=work/"final-link-replay";F["exact_new_path"](replay)
@@ -66,8 +69,8 @@ def run(R,O,S,F,D,policy,tiny,effective,args,linker,scratch,target,actual,mapped
         def rebind():
             now,b=S["expand_held"](args,responses,str(scratch))
             need(now==expanded and b==binding and R["input_roots"](F,effective,linker,target,scratch)==roots and S["execution_binding"](cwd,effective,roots,dirs)==context,"DEBUG_EXECUTION_CONTEXT_CHANGED")
-            need(D["debugger_holds"](str(sysroot),debugger,deadline=deadline)==debug_binding,"DEBUG_DEBUGGER_CHANGED")
-            current=D["debug_plan"](now,str(work),str(target),str(actual),str(mapped),effective,str(sysroot),debug_binding)
+            need(D["debugger_holds"](str(sysroot),debugger,deadline=deadline,product_paths=debugger_roles)==debug_binding,"DEBUG_DEBUGGER_CHANGED")
+            current=D["debug_plan"](now,str(work),str(target),str(actual),str(mapped),effective,str(sysroot),debug_binding,product=True)
             need(body({k:v for k,v in current.items() if k!="secondResponse"})==plan_fixed and current["secondResponse"]==response_fixed,"DEBUG_PLAN_CHANGED")
             for n,h in direct.items():S["verify_input"](h,n,*direct_fixed[n])
         rebind()
@@ -127,7 +130,7 @@ def run(R,O,S,F,D,policy,tiny,effective,args,linker,scratch,target,actual,mapped
         check_control_output(first,first_snapshot);check_control_output(second,second_snapshot)
         linked=state["linkedRows"]
         need(sha(body(linked))==state["linkedRowsSha256"],"DEBUG_LINKED_CLOSED_ROWS")
-        debugger_rows=[{"role":role,"pathSha256":sha(n.encode("utf-8")),**debug_binding[n]} for role,n in zip(D["DEBUG_ROLES"],plan["debuggerInputs"])]
+        debugger_rows=[{"role":role,"pathSha256":sha(n.encode("utf-8")),**debug_binding[n]} for n,role in plan["debuggerRoles"].items()]
         typed_rows=[{"ordinal":i,"kind":kind,"role":role,"pathSha256":sha(n.encode("utf-8"))} for i,(kind,role,n) in enumerate(ordered)]
         result={"schema":2,"scope":"REVIEW_REQUIRED_SECOND_HELD_INPUT_PROJECTION_NOT_RELEASE","firstRsp":first_snapshot["rsp"]["meta"],"secondRsp":second_snapshot["rsp"]["meta"],"firstDll":first_snapshot["dll"]["meta"],"secondDll":second_snapshot["dll"]["meta"],"inputRows":linked,"uniqueInputCount":len({r["pathSha256"] for r in linked}),"unattributedInputCount":len(linked),"strictBinaryBytesEqual":True,"firstImplicitPreheld":False,"rawNamesIncluded":False,"completeLinkedClosureVerified":False,"sourceCorrespondenceVerified":False,"cleanRelinkVerified":False,"rightsApproved":False,"retentionAuthorized":False,"releaseAuthorized":False,"firstArgumentBinding":binding,"secondArgumentResponse":arg_binding,"tinyWitness":S["tiny_witness"](tiny),"firstManagedClaim":first,"secondManagedClaim":second,"actualProcessProofVerified":False,"nativeOwnerAdmissionVerified":False,"firstMap":first_snapshot["map"]["meta"],"secondMap":second_snapshot["map"]["meta"],"firstMembers":members1,"secondMembers":members2,"actualOwnerRouteObserved":True,"sourceFirst":source["proof"].copy(),"debugPlanSha256":DEBUG_PLAN_SHA,"debugObservation":observation,"debuggerRows":debugger_rows,"typedRows":typed_rows}
         proof=body(result)+b"\n";need(len(proof)<=4<<20,"DEBUG_BOUNDED_PRODUCT_RECEIPT")

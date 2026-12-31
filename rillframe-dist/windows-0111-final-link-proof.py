@@ -46,6 +46,15 @@ FAILURE_ROLES = {
 }
 FAILURE_KINDS=frozenset(("VALIDATION","MISSING_KEY","OS","COMMAND","TIMEOUT","RUNTIME","OTHER"))
 FAILURE_MARKER="product-root-failure.json"
+DEBUG_PROFILE_COUNTS=("debugCount","breproCount","altDefaultCount","altProducerCount","altOtherCount","natvisCount","unknownNatvisCount","duplicateNatvisCount")
+DEBUG_PROFILE_ROLES=frozenset(("DEBUG","ALT_DEFAULT","ALT_PRODUCER","ALT_OTHER","BREPRO","NATVIS_OTHER","DEBUGGER_INTRINSIC","DEBUGGER_LIBALLOC","DEBUGGER_LIBCORE","DEBUGGER_LIBSTD","DEBUGGER_WINDOWS_CORE","DEBUGGER_WINDOWS_STRINGS","DEBUGGER_WINDOWS_RESULT"))
+def valid_debug_profile(row):
+    return (type(row) is dict and set(row)==set(DEBUG_PROFILE_COUNTS)|{"definitionAnchor","orderedRoles"} and
+            all(type(row[k]) is int and 0<=row[k]<=16384 for k in DEBUG_PROFILE_COUNTS) and
+            row["unknownNatvisCount"]+row["duplicateNatvisCount"]<=row["natvisCount"] and
+            type(row["definitionAnchor"]) is bool and type(row["orderedRoles"]) is list and
+            len(row["orderedRoles"])==min(24,sum(row[k] for k in DEBUG_PROFILE_COUNTS[:6])) and
+            all(type(k) is str and k in DEBUG_PROFILE_ROLES for k in row["orderedRoles"]))
 def failure_projection(error):
     kind=("TIMEOUT" if isinstance(error,subprocess.TimeoutExpired) else
           "COMMAND" if isinstance(error,subprocess.SubprocessError) else
@@ -60,14 +69,18 @@ def failure_projection(error):
         if role and source==HERE/source.name and 0<tb.tb_lineno<=10000:
             frames.append({"role":role,"line":tb.tb_lineno})
         tb=tb.tb_next
-    return {"kind":kind,"frames":frames[-6:]}
+    result={"kind":kind,"frames":frames[-6:]}
+    profile=getattr(error,"debug_profile",None)
+    if kind=="VALIDATION" and any(x["role"]=="DEBUG_PRODUCT_PLAN" for x in result["frames"]) and valid_debug_profile(profile):result["debugProfile"]=profile
+    return result
 def valid_failure_projection(row):
-    return (type(row) is dict and set(row)=={"kind","frames"} and
+    return (type(row) is dict and set(row) in ({"kind","frames"},{"kind","frames","debugProfile"}) and
             type(row["kind"]) is str and row["kind"] in FAILURE_KINDS and
             type(row["frames"]) is list and len(row["frames"])<=6 and
             all(type(x) is dict and set(x)=={"role","line"} and
                 type(x["role"]) is str and x["role"] in FAILURE_ROLES.values() and
-                type(x["line"]) is int and 0<x["line"]<=10000 for x in row["frames"]))
+                type(x["line"]) is int and 0<x["line"]<=10000 for x in row["frames"]) and
+("debugProfile" not in row or row["kind"]=="VALIDATION" and valid_debug_profile(row["debugProfile"]) and any(x.get("role")=="DEBUG_PRODUCT_PLAN" for x in row["frames"] if type(x) is dict)))
 PARENT_BOUNDARIES=frozenset(("ROOT_SETUP","PARENT_SOURCE_HOLD","COMPILE_PROXY","PROXY_HOLD","CARGO_ROOT","PROXY_FINISH","PARENT_SOURCE_RECHECK","PROXY_SCOPE_CLOSE"))
 def parent_failure_row(env,boundary,error,proxy):
     row={"scope":"PRODUCT_LOCKED_DLL_FAILURE_ONLY","boundary":boundary,

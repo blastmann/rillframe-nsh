@@ -4,7 +4,7 @@ No native API, process, publication or admission entry. Existing non-debug
 planner/parser remain immutable. Actual output shape and product input grammar
 must still pass this bounded exact projection on the same real link.
 """
-import hashlib,json,runpy,time
+import hashlib,json,re,runpy,time
 from contextlib import ExitStack,contextmanager
 from pathlib import Path
 HERE=Path(__file__).resolve().parent
@@ -14,6 +14,76 @@ TINY_SHA="5e161f9d9eef806ae3442056d14be4aee55d17c76effdfeeec326ae5678053dd"
 TINY_FILE="windows-0111-product-debug-fixture-actual-53030199545.json"
 NATVIS=("intrinsic.natvis","liballoc.natvis","libcore.natvis","libstd.natvis")
 DEBUG_ROLES=tuple("DEBUGGER_"+n.split(".")[0].upper() for n in NATVIS)
+# Exact selected normal registry dependencies, independently source-scanned
+# against prior actual graph 53037375798 and the current unchanged Cargo.lock.
+# rustc 58cf8f9c debugger_visualizer.rs derives Ord on src bytes first; after
+# metadata path removal, raw payload sort gives these contiguous indices.
+# Prior actual graph SHA 9e581c6968ef33e5f6bee71c892d9461c889154377f75d9a24b11729bb3b8eec;
+# remaining 34 archive scan SHA 0f94103fd5e3d12f0b163207edd76f8c22eba8e652f569d4ed0e328628df5d86.
+# Unconditional lib.rs attribute source digests (same role order):
+# core 1c147a297b8bbcbbdb38a6ae1abb000a1eeb9592303ff1eb475baf2f3218932e
+# strings 9b4c7e1380c335d8dc8b84662dfefe960ddbc8c5bafbf5e532425451c66ce88b
+# result 6944b7aaa6363b09665b4eaf6820dd82fcc130a0b97fd501c502f90848b6b0fc
+# Rustc back/link.rs generates the local-crate indexed files in output.parent
+# /rustc<6> alongside lib.def (TempDirBuilder and pinned tempfile 3.23.0,
+# archive 2d31c77bdf42a745371d260a26ca7163f1e0924b64afa0b688e61b5a9fa02f16).
+# This is source-derived, not a claim that the prior failed conjunct was proven.
+DEPENDENCY_VISUALIZERS=(
+    ("windows-core","0.62.2","b8e83a14d34d0623b51dce9581199302a221863196a1dde71a7663a4c2be9deb","DEBUGGER_WINDOWS_CORE",530,"4edd10bdfc6827212e412e57e24f184182035d871c8bb859c6eaccc2ad8d258e"),
+    ("windows-strings","0.5.1","7837d08f69c77cf6b07689544538e017c1bfcf57e34b4c0ff58e6c2cd3b37091","DEBUGGER_WINDOWS_STRINGS",2166,"e1461f43c6789279ca04cc34e0d614f26162265c862e9c111d251efb843a3798"),
+    ("windows-result","0.4.1","7781fa89eaf60850ac3d2da7af8e5242a5ea78d1a11c49bf2910bb5a73853eb5","DEBUGGER_WINDOWS_RESULT",689,"bf9b0a697612a38d1edb2396c09ad136cd98a2e34bd0132c57adc6a486fe03fe"),
+)
+PRODUCT_DEBUG_ROLES=DEBUG_ROLES+tuple(x[3] for x in DEPENDENCY_VISUALIZERS)
+DEBUG_SOURCE_LOCK="4417a2b850fec4fea659715cbe6a492040fde86a2d882fb7d459cb4b383f9a9f"
+def source_debugger_basis(graph):
+    need(type(graph) is dict and graph.get("cargoLockSha256")==DEBUG_SOURCE_LOCK and type(graph.get("packages")) is list,"EXACT_DEBUGGER_GRAPH_LOCK")
+    for name,version,archive,_,_,_ in DEPENDENCY_VISUALIZERS:
+        rows=[x for x in graph["packages"] if x.get("name")==name and x.get("version")==version]
+        need(len(rows)==1 and rows[0].get("scope")=="normal" and rows[0].get("source")=="registry+https://github.com/rust-lang/crates.io-index" and rows[0].get("sourceArchiveVerified") is True and rows[0].get("sourceArchiveSha256")==archive,"EXACT_DEBUGGER_GRAPH_ARCHIVE")
+    return True
+class DebugProfileFailure(ValueError):
+    def __init__(self,code,projection):
+        super().__init__(code)
+        self.debug_profile=projection
+def debugger_candidates(expanded,rust_sysroot,out):
+    # Lexical only. No path from an unrecognized operand is opened.
+    root=path(rust_sysroot)/"lib"/"rustlib"/"etc";output=path(out)
+    sysnames={str(root/n):role for n,role in zip(NATVIS,DEBUG_ROLES)}
+    definition=[a[5:] for a in expanded if a.startswith("/DEF:")]
+    generated={}
+    if len(definition)==1:
+        try:
+            d=path(definition[0]);parent=d.parent
+            # lib.def is always emitted for this MSVC cdylib; symbols.o is
+            # conditional in add_linked_symbol_object. If present as a direct
+            # operand it must share the exact compiler-owned root directory.
+            symbols=[a for a in expanded if a.lower().endswith("\\symbols.o") and not a.startswith("/")]
+            if d.name=="lib.def" and str(parent.parent)==str(output.parent) and re.fullmatch(r"rustc[A-Za-z0-9]{6}",parent.name) and (not symbols or symbols==[str(parent/"symbols.o")]):
+                generated={str(parent/f"nsh_platform_windows-{i}.natvis"):row[3] for i,row in enumerate(DEPENDENCY_VISUALIZERS)}
+        except ValueError:pass
+    known=sysnames|generated
+    result={};roles=[];count=0;unknown=0;duplicates=0;sequence=[]
+    debug_count=brepro=alt_default=alt_producer=alt_other=0
+    for a in expanded:
+        u=a.upper()
+        if u=="/DEBUG":debug_count+=1;sequence.append("DEBUG")
+        elif u.startswith("/PDBALTPATH:"):
+            code="ALT_DEFAULT" if a==PDBALT[0] else "ALT_PRODUCER" if a==PDBALT[1] else "ALT_OTHER"
+            alt_default+=code=="ALT_DEFAULT";alt_producer+=code=="ALT_PRODUCER";alt_other+=code=="ALT_OTHER";sequence.append(code)
+        elif u=="/BREPRO":brepro+=1;sequence.append("BREPRO")
+        elif u.startswith("/NATVIS:"):
+            count+=1;n=a.split(":",1)[1];role=known.get(n)
+            if role is None:unknown+=1;sequence.append("NATVIS_OTHER");continue
+            roles.append(role);sequence.append(role)
+            if n in result:duplicates+=1
+            result[n]=role
+    projection={"debugCount":debug_count,"breproCount":brepro,"altDefaultCount":alt_default,"altProducerCount":alt_producer,"altOtherCount":alt_other,"natvisCount":count,"unknownNatvisCount":unknown,"duplicateNatvisCount":duplicates,"definitionAnchor":bool(generated),"orderedRoles":sequence[:24]}
+    def require(ok,code):
+        if not ok:raise DebugProfileFailure(code,projection)
+    require(debug_count==brepro==alt_default==alt_producer==1 and alt_other==0 and count==7 and unknown==duplicates==0 and set(roles)==set(PRODUCT_DEBUG_ROLES),"EXACT_PROFILE_DEBUG_FLAGS")
+    require(set(roles[:4])==set(DEBUG_ROLES) and tuple(roles[4:])==PRODUCT_DEBUG_ROLES[4:] and sequence==["DEBUG","ALT_DEFAULT",*roles,"ALT_PRODUCER","BREPRO"],"EXACT_PROFILE_DEBUG_ORDER")
+    return result
+
 PDBALT=("/PDBALTPATH:%_PDB%","/PDBALTPATH:nsh_platform_windows.pdb")
 FILE_ROLES=("dll","map","rsp","implib","exp","pdb")
 CAPS={"dll":128<<20,"map":64<<20,"rsp":16<<20,"implib":128<<20,"exp":128<<20,"pdb":512<<20}
@@ -65,28 +135,31 @@ def physical_roles_disjoint(*groups):
             need(type(identity) is tuple and len(identity)==6 and all(type(i) is int and i>=0 for i in identity),"EXACT_PHYSICAL_ROLE_IDENTITY")
             key=identity[:3];need(key not in seen,"EXACT_DISTINCT_PHYSICAL_ROLES");seen.add(key)
     return True
-def debugger_holds(rust_sysroot,held,*,deadline):
+def debugger_holds(rust_sysroot,held,*,deadline,product_paths=None):
     """Caller must obtain sysroot from exact current held rustc and retain these
-    four independent no-follow/no-delete file and ancestor handles. No discovery
+    exact selected independent no-follow/no-delete file and ancestor handles. No discovery
     or opening is done here; prior run physical identities are not reused."""
     root=path(rust_sysroot)/"lib"/"rustlib"/"etc"
-    names=[str(root/n) for n in NATVIS];need(type(held) is dict and set(held)==set(names),"EXACT_DEBUGGER_INPUT_SET")
+    names=[str(root/n) for n in NATVIS];roles=dict(zip(names,DEBUG_ROLES)) if product_paths is None else product_paths
+    names=list(roles);need(type(held) is dict and set(held)==set(names),"EXACT_DEBUGGER_INPUT_SET")
     b=basis((HERE/TINY_FILE).read_bytes())["debuggerInputs"]
     result={}
-    for leaf,n in zip(NATVIS,names):
+    expected={role:{k:b[leaf][k] for k in ("bytes","sha256")} for role,leaf in zip(DEBUG_ROLES,NATVIS)} | {x[3]:{"bytes":x[4],"sha256":x[5]} for x in DEPENDENCY_VISUALIZERS}
+    for n in names:
         m=held_meta(held[n],n,1<<20,deadline)
-        need(m["meta"]=={k:b[leaf][k] for k in ("bytes","sha256")},"EXACT_CURRENT_NATVIS_BYTES")
+        need(m["meta"]==expected[roles[n]],"EXACT_CURRENT_NATVIS_BYTES")
         result[n]=m
     physical_roles_disjoint(held)
     return result
-def debug_plan(expanded,work,target,out,mapfile,env,rust_sysroot,debugger):
+def debug_plan(expanded,work,target,out,mapfile,env,rust_sysroot,debugger,*,product=False):
     """Plan v2 rejects unproved flags and keeps original token ordering. Native
     activation is deliberately separate; this method cannot confer authority."""
     P["response_bytes"](expanded)
-    root=path(rust_sysroot)/"lib"/"rustlib"/"etc";expected=[str(root/n) for n in NATVIS]
+    root=path(rust_sysroot)/"lib"/"rustlib"/"etc";roles=debugger_candidates(expanded,rust_sysroot,out) if product else dict(zip([str(root/n) for n in NATVIS],DEBUG_ROLES));expected=list(roles)
     need(type(debugger) is dict and list(debugger)==expected,"ORDERED_EXACT_DEBUGGER_HOLDS")
     witness=basis((HERE/TINY_FILE).read_bytes())["debuggerInputs"]
-    need(all(type(debugger[n]) is dict and set(debugger[n])=={"meta","identitySha256"} and debugger[n]["meta"]=={k:witness[leaf][k] for k in ("bytes","sha256")} and F["HEX"].fullmatch(debugger[n]["identitySha256"]) for n,leaf in zip(expected,NATVIS)) and len({r["identitySha256"] for r in debugger.values()})==4,"EXACT_DEBUGGER_BOUND_PROJECTION")
+    meta_by_role={role:{k:witness[leaf][k] for k in ("bytes","sha256")} for role,leaf in zip(DEBUG_ROLES,NATVIS)} | {x[3]:{"bytes":x[4],"sha256":x[5]} for x in DEPENDENCY_VISUALIZERS}
+    need(all(type(debugger[n]) is dict and set(debugger[n])=={"meta","identitySha256"} and debugger[n]["meta"]==meta_by_role[roles[n]] and F["HEX"].fullmatch(debugger[n]["identitySha256"]) for n in expected) and len({r["identitySha256"] for r in debugger.values()})==len(expected),"EXACT_DEBUGGER_BOUND_PROJECTION")
     values=[];alts=[];plain=[];insert=[];debug_count=0;debug_sequence=[]
     for a in expanded:
         upper=a.upper()
@@ -119,15 +192,15 @@ def debug_plan(expanded,work,target,out,mapfile,env,rust_sysroot,debugger):
     output=path(out);out2=path(base["secondOutput"])
     expect_import=output.with_suffix(".dll.lib")
     need("/IMPLIB:"+str(expect_import) in plain,"EXACT_RUST_DLL_IMPLIB")
-    def roles(dll,map_path,rsp,implib):
+    def output_roles(dll,map_path,rsp,implib):
         return {"dll":str(dll),"map":map_path,"rsp":rsp,"implib":str(implib),"exp":str(implib.with_suffix(".exp")),"pdb":str(dll.with_suffix(".pdb"))}
-    one=roles(output,mapfile,base["firstRsp"],expect_import)
-    two=roles(out2,base["secondMap"],base["secondRsp"],out2.with_suffix(".dll.lib"))
+    one=output_roles(output,mapfile,base["firstRsp"],expect_import)
+    two=output_roles(out2,base["secondMap"],base["secondRsp"],out2.with_suffix(".dll.lib"))
     all_output=[*one.values(),*two.values(),base["secondResponsePath"]]
     need(len({path(n) for n in all_output})==13 and all(len(n)<260 for n in all_output),"EXACT_SIX_DISJOINT_OUTPUTS")
     need(not set(map(path,all_output))&set(map(path,[*base["explicitInputs"],*expected])),"NO_GENERATED_INPUT_COLLISION")
     need(set(base["firstOutputs"])==set(one.values())-set((one["exp"],one["pdb"])) and set(base["secondOutputs"])==set(two.values())-set((two["exp"],two["pdb"]))|{base["secondResponsePath"]},"EXACT_COMMON_OUTPUT_PLAN")
-    return {"schema":2,"scope":"DORMANT_PRODUCT_DEBUG_OBSERVATION_PLAN","actualTinySha256":TINY_SHA,"firstExpandedProjection":first,"secondArgs":second,"secondResponse":P["response_bytes"](second),"firstExtraOption":base["firstExtraOption"],"secondResponsePath":base["secondResponsePath"],"debuggerInputs":expected,"explicitInputs":base["explicitInputs"],"definition":definition,"firstOutputs":one,"secondOutputs":two,"actualProductAuthorized":False,"releaseAuthorized":False}
+    return {"schema":2,"scope":"DORMANT_PRODUCT_DEBUG_OBSERVATION_PLAN","actualTinySha256":TINY_SHA,"firstExpandedProjection":first,"secondArgs":second,"secondResponse":P["response_bytes"](second),"firstExtraOption":base["firstExtraOption"],"secondResponsePath":base["secondResponsePath"],"debuggerInputs":expected,"debuggerRoles":roles,"explicitInputs":base["explicitInputs"],"definition":definition,"firstOutputs":one,"secondOutputs":two,"actualProductAuthorized":False,"releaseAuthorized":False}
 def typed_rsp(raw,plan,roots,direct):
     """Finite typed RSP projection; bare archives/objects keep exact ordered
     entries, including repeated exact archive occurrences; casefold aliases
@@ -153,7 +226,7 @@ def typed_rsp(raw,plan,roots,direct):
         t=line[1:-1]
         if t[:8].isascii() and t[:8].upper()=="/NATVIS:":
             n=t[8:];path(n);need(n in debugger and n not in debugseen,"EXACT_TYPED_NATVIS")
-            debugseen.append(n);rows.append(("debugger",DEBUG_ROLES[debugger.index(n)],n));continue
+            debugseen.append(n);rows.append(("debugger",plan["debuggerRoles"][n],n));continue
         if t[:5].isascii() and t[:5].upper()=="/DEF:":
             n=t[5:];need(n==definition and defs==0,"EXACT_TYPED_DEF");defs+=1
         else:
@@ -171,7 +244,7 @@ def held_typed_recovered(plan,raw,roots,direct_held,debugger_held,rust_sysroot,s
     held debugger files. Implicit files are post-first observations only."""
     direct={n:h["meta"].copy() for n,h in direct_held.items()}
     rows=typed_rsp(raw,plan,roots,direct)
-    debug=debugger_holds(rust_sysroot,debugger_held,deadline=deadline)
+    debug=debugger_holds(rust_sysroot,debugger_held,deadline=deadline,product_paths=plan["debuggerRoles"])
     need(list(debug)==plan["debuggerInputs"],"EXACT_SEPARATE_DEBUGGER_HOLDS")
     linked=[(role,n) for kind,role,n in rows if kind=="linked"]
     unique={n:role for role,n in linked}
@@ -195,7 +268,7 @@ def held_typed_recovered(plan,raw,roots,direct_held,debugger_held,rust_sysroot,s
         for n,role in unique.items():
             need(P["observed_row"](n,role,handles[n],source_evidence.get(n),deadline)==byname[n],"EXACT_RECOVERED_CLOSE_CHANGED")
         need(all(held_meta(h,n,F["MAX_FILE"],deadline)==first_direct[n] for n,h in direct_held.items()),"EXACT_DIRECT_CLOSE_CHANGED")
-        need(debugger_holds(rust_sysroot,debugger_held,deadline=deadline)==debug,"EXACT_DEBUGGER_CLOSE_CHANGED")
+        need(debugger_holds(rust_sysroot,debugger_held,deadline=deadline,product_paths=plan["debuggerRoles"])==debug,"EXACT_DEBUGGER_CLOSE_CHANGED")
         physical_roles_disjoint(handles,debugger_held)
     state["closed"]=True;state["linkedRowsSha256"]=sha(frozen);state["handles"].clear()
 def replay_arguments(plan,raw,roots,direct):

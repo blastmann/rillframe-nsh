@@ -72,11 +72,24 @@ class Cases(unittest.TestCase):
         s=example();s["firstManagedClaim"]={"controlledAuxiliaryDrain":False};self.check(s)
         s["firstManagedClaim"]["controlledAuxiliaryProof"]={};self.bad(s)
     def test_debugger_held_pin_and_role_order(self):
+        def retype(s):
+            s["typedRows"]=[{"kind":"debugger","role":r["role"],"pathSha256":r["pathSha256"]} for r in s["debuggerRows"]]+[{"kind":"linked","role":r["role"],"pathSha256":r["pathSha256"]} for r in s["inputRows"]]
+            for i,r in enumerate(s["typedRows"]):r["ordinal"]=i
+        import itertools
+        # Rust sysroot enumeration is unordered. All 24 permutations retain
+        # the observed raw order in typed rows; generated roles stay fixed.
+        for order in itertools.permutations(range(4)):
+            s=example();old=s["debuggerRows"][:4];s["debuggerRows"][:4]=[old[i] for i in order];retype(s);self.check(s)
         for f in (lambda s:s["debuggerRows"][0]["meta"].update(bytes=1),
+                  lambda s:s["debuggerRows"][4]["meta"].update(sha256="0"*64),
                   lambda s:s["debuggerRows"].reverse(),
+                  lambda s:s["debuggerRows"].__setitem__(slice(4,7),list(reversed(s["debuggerRows"][4:]))),
+                  lambda s:s["debuggerRows"].__setitem__(slice(4,7),[]),
                   lambda s:s["debuggerRows"][0].update(role="OTHER"),
+                  lambda s:s["debuggerRows"][0].update(role="DEBUGGER_LIBSTD",meta=V["DEBUG_META"]["DEBUGGER_LIBSTD"].copy()),
                   lambda s:s["debuggerRows"][1].update(pathSha256=s["debuggerRows"][0]["pathSha256"])):
-            s=example();f(s);self.bad(s)
+            s=example();f(s);retype(s);self.bad(s)
+        s=example();s["debuggerRows"][0],s["debuggerRows"][1]=s["debuggerRows"][1],s["debuggerRows"][0];self.bad(s)
     def test_identity_cross_domain_refused(self):
         for f in (lambda s:s["debugObservation"]["second"]["exp"].update(identitySha256=s["debugObservation"]["first"]["dll"]["identitySha256"]),
                   lambda s:s["debuggerRows"][0].update(identitySha256=s["debugObservation"]["first"]["dll"]["identitySha256"]),

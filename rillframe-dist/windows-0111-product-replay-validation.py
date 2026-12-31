@@ -4,10 +4,10 @@ Sanitized receipt equality is not independent process, source, relink or rights 
 import hashlib,json,re,runpy
 from pathlib import Path
 HERE=Path(__file__).resolve().parent
-PRODUCT_REVIEW_POLICY_SHA256="1c319aa7854b3639a0748528ac73687ec086aa4dfaaa6586935c796f26b84ba2"
+PRODUCT_REVIEW_POLICY_SHA256="f3255e32034f47fff8361a632de69ab7b478d3c0a1ebc1486a17e553313fc31b"
 CONTROLLED_LEAF_SHA="957e73ffbced5789acea845100939a972ab735f66348d59580542a8d20bd6ccc"
-DEBUG_PLAN_SHA="fd89f4c972a784ed2fe0b1c913ad26c2e838862355c7979263fd288c79923748"
-DEBUG_VALIDATION_SHA="45e0897f421cc226c16a04a6637f3af2ffa5b4d8f436eb3d741e9e10660398db"
+DEBUG_PLAN_SHA="dc8dede74533845283f1675347b0734e679728df9f3a973f8e6fc2451c62d3fe"
+DEBUG_VALIDATION_SHA="03bebb005b4cb7ee9d2b8a55783537f99772e55b9fe5b81c4a3bc039d878cbdb"
 PINS={
     "windows-0111-product-debug-plan.py":DEBUG_PLAN_SHA,
     "windows-0111-product-debug-validation.py":DEBUG_VALIDATION_SHA,
@@ -15,7 +15,7 @@ PINS={
     "windows-0111-v6-validation.py":"83b6d99ca985da2f2ca56c4cc60ccedc30a91a1710ab792b21c6e9aa25abeba5",
     "windows-0111-product-fullpath-seam.py":"2f1b8042f9068257385e354925cca6487d0fc256a14e4a8edf85fb4da40226c6",
     "windows-0111-source-compile-diagnostic.py":"668a6a724f37b0aca97f901abd88a07516898c76c592df206b7625ca07399693",
-    "windows-0111-product-root-route.py":"a0a28941f21b64728ed66ea12c5d7134930fedfd09d19cb8d8617411c436095b",
+    "windows-0111-product-root-route.py":"9810be13edbe254dfd6b62cec74f96008c43b16654b3f254213313e56a851ea1",
 }
 CAP=4<<20;MAX_FILES=1056;MAX_ROWS=16384
 NEGATIVE=("actualProcessProofVerified","nativeOwnerAdmissionVerified","firstImplicitPreheld","rawNamesIncluded","completeLinkedClosureVerified","sourceCorrespondenceVerified","cleanRelinkVerified","rightsApproved","retentionAuthorized","releaseAuthorized")
@@ -111,6 +111,7 @@ def project(receipt,sidecar_raw,source_raw,graph_raw,layout_raw,step_raw,V,S,D,R
     identity={"recipeHead":receipt["recipeHeadSha"],"recipeTree":receipt["recipeTree"],"runId":receipt["runId"],"runAttempt":receipt["runAttempt"]}
     need(type(identity["runId"]) is int and identity["runId"]>0 and type(identity["runAttempt"]) is int and identity["runAttempt"]==1 and graph["sourceRevision"]==identity["recipeHead"] and graph["sourceTree"]==identity["recipeTree"] and graph["cargoLockSha256"]==M["LOCK"] and receipt["cargoReviewSha256"]==sha(graph_raw),"same current producer graph identity")
     M["verify_graph"](graph_raw,{"cargoReviewSha256":sha(graph_raw)})
+    if debug:need(runpy.run_path(str(dp))["source_debugger_basis"](graph),"exact current debug source archive basis")
     need(step["receiptSha256"]==sha(layout_raw),"same external layout step receipt")
     binding={"currentSameRun":{"candidatePlan":{"recipeHead":identity["recipeHead"],"recipeTree":identity["recipeTree"],"runId":identity["runId"],"source":M["SOURCE"],"tree":M["TREE"],"lockSha256":M["LOCK"]},"exactGraphSha256":sha(graph_raw),"currentLayoutReceiptSha256":sha(layout_raw),"currentLayoutExternalStepSha256":sha(step_raw)}}
     D["validate_source_first_receipt"](source,binding);need(source["schema"]==2,"same current source-first schema")

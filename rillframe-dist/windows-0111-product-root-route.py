@@ -11,12 +11,12 @@ MODE="RF_PRODUCT_FULLPATH_REPLAY_0111"
 POLICY_ENV="RF_PRODUCT_LINK_JOB_POLICY_JSON"
 TARGET="x86_64-pc-windows-msvc"
 SOURCE_SHA_ENV="RF_PRODUCT_SOURCE_FIRST_SHA256"
-OWNER_SHA="dbe25e4442457faa6078f054700d4eb485b6dc9964747ed55e0ad4d74e4cd6ff"
+OWNER_SHA="7b93e5b3e8ef949947ae1294d336798cfef32d8b9c482f192148d14dd061f6c5"
 SEAM_SHA="2f1b8042f9068257385e354925cca6487d0fc256a14e4a8edf85fb4da40226c6"
-FINAL_SHA="4c67abe24c8014aaf11b5930a27fa6d536bae9fbe174fe22d9258e9235192af9"
-DEBUG_PLAN_SHA="fd89f4c972a784ed2fe0b1c913ad26c2e838862355c7979263fd288c79923748"
-DEBUG_ROUTE_SHA="5164174768206d2d7867a2aaf02b029012b334b5b7dff8022628eca83dcab777"
-DEBUG_VALIDATION_SHA="45e0897f421cc226c16a04a6637f3af2ffa5b4d8f436eb3d741e9e10660398db"
+FINAL_SHA="e288ca8870d1ff7f07e397cd4c5b5018f9dc74e3f38d649d1d0c137a4d04ba5a"
+DEBUG_PLAN_SHA="dc8dede74533845283f1675347b0734e679728df9f3a973f8e6fc2451c62d3fe"
+DEBUG_ROUTE_SHA="38b218f69d88fffa64b8b5b723f4eace9e9c2c9dc4917c8e90c538bd4e5be14e"
+DEBUG_VALIDATION_SHA="03bebb005b4cb7ee9d2b8a55783537f99772e55b9fe5b81c4a3bc039d878cbdb"
 
 def need(ok,why):
     if not ok:raise ValueError(why)
@@ -123,7 +123,7 @@ def held_source_first(F,env,work,api,expected_sha=None):
             binding={"currentSameRun":{"candidatePlan":{"recipeHead":identity["recipeHeadSha"],"recipeTree":identity["recipeTree"],"runId":identity["runId"],"source":M["SOURCE"],"tree":M["TREE"],"lockSha256":M["LOCK"]},"exactGraphSha256":sha(graph_raw),"currentLayoutReceiptSha256":D["sha"](layout),"currentLayoutExternalStepSha256":D["sha"](D["canonical"](step))}}
             D["validate_source_first_receipt"](row,binding);need(row["schema"]==2,"exact current source-first schema")
             proof={"receiptSha256":sha(raw),"graphSha256":sha(graph_raw),"layoutReceiptSha256":D["sha"](layout),"layoutStepSha256":D["sha"](D["canonical"](step)),"recipeHead":identity["recipeHeadSha"],"recipeTree":identity["recipeTree"],"runId":identity["runId"],"runAttempt":identity["runAttempt"]}
-            return {"binding":binding,"proof":proof,"receipt":row}
+            return {"binding":binding,"proof":proof,"receipt":row,"graph":graph}
         result=inspect_current();frozen=body(result)
         yield result
         need(body(result)==frozen and body(inspect_current())==frozen,"current held source-first binding changed")

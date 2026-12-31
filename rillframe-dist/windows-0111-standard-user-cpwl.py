@@ -324,6 +324,7 @@ def _run_cpwl(ledger,api,stage,credential,name,identity,old,privileges,desktop,p
             F["mark_claim"](trace.directClaim,"primary-token-recheck");need(token()==actual)
             direct_claim,direct_recheck=F["hold_direct_parent"](a,stack,trace.directClaim,sha(G["canonical"]([int(pi.pid),str(pb)])))
             bound={"harmlessClaim":bound,"directClaim":direct_claim}
+            trace.directClaim["childReadBinding"]=F["read_binding"](bound["harmlessClaim"],direct_claim)
         if native_intent is not None:
             N=runpy.run_path(str(HERE/"windows-0111-standard-user-native-runtime.py"));intent,expected,module_sha=native_intent
             # Only the actual still-suspended CPWL process token, never the
@@ -371,6 +372,16 @@ def _run_cpwl(ledger,api,stage,credential,name,identity,old,privileges,desktop,p
                     if composite and ec.value in F["SELF_EXIT"].values():
                         phase=next(k for k,v in F["SELF_EXIT"].items() if v==ec.value)
                         F["mark_claim"](trace.directClaim,phase,round="post" if phase in ("child-own-post-read","child-own-close") else "pre");F["fail_claim"](trace.directClaim,ValueError("EXACT_CHILD_SELF_ACCESS_NONPASS"))
+                        if ec.value==154:
+                            # Exact natural two-member drain was already
+                            # proved above. Only the fixed owned result and
+                            # unchanged original held claim may carry failure
+                            # evidence; absent/invalid remains NONPASS.
+                            try:
+                                if 0<cap.poll_size()<=CAP:
+                                    failure_raw,again=cap.finish()
+                                    trace.directClaim["childReadCapture"]=F["read_capture"](failure_raw,again,claim_raw,trace.directClaim["childReadBinding"],trace.row,trace.memberDiagnostic)
+                            except Exception:pass
                     need(ec.value==0)
                     break
                 # Diagnostic-only bounded wait for the already-owned Job to

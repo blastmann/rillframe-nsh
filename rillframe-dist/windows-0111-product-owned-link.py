@@ -73,6 +73,15 @@ def policy_gate(policy,env):
         need(type(n) is str and re.fullmatch(r"[a-z0-9_.-]{1,100}\.exe",n) and exact(p,"bytes sha256 signatureSha256") and type(p["bytes"]) is int and 0<p["bytes"]<=128<<20 and digest(p["sha256"]) and digest(p["signatureSha256"]),"exact product image pin")
     need({k:pins["link.exe"][k] for k in ("bytes","sha256")}=={k:policy["linker"][k] for k in ("bytes","sha256")},"exact root image pin")
     return policy
+def current_product_entry(policy,env):
+    """Current native entry is V2 only. Historical policy_gate remains a pure
+    structural helper for old receipts/tests; it cannot admit a real launch."""
+    key="RF_PRODUCT_LINK_JOB_POLICY_JSON"
+    matching=[k for k in env if k.casefold()==key.casefold()]
+    need(type(policy) is dict and type(policy.get("schema")) is int and policy["schema"]==2 and policy.get("debugPlanSha256")==DEBUG_PRODUCT_PLAN_SHA
+         and matching==[key] and type(env.get(key)) is str and env[key]==body(policy).decode("ascii")
+         and env.get("GITHUB_WORKFLOW_REF")=="blastmann/rillframe-nsh/.github/workflows/rillframe-windows-desktop-release-r2.yml@refs/heads/dot/windows-0111-notice-candidate-intake","exact current debug product entry, no legacy fallback")
+    return True
 # Failure-only public names; this is a disclosure vocabulary, not image authority.
 PUBLIC_DIAGNOSTIC_BASENAMES=frozenset(("link.exe","vctip.exe","conhost.exe","mspdbsrv.exe"))
 def validate_member_image(path,held,row,images,mismatch=None,*,fixture_console=False):
@@ -521,7 +530,7 @@ def debug_output_directory_check(names,before):
     return True
 def _capture_product_link(policy,env,linker_path,role,original_argv,original_responses,first_binding,scratch,work,target,actual_out,map_path,cwd,roots,held_directories,first_context_sha,direct_held,recovered_held,second_argument,deadline,debug_context=None,*,capture_owned):
     # No APIs, native imports, file reads or callbacks before dormant gate.
-    policy_gate(policy,env);run_env=dict(env);policy_fixed=body(policy)
+    policy_gate(policy,env);current_product_entry(policy,env);run_env=dict(env);policy_fixed=body(policy)
     need(type(policy) is dict,"exact product owner policy shape")
     debug=policy.get("schema")==2
     need((debug_context is None and not debug) or (debug and exact(debug_context,"debuggerHeld compilerHeld outputStack outputHandles firstOutputHandles") and type(debug_context["outputStack"]) is ExitStack and type(debug_context["outputHandles"]) is dict and not debug_context["outputHandles"] and type(debug_context["firstOutputHandles"]) is dict),"exact product debug owner context")

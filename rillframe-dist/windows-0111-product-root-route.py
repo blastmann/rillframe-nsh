@@ -11,7 +11,7 @@ MODE="RF_PRODUCT_FULLPATH_REPLAY_0111"
 POLICY_ENV="RF_PRODUCT_LINK_JOB_POLICY_JSON"
 TARGET="x86_64-pc-windows-msvc"
 SOURCE_SHA_ENV="RF_PRODUCT_SOURCE_FIRST_SHA256"
-OWNER_SHA="5366a3b056372171a83323a476cb0dbf3e0c65aea902d733597cc44c0e0ff42e"
+OWNER_SHA="dbe25e4442457faa6078f054700d4eb485b6dc9964747ed55e0ad4d74e4cd6ff"
 SEAM_SHA="2f1b8042f9068257385e354925cca6487d0fc256a14e4a8edf85fb4da40226c6"
 FINAL_SHA="4c67abe24c8014aaf11b5930a27fa6d536bae9fbe174fe22d9258e9235192af9"
 DEBUG_PLAN_SHA="fd89f4c972a784ed2fe0b1c913ad26c2e838862355c7979263fd288c79923748"
@@ -37,7 +37,7 @@ def admit_route(env):
     try:policy=json.loads(text)
     except (TypeError,ValueError):raise ValueError("exact product job material policy") from None
     need(body(policy).decode("ascii")==text,"canonical product job material policy")
-    O["policy_gate"](policy,env);need(policy.get("schema")==2 and policy.get("debugPlanSha256")==DEBUG_PLAN_SHA,"exact V2 product route, no legacy fallback");O["exact_recipe"](policy,env)
+    O["policy_gate"](policy,env);O["current_product_entry"](policy,env);need(policy.get("schema")==2 and policy.get("debugPlanSha256")==DEBUG_PLAN_SHA,"exact V2 product route, no legacy fallback");O["exact_recipe"](policy,env)
     S=exact_source("windows-0111-product-fullpath-seam.py",SEAM_SHA);raw=(HERE/S["TINY_FILE"]).read_bytes();S["admit"](raw,policy["linker"])
     F=exact_source("windows-0111-final-link-proof.py",FINAL_SHA)
     return O,S,F,policy,raw

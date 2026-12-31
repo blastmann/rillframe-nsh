@@ -43,6 +43,26 @@ class Owner(unittest.TestCase):
         dll.assert_not_called()
     self.assertEqual(M["APPROVED_PRODUCT_JOB_SHA256"],M["sha"]((HERE/"windows-0111-product-controlled-material-proposal.json").read_bytes()[:-1]))
     src=inspect.getsource(M["_capture_product_link"]);self.assertLess(src.index("policy_gate(policy,env)"),src.index("api_scope"))
+ def test_current_native_entry_refuses_legacy_missing_or_mismatched_policy(self):
+    import json
+    from contextlib import ExitStack
+    E=runpy.run_path(str(HERE/"windows-0111-product-evidence-transport.py"))
+    common={"GITHUB_ACTIONS":"true","RUNNER_ENVIRONMENT":"github-hosted","RUNNER_OS":"Windows","GITHUB_REPOSITORY":"blastmann/rillframe-nsh","GITHUB_REF":"refs/heads/dot/windows-0111-notice-candidate-intake","GITHUB_WORKFLOW_REF":"blastmann/rillframe-nsh/.github/workflows/rillframe-windows-desktop-release-r2.yml@refs/heads/dot/windows-0111-notice-candidate-intake","GITHUB_EVENT_NAME":"workflow_dispatch","GITHUB_RUN_ATTEMPT":"1","GITHUB_RUN_ID":"42","GITHUB_SHA":"a"*40,"RF_EXPECTED_RECIPE_SHA":"a"*40,"RF_EXPECTED_RECIPE_TREE":"b"*40,"RF_PRODUCT_FULLPATH_REPLAY_0111":"true","RF_STANDARD_USER_NATIVE_0111":"true"}
+    old=json.loads(E["_policy_from_tracked"]((HERE/"windows-0111-product-job-material.json").read_bytes(),"a"*40,"b"*40))
+    new=json.loads(E["_policy_from_tracked"]((HERE/E["MATERIAL_FILE"]).read_bytes(),"a"*40,"b"*40))
+    raw=M["body"](new).decode("ascii")
+    ctx={"debuggerHeld":{},"compilerHeld":{},"outputStack":ExitStack(),"outputHandles":{},"firstOutputHandles":{}}
+    variants=[(old,{**common,E["POLICY"]:M["body"](old).decode("ascii")},None),(new,common,ctx),(new,{**common,E["POLICY"]:M["body"](old).decode("ascii")},ctx),(new,{**common,E["POLICY"]:raw+" "},ctx),(new,{**common,E["POLICY"]:raw,"GITHUB_WORKFLOW_REF":"other"},ctx),(new,{**common,E["POLICY"]:raw,E["POLICY"].lower():raw},ctx)]
+    guard=unittest.mock.Mock(side_effect=AssertionError("native boundary should not be reached"))
+    g=M["capture_product_link"].__globals__
+    with unittest.mock.patch.dict(g,{"exact_recipe":guard}),unittest.mock.patch.object(M["C"],"WinDLL") as dll:
+        for p,e,c in variants:
+            with self.subTest(schema=p["schema"],policy=E["POLICY"] in e),self.assertRaisesRegex(ValueError,"exact current debug product entry"):
+                M["capture_product_link"](*([p,e,None,"first"]+[None]*16+[c]))
+        guard.assert_not_called();dll.assert_not_called()
+        with self.assertRaisesRegex(AssertionError,"native boundary should not be reached"):
+            M["capture_product_link"](*([new,{**common,E["POLICY"]:raw},None,"first"]+[None]*16+[ctx]))
+        guard.assert_called_once();dll.assert_not_called()
  def test_exact_event_coverage_natural(self):
     l=L(50,4);self.assertFalse(l.event(KEY,6,50));self.assertTrue(l.event(KEY,6,51));l.event(KEY,7,50);l.event(KEY,4,0);l.event(KEY,7,51)
     self.assertTrue(l.finish(2,0,{50:0,51:0}))
@@ -135,7 +155,7 @@ class Owner(unittest.TestCase):
         raw=plan["secondResponse"]
         second={"path":plan["secondResponsePath"],"meta":f["F"]["meta"](raw),"identity":(1,0,99,len(raw),0,1),"chunks":lambda:iter((raw,))} if role=="second" else None
         return M["capture_product_link"]({"linker":f["LINKER"],"maxSeconds":60},env,None,role,args,{},bind,scratch,work,f["TARGET"],f["OUT"],f["MAP"],work,roots,dirs,context,None,None,second,time.monotonic()+30)
-    with unittest.mock.patch.dict(g,{"policy_gate":lambda *_:None,"load_exact":load,"exact_recipe":lambda *_:None}),unittest.mock.patch.object(M["C"],"WinDLL") as dll:
+    with unittest.mock.patch.dict(g,{"policy_gate":lambda *_:None,"current_product_entry":lambda *_:None,"load_exact":load,"exact_recipe":lambda *_:None}),unittest.mock.patch.object(M["C"],"WinDLL") as dll:
         for role in ("first","second"):
             with self.assertRaises(ApiBoundary):invoke(role,a+["/LIBPATH:"+sdk],{"LIB":sdk})
             for args,env in ((a+[r"/LIBPATH:C:\unheld\outside"],{}),(a,{"LIB":r"C:\unheld\another"})):
@@ -151,7 +171,7 @@ class Owner(unittest.TestCase):
     import hashlib
     oid=hashlib.sha1(b"blob "+str(len(raw)).encode()+b"\0"+raw).hexdigest()
     def git(*a,**kw):return raw if a[0]=="cat-file" else oid
-    with unittest.mock.patch.dict(g,{"policy_gate":lambda *_:None,"exact_recipe":lambda *_:git,"load_exact":load}),unittest.mock.patch.object(M["runpy"],"run_path",return_value=route):
+    with unittest.mock.patch.dict(g,{"policy_gate":lambda *_:None,"current_product_entry":lambda *_:None,"exact_recipe":lambda *_:git,"load_exact":load}),unittest.mock.patch.object(M["runpy"],"run_path",return_value=route):
         with self.assertRaisesRegex(ValueError,"exact current owned product paths"):
             M["capture_product_link"]({"linker":f["LINKER"],"maxSeconds":60,"recipe":"a"*40},env,r"C:\msvc\link.exe","first",args,{},binding,scratch,work,f["TARGET"],f["OUT"],f["MAP"],work,f["ROOTS"],f["DIRS"],context,None,None,None,time.monotonic()+30)
         api.assert_not_called()

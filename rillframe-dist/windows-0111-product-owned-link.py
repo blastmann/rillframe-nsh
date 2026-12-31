@@ -26,7 +26,10 @@ def policy_gate(policy,env):
     need(type(policy["maxSeconds"]) is int and 0<policy["maxSeconds"]<=2400 and type(policy["maxMembers"]) is int and 1<=policy["maxMembers"]<=MAX_MEMBERS,"product job bounds")
     need(re.fullmatch("[0-9a-f]{40}",policy["recipe"]) and re.fullmatch("[0-9a-f]{40}",policy["tree"]),"product recipe shape")
     need(all(env.get(k)==v for k,v in {"GITHUB_ACTIONS":"true","RUNNER_ENVIRONMENT":"github-hosted","RUNNER_OS":"Windows","GITHUB_REPOSITORY":"blastmann/rillframe-nsh","GITHUB_REF":"refs/heads/dot/windows-0111-notice-candidate-intake","GITHUB_EVENT_NAME":"workflow_dispatch","GITHUB_RUN_ATTEMPT":"1","GITHUB_SHA":policy["recipe"],"RF_EXPECTED_RECIPE_SHA":policy["recipe"],"RF_EXPECTED_RECIPE_TREE":policy["tree"],"RF_PRODUCT_FULLPATH_REPLAY_0111":"true"}.items()),"product hosted identity")
-    need(env.get("RF_STANDARD_USER_NATIVE_0111")==env.get("RF_EXACT_SOURCE_FIRST_LAYOUT_0111")=="true" and all(env.get(k,"false")=="false" for k in ("RF_NATIVE_0111","RF_NATIVE_HOST_0111","RF_NATIVE_BASELINE_0111","RF_STANDARD_USER_PREFLIGHT_0111","RF_STANDARD_USER_CPWL_0111","RF_LINK_FORMAT_FIXTURE_0111","RF_COMPOSITE_LAYOUT_PROBE_0111","RF_STANDARD_USER_LOCALE_LOADER_PROBE_0111","RF_SOURCE_COMPILE_DIAGNOSTIC_0111")),"exclusive product role")
+    # The composite marker is an internal CPWL child role, not source-first
+    # proof. Product is an external standard-native consumer; the current live
+    # source-first proof is independently held by the product root route.
+    need(env.get("RF_STANDARD_USER_NATIVE_0111")=="true" and env.get("RF_EXACT_SOURCE_FIRST_LAYOUT_0111","false")=="false" and all(env.get(k,"false")=="false" for k in ("RF_NATIVE_0111","RF_NATIVE_HOST_0111","RF_NATIVE_BASELINE_0111","RF_STANDARD_USER_PREFLIGHT_0111","RF_STANDARD_USER_CPWL_0111","RF_LINK_FORMAT_FIXTURE_0111","RF_COMPOSITE_LAYOUT_PROBE_0111","RF_STANDARD_USER_LOCALE_LOADER_PROBE_0111","RF_SOURCE_COMPILE_DIAGNOSTIC_0111")),"exclusive product role")
     git_pin=policy["gitExecutable"];need(exact(git_pin,"bytes sha256") and type(git_pin["bytes"]) is int and 0<git_pin["bytes"]<=64<<20 and digest(git_pin["sha256"]),"exact installed Git core pin")
     pins=policy["imagePins"];need(type(pins) is dict and "link.exe" in pins and 1<=len(pins)<=policy["maxMembers"],"exact product image roles")
     for n,p in pins.items():

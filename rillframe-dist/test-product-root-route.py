@@ -25,9 +25,29 @@ class Route(unittest.TestCase):
  def test_policy_material_no_self_reference(self):
     g=O["policy_gate"].__globals__;policy={"schema":1,"scope":"EXACT_DORMANT_PRODUCT_LINK_JOB","recipe":"a"*40,"tree":"b"*40,"linker":{"bytes":1,"sha256":"a"*64},"gitExecutable":{"bytes":1,"sha256":"c"*64},"imagePins":{"link.exe":{"bytes":1,"sha256":"a"*64,"signatureSha256":"b"*64}},"maxSeconds":10,"maxMembers":1,"controlledAuxiliaryAllowed":False,"releaseAuthorized":False}
     digest=O["sha"](O["body"]({k:v for k,v in policy.items() if k not in ("recipe","tree")}))
-    env={"GITHUB_ACTIONS":"true","RUNNER_ENVIRONMENT":"github-hosted","RUNNER_OS":"Windows","GITHUB_REPOSITORY":"blastmann/rillframe-nsh","GITHUB_REF":"refs/heads/dot/windows-0111-notice-candidate-intake","GITHUB_EVENT_NAME":"workflow_dispatch","GITHUB_RUN_ATTEMPT":"1","GITHUB_SHA":policy["recipe"],"RF_EXPECTED_RECIPE_SHA":policy["recipe"],"RF_EXPECTED_RECIPE_TREE":policy["tree"],"RF_PRODUCT_FULLPATH_REPLAY_0111":"true","RF_STANDARD_USER_NATIVE_0111":"true","RF_EXACT_SOURCE_FIRST_LAYOUT_0111":"true"}
+    env={"GITHUB_ACTIONS":"true","RUNNER_ENVIRONMENT":"github-hosted","RUNNER_OS":"Windows","GITHUB_REPOSITORY":"blastmann/rillframe-nsh","GITHUB_REF":"refs/heads/dot/windows-0111-notice-candidate-intake","GITHUB_EVENT_NAME":"workflow_dispatch","GITHUB_RUN_ATTEMPT":"1","GITHUB_SHA":policy["recipe"],"RF_EXPECTED_RECIPE_SHA":policy["recipe"],"RF_EXPECTED_RECIPE_TREE":policy["tree"],"RF_PRODUCT_FULLPATH_REPLAY_0111":"true","RF_STANDARD_USER_NATIVE_0111":"true","RF_EXACT_SOURCE_FIRST_LAYOUT_0111":"false"}
     with patch.dict(g,{"APPROVED_PRODUCT_JOB_SHA256":digest}):
         self.assertEqual(O["policy_gate"](policy,env),policy)
+        # Actual external F gate uses this same literal. Admit only the
+        # external state (explicit false or absent), never a leaked child mode.
+        F=runpy.run_path(str(HERE/"windows-0111-source-first-composite.py"))
+        self.assertEqual(F["INTERNAL"],"RF_EXACT_SOURCE_FIRST_LAYOUT_0111")
+        fenv={**env,"GITHUB_WORKFLOW_REF":runpy.run_path(str(HERE/"windows-0111-standard-user-contract.py"))["WORKFLOW"],"GITHUB_RUN_ID":"42","RF_NATIVE_HOST_0111":"false","RF_NATIVE_0111":"false","RF_NATIVE_BASELINE_0111":"false","RF_STANDARD_USER_PREFLIGHT_0111":"false","RF_STANDARD_USER_CPWL_0111":"false"}
+        fp=F["sha"](F["canonical"](F["policy"]()))
+        with patch.dict(F["require"].__globals__,{"POLICY_SHA256":fp}):
+            self.assertEqual(F["require"](fenv),F["policy"]())
+            self.assertEqual(O["policy_gate"](policy,fenv),policy)
+            absent={k:v for k,v in fenv.items() if k!=F["INTERNAL"]}
+            self.assertEqual(F["require"](absent),F["policy"]())
+            self.assertEqual(O["policy_gate"](policy,absent),policy)
+            leaked={**fenv,F["INTERNAL"]:"true"}
+            with self.assertRaises(ValueError):F["require"](leaked)
+            with self.assertRaisesRegex(ValueError,"exclusive product role"):O["policy_gate"](policy,leaked)
+            # The legitimate native child state remains valid only for F's
+            # internal context; it can never pass the product external gate.
+            internal={**leaked,F["LOCALE"]:"true"}
+            self.assertEqual(F["require"](internal,internal=True),F["policy"]())
+            with self.assertRaisesRegex(ValueError,"exclusive product role"):O["policy_gate"](policy,internal)
         with self.assertRaises(ValueError):O["policy_gate"]({**policy,"recipe":"c"*40},env)
         with self.assertRaises(ValueError):O["policy_gate"]({**policy,"maxSeconds":11},env)
         changed={**policy,"recipe":"c"*40,"tree":"d"*40};changed_env={**env,"GITHUB_SHA":"c"*40,"RF_EXPECTED_RECIPE_SHA":"c"*40,"RF_EXPECTED_RECIPE_TREE":"d"*40}

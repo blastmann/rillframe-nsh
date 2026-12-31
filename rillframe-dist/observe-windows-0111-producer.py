@@ -562,6 +562,10 @@ def validate_fixture_compiler_version(version, head):
 
 
 
+IMMUTABLE_PARENT_PERFORMANCE_BASE="8a198007782edb5a1c275c4c78907939c60430c1"
+IMMUTABLE_PARENT_PERFORMANCE_TREE="24b01e83c86642145601be4f44196c9c696b662e"
+IMMUTABLE_PARENT_PERFORMANCE_MATERIAL_FILES={'rillframe-dist/test-windows-0111-producer-observation.py': '9abb38de5b8f25f16ccfaf641a94ea2ffb418cd256b7b5e4cac4aff7d748da67'}
+IMMUTABLE_PARENT_PERFORMANCE_PATHS=set(IMMUTABLE_PARENT_PERFORMANCE_MATERIAL_FILES)|{"rillframe-dist/observe-windows-0111-producer.py"}
 HOST_ONLY_ORDINARY_ACTIVATION_BASE="9636777dc59b8933f244876c6127f373df6191ed"
 HOST_ONLY_ORDINARY_ACTIVATION_TREE="64095bab64063045edba0747b787c250012829f5"
 HOST_ONLY_ORDINARY_ACTIVATION_MATERIAL_FILES={'rillframe-dist/test-composite-locale-boundaries.py': 'ef770e66e8bd64d793ad2f208fd21bfa6fc75913f9c8a4a9754bcd17606b812a', 'rillframe-dist/test-host-git-core-observation.py': 'd5a08a2c69d99f76eb0c6bb09c750111292e9daacc1ac052366d2742d01d4f83', 'rillframe-dist/test-windows-0111-source-compile-diagnostic.py': '48a2a582f9dae447362dc1f4a64aaa56f428b42ae12155b532759132d85f1049', 'rillframe-dist/test-windows-0111-standard-user-cpwl.py': '6e18df11401bbf1cd55044f1171727ba35e5827c0c939b7583a8aaba2a9e873d', 'rillframe-dist/test-windows-0111-standard-user-native-runtime.py': '1b26015896f642d5830cd75298a46ab21eb930b164b8ce01afbcc11a1694c589', 'rillframe-dist/windows-0111-composite-locale-boundaries.py': 'dc70e3a6e355380a34d8b935aa4a1630cdfc17d33f3b866b537443945b04028a', 'rillframe-dist/windows-0111-host-git-core-observation.py': '968469843e3c24a6a7bcd2e4361a756174656c714f4ad3122beea67270d79d39', 'rillframe-dist/windows-0111-source-first-composite.py': 'ee70e117a8498df0d579745bc9c9e12010bbd5a465764cfa532ca6f655fcdd51'}
@@ -715,807 +719,835 @@ FULLPATH_DORMANT_TREE="248aa435c337467ee3fceef18357a5984cb00b89"
 FULLPATH_DORMANT_MATERIAL_FILES={'.github/workflows/rillframe-windows-desktop-release-r2.yml': '3c05960c75ea2ffabdaef2f26eb178c465adfbf1700ae842c93717455af66eba', 'rillframe-dist/WINDOWS-0111-FULLPATH-RSP-DORMANT.md': '8f78cdfc68e958afd335ba28cff7cf98ad3e2b5729ce78072b514075eba32746', 'rillframe-dist/WINDOWS-0111-TINY-FULLPATH-PROBE.md': '01b41bb5d74c23477fe330857f0a9d24fa776114df19b6a73dd526a58e43209d', 'rillframe-dist/test-windows-0111-fullpath-rsp.py': 'd8fb37bac30211a20727f4fab6ec362e47b1dda08b653932c5908bb84aeec11f', 'rillframe-dist/test-windows-0111-tiny-fullpath-probe.py': 'e0226de74df3a45b8f033feab8687b7950486b38f5f5b6177a8569693b079b55', 'rillframe-dist/windows-0111-link-format-fixture.py': '5ec6553193b73c20dc01a02f2d50a9413e9dba477046e55c86bbeb3ab482cedf', 'rillframe-dist/windows_0111_fullpath_rsp.py': '1202f7dd20ef668da3f121c9302b5ca37669deae202cec2325c73f1370fcb2be', 'rillframe-dist/windows_0111_tiny_fullpath_probe.py': 'e6c8148198e918b94186ea9e5aca921459196ec899d15ea800079dc4001ccf70'}
 FULLPATH_DORMANT_PATHS=set(FULLPATH_DORMANT_MATERIAL_FILES)|{"rillframe-dist/observe-windows-0111-producer.py"}
 
+def immutable_parent(head):
+    # Repeated first-parent lookups of the same exact object need only one
+    # subprocess per frame. Never cache HEAD, refs, trees, diffs or file bytes.
+    need(type(head) is str and COMMIT.fullmatch(head),"Invalid receipt commit identity")
+    raw=subprocess.check_output(["git","--no-replace-objects","cat-file","commit",head],cwd=ROOT,timeout=30)
+    need(type(raw) is bytes and 0<len(raw)<=4<<20,"Bounded immutable commit object")
+    framed=b"commit "+str(len(raw)).encode("ascii")+b"\0"+raw
+    need(hashlib.sha1(framed).hexdigest()==head,"Immutable commit object identity differs")
+    header,sep,_=raw.partition(b"\n\n")
+    lines=header.split(b"\n")
+    need(sep and len(lines)>1 and re.fullmatch(b"tree [0-9a-f]{40}",lines[0]),"Malformed immutable commit header")
+    parents=[]
+    for line in lines[1:]:
+        if not line.startswith(b"parent "):break
+        need(re.fullmatch(b"parent [0-9a-f]{40}",line),"Malformed immutable commit parent")
+        parents.append(line[7:].decode("ascii"))
+    need(parents,"Immutable commit has no first parent")
+    return parents[0]
+
+
 def attest_commit_paths(head):
     need(type(head) is str and COMMIT.fullmatch(head),"Invalid receipt commit identity")
-    if run(["git","rev-parse",head+"^"])==HOST_ONLY_ORDINARY_ACTIVATION_BASE:
+    parent=immutable_parent(head)
+    if parent==IMMUTABLE_PARENT_PERFORMANCE_BASE:
+        attest_commit_paths(IMMUTABLE_PARENT_PERFORMANCE_BASE)
+        need(run(["git","rev-parse",IMMUTABLE_PARENT_PERFORMANCE_BASE+"^{tree}"])==IMMUTABLE_PARENT_PERFORMANCE_TREE,"Exact immutable parent performance predecessor")
+        need(set(run(["git","diff","--name-only",IMMUTABLE_PARENT_PERFORMANCE_BASE,head]).splitlines())==IMMUTABLE_PARENT_PERFORMANCE_PATHS,"Exact immutable parent performance paths")
+        for path,expected in IMMUTABLE_PARENT_PERFORMANCE_MATERIAL_FILES.items():
+            need(digest(subprocess.check_output(["git","show",head+":"+path],cwd=ROOT,timeout=30))==expected,"Exact immutable parent performance material")
+        return
+    if parent==HOST_ONLY_ORDINARY_ACTIVATION_BASE:
         attest_commit_paths(HOST_ONLY_ORDINARY_ACTIVATION_BASE)
         need(run(["git","rev-parse",HOST_ONLY_ORDINARY_ACTIVATION_BASE+"^{tree}"])==HOST_ONLY_ORDINARY_ACTIVATION_TREE,"Exact host-only ordinary activation predecessor")
         need(set(run(["git","diff","--name-only",HOST_ONLY_ORDINARY_ACTIVATION_BASE,head]).splitlines())==HOST_ONLY_ORDINARY_ACTIVATION_PATHS,"Exact host-only ordinary activation paths")
         for path,expected in HOST_ONLY_ORDINARY_ACTIVATION_MATERIAL_FILES.items():
             need(digest(subprocess.check_output(["git","show",head+":"+path],cwd=ROOT,timeout=30))==expected,"Exact host-only ordinary activation material")
         return
-    if run(["git","rev-parse",head+"^"])==ORDINARY_COMPOSITE_BOUNDARY_DORMANT_BASE:
+    if parent==ORDINARY_COMPOSITE_BOUNDARY_DORMANT_BASE:
         attest_commit_paths(ORDINARY_COMPOSITE_BOUNDARY_DORMANT_BASE)
         need(run(["git","rev-parse",ORDINARY_COMPOSITE_BOUNDARY_DORMANT_BASE+"^{tree}"])==ORDINARY_COMPOSITE_BOUNDARY_DORMANT_TREE,"Exact ordinary composite boundary predecessor")
         need(set(run(["git","diff","--name-only",ORDINARY_COMPOSITE_BOUNDARY_DORMANT_BASE,head]).splitlines())==ORDINARY_COMPOSITE_BOUNDARY_DORMANT_PATHS,"Exact ordinary composite boundary paths")
         for path,expected in ORDINARY_COMPOSITE_BOUNDARY_DORMANT_MATERIAL_FILES.items():
             need(digest(subprocess.check_output(["git","show",head+":"+path],cwd=ROOT,timeout=30))==expected,"Exact ordinary composite boundary material")
         return
-    if run(["git","rev-parse",head+"^"])==HOST_PRODUCT_ROLE_UNION_DORMANT_BASE:
+    if parent==HOST_PRODUCT_ROLE_UNION_DORMANT_BASE:
         attest_commit_paths(HOST_PRODUCT_ROLE_UNION_DORMANT_BASE)
         need(run(["git","rev-parse",HOST_PRODUCT_ROLE_UNION_DORMANT_BASE+"^{tree}"])==HOST_PRODUCT_ROLE_UNION_DORMANT_TREE,"Exact host/product dormant union predecessor")
         need(set(run(["git","diff","--name-only",HOST_PRODUCT_ROLE_UNION_DORMANT_BASE,head]).splitlines())==HOST_PRODUCT_ROLE_UNION_DORMANT_PATHS,"Exact host/product dormant union paths")
         for path,expected in HOST_PRODUCT_ROLE_UNION_DORMANT_MATERIAL_FILES.items():
             need(digest(subprocess.check_output(["git","show",head+":"+path],cwd=ROOT,timeout=30))==expected,"Exact host/product dormant union material")
         return
-    if run(["git","rev-parse",head+"^"])==HOST_GIT_CORE_OBSERVATION_DORMANT_BASE:
+    if parent==HOST_GIT_CORE_OBSERVATION_DORMANT_BASE:
         attest_commit_paths(HOST_GIT_CORE_OBSERVATION_DORMANT_BASE)
         need(run(["git","rev-parse",HOST_GIT_CORE_OBSERVATION_DORMANT_BASE+"^{tree}"])==HOST_GIT_CORE_OBSERVATION_DORMANT_TREE,"Exact host Git observation predecessor")
         need(set(run(["git","diff","--name-only",HOST_GIT_CORE_OBSERVATION_DORMANT_BASE,head]).splitlines())==HOST_GIT_CORE_OBSERVATION_DORMANT_PATHS,"Exact host Git observation paths")
         for path,expected in HOST_GIT_CORE_OBSERVATION_DORMANT_MATERIAL_FILES.items():
             need(digest(subprocess.check_output(["git","show",head+":"+path],cwd=ROOT,timeout=30))==expected,"Exact host Git observation material")
         return
-    if run(["git","rev-parse",head+"^"])==STANDARD_LAYOUT_OUTER_DORMANT_BASE:
+    if parent==STANDARD_LAYOUT_OUTER_DORMANT_BASE:
         attest_commit_paths(STANDARD_LAYOUT_OUTER_DORMANT_BASE)
         need(run(["git","rev-parse",STANDARD_LAYOUT_OUTER_DORMANT_BASE+"^{tree}"])==STANDARD_LAYOUT_OUTER_DORMANT_TREE,"Exact standard layout outer predecessor")
         need(set(run(["git","diff","--name-only",STANDARD_LAYOUT_OUTER_DORMANT_BASE,head]).splitlines())==STANDARD_LAYOUT_OUTER_DORMANT_PATHS,"Exact standard layout outer paths")
         for path,expected in STANDARD_LAYOUT_OUTER_DORMANT_MATERIAL_FILES.items():
             need(digest(subprocess.check_output(["git","show",head+":"+path],cwd=ROOT,timeout=30))==expected,"Exact standard layout outer material")
         return
-    if run(["git","rev-parse",head+"^"])==SOURCE_FIRST_GIT_CORE_OVERLAY_DORMANT_BASE:
+    if parent==SOURCE_FIRST_GIT_CORE_OVERLAY_DORMANT_BASE:
         attest_commit_paths(SOURCE_FIRST_GIT_CORE_OVERLAY_DORMANT_BASE)
         need(run(["git","rev-parse",SOURCE_FIRST_GIT_CORE_OVERLAY_DORMANT_BASE+"^{tree}"])==SOURCE_FIRST_GIT_CORE_OVERLAY_DORMANT_TREE,"Exact Git core overlay predecessor")
         need(set(run(["git","diff","--name-only",SOURCE_FIRST_GIT_CORE_OVERLAY_DORMANT_BASE,head]).splitlines())==SOURCE_FIRST_GIT_CORE_OVERLAY_DORMANT_PATHS,"Exact Git core overlay paths")
         for path,expected in SOURCE_FIRST_GIT_CORE_OVERLAY_DORMANT_MATERIAL_FILES.items():
             need(digest(subprocess.check_output(["git","show",head+":"+path],cwd=ROOT,timeout=30))==expected,"Exact Git core overlay material")
         return
-    if run(["git","rev-parse",head+"^"])==A_COMPOSITE_OUTER_FINALIZATION_ACTIVE_BASE:
+    if parent==A_COMPOSITE_OUTER_FINALIZATION_ACTIVE_BASE:
         attest_commit_paths(A_COMPOSITE_OUTER_FINALIZATION_ACTIVE_BASE)
         need(run(["git","rev-parse",A_COMPOSITE_OUTER_FINALIZATION_ACTIVE_BASE+"^{tree}"] )==A_COMPOSITE_OUTER_FINALIZATION_ACTIVE_TREE,"Exact composite outer finalization activation predecessor")
         need(set(run(["git","diff","--name-only",A_COMPOSITE_OUTER_FINALIZATION_ACTIVE_BASE,head]).splitlines())==A_COMPOSITE_OUTER_FINALIZATION_ACTIVE_PATHS,"Exact composite outer finalization activation paths")
         for path,expected in A_COMPOSITE_OUTER_FINALIZATION_ACTIVE_MATERIAL_FILES.items():
             need(digest(subprocess.check_output(["git","show",head+":"+path],cwd=ROOT,timeout=30))==expected,"Exact composite outer finalization activation material")
         return
-    if run(["git","rev-parse",head+"^"])==A_COMPOSITE_OUTER_FINALIZATION_DORMANT_BASE:
+    if parent==A_COMPOSITE_OUTER_FINALIZATION_DORMANT_BASE:
         attest_commit_paths(A_COMPOSITE_OUTER_FINALIZATION_DORMANT_BASE)
         need(run(["git","rev-parse",A_COMPOSITE_OUTER_FINALIZATION_DORMANT_BASE+"^{tree}"] )==A_COMPOSITE_OUTER_FINALIZATION_DORMANT_TREE,"Exact composite outer finalization predecessor")
         need(set(run(["git","diff","--name-only",A_COMPOSITE_OUTER_FINALIZATION_DORMANT_BASE,head]).splitlines())==A_COMPOSITE_OUTER_FINALIZATION_DORMANT_PATHS,"Exact composite outer finalization paths")
         for path,expected in A_COMPOSITE_OUTER_FINALIZATION_DORMANT_MATERIAL_FILES.items():
             need(digest(subprocess.check_output(["git","show",head+":"+path],cwd=ROOT,timeout=30))==expected,"Exact composite outer finalization material")
         return
-    if run(["git","rev-parse",head+"^"])==A_COMPOSITE_CAPTURE_BUDGET_ACTIVE_BASE:
+    if parent==A_COMPOSITE_CAPTURE_BUDGET_ACTIVE_BASE:
         attest_commit_paths(A_COMPOSITE_CAPTURE_BUDGET_ACTIVE_BASE)
         need(run(["git","rev-parse",A_COMPOSITE_CAPTURE_BUDGET_ACTIVE_BASE+"^{tree}"])==A_COMPOSITE_CAPTURE_BUDGET_ACTIVE_TREE,"Exact composite capture budget activation predecessor")
         need(set(run(["git","diff","--name-only",A_COMPOSITE_CAPTURE_BUDGET_ACTIVE_BASE,head]).splitlines())==A_COMPOSITE_CAPTURE_BUDGET_ACTIVE_PATHS,"Exact composite capture budget activation paths")
         for path,expected in A_COMPOSITE_CAPTURE_BUDGET_ACTIVE_MATERIAL_FILES.items():
             need(digest(subprocess.check_output(["git","show",head+":"+path],cwd=ROOT,timeout=30))==expected,"Exact composite capture budget activation material")
         return
-    if run(["git","rev-parse",head+"^"])==A_COMPOSITE_CAPTURE_BUDGET_DORMANT_BASE:
+    if parent==A_COMPOSITE_CAPTURE_BUDGET_DORMANT_BASE:
         attest_commit_paths(A_COMPOSITE_CAPTURE_BUDGET_DORMANT_BASE)
         need(run(["git","rev-parse",A_COMPOSITE_CAPTURE_BUDGET_DORMANT_BASE+"^{tree}"])==A_COMPOSITE_CAPTURE_BUDGET_DORMANT_TREE,"Exact composite capture budget predecessor")
         need(set(run(["git","diff","--name-only",A_COMPOSITE_CAPTURE_BUDGET_DORMANT_BASE,head]).splitlines())==A_COMPOSITE_CAPTURE_BUDGET_DORMANT_PATHS,"Exact composite capture budget paths")
         for path,expected in A_COMPOSITE_CAPTURE_BUDGET_DORMANT_MATERIAL_FILES.items():
             need(digest(subprocess.check_output(["git","show",head+":"+path],cwd=ROOT,timeout=30))==expected,"Exact composite capture budget material")
         return
-    if run(["git","rev-parse",head+"^"])==PRODUCT_INITIAL_ENV_TEST_FIX_BASE:
+    if parent==PRODUCT_INITIAL_ENV_TEST_FIX_BASE:
         attest_commit_paths(PRODUCT_INITIAL_ENV_TEST_FIX_BASE)
         need(run(["git","rev-parse",PRODUCT_INITIAL_ENV_TEST_FIX_BASE+"^{tree}"])==PRODUCT_INITIAL_ENV_TEST_FIX_TREE,"Exact initial compiler environment test predecessor")
         need(set(run(["git","diff","--name-only",PRODUCT_INITIAL_ENV_TEST_FIX_BASE,head]).splitlines())==PRODUCT_INITIAL_ENV_TEST_FIX_PATHS,"Exact initial compiler environment test paths")
         for path,expected in PRODUCT_INITIAL_ENV_TEST_FIX_MATERIAL_FILES.items():
             need(digest(subprocess.check_output(["git","show",head+":"+path],cwd=ROOT,timeout=30))==expected,"Exact initial compiler environment test material")
         return
-    if run(["git","rev-parse",head+"^"])==A_LOCALE_PHASE_BASELINE_ONLY_ADMISSION_BASE:
+    if parent==A_LOCALE_PHASE_BASELINE_ONLY_ADMISSION_BASE:
         attest_commit_paths(A_LOCALE_PHASE_BASELINE_ONLY_ADMISSION_BASE)
         need(run(["git","rev-parse",A_LOCALE_PHASE_BASELINE_ONLY_ADMISSION_BASE+"^{tree}"])==A_LOCALE_PHASE_BASELINE_ONLY_ADMISSION_TREE,"Exact locale boundary admission predecessor")
         need(set(run(["git","diff","--name-only",A_LOCALE_PHASE_BASELINE_ONLY_ADMISSION_BASE,head]).splitlines())==A_LOCALE_PHASE_BASELINE_ONLY_ADMISSION_PATHS,"Exact locale boundary admission paths")
         for path,expected in A_LOCALE_PHASE_BASELINE_ONLY_ADMISSION_MATERIAL_FILES.items():
             need(digest(subprocess.check_output(["git","show",head+":"+path],cwd=ROOT,timeout=30))==expected,"Exact locale boundary admission material")
         return
-    if run(["git","rev-parse",head+"^"])==IMPORTED_PRODUCT_ROOT_ROUTE_BASE:
+    if parent==IMPORTED_PRODUCT_ROOT_ROUTE_BASE:
         attest_commit_paths(IMPORTED_PRODUCT_ROOT_ROUTE_BASE)
         need(run(["git","rev-parse",IMPORTED_PRODUCT_ROOT_ROUTE_BASE+"^{tree}"])==IMPORTED_PRODUCT_ROOT_ROUTE_TREE,"Exact imported product root route predecessor")
         need(set(run(["git","diff","--name-only",IMPORTED_PRODUCT_ROOT_ROUTE_BASE,head]).splitlines())==IMPORTED_PRODUCT_ROOT_ROUTE_PATHS,"Exact imported product root route paths")
         for path,expected in IMPORTED_PRODUCT_ROOT_ROUTE_MATERIAL_FILES.items():
             need(digest(subprocess.check_output(["git","show",head+":"+path],cwd=ROOT,timeout=30))==expected,"Exact imported product root route material")
         return
-    if run(["git","rev-parse",head+"^"])==A_LOCALE_PHASE_BASELINE_DORMANT_BASE:
+    if parent==A_LOCALE_PHASE_BASELINE_DORMANT_BASE:
         attest_commit_paths(A_LOCALE_PHASE_BASELINE_DORMANT_BASE)
         need(run(["git","rev-parse",A_LOCALE_PHASE_BASELINE_DORMANT_BASE+"^{tree}"])==A_LOCALE_PHASE_BASELINE_DORMANT_TREE,"Exact locale boundary admission predecessor")
         need(set(run(["git","diff","--name-only",A_LOCALE_PHASE_BASELINE_DORMANT_BASE,head]).splitlines())==A_LOCALE_PHASE_BASELINE_DORMANT_PATHS,"Exact locale boundary admission paths")
         for path,expected in A_LOCALE_PHASE_BASELINE_DORMANT_MATERIAL_FILES.items():
             need(digest(subprocess.check_output(["git","show",head+":"+path],cwd=ROOT,timeout=30))==expected,"Exact locale boundary admission material")
         return
-    if run(["git","rev-parse",head+"^"])==A_LOCALE_BOUNDARY_ONLY_ADMISSION_BASE:
+    if parent==A_LOCALE_BOUNDARY_ONLY_ADMISSION_BASE:
         attest_commit_paths(A_LOCALE_BOUNDARY_ONLY_ADMISSION_BASE)
         need(run(["git","rev-parse",A_LOCALE_BOUNDARY_ONLY_ADMISSION_BASE+"^{tree}"])==A_LOCALE_BOUNDARY_ONLY_ADMISSION_TREE,"Exact locale boundary admission predecessor")
         need(set(run(["git","diff","--name-only",A_LOCALE_BOUNDARY_ONLY_ADMISSION_BASE,head]).splitlines())==A_LOCALE_BOUNDARY_ONLY_ADMISSION_PATHS,"Exact locale boundary admission paths")
         for path,expected in A_LOCALE_BOUNDARY_ONLY_ADMISSION_MATERIAL_FILES.items():
             need(digest(subprocess.check_output(["git","show",head+":"+path],cwd=ROOT,timeout=30))==expected,"Exact locale boundary admission material")
         return
-    if run(["git","rev-parse",head+"^"])==A_LOCALE_BOUNDARY_GATE_DORMANT_BASE:
+    if parent==A_LOCALE_BOUNDARY_GATE_DORMANT_BASE:
         attest_commit_paths(A_LOCALE_BOUNDARY_GATE_DORMANT_BASE)
         need(run(["git","rev-parse",A_LOCALE_BOUNDARY_GATE_DORMANT_BASE+"^{tree}"])==A_LOCALE_BOUNDARY_GATE_DORMANT_TREE,"Exact locale boundary gate predecessor")
         need(set(run(["git","diff","--name-only",A_LOCALE_BOUNDARY_GATE_DORMANT_BASE,head]).splitlines())==A_LOCALE_BOUNDARY_GATE_DORMANT_PATHS,"Exact locale boundary gate paths")
         for path,expected in A_LOCALE_BOUNDARY_GATE_DORMANT_MATERIAL_FILES.items():
             need(digest(subprocess.check_output(["git","show",head+":"+path],cwd=ROOT,timeout=30))==expected,"Exact locale boundary gate material")
         return
-    if run(["git","rev-parse",head+"^"])==A_LOCALE_BOUNDARY_DORMANT_BASE:
+    if parent==A_LOCALE_BOUNDARY_DORMANT_BASE:
         attest_commit_paths(A_LOCALE_BOUNDARY_DORMANT_BASE)
         need(run(["git","rev-parse",A_LOCALE_BOUNDARY_DORMANT_BASE+"^{tree}"])==A_LOCALE_BOUNDARY_DORMANT_TREE,"Exact locale boundary predecessor")
         need(set(run(["git","diff","--name-only",A_LOCALE_BOUNDARY_DORMANT_BASE,head]).splitlines())==A_LOCALE_BOUNDARY_DORMANT_PATHS,"Exact locale boundary paths")
         for path,expected in A_LOCALE_BOUNDARY_DORMANT_MATERIAL_FILES.items():
             need(digest(subprocess.check_output(["git","show",head+":"+path],cwd=ROOT,timeout=30))==expected,"Exact locale boundary material")
         return
-    if run(["git","rev-parse",head+"^"])==A_FINITE_EXIT_ONLY_ADMISSION_BASE:
+    if parent==A_FINITE_EXIT_ONLY_ADMISSION_BASE:
         attest_commit_paths(A_FINITE_EXIT_ONLY_ADMISSION_BASE)
         need(run(["git","rev-parse",A_FINITE_EXIT_ONLY_ADMISSION_BASE+"^{tree}"])==A_FINITE_EXIT_ONLY_ADMISSION_TREE,"Exact finite exit admission predecessor")
         need(set(run(["git","diff","--name-only",A_FINITE_EXIT_ONLY_ADMISSION_BASE,head]).splitlines())==A_FINITE_EXIT_ONLY_ADMISSION_PATHS,"Exact finite exit admission paths")
         for path,expected in A_FINITE_EXIT_ONLY_ADMISSION_MATERIAL_FILES.items():
             need(digest(subprocess.check_output(["git","show",head+":"+path],cwd=ROOT,timeout=30))==expected,"Exact finite exit admission material")
         return
-    if run(["git","rev-parse",head+"^"])==A_FINITE_EXIT_FALLBACK_BASE:
+    if parent==A_FINITE_EXIT_FALLBACK_BASE:
         attest_commit_paths(A_FINITE_EXIT_FALLBACK_BASE)
         need(run(["git","rev-parse",A_FINITE_EXIT_FALLBACK_BASE+"^{tree}"])==A_FINITE_EXIT_FALLBACK_TREE,"Exact finite exit fallback predecessor")
         need(set(run(["git","diff","--name-only",A_FINITE_EXIT_FALLBACK_BASE,head]).splitlines())==A_FINITE_EXIT_FALLBACK_PATHS,"Exact finite exit fallback paths")
         for path,expected in A_FINITE_EXIT_FALLBACK_MATERIAL_FILES.items():
             need(digest(subprocess.check_output(["git","show",head+":"+path],cwd=ROOT,timeout=30))==expected,"Exact finite exit fallback material")
         return
-    if run(["git","rev-parse",head+"^"])==DUAL_DIAGNOSTIC_SEPARATE_PUBLICATION_BASE:
+    if parent==DUAL_DIAGNOSTIC_SEPARATE_PUBLICATION_BASE:
         attest_commit_paths(DUAL_DIAGNOSTIC_SEPARATE_PUBLICATION_BASE)
         need(run(["git","rev-parse",DUAL_DIAGNOSTIC_SEPARATE_PUBLICATION_BASE+"^{tree}"])==DUAL_DIAGNOSTIC_SEPARATE_PUBLICATION_TREE,"Exact dual diagnostic separate-publication predecessor")
         need(set(run(["git","diff","--name-only",DUAL_DIAGNOSTIC_SEPARATE_PUBLICATION_BASE,head]).splitlines())==DUAL_DIAGNOSTIC_SEPARATE_PUBLICATION_PATHS,"Exact dual diagnostic separate-publication paths")
         for path,expected in DUAL_DIAGNOSTIC_SEPARATE_PUBLICATION_MATERIAL_FILES.items():
             need(digest(subprocess.check_output(["git","show",head+":"+path],cwd=ROOT,timeout=30))==expected,"Exact dual diagnostic separate-publication material")
         return
-    if run(["git","rev-parse",head+"^"])==DUAL_DIAGNOSTIC_POSTSOURCE_PENDING_BASE:
+    if parent==DUAL_DIAGNOSTIC_POSTSOURCE_PENDING_BASE:
         attest_commit_paths(DUAL_DIAGNOSTIC_POSTSOURCE_PENDING_BASE)
         need(run(["git","rev-parse",DUAL_DIAGNOSTIC_POSTSOURCE_PENDING_BASE+"^{tree}"])==DUAL_DIAGNOSTIC_POSTSOURCE_PENDING_TREE,"Exact dual diagnostic post-source predecessor")
         need(set(run(["git","diff","--name-only",DUAL_DIAGNOSTIC_POSTSOURCE_PENDING_BASE,head]).splitlines())==DUAL_DIAGNOSTIC_POSTSOURCE_PENDING_PATHS,"Exact dual diagnostic post-source paths")
         for path,expected in DUAL_DIAGNOSTIC_POSTSOURCE_PENDING_MATERIAL_FILES.items():
             need(digest(subprocess.check_output(["git","show",head+":"+path],cwd=ROOT,timeout=30))==expected,"Exact dual diagnostic post-source material")
         return
-    if run(["git","rev-parse",head+"^"])==A_SELF_PREREAD_DIAGNOSTIC_ACTIVATION_BASE:
+    if parent==A_SELF_PREREAD_DIAGNOSTIC_ACTIVATION_BASE:
         attest_commit_paths(A_SELF_PREREAD_DIAGNOSTIC_ACTIVATION_BASE)
         need(run(["git","rev-parse",A_SELF_PREREAD_DIAGNOSTIC_ACTIVATION_BASE+"^{tree}"])==A_SELF_PREREAD_DIAGNOSTIC_ACTIVATION_TREE,"Exact A self-primary preread diagnostic activation predecessor")
         need(set(run(["git","diff","--name-only",A_SELF_PREREAD_DIAGNOSTIC_ACTIVATION_BASE,head]).splitlines())==A_SELF_PREREAD_DIAGNOSTIC_ACTIVATION_PATHS,"Exact A self-primary preread diagnostic activation paths")
         for path,expected in A_SELF_PREREAD_DIAGNOSTIC_ACTIVATION_MATERIAL_FILES.items():
             need(digest(subprocess.check_output(["git","show",head+":"+path],cwd=ROOT,timeout=30))==expected,"Exact A self-primary preread diagnostic activation material")
         return
-    if run(["git","rev-parse",head+"^"])==A_PREREAD_ACTUAL_STATUS_TEST_BASE:
+    if parent==A_PREREAD_ACTUAL_STATUS_TEST_BASE:
         attest_commit_paths(A_PREREAD_ACTUAL_STATUS_TEST_BASE)
         need(run(["git","rev-parse",A_PREREAD_ACTUAL_STATUS_TEST_BASE+"^{tree}"])==A_PREREAD_ACTUAL_STATUS_TEST_TREE,"Exact A preread actual status test predecessor")
         need(set(run(["git","diff","--name-only",A_PREREAD_ACTUAL_STATUS_TEST_BASE,head]).splitlines())==A_PREREAD_ACTUAL_STATUS_TEST_PATHS,"Exact A preread actual status test paths")
         for path,expected in A_PREREAD_ACTUAL_STATUS_TEST_MATERIAL_FILES.items():
             need(digest(subprocess.check_output(["git","show",head+":"+path],cwd=ROOT,timeout=30))==expected,"Exact A preread actual status test material")
         return
-    if run(["git","rev-parse",head+"^"])==CURRENT_NOTICE_MATERIALIZATION_DORMANT_BASE:
+    if parent==CURRENT_NOTICE_MATERIALIZATION_DORMANT_BASE:
         attest_commit_paths(CURRENT_NOTICE_MATERIALIZATION_DORMANT_BASE)
         need(run(["git","rev-parse",CURRENT_NOTICE_MATERIALIZATION_DORMANT_BASE+"^{tree}"])==CURRENT_NOTICE_MATERIALIZATION_DORMANT_TREE,"Exact current notice materialization dormant predecessor")
         need(set(run(["git","diff","--name-only",CURRENT_NOTICE_MATERIALIZATION_DORMANT_BASE,head]).splitlines())==CURRENT_NOTICE_MATERIALIZATION_DORMANT_PATHS,"Exact current notice materialization dormant paths")
         for path,expected in CURRENT_NOTICE_MATERIALIZATION_DORMANT_MATERIAL_FILES.items():
             need(digest(subprocess.check_output(["git","show",head+":"+path],cwd=ROOT,timeout=30))==expected,"Exact current notice materialization dormant material")
         return
-    if run(["git","rev-parse",head+"^"])==A_SELF_PRIMARY_PREREAD_DORMANT_BASE:
+    if parent==A_SELF_PRIMARY_PREREAD_DORMANT_BASE:
         attest_commit_paths(A_SELF_PRIMARY_PREREAD_DORMANT_BASE)
         need(run(["git","rev-parse",A_SELF_PRIMARY_PREREAD_DORMANT_BASE+"^{tree}"])==A_SELF_PRIMARY_PREREAD_DORMANT_TREE,"Exact A preread dormant predecessor")
         need(set(run(["git","diff","--name-only",A_SELF_PRIMARY_PREREAD_DORMANT_BASE,head]).splitlines())==A_SELF_PRIMARY_PREREAD_DORMANT_PATHS,"Exact A preread dormant paths")
         for path,expected in A_SELF_PRIMARY_PREREAD_DORMANT_MATERIAL_FILES.items():
             need(digest(subprocess.check_output(["git","show",head+":"+path],cwd=ROOT,timeout=30))==expected,"Exact A preread dormant material")
         return
-    if run(["git","rev-parse",head+"^"])==FOREIGN_CENSUS_HISTORICAL_TESTS_BASE:
+    if parent==FOREIGN_CENSUS_HISTORICAL_TESTS_BASE:
         attest_commit_paths(FOREIGN_CENSUS_HISTORICAL_TESTS_BASE)
         need(run(["git","rev-parse",FOREIGN_CENSUS_HISTORICAL_TESTS_BASE+"^{tree}"])==FOREIGN_CENSUS_HISTORICAL_TESTS_TREE,"Exact historical source test predecessor")
         need(set(run(["git","diff","--name-only",FOREIGN_CENSUS_HISTORICAL_TESTS_BASE,head]).splitlines())==FOREIGN_CENSUS_HISTORICAL_TESTS_PATHS,"Exact historical source test paths")
         for path,expected in FOREIGN_CENSUS_HISTORICAL_TESTS_MATERIAL_FILES.items():
             need(digest(subprocess.check_output(["git","show",head+":"+path],cwd=ROOT,timeout=30))==expected,"Exact historical source test material")
         return
-    if run(["git","rev-parse",head+"^"])==FOREIGN_SELF_PRIMARY_CENSUS_DORMANT_BASE:
+    if parent==FOREIGN_SELF_PRIMARY_CENSUS_DORMANT_BASE:
         attest_commit_paths(FOREIGN_SELF_PRIMARY_CENSUS_DORMANT_BASE)
         need(run(["git","rev-parse",FOREIGN_SELF_PRIMARY_CENSUS_DORMANT_BASE+"^{tree}"])==FOREIGN_SELF_PRIMARY_CENSUS_DORMANT_TREE,"Exact foreign self-primary and source census dormant predecessor")
         need(set(run(["git","diff","--name-only",FOREIGN_SELF_PRIMARY_CENSUS_DORMANT_BASE,head]).splitlines())==FOREIGN_SELF_PRIMARY_CENSUS_DORMANT_PATHS,"Exact foreign self-primary and source census dormant paths")
         for path,expected in FOREIGN_SELF_PRIMARY_CENSUS_DORMANT_MATERIAL_FILES.items():
             need(digest(subprocess.check_output(["git","show",head+":"+path],cwd=ROOT,timeout=30))==expected,"Exact foreign self-primary and source census dormant material")
         return
-    if run(["git","rev-parse",head+"^"])==TINY_FULLPATH_PRELAUNCH_ACTIVATION_BASE:
+    if parent==TINY_FULLPATH_PRELAUNCH_ACTIVATION_BASE:
         attest_commit_paths(TINY_FULLPATH_PRELAUNCH_ACTIVATION_BASE)
         need(run(["git","rev-parse",TINY_FULLPATH_PRELAUNCH_ACTIVATION_BASE+"^{tree}"])==TINY_FULLPATH_PRELAUNCH_ACTIVATION_TREE,"Exact tiny fullpath activation predecessor")
         need(set(run(["git","diff","--name-only",TINY_FULLPATH_PRELAUNCH_ACTIVATION_BASE,head]).splitlines())==TINY_FULLPATH_PRELAUNCH_ACTIVATION_PATHS,"Exact tiny fullpath activation paths")
         for path,expected in TINY_FULLPATH_PRELAUNCH_ACTIVATION_MATERIAL_FILES.items():
             need(digest(subprocess.check_output(["git","show",head+":"+path],cwd=ROOT,timeout=30))==expected,"Exact tiny fullpath activation material")
         return
-    if run(["git","rev-parse",head+"^"])==TINY_FULLPATH_PRELAUNCH_DORMANT_BASE:
+    if parent==TINY_FULLPATH_PRELAUNCH_DORMANT_BASE:
         attest_commit_paths(TINY_FULLPATH_PRELAUNCH_DORMANT_BASE)
         need(run(["git","rev-parse",TINY_FULLPATH_PRELAUNCH_DORMANT_BASE+"^{tree}"])==TINY_FULLPATH_PRELAUNCH_DORMANT_TREE,"Exact tiny fullpath dormant predecessor")
         need(set(run(["git","diff","--name-only",TINY_FULLPATH_PRELAUNCH_DORMANT_BASE,head]).splitlines())==TINY_FULLPATH_PRELAUNCH_DORMANT_PATHS,"Exact tiny fullpath dormant paths")
         for path,expected in TINY_FULLPATH_PRELAUNCH_DORMANT_MATERIAL_FILES.items():
             need(digest(subprocess.check_output(["git","show",head+":"+path],cwd=ROOT,timeout=30))==expected,"Exact tiny fullpath dormant material")
         return
-    if run(["git","rev-parse",head+"^"])==SELF_PRIMARY_DIAGNOSTIC_ADMISSION_BASE:
+    if parent==SELF_PRIMARY_DIAGNOSTIC_ADMISSION_BASE:
         attest_commit_paths(SELF_PRIMARY_DIAGNOSTIC_ADMISSION_BASE)
         need(run(["git","rev-parse",SELF_PRIMARY_DIAGNOSTIC_ADMISSION_BASE+"^{tree}"])==SELF_PRIMARY_DIAGNOSTIC_ADMISSION_TREE,"Exact self-primary diagnostic admission predecessor")
         need(set(run(["git","diff","--name-only",SELF_PRIMARY_DIAGNOSTIC_ADMISSION_BASE,head]).splitlines())==SELF_PRIMARY_DIAGNOSTIC_ADMISSION_PATHS,"Exact self-primary diagnostic admission paths")
         for path,expected in SELF_PRIMARY_DIAGNOSTIC_ADMISSION_MATERIAL_FILES.items():
             need(digest(subprocess.check_output(["git","show",head+":"+path],cwd=ROOT,timeout=30))==expected,"Exact self-primary diagnostic admission material")
         return
-    if run(["git","rev-parse",head+"^"])==SELF_PRIMARY_ROOT_BIND_BASE:
+    if parent==SELF_PRIMARY_ROOT_BIND_BASE:
         attest_commit_paths(SELF_PRIMARY_ROOT_BIND_BASE)
         need(run(["git","rev-parse",SELF_PRIMARY_ROOT_BIND_BASE+"^{tree}"])==SELF_PRIMARY_ROOT_BIND_TREE,"Exact self-primary root-bind predecessor")
         need(set(run(["git","diff","--name-only",SELF_PRIMARY_ROOT_BIND_BASE,head]).splitlines())==SELF_PRIMARY_ROOT_BIND_PATHS,"Exact self-primary root-bind paths")
         for path,expected in SELF_PRIMARY_ROOT_BIND_MATERIAL_FILES.items():
             need(digest(subprocess.check_output(["git","show",head+":"+path],cwd=ROOT,timeout=30))==expected,"Exact self-primary root-bind material")
         return
-    if run(["git","rev-parse",head+"^"])==COMPOSITE_SELF_PRIMARY_BASE:
+    if parent==COMPOSITE_SELF_PRIMARY_BASE:
         attest_commit_paths(COMPOSITE_SELF_PRIMARY_BASE)
         need(run(["git","rev-parse",COMPOSITE_SELF_PRIMARY_BASE+"^{tree}"])==COMPOSITE_SELF_PRIMARY_TREE,"Exact self-primary predecessor")
         need(set(run(["git","diff","--name-only",COMPOSITE_SELF_PRIMARY_BASE,head]).splitlines())==COMPOSITE_SELF_PRIMARY_PATHS,"Exact self-primary paths")
         for path,expected in COMPOSITE_SELF_PRIMARY_MATERIAL_FILES.items():
             need(digest(subprocess.check_output(["git","show",head+":"+path],cwd=ROOT,timeout=30))==expected,"Exact self-primary material")
         return
-    if run(["git","rev-parse",head+"^"])==FULLPATH_DORMANT_DUAL_PROBE_ADMISSION_BASE:
+    if parent==FULLPATH_DORMANT_DUAL_PROBE_ADMISSION_BASE:
         attest_commit_paths(FULLPATH_DORMANT_DUAL_PROBE_ADMISSION_BASE)
         need(run(["git","rev-parse",FULLPATH_DORMANT_DUAL_PROBE_ADMISSION_BASE+"^{tree}"])==FULLPATH_DORMANT_DUAL_PROBE_ADMISSION_TREE,"Exact dual diagnostic-only admission predecessor")
         need(set(run(["git","diff","--name-only",FULLPATH_DORMANT_DUAL_PROBE_ADMISSION_BASE,head]).splitlines())==FULLPATH_DORMANT_DUAL_PROBE_ADMISSION_PATHS,"Exact dual diagnostic-only admission changed paths")
         for path,expected in FULLPATH_DORMANT_DUAL_PROBE_ADMISSION_MATERIAL_FILES.items():
             need(digest(subprocess.check_output(["git","show",head+":"+path],cwd=ROOT,timeout=30))==expected,"Exact dual diagnostic-only admission material")
         return
-    if run(["git","rev-parse",head+"^"])==FULLPATH_DORMANT_BASE:
+    if parent==FULLPATH_DORMANT_BASE:
         attest_commit_paths(FULLPATH_DORMANT_BASE)
         need(run(["git","rev-parse",FULLPATH_DORMANT_BASE+"^{tree}"])==FULLPATH_DORMANT_TREE,"Exact dormant fullpath predecessor")
         need(set(run(["git","diff","--name-only",FULLPATH_DORMANT_BASE,head]).splitlines())==FULLPATH_DORMANT_PATHS,"Exact dormant fullpath changed paths")
         for path,expected in FULLPATH_DORMANT_MATERIAL_FILES.items():
             need(digest(subprocess.check_output(["git","show",head+":"+path],cwd=ROOT,timeout=30))==expected,"Exact dormant fullpath material")
         return
-    if run(["git","rev-parse",head+"^"])==STANDARD_CPWL_SOURCE_PE_THUNK_MODULE_DIAGNOSTIC_IAT_ACTIVATION_STATIC_ONLY_ADMISSION_NEXT_DORMANT_LOCALE_INTEGRATION_DIRECT_GUARDS_LOCALE_ADMISSION_CAPTURE_DIAGNOSTIC_BASELINE_INVENTORY_ADMISSION_COMPOSITE_SOURCE_FIRST_DORMANT_GATE_TEST_EARLY_PINS_DIAGNOSTICS_SEPARATE_SOURCE_SUPERVISOR_NESTED_DIRECT_GATE_EXACT_THREE_PIN_ACTIVATION_CLAIM_DIAGNOSTIC_PROBE_DORMANT_RESTORE_PRIMARY_AND_PROBE_TESTS_BASE:
+    if parent==STANDARD_CPWL_SOURCE_PE_THUNK_MODULE_DIAGNOSTIC_IAT_ACTIVATION_STATIC_ONLY_ADMISSION_NEXT_DORMANT_LOCALE_INTEGRATION_DIRECT_GUARDS_LOCALE_ADMISSION_CAPTURE_DIAGNOSTIC_BASELINE_INVENTORY_ADMISSION_COMPOSITE_SOURCE_FIRST_DORMANT_GATE_TEST_EARLY_PINS_DIAGNOSTICS_SEPARATE_SOURCE_SUPERVISOR_NESTED_DIRECT_GATE_EXACT_THREE_PIN_ACTIVATION_CLAIM_DIAGNOSTIC_PROBE_DORMANT_RESTORE_PRIMARY_AND_PROBE_TESTS_BASE:
         attest_commit_paths(STANDARD_CPWL_SOURCE_PE_THUNK_MODULE_DIAGNOSTIC_IAT_ACTIVATION_STATIC_ONLY_ADMISSION_NEXT_DORMANT_LOCALE_INTEGRATION_DIRECT_GUARDS_LOCALE_ADMISSION_CAPTURE_DIAGNOSTIC_BASELINE_INVENTORY_ADMISSION_COMPOSITE_SOURCE_FIRST_DORMANT_GATE_TEST_EARLY_PINS_DIAGNOSTICS_SEPARATE_SOURCE_SUPERVISOR_NESTED_DIRECT_GATE_EXACT_THREE_PIN_ACTIVATION_CLAIM_DIAGNOSTIC_PROBE_DORMANT_RESTORE_PRIMARY_AND_PROBE_TESTS_BASE)
         need(run(["git","rev-parse",STANDARD_CPWL_SOURCE_PE_THUNK_MODULE_DIAGNOSTIC_IAT_ACTIVATION_STATIC_ONLY_ADMISSION_NEXT_DORMANT_LOCALE_INTEGRATION_DIRECT_GUARDS_LOCALE_ADMISSION_CAPTURE_DIAGNOSTIC_BASELINE_INVENTORY_ADMISSION_COMPOSITE_SOURCE_FIRST_DORMANT_GATE_TEST_EARLY_PINS_DIAGNOSTICS_SEPARATE_SOURCE_SUPERVISOR_NESTED_DIRECT_GATE_EXACT_THREE_PIN_ACTIVATION_CLAIM_DIAGNOSTIC_PROBE_DORMANT_RESTORE_PRIMARY_AND_PROBE_TESTS_BASE+"^{tree}"])==STANDARD_CPWL_SOURCE_PE_THUNK_MODULE_DIAGNOSTIC_IAT_ACTIVATION_STATIC_ONLY_ADMISSION_NEXT_DORMANT_LOCALE_INTEGRATION_DIRECT_GUARDS_LOCALE_ADMISSION_CAPTURE_DIAGNOSTIC_BASELINE_INVENTORY_ADMISSION_COMPOSITE_SOURCE_FIRST_DORMANT_GATE_TEST_EARLY_PINS_DIAGNOSTICS_SEPARATE_SOURCE_SUPERVISOR_NESTED_DIRECT_GATE_EXACT_THREE_PIN_ACTIVATION_CLAIM_DIAGNOSTIC_PROBE_DORMANT_RESTORE_PRIMARY_AND_PROBE_TESTS_TREE,"Exact exact dormant composite source-first qualification predecessor")
         need(set(run(["git","diff","--name-only",STANDARD_CPWL_SOURCE_PE_THUNK_MODULE_DIAGNOSTIC_IAT_ACTIVATION_STATIC_ONLY_ADMISSION_NEXT_DORMANT_LOCALE_INTEGRATION_DIRECT_GUARDS_LOCALE_ADMISSION_CAPTURE_DIAGNOSTIC_BASELINE_INVENTORY_ADMISSION_COMPOSITE_SOURCE_FIRST_DORMANT_GATE_TEST_EARLY_PINS_DIAGNOSTICS_SEPARATE_SOURCE_SUPERVISOR_NESTED_DIRECT_GATE_EXACT_THREE_PIN_ACTIVATION_CLAIM_DIAGNOSTIC_PROBE_DORMANT_RESTORE_PRIMARY_AND_PROBE_TESTS_BASE,head]).splitlines())==STANDARD_CPWL_SOURCE_PE_THUNK_MODULE_DIAGNOSTIC_IAT_ACTIVATION_STATIC_ONLY_ADMISSION_NEXT_DORMANT_LOCALE_INTEGRATION_DIRECT_GUARDS_LOCALE_ADMISSION_CAPTURE_DIAGNOSTIC_BASELINE_INVENTORY_ADMISSION_COMPOSITE_SOURCE_FIRST_DORMANT_GATE_TEST_EARLY_PINS_DIAGNOSTICS_SEPARATE_SOURCE_SUPERVISOR_NESTED_DIRECT_GATE_EXACT_THREE_PIN_ACTIVATION_CLAIM_DIAGNOSTIC_PROBE_DORMANT_RESTORE_PRIMARY_AND_PROBE_TESTS_PATHS,"Exact exact dormant composite source-first qualification paths")
         for path,expected in STANDARD_CPWL_SOURCE_PE_THUNK_MODULE_DIAGNOSTIC_IAT_ACTIVATION_STATIC_ONLY_ADMISSION_NEXT_DORMANT_LOCALE_INTEGRATION_DIRECT_GUARDS_LOCALE_ADMISSION_CAPTURE_DIAGNOSTIC_BASELINE_INVENTORY_ADMISSION_COMPOSITE_SOURCE_FIRST_DORMANT_GATE_TEST_EARLY_PINS_DIAGNOSTICS_SEPARATE_SOURCE_SUPERVISOR_NESTED_DIRECT_GATE_EXACT_THREE_PIN_ACTIVATION_CLAIM_DIAGNOSTIC_PROBE_DORMANT_RESTORE_PRIMARY_AND_PROBE_TESTS_MATERIAL_FILES.items():
             need(digest(subprocess.check_output(["git","show",head+":"+path],cwd=ROOT,timeout=30))==expected,"Exact exact dormant composite source-first qualification material")
         return
-    if run(["git","rev-parse",head+"^"])==STANDARD_CPWL_SOURCE_PE_THUNK_MODULE_DIAGNOSTIC_IAT_ACTIVATION_STATIC_ONLY_ADMISSION_NEXT_DORMANT_LOCALE_INTEGRATION_DIRECT_GUARDS_LOCALE_ADMISSION_CAPTURE_DIAGNOSTIC_BASELINE_INVENTORY_ADMISSION_COMPOSITE_SOURCE_FIRST_DORMANT_GATE_TEST_EARLY_PINS_DIAGNOSTICS_SEPARATE_SOURCE_SUPERVISOR_NESTED_DIRECT_GATE_EXACT_THREE_PIN_ACTIVATION_CLAIM_DIAGNOSTIC_PROBE_DORMANT_BASE:
+    if parent==STANDARD_CPWL_SOURCE_PE_THUNK_MODULE_DIAGNOSTIC_IAT_ACTIVATION_STATIC_ONLY_ADMISSION_NEXT_DORMANT_LOCALE_INTEGRATION_DIRECT_GUARDS_LOCALE_ADMISSION_CAPTURE_DIAGNOSTIC_BASELINE_INVENTORY_ADMISSION_COMPOSITE_SOURCE_FIRST_DORMANT_GATE_TEST_EARLY_PINS_DIAGNOSTICS_SEPARATE_SOURCE_SUPERVISOR_NESTED_DIRECT_GATE_EXACT_THREE_PIN_ACTIVATION_CLAIM_DIAGNOSTIC_PROBE_DORMANT_BASE:
         attest_commit_paths(STANDARD_CPWL_SOURCE_PE_THUNK_MODULE_DIAGNOSTIC_IAT_ACTIVATION_STATIC_ONLY_ADMISSION_NEXT_DORMANT_LOCALE_INTEGRATION_DIRECT_GUARDS_LOCALE_ADMISSION_CAPTURE_DIAGNOSTIC_BASELINE_INVENTORY_ADMISSION_COMPOSITE_SOURCE_FIRST_DORMANT_GATE_TEST_EARLY_PINS_DIAGNOSTICS_SEPARATE_SOURCE_SUPERVISOR_NESTED_DIRECT_GATE_EXACT_THREE_PIN_ACTIVATION_CLAIM_DIAGNOSTIC_PROBE_DORMANT_BASE)
         need(run(["git","rev-parse",STANDARD_CPWL_SOURCE_PE_THUNK_MODULE_DIAGNOSTIC_IAT_ACTIVATION_STATIC_ONLY_ADMISSION_NEXT_DORMANT_LOCALE_INTEGRATION_DIRECT_GUARDS_LOCALE_ADMISSION_CAPTURE_DIAGNOSTIC_BASELINE_INVENTORY_ADMISSION_COMPOSITE_SOURCE_FIRST_DORMANT_GATE_TEST_EARLY_PINS_DIAGNOSTICS_SEPARATE_SOURCE_SUPERVISOR_NESTED_DIRECT_GATE_EXACT_THREE_PIN_ACTIVATION_CLAIM_DIAGNOSTIC_PROBE_DORMANT_BASE+"^{tree}"])==STANDARD_CPWL_SOURCE_PE_THUNK_MODULE_DIAGNOSTIC_IAT_ACTIVATION_STATIC_ONLY_ADMISSION_NEXT_DORMANT_LOCALE_INTEGRATION_DIRECT_GUARDS_LOCALE_ADMISSION_CAPTURE_DIAGNOSTIC_BASELINE_INVENTORY_ADMISSION_COMPOSITE_SOURCE_FIRST_DORMANT_GATE_TEST_EARLY_PINS_DIAGNOSTICS_SEPARATE_SOURCE_SUPERVISOR_NESTED_DIRECT_GATE_EXACT_THREE_PIN_ACTIVATION_CLAIM_DIAGNOSTIC_PROBE_DORMANT_TREE,"Exact exact dormant composite source-first qualification predecessor")
         need(set(run(["git","diff","--name-only",STANDARD_CPWL_SOURCE_PE_THUNK_MODULE_DIAGNOSTIC_IAT_ACTIVATION_STATIC_ONLY_ADMISSION_NEXT_DORMANT_LOCALE_INTEGRATION_DIRECT_GUARDS_LOCALE_ADMISSION_CAPTURE_DIAGNOSTIC_BASELINE_INVENTORY_ADMISSION_COMPOSITE_SOURCE_FIRST_DORMANT_GATE_TEST_EARLY_PINS_DIAGNOSTICS_SEPARATE_SOURCE_SUPERVISOR_NESTED_DIRECT_GATE_EXACT_THREE_PIN_ACTIVATION_CLAIM_DIAGNOSTIC_PROBE_DORMANT_BASE,head]).splitlines())==STANDARD_CPWL_SOURCE_PE_THUNK_MODULE_DIAGNOSTIC_IAT_ACTIVATION_STATIC_ONLY_ADMISSION_NEXT_DORMANT_LOCALE_INTEGRATION_DIRECT_GUARDS_LOCALE_ADMISSION_CAPTURE_DIAGNOSTIC_BASELINE_INVENTORY_ADMISSION_COMPOSITE_SOURCE_FIRST_DORMANT_GATE_TEST_EARLY_PINS_DIAGNOSTICS_SEPARATE_SOURCE_SUPERVISOR_NESTED_DIRECT_GATE_EXACT_THREE_PIN_ACTIVATION_CLAIM_DIAGNOSTIC_PROBE_DORMANT_PATHS,"Exact exact dormant composite source-first qualification paths")
         for path,expected in STANDARD_CPWL_SOURCE_PE_THUNK_MODULE_DIAGNOSTIC_IAT_ACTIVATION_STATIC_ONLY_ADMISSION_NEXT_DORMANT_LOCALE_INTEGRATION_DIRECT_GUARDS_LOCALE_ADMISSION_CAPTURE_DIAGNOSTIC_BASELINE_INVENTORY_ADMISSION_COMPOSITE_SOURCE_FIRST_DORMANT_GATE_TEST_EARLY_PINS_DIAGNOSTICS_SEPARATE_SOURCE_SUPERVISOR_NESTED_DIRECT_GATE_EXACT_THREE_PIN_ACTIVATION_CLAIM_DIAGNOSTIC_PROBE_DORMANT_MATERIAL_FILES.items():
             need(digest(subprocess.check_output(["git","show",head+":"+path],cwd=ROOT,timeout=30))==expected,"Exact exact dormant composite source-first qualification material")
         return
-    if run(["git","rev-parse",head+"^"])==STANDARD_CPWL_SOURCE_PE_THUNK_MODULE_DIAGNOSTIC_IAT_ACTIVATION_STATIC_ONLY_ADMISSION_NEXT_DORMANT_LOCALE_INTEGRATION_DIRECT_GUARDS_LOCALE_ADMISSION_CAPTURE_DIAGNOSTIC_BASELINE_INVENTORY_ADMISSION_COMPOSITE_SOURCE_FIRST_DORMANT_GATE_TEST_EARLY_PINS_DIAGNOSTICS_SEPARATE_SOURCE_SUPERVISOR_NESTED_DIRECT_GATE_EXACT_THREE_PIN_ACTIVATION_BASE:
+    if parent==STANDARD_CPWL_SOURCE_PE_THUNK_MODULE_DIAGNOSTIC_IAT_ACTIVATION_STATIC_ONLY_ADMISSION_NEXT_DORMANT_LOCALE_INTEGRATION_DIRECT_GUARDS_LOCALE_ADMISSION_CAPTURE_DIAGNOSTIC_BASELINE_INVENTORY_ADMISSION_COMPOSITE_SOURCE_FIRST_DORMANT_GATE_TEST_EARLY_PINS_DIAGNOSTICS_SEPARATE_SOURCE_SUPERVISOR_NESTED_DIRECT_GATE_EXACT_THREE_PIN_ACTIVATION_BASE:
         attest_commit_paths(STANDARD_CPWL_SOURCE_PE_THUNK_MODULE_DIAGNOSTIC_IAT_ACTIVATION_STATIC_ONLY_ADMISSION_NEXT_DORMANT_LOCALE_INTEGRATION_DIRECT_GUARDS_LOCALE_ADMISSION_CAPTURE_DIAGNOSTIC_BASELINE_INVENTORY_ADMISSION_COMPOSITE_SOURCE_FIRST_DORMANT_GATE_TEST_EARLY_PINS_DIAGNOSTICS_SEPARATE_SOURCE_SUPERVISOR_NESTED_DIRECT_GATE_EXACT_THREE_PIN_ACTIVATION_BASE)
         need(run(["git","rev-parse",STANDARD_CPWL_SOURCE_PE_THUNK_MODULE_DIAGNOSTIC_IAT_ACTIVATION_STATIC_ONLY_ADMISSION_NEXT_DORMANT_LOCALE_INTEGRATION_DIRECT_GUARDS_LOCALE_ADMISSION_CAPTURE_DIAGNOSTIC_BASELINE_INVENTORY_ADMISSION_COMPOSITE_SOURCE_FIRST_DORMANT_GATE_TEST_EARLY_PINS_DIAGNOSTICS_SEPARATE_SOURCE_SUPERVISOR_NESTED_DIRECT_GATE_EXACT_THREE_PIN_ACTIVATION_BASE+"^{tree}"])==STANDARD_CPWL_SOURCE_PE_THUNK_MODULE_DIAGNOSTIC_IAT_ACTIVATION_STATIC_ONLY_ADMISSION_NEXT_DORMANT_LOCALE_INTEGRATION_DIRECT_GUARDS_LOCALE_ADMISSION_CAPTURE_DIAGNOSTIC_BASELINE_INVENTORY_ADMISSION_COMPOSITE_SOURCE_FIRST_DORMANT_GATE_TEST_EARLY_PINS_DIAGNOSTICS_SEPARATE_SOURCE_SUPERVISOR_NESTED_DIRECT_GATE_EXACT_THREE_PIN_ACTIVATION_TREE,"Exact exact dormant composite source-first qualification predecessor")
         need(set(run(["git","diff","--name-only",STANDARD_CPWL_SOURCE_PE_THUNK_MODULE_DIAGNOSTIC_IAT_ACTIVATION_STATIC_ONLY_ADMISSION_NEXT_DORMANT_LOCALE_INTEGRATION_DIRECT_GUARDS_LOCALE_ADMISSION_CAPTURE_DIAGNOSTIC_BASELINE_INVENTORY_ADMISSION_COMPOSITE_SOURCE_FIRST_DORMANT_GATE_TEST_EARLY_PINS_DIAGNOSTICS_SEPARATE_SOURCE_SUPERVISOR_NESTED_DIRECT_GATE_EXACT_THREE_PIN_ACTIVATION_BASE,head]).splitlines())==STANDARD_CPWL_SOURCE_PE_THUNK_MODULE_DIAGNOSTIC_IAT_ACTIVATION_STATIC_ONLY_ADMISSION_NEXT_DORMANT_LOCALE_INTEGRATION_DIRECT_GUARDS_LOCALE_ADMISSION_CAPTURE_DIAGNOSTIC_BASELINE_INVENTORY_ADMISSION_COMPOSITE_SOURCE_FIRST_DORMANT_GATE_TEST_EARLY_PINS_DIAGNOSTICS_SEPARATE_SOURCE_SUPERVISOR_NESTED_DIRECT_GATE_EXACT_THREE_PIN_ACTIVATION_PATHS,"Exact exact dormant composite source-first qualification paths")
         for path,expected in STANDARD_CPWL_SOURCE_PE_THUNK_MODULE_DIAGNOSTIC_IAT_ACTIVATION_STATIC_ONLY_ADMISSION_NEXT_DORMANT_LOCALE_INTEGRATION_DIRECT_GUARDS_LOCALE_ADMISSION_CAPTURE_DIAGNOSTIC_BASELINE_INVENTORY_ADMISSION_COMPOSITE_SOURCE_FIRST_DORMANT_GATE_TEST_EARLY_PINS_DIAGNOSTICS_SEPARATE_SOURCE_SUPERVISOR_NESTED_DIRECT_GATE_EXACT_THREE_PIN_ACTIVATION_MATERIAL_FILES.items():
             need(digest(subprocess.check_output(["git","show",head+":"+path],cwd=ROOT,timeout=30))==expected,"Exact exact dormant composite source-first qualification material")
         return
-    if run(["git","rev-parse",head+"^"])==STANDARD_CPWL_SOURCE_PE_THUNK_MODULE_DIAGNOSTIC_IAT_ACTIVATION_STATIC_ONLY_ADMISSION_NEXT_DORMANT_LOCALE_INTEGRATION_DIRECT_GUARDS_LOCALE_ADMISSION_CAPTURE_DIAGNOSTIC_BASELINE_INVENTORY_ADMISSION_COMPOSITE_SOURCE_FIRST_DORMANT_GATE_TEST_EARLY_PINS_DIAGNOSTICS_SEPARATE_SOURCE_SUPERVISOR_NESTED_DIRECT_GATE_BASE:
+    if parent==STANDARD_CPWL_SOURCE_PE_THUNK_MODULE_DIAGNOSTIC_IAT_ACTIVATION_STATIC_ONLY_ADMISSION_NEXT_DORMANT_LOCALE_INTEGRATION_DIRECT_GUARDS_LOCALE_ADMISSION_CAPTURE_DIAGNOSTIC_BASELINE_INVENTORY_ADMISSION_COMPOSITE_SOURCE_FIRST_DORMANT_GATE_TEST_EARLY_PINS_DIAGNOSTICS_SEPARATE_SOURCE_SUPERVISOR_NESTED_DIRECT_GATE_BASE:
         attest_commit_paths(STANDARD_CPWL_SOURCE_PE_THUNK_MODULE_DIAGNOSTIC_IAT_ACTIVATION_STATIC_ONLY_ADMISSION_NEXT_DORMANT_LOCALE_INTEGRATION_DIRECT_GUARDS_LOCALE_ADMISSION_CAPTURE_DIAGNOSTIC_BASELINE_INVENTORY_ADMISSION_COMPOSITE_SOURCE_FIRST_DORMANT_GATE_TEST_EARLY_PINS_DIAGNOSTICS_SEPARATE_SOURCE_SUPERVISOR_NESTED_DIRECT_GATE_BASE)
         need(run(["git","rev-parse",STANDARD_CPWL_SOURCE_PE_THUNK_MODULE_DIAGNOSTIC_IAT_ACTIVATION_STATIC_ONLY_ADMISSION_NEXT_DORMANT_LOCALE_INTEGRATION_DIRECT_GUARDS_LOCALE_ADMISSION_CAPTURE_DIAGNOSTIC_BASELINE_INVENTORY_ADMISSION_COMPOSITE_SOURCE_FIRST_DORMANT_GATE_TEST_EARLY_PINS_DIAGNOSTICS_SEPARATE_SOURCE_SUPERVISOR_NESTED_DIRECT_GATE_BASE+"^{tree}"])==STANDARD_CPWL_SOURCE_PE_THUNK_MODULE_DIAGNOSTIC_IAT_ACTIVATION_STATIC_ONLY_ADMISSION_NEXT_DORMANT_LOCALE_INTEGRATION_DIRECT_GUARDS_LOCALE_ADMISSION_CAPTURE_DIAGNOSTIC_BASELINE_INVENTORY_ADMISSION_COMPOSITE_SOURCE_FIRST_DORMANT_GATE_TEST_EARLY_PINS_DIAGNOSTICS_SEPARATE_SOURCE_SUPERVISOR_NESTED_DIRECT_GATE_TREE,"Exact exact dormant composite source-first qualification predecessor")
         need(set(run(["git","diff","--name-only",STANDARD_CPWL_SOURCE_PE_THUNK_MODULE_DIAGNOSTIC_IAT_ACTIVATION_STATIC_ONLY_ADMISSION_NEXT_DORMANT_LOCALE_INTEGRATION_DIRECT_GUARDS_LOCALE_ADMISSION_CAPTURE_DIAGNOSTIC_BASELINE_INVENTORY_ADMISSION_COMPOSITE_SOURCE_FIRST_DORMANT_GATE_TEST_EARLY_PINS_DIAGNOSTICS_SEPARATE_SOURCE_SUPERVISOR_NESTED_DIRECT_GATE_BASE,head]).splitlines())==STANDARD_CPWL_SOURCE_PE_THUNK_MODULE_DIAGNOSTIC_IAT_ACTIVATION_STATIC_ONLY_ADMISSION_NEXT_DORMANT_LOCALE_INTEGRATION_DIRECT_GUARDS_LOCALE_ADMISSION_CAPTURE_DIAGNOSTIC_BASELINE_INVENTORY_ADMISSION_COMPOSITE_SOURCE_FIRST_DORMANT_GATE_TEST_EARLY_PINS_DIAGNOSTICS_SEPARATE_SOURCE_SUPERVISOR_NESTED_DIRECT_GATE_PATHS,"Exact exact dormant composite source-first qualification paths")
         for path,expected in STANDARD_CPWL_SOURCE_PE_THUNK_MODULE_DIAGNOSTIC_IAT_ACTIVATION_STATIC_ONLY_ADMISSION_NEXT_DORMANT_LOCALE_INTEGRATION_DIRECT_GUARDS_LOCALE_ADMISSION_CAPTURE_DIAGNOSTIC_BASELINE_INVENTORY_ADMISSION_COMPOSITE_SOURCE_FIRST_DORMANT_GATE_TEST_EARLY_PINS_DIAGNOSTICS_SEPARATE_SOURCE_SUPERVISOR_NESTED_DIRECT_GATE_MATERIAL_FILES.items():
             need(digest(subprocess.check_output(["git","show",head+":"+path],cwd=ROOT,timeout=30))==expected,"Exact exact dormant composite source-first qualification material")
         return
-    if run(["git","rev-parse",head+"^"])==STANDARD_CPWL_SOURCE_PE_THUNK_MODULE_DIAGNOSTIC_IAT_ACTIVATION_STATIC_ONLY_ADMISSION_NEXT_DORMANT_LOCALE_INTEGRATION_DIRECT_GUARDS_LOCALE_ADMISSION_CAPTURE_DIAGNOSTIC_BASELINE_INVENTORY_ADMISSION_COMPOSITE_SOURCE_FIRST_DORMANT_GATE_TEST_EARLY_PINS_DIAGNOSTICS_SEPARATE_SOURCE_SUPERVISOR_BASE:
+    if parent==STANDARD_CPWL_SOURCE_PE_THUNK_MODULE_DIAGNOSTIC_IAT_ACTIVATION_STATIC_ONLY_ADMISSION_NEXT_DORMANT_LOCALE_INTEGRATION_DIRECT_GUARDS_LOCALE_ADMISSION_CAPTURE_DIAGNOSTIC_BASELINE_INVENTORY_ADMISSION_COMPOSITE_SOURCE_FIRST_DORMANT_GATE_TEST_EARLY_PINS_DIAGNOSTICS_SEPARATE_SOURCE_SUPERVISOR_BASE:
         attest_commit_paths(STANDARD_CPWL_SOURCE_PE_THUNK_MODULE_DIAGNOSTIC_IAT_ACTIVATION_STATIC_ONLY_ADMISSION_NEXT_DORMANT_LOCALE_INTEGRATION_DIRECT_GUARDS_LOCALE_ADMISSION_CAPTURE_DIAGNOSTIC_BASELINE_INVENTORY_ADMISSION_COMPOSITE_SOURCE_FIRST_DORMANT_GATE_TEST_EARLY_PINS_DIAGNOSTICS_SEPARATE_SOURCE_SUPERVISOR_BASE)
         need(run(["git","rev-parse",STANDARD_CPWL_SOURCE_PE_THUNK_MODULE_DIAGNOSTIC_IAT_ACTIVATION_STATIC_ONLY_ADMISSION_NEXT_DORMANT_LOCALE_INTEGRATION_DIRECT_GUARDS_LOCALE_ADMISSION_CAPTURE_DIAGNOSTIC_BASELINE_INVENTORY_ADMISSION_COMPOSITE_SOURCE_FIRST_DORMANT_GATE_TEST_EARLY_PINS_DIAGNOSTICS_SEPARATE_SOURCE_SUPERVISOR_BASE+"^{tree}"])==STANDARD_CPWL_SOURCE_PE_THUNK_MODULE_DIAGNOSTIC_IAT_ACTIVATION_STATIC_ONLY_ADMISSION_NEXT_DORMANT_LOCALE_INTEGRATION_DIRECT_GUARDS_LOCALE_ADMISSION_CAPTURE_DIAGNOSTIC_BASELINE_INVENTORY_ADMISSION_COMPOSITE_SOURCE_FIRST_DORMANT_GATE_TEST_EARLY_PINS_DIAGNOSTICS_SEPARATE_SOURCE_SUPERVISOR_TREE,"Exact exact dormant composite source-first qualification predecessor")
         need(set(run(["git","diff","--name-only",STANDARD_CPWL_SOURCE_PE_THUNK_MODULE_DIAGNOSTIC_IAT_ACTIVATION_STATIC_ONLY_ADMISSION_NEXT_DORMANT_LOCALE_INTEGRATION_DIRECT_GUARDS_LOCALE_ADMISSION_CAPTURE_DIAGNOSTIC_BASELINE_INVENTORY_ADMISSION_COMPOSITE_SOURCE_FIRST_DORMANT_GATE_TEST_EARLY_PINS_DIAGNOSTICS_SEPARATE_SOURCE_SUPERVISOR_BASE,head]).splitlines())==STANDARD_CPWL_SOURCE_PE_THUNK_MODULE_DIAGNOSTIC_IAT_ACTIVATION_STATIC_ONLY_ADMISSION_NEXT_DORMANT_LOCALE_INTEGRATION_DIRECT_GUARDS_LOCALE_ADMISSION_CAPTURE_DIAGNOSTIC_BASELINE_INVENTORY_ADMISSION_COMPOSITE_SOURCE_FIRST_DORMANT_GATE_TEST_EARLY_PINS_DIAGNOSTICS_SEPARATE_SOURCE_SUPERVISOR_PATHS,"Exact exact dormant composite source-first qualification paths")
         for path,expected in STANDARD_CPWL_SOURCE_PE_THUNK_MODULE_DIAGNOSTIC_IAT_ACTIVATION_STATIC_ONLY_ADMISSION_NEXT_DORMANT_LOCALE_INTEGRATION_DIRECT_GUARDS_LOCALE_ADMISSION_CAPTURE_DIAGNOSTIC_BASELINE_INVENTORY_ADMISSION_COMPOSITE_SOURCE_FIRST_DORMANT_GATE_TEST_EARLY_PINS_DIAGNOSTICS_SEPARATE_SOURCE_SUPERVISOR_MATERIAL_FILES.items():
             need(digest(subprocess.check_output(["git","show",head+":"+path],cwd=ROOT,timeout=30))==expected,"Exact exact dormant composite source-first qualification material")
         return
-    if run(["git","rev-parse",head+"^"])==STANDARD_CPWL_SOURCE_PE_THUNK_MODULE_DIAGNOSTIC_IAT_ACTIVATION_STATIC_ONLY_ADMISSION_NEXT_DORMANT_LOCALE_INTEGRATION_DIRECT_GUARDS_LOCALE_ADMISSION_CAPTURE_DIAGNOSTIC_BASELINE_INVENTORY_ADMISSION_COMPOSITE_SOURCE_FIRST_DORMANT_GATE_TEST_EARLY_PINS_DIAGNOSTICS_BASE:
+    if parent==STANDARD_CPWL_SOURCE_PE_THUNK_MODULE_DIAGNOSTIC_IAT_ACTIVATION_STATIC_ONLY_ADMISSION_NEXT_DORMANT_LOCALE_INTEGRATION_DIRECT_GUARDS_LOCALE_ADMISSION_CAPTURE_DIAGNOSTIC_BASELINE_INVENTORY_ADMISSION_COMPOSITE_SOURCE_FIRST_DORMANT_GATE_TEST_EARLY_PINS_DIAGNOSTICS_BASE:
         attest_commit_paths(STANDARD_CPWL_SOURCE_PE_THUNK_MODULE_DIAGNOSTIC_IAT_ACTIVATION_STATIC_ONLY_ADMISSION_NEXT_DORMANT_LOCALE_INTEGRATION_DIRECT_GUARDS_LOCALE_ADMISSION_CAPTURE_DIAGNOSTIC_BASELINE_INVENTORY_ADMISSION_COMPOSITE_SOURCE_FIRST_DORMANT_GATE_TEST_EARLY_PINS_DIAGNOSTICS_BASE)
         need(run(["git","rev-parse",STANDARD_CPWL_SOURCE_PE_THUNK_MODULE_DIAGNOSTIC_IAT_ACTIVATION_STATIC_ONLY_ADMISSION_NEXT_DORMANT_LOCALE_INTEGRATION_DIRECT_GUARDS_LOCALE_ADMISSION_CAPTURE_DIAGNOSTIC_BASELINE_INVENTORY_ADMISSION_COMPOSITE_SOURCE_FIRST_DORMANT_GATE_TEST_EARLY_PINS_DIAGNOSTICS_BASE+"^{tree}"])==STANDARD_CPWL_SOURCE_PE_THUNK_MODULE_DIAGNOSTIC_IAT_ACTIVATION_STATIC_ONLY_ADMISSION_NEXT_DORMANT_LOCALE_INTEGRATION_DIRECT_GUARDS_LOCALE_ADMISSION_CAPTURE_DIAGNOSTIC_BASELINE_INVENTORY_ADMISSION_COMPOSITE_SOURCE_FIRST_DORMANT_GATE_TEST_EARLY_PINS_DIAGNOSTICS_TREE,"Exact exact dormant composite source-first qualification predecessor")
         need(set(run(["git","diff","--name-only",STANDARD_CPWL_SOURCE_PE_THUNK_MODULE_DIAGNOSTIC_IAT_ACTIVATION_STATIC_ONLY_ADMISSION_NEXT_DORMANT_LOCALE_INTEGRATION_DIRECT_GUARDS_LOCALE_ADMISSION_CAPTURE_DIAGNOSTIC_BASELINE_INVENTORY_ADMISSION_COMPOSITE_SOURCE_FIRST_DORMANT_GATE_TEST_EARLY_PINS_DIAGNOSTICS_BASE,head]).splitlines())==STANDARD_CPWL_SOURCE_PE_THUNK_MODULE_DIAGNOSTIC_IAT_ACTIVATION_STATIC_ONLY_ADMISSION_NEXT_DORMANT_LOCALE_INTEGRATION_DIRECT_GUARDS_LOCALE_ADMISSION_CAPTURE_DIAGNOSTIC_BASELINE_INVENTORY_ADMISSION_COMPOSITE_SOURCE_FIRST_DORMANT_GATE_TEST_EARLY_PINS_DIAGNOSTICS_PATHS,"Exact exact dormant composite source-first qualification paths")
         for path,expected in STANDARD_CPWL_SOURCE_PE_THUNK_MODULE_DIAGNOSTIC_IAT_ACTIVATION_STATIC_ONLY_ADMISSION_NEXT_DORMANT_LOCALE_INTEGRATION_DIRECT_GUARDS_LOCALE_ADMISSION_CAPTURE_DIAGNOSTIC_BASELINE_INVENTORY_ADMISSION_COMPOSITE_SOURCE_FIRST_DORMANT_GATE_TEST_EARLY_PINS_DIAGNOSTICS_MATERIAL_FILES.items():
             need(digest(subprocess.check_output(["git","show",head+":"+path],cwd=ROOT,timeout=30))==expected,"Exact exact dormant composite source-first qualification material")
         return
-    if run(["git","rev-parse",head+"^"])==STANDARD_CPWL_SOURCE_PE_THUNK_MODULE_DIAGNOSTIC_IAT_ACTIVATION_STATIC_ONLY_ADMISSION_NEXT_DORMANT_LOCALE_INTEGRATION_DIRECT_GUARDS_LOCALE_ADMISSION_CAPTURE_DIAGNOSTIC_BASELINE_INVENTORY_ADMISSION_COMPOSITE_SOURCE_FIRST_DORMANT_GATE_TEST_BASE:
+    if parent==STANDARD_CPWL_SOURCE_PE_THUNK_MODULE_DIAGNOSTIC_IAT_ACTIVATION_STATIC_ONLY_ADMISSION_NEXT_DORMANT_LOCALE_INTEGRATION_DIRECT_GUARDS_LOCALE_ADMISSION_CAPTURE_DIAGNOSTIC_BASELINE_INVENTORY_ADMISSION_COMPOSITE_SOURCE_FIRST_DORMANT_GATE_TEST_BASE:
         attest_commit_paths(STANDARD_CPWL_SOURCE_PE_THUNK_MODULE_DIAGNOSTIC_IAT_ACTIVATION_STATIC_ONLY_ADMISSION_NEXT_DORMANT_LOCALE_INTEGRATION_DIRECT_GUARDS_LOCALE_ADMISSION_CAPTURE_DIAGNOSTIC_BASELINE_INVENTORY_ADMISSION_COMPOSITE_SOURCE_FIRST_DORMANT_GATE_TEST_BASE)
         need(run(["git","rev-parse",STANDARD_CPWL_SOURCE_PE_THUNK_MODULE_DIAGNOSTIC_IAT_ACTIVATION_STATIC_ONLY_ADMISSION_NEXT_DORMANT_LOCALE_INTEGRATION_DIRECT_GUARDS_LOCALE_ADMISSION_CAPTURE_DIAGNOSTIC_BASELINE_INVENTORY_ADMISSION_COMPOSITE_SOURCE_FIRST_DORMANT_GATE_TEST_BASE+"^{tree}"])==STANDARD_CPWL_SOURCE_PE_THUNK_MODULE_DIAGNOSTIC_IAT_ACTIVATION_STATIC_ONLY_ADMISSION_NEXT_DORMANT_LOCALE_INTEGRATION_DIRECT_GUARDS_LOCALE_ADMISSION_CAPTURE_DIAGNOSTIC_BASELINE_INVENTORY_ADMISSION_COMPOSITE_SOURCE_FIRST_DORMANT_GATE_TEST_TREE,"Exact exact dormant composite source-first qualification predecessor")
         need(set(run(["git","diff","--name-only",STANDARD_CPWL_SOURCE_PE_THUNK_MODULE_DIAGNOSTIC_IAT_ACTIVATION_STATIC_ONLY_ADMISSION_NEXT_DORMANT_LOCALE_INTEGRATION_DIRECT_GUARDS_LOCALE_ADMISSION_CAPTURE_DIAGNOSTIC_BASELINE_INVENTORY_ADMISSION_COMPOSITE_SOURCE_FIRST_DORMANT_GATE_TEST_BASE,head]).splitlines())==STANDARD_CPWL_SOURCE_PE_THUNK_MODULE_DIAGNOSTIC_IAT_ACTIVATION_STATIC_ONLY_ADMISSION_NEXT_DORMANT_LOCALE_INTEGRATION_DIRECT_GUARDS_LOCALE_ADMISSION_CAPTURE_DIAGNOSTIC_BASELINE_INVENTORY_ADMISSION_COMPOSITE_SOURCE_FIRST_DORMANT_GATE_TEST_PATHS,"Exact exact dormant composite source-first qualification paths")
         for path,expected in STANDARD_CPWL_SOURCE_PE_THUNK_MODULE_DIAGNOSTIC_IAT_ACTIVATION_STATIC_ONLY_ADMISSION_NEXT_DORMANT_LOCALE_INTEGRATION_DIRECT_GUARDS_LOCALE_ADMISSION_CAPTURE_DIAGNOSTIC_BASELINE_INVENTORY_ADMISSION_COMPOSITE_SOURCE_FIRST_DORMANT_GATE_TEST_MATERIAL_FILES.items():
             need(digest(subprocess.check_output(["git","show",head+":"+path],cwd=ROOT,timeout=30))==expected,"Exact exact dormant composite source-first qualification material")
         return
-    if run(["git","rev-parse",head+"^"])==STANDARD_CPWL_SOURCE_PE_THUNK_MODULE_DIAGNOSTIC_IAT_ACTIVATION_STATIC_ONLY_ADMISSION_NEXT_DORMANT_LOCALE_INTEGRATION_DIRECT_GUARDS_LOCALE_ADMISSION_CAPTURE_DIAGNOSTIC_BASELINE_INVENTORY_ADMISSION_COMPOSITE_SOURCE_FIRST_DORMANT_BASE:
+    if parent==STANDARD_CPWL_SOURCE_PE_THUNK_MODULE_DIAGNOSTIC_IAT_ACTIVATION_STATIC_ONLY_ADMISSION_NEXT_DORMANT_LOCALE_INTEGRATION_DIRECT_GUARDS_LOCALE_ADMISSION_CAPTURE_DIAGNOSTIC_BASELINE_INVENTORY_ADMISSION_COMPOSITE_SOURCE_FIRST_DORMANT_BASE:
         attest_commit_paths(STANDARD_CPWL_SOURCE_PE_THUNK_MODULE_DIAGNOSTIC_IAT_ACTIVATION_STATIC_ONLY_ADMISSION_NEXT_DORMANT_LOCALE_INTEGRATION_DIRECT_GUARDS_LOCALE_ADMISSION_CAPTURE_DIAGNOSTIC_BASELINE_INVENTORY_ADMISSION_COMPOSITE_SOURCE_FIRST_DORMANT_BASE)
         need(run(["git","rev-parse",STANDARD_CPWL_SOURCE_PE_THUNK_MODULE_DIAGNOSTIC_IAT_ACTIVATION_STATIC_ONLY_ADMISSION_NEXT_DORMANT_LOCALE_INTEGRATION_DIRECT_GUARDS_LOCALE_ADMISSION_CAPTURE_DIAGNOSTIC_BASELINE_INVENTORY_ADMISSION_COMPOSITE_SOURCE_FIRST_DORMANT_BASE+"^{tree}"])==STANDARD_CPWL_SOURCE_PE_THUNK_MODULE_DIAGNOSTIC_IAT_ACTIVATION_STATIC_ONLY_ADMISSION_NEXT_DORMANT_LOCALE_INTEGRATION_DIRECT_GUARDS_LOCALE_ADMISSION_CAPTURE_DIAGNOSTIC_BASELINE_INVENTORY_ADMISSION_COMPOSITE_SOURCE_FIRST_DORMANT_TREE,"Exact exact dormant composite source-first qualification predecessor")
         need(set(run(["git","diff","--name-only",STANDARD_CPWL_SOURCE_PE_THUNK_MODULE_DIAGNOSTIC_IAT_ACTIVATION_STATIC_ONLY_ADMISSION_NEXT_DORMANT_LOCALE_INTEGRATION_DIRECT_GUARDS_LOCALE_ADMISSION_CAPTURE_DIAGNOSTIC_BASELINE_INVENTORY_ADMISSION_COMPOSITE_SOURCE_FIRST_DORMANT_BASE,head]).splitlines())==STANDARD_CPWL_SOURCE_PE_THUNK_MODULE_DIAGNOSTIC_IAT_ACTIVATION_STATIC_ONLY_ADMISSION_NEXT_DORMANT_LOCALE_INTEGRATION_DIRECT_GUARDS_LOCALE_ADMISSION_CAPTURE_DIAGNOSTIC_BASELINE_INVENTORY_ADMISSION_COMPOSITE_SOURCE_FIRST_DORMANT_PATHS,"Exact exact dormant composite source-first qualification paths")
         for path,expected in STANDARD_CPWL_SOURCE_PE_THUNK_MODULE_DIAGNOSTIC_IAT_ACTIVATION_STATIC_ONLY_ADMISSION_NEXT_DORMANT_LOCALE_INTEGRATION_DIRECT_GUARDS_LOCALE_ADMISSION_CAPTURE_DIAGNOSTIC_BASELINE_INVENTORY_ADMISSION_COMPOSITE_SOURCE_FIRST_DORMANT_MATERIAL_FILES.items():
             need(digest(subprocess.check_output(["git","show",head+":"+path],cwd=ROOT,timeout=30))==expected,"Exact exact dormant composite source-first qualification material")
         return
-    if run(["git","rev-parse",head+"^"])==STANDARD_CPWL_SOURCE_PE_THUNK_MODULE_DIAGNOSTIC_IAT_ACTIVATION_STATIC_ONLY_ADMISSION_NEXT_DORMANT_LOCALE_INTEGRATION_DIRECT_GUARDS_LOCALE_ADMISSION_CAPTURE_DIAGNOSTIC_BASELINE_INVENTORY_ADMISSION_BASE:
+    if parent==STANDARD_CPWL_SOURCE_PE_THUNK_MODULE_DIAGNOSTIC_IAT_ACTIVATION_STATIC_ONLY_ADMISSION_NEXT_DORMANT_LOCALE_INTEGRATION_DIRECT_GUARDS_LOCALE_ADMISSION_CAPTURE_DIAGNOSTIC_BASELINE_INVENTORY_ADMISSION_BASE:
         attest_commit_paths(STANDARD_CPWL_SOURCE_PE_THUNK_MODULE_DIAGNOSTIC_IAT_ACTIVATION_STATIC_ONLY_ADMISSION_NEXT_DORMANT_LOCALE_INTEGRATION_DIRECT_GUARDS_LOCALE_ADMISSION_CAPTURE_DIAGNOSTIC_BASELINE_INVENTORY_ADMISSION_BASE)
         need(run(["git","rev-parse",STANDARD_CPWL_SOURCE_PE_THUNK_MODULE_DIAGNOSTIC_IAT_ACTIVATION_STATIC_ONLY_ADMISSION_NEXT_DORMANT_LOCALE_INTEGRATION_DIRECT_GUARDS_LOCALE_ADMISSION_CAPTURE_DIAGNOSTIC_BASELINE_INVENTORY_ADMISSION_BASE+"^{tree}"])==STANDARD_CPWL_SOURCE_PE_THUNK_MODULE_DIAGNOSTIC_IAT_ACTIVATION_STATIC_ONLY_ADMISSION_NEXT_DORMANT_LOCALE_INTEGRATION_DIRECT_GUARDS_LOCALE_ADMISSION_CAPTURE_DIAGNOSTIC_BASELINE_INVENTORY_ADMISSION_TREE,"Exact exact scoped locale capture diagnostic admission predecessor")
         need(set(run(["git","diff","--name-only",STANDARD_CPWL_SOURCE_PE_THUNK_MODULE_DIAGNOSTIC_IAT_ACTIVATION_STATIC_ONLY_ADMISSION_NEXT_DORMANT_LOCALE_INTEGRATION_DIRECT_GUARDS_LOCALE_ADMISSION_CAPTURE_DIAGNOSTIC_BASELINE_INVENTORY_ADMISSION_BASE,head]).splitlines())==STANDARD_CPWL_SOURCE_PE_THUNK_MODULE_DIAGNOSTIC_IAT_ACTIVATION_STATIC_ONLY_ADMISSION_NEXT_DORMANT_LOCALE_INTEGRATION_DIRECT_GUARDS_LOCALE_ADMISSION_CAPTURE_DIAGNOSTIC_BASELINE_INVENTORY_ADMISSION_PATHS,"Exact exact scoped locale capture diagnostic admission paths")
         for path,expected in STANDARD_CPWL_SOURCE_PE_THUNK_MODULE_DIAGNOSTIC_IAT_ACTIVATION_STATIC_ONLY_ADMISSION_NEXT_DORMANT_LOCALE_INTEGRATION_DIRECT_GUARDS_LOCALE_ADMISSION_CAPTURE_DIAGNOSTIC_BASELINE_INVENTORY_ADMISSION_MATERIAL_FILES.items():
             need(digest(subprocess.check_output(["git","show",head+":"+path],cwd=ROOT,timeout=30))==expected,"Exact exact scoped locale capture diagnostic admission material")
         return
-    if run(["git","rev-parse",head+"^"])==STANDARD_CPWL_SOURCE_PE_THUNK_MODULE_DIAGNOSTIC_IAT_ACTIVATION_STATIC_ONLY_ADMISSION_NEXT_DORMANT_LOCALE_INTEGRATION_DIRECT_GUARDS_LOCALE_ADMISSION_CAPTURE_DIAGNOSTIC_BASELINE_INVENTORY_BASE:
+    if parent==STANDARD_CPWL_SOURCE_PE_THUNK_MODULE_DIAGNOSTIC_IAT_ACTIVATION_STATIC_ONLY_ADMISSION_NEXT_DORMANT_LOCALE_INTEGRATION_DIRECT_GUARDS_LOCALE_ADMISSION_CAPTURE_DIAGNOSTIC_BASELINE_INVENTORY_BASE:
         attest_commit_paths(STANDARD_CPWL_SOURCE_PE_THUNK_MODULE_DIAGNOSTIC_IAT_ACTIVATION_STATIC_ONLY_ADMISSION_NEXT_DORMANT_LOCALE_INTEGRATION_DIRECT_GUARDS_LOCALE_ADMISSION_CAPTURE_DIAGNOSTIC_BASELINE_INVENTORY_BASE)
         need(run(["git","rev-parse",STANDARD_CPWL_SOURCE_PE_THUNK_MODULE_DIAGNOSTIC_IAT_ACTIVATION_STATIC_ONLY_ADMISSION_NEXT_DORMANT_LOCALE_INTEGRATION_DIRECT_GUARDS_LOCALE_ADMISSION_CAPTURE_DIAGNOSTIC_BASELINE_INVENTORY_BASE+"^{tree}"])==STANDARD_CPWL_SOURCE_PE_THUNK_MODULE_DIAGNOSTIC_IAT_ACTIVATION_STATIC_ONLY_ADMISSION_NEXT_DORMANT_LOCALE_INTEGRATION_DIRECT_GUARDS_LOCALE_ADMISSION_CAPTURE_DIAGNOSTIC_BASELINE_INVENTORY_TREE,"Exact exact original locale baseline inventory on every census predecessor")
         need(set(run(["git","diff","--name-only",STANDARD_CPWL_SOURCE_PE_THUNK_MODULE_DIAGNOSTIC_IAT_ACTIVATION_STATIC_ONLY_ADMISSION_NEXT_DORMANT_LOCALE_INTEGRATION_DIRECT_GUARDS_LOCALE_ADMISSION_CAPTURE_DIAGNOSTIC_BASELINE_INVENTORY_BASE,head]).splitlines())==STANDARD_CPWL_SOURCE_PE_THUNK_MODULE_DIAGNOSTIC_IAT_ACTIVATION_STATIC_ONLY_ADMISSION_NEXT_DORMANT_LOCALE_INTEGRATION_DIRECT_GUARDS_LOCALE_ADMISSION_CAPTURE_DIAGNOSTIC_BASELINE_INVENTORY_PATHS,"Exact exact original locale baseline inventory on every census paths")
         for path,expected in STANDARD_CPWL_SOURCE_PE_THUNK_MODULE_DIAGNOSTIC_IAT_ACTIVATION_STATIC_ONLY_ADMISSION_NEXT_DORMANT_LOCALE_INTEGRATION_DIRECT_GUARDS_LOCALE_ADMISSION_CAPTURE_DIAGNOSTIC_BASELINE_INVENTORY_MATERIAL_FILES.items():
             need(digest(subprocess.check_output(["git","show",head+":"+path],cwd=ROOT,timeout=30))==expected,"Exact exact original locale baseline inventory on every census material")
         return
-    if run(["git","rev-parse",head+"^"])==STANDARD_CPWL_SOURCE_PE_THUNK_MODULE_DIAGNOSTIC_IAT_ACTIVATION_STATIC_ONLY_ADMISSION_NEXT_DORMANT_LOCALE_INTEGRATION_DIRECT_GUARDS_LOCALE_ADMISSION_CAPTURE_DIAGNOSTIC_BASE:
+    if parent==STANDARD_CPWL_SOURCE_PE_THUNK_MODULE_DIAGNOSTIC_IAT_ACTIVATION_STATIC_ONLY_ADMISSION_NEXT_DORMANT_LOCALE_INTEGRATION_DIRECT_GUARDS_LOCALE_ADMISSION_CAPTURE_DIAGNOSTIC_BASE:
         attest_commit_paths(STANDARD_CPWL_SOURCE_PE_THUNK_MODULE_DIAGNOSTIC_IAT_ACTIVATION_STATIC_ONLY_ADMISSION_NEXT_DORMANT_LOCALE_INTEGRATION_DIRECT_GUARDS_LOCALE_ADMISSION_CAPTURE_DIAGNOSTIC_BASE)
         need(run(["git","rev-parse",STANDARD_CPWL_SOURCE_PE_THUNK_MODULE_DIAGNOSTIC_IAT_ACTIVATION_STATIC_ONLY_ADMISSION_NEXT_DORMANT_LOCALE_INTEGRATION_DIRECT_GUARDS_LOCALE_ADMISSION_CAPTURE_DIAGNOSTIC_BASE+"^{tree}"])==STANDARD_CPWL_SOURCE_PE_THUNK_MODULE_DIAGNOSTIC_IAT_ACTIVATION_STATIC_ONLY_ADMISSION_NEXT_DORMANT_LOCALE_INTEGRATION_DIRECT_GUARDS_LOCALE_ADMISSION_CAPTURE_DIAGNOSTIC_TREE,"Exact dormant locale capture diagnostics and direct current token predecessor")
         need(set(run(["git","diff","--name-only",STANDARD_CPWL_SOURCE_PE_THUNK_MODULE_DIAGNOSTIC_IAT_ACTIVATION_STATIC_ONLY_ADMISSION_NEXT_DORMANT_LOCALE_INTEGRATION_DIRECT_GUARDS_LOCALE_ADMISSION_CAPTURE_DIAGNOSTIC_BASE,head]).splitlines())==STANDARD_CPWL_SOURCE_PE_THUNK_MODULE_DIAGNOSTIC_IAT_ACTIVATION_STATIC_ONLY_ADMISSION_NEXT_DORMANT_LOCALE_INTEGRATION_DIRECT_GUARDS_LOCALE_ADMISSION_CAPTURE_DIAGNOSTIC_PATHS,"Exact dormant locale capture diagnostics and direct current token paths")
         for path,expected in STANDARD_CPWL_SOURCE_PE_THUNK_MODULE_DIAGNOSTIC_IAT_ACTIVATION_STATIC_ONLY_ADMISSION_NEXT_DORMANT_LOCALE_INTEGRATION_DIRECT_GUARDS_LOCALE_ADMISSION_CAPTURE_DIAGNOSTIC_MATERIAL_FILES.items():
             need(digest(subprocess.check_output(["git","show",head+":"+path],cwd=ROOT,timeout=30))==expected,"Exact dormant locale capture diagnostics and direct current token material")
         return
-    if run(["git","rev-parse",head+"^"])==STANDARD_CPWL_SOURCE_PE_THUNK_MODULE_DIAGNOSTIC_IAT_ACTIVATION_STATIC_ONLY_ADMISSION_NEXT_DORMANT_LOCALE_INTEGRATION_DIRECT_GUARDS_LOCALE_ADMISSION_BASE:
+    if parent==STANDARD_CPWL_SOURCE_PE_THUNK_MODULE_DIAGNOSTIC_IAT_ACTIVATION_STATIC_ONLY_ADMISSION_NEXT_DORMANT_LOCALE_INTEGRATION_DIRECT_GUARDS_LOCALE_ADMISSION_BASE:
         attest_commit_paths(STANDARD_CPWL_SOURCE_PE_THUNK_MODULE_DIAGNOSTIC_IAT_ACTIVATION_STATIC_ONLY_ADMISSION_NEXT_DORMANT_LOCALE_INTEGRATION_DIRECT_GUARDS_LOCALE_ADMISSION_BASE)
         need(run(["git","rev-parse",STANDARD_CPWL_SOURCE_PE_THUNK_MODULE_DIAGNOSTIC_IAT_ACTIVATION_STATIC_ONLY_ADMISSION_NEXT_DORMANT_LOCALE_INTEGRATION_DIRECT_GUARDS_LOCALE_ADMISSION_BASE+"^{tree}"])==STANDARD_CPWL_SOURCE_PE_THUNK_MODULE_DIAGNOSTIC_IAT_ACTIVATION_STATIC_ONLY_ADMISSION_NEXT_DORMANT_LOCALE_INTEGRATION_DIRECT_GUARDS_LOCALE_ADMISSION_TREE,"Exact exact separate locale loader admission predecessor")
         need(set(run(["git","diff","--name-only",STANDARD_CPWL_SOURCE_PE_THUNK_MODULE_DIAGNOSTIC_IAT_ACTIVATION_STATIC_ONLY_ADMISSION_NEXT_DORMANT_LOCALE_INTEGRATION_DIRECT_GUARDS_LOCALE_ADMISSION_BASE,head]).splitlines())==STANDARD_CPWL_SOURCE_PE_THUNK_MODULE_DIAGNOSTIC_IAT_ACTIVATION_STATIC_ONLY_ADMISSION_NEXT_DORMANT_LOCALE_INTEGRATION_DIRECT_GUARDS_LOCALE_ADMISSION_PATHS,"Exact exact separate locale loader admission paths")
         for path,expected in STANDARD_CPWL_SOURCE_PE_THUNK_MODULE_DIAGNOSTIC_IAT_ACTIVATION_STATIC_ONLY_ADMISSION_NEXT_DORMANT_LOCALE_INTEGRATION_DIRECT_GUARDS_LOCALE_ADMISSION_MATERIAL_FILES.items():
             need(digest(subprocess.check_output(["git","show",head+":"+path],cwd=ROOT,timeout=30))==expected,"Exact exact separate locale loader admission material")
         return
-    if run(["git","rev-parse",head+"^"])==STANDARD_CPWL_SOURCE_PE_THUNK_MODULE_DIAGNOSTIC_IAT_ACTIVATION_STATIC_ONLY_ADMISSION_NEXT_DORMANT_LOCALE_INTEGRATION_DIRECT_GUARDS_BASE:
+    if parent==STANDARD_CPWL_SOURCE_PE_THUNK_MODULE_DIAGNOSTIC_IAT_ACTIVATION_STATIC_ONLY_ADMISSION_NEXT_DORMANT_LOCALE_INTEGRATION_DIRECT_GUARDS_BASE:
         attest_commit_paths(STANDARD_CPWL_SOURCE_PE_THUNK_MODULE_DIAGNOSTIC_IAT_ACTIVATION_STATIC_ONLY_ADMISSION_NEXT_DORMANT_LOCALE_INTEGRATION_DIRECT_GUARDS_BASE)
         need(run(["git","rev-parse",STANDARD_CPWL_SOURCE_PE_THUNK_MODULE_DIAGNOSTIC_IAT_ACTIVATION_STATIC_ONLY_ADMISSION_NEXT_DORMANT_LOCALE_INTEGRATION_DIRECT_GUARDS_BASE+"^{tree}"])==STANDARD_CPWL_SOURCE_PE_THUNK_MODULE_DIAGNOSTIC_IAT_ACTIVATION_STATIC_ONLY_ADMISSION_NEXT_DORMANT_LOCALE_INTEGRATION_DIRECT_GUARDS_TREE,"Exact locale direct entry guards and exact historical fixture tests predecessor")
         need(set(run(["git","diff","--name-only",STANDARD_CPWL_SOURCE_PE_THUNK_MODULE_DIAGNOSTIC_IAT_ACTIVATION_STATIC_ONLY_ADMISSION_NEXT_DORMANT_LOCALE_INTEGRATION_DIRECT_GUARDS_BASE,head]).splitlines())==STANDARD_CPWL_SOURCE_PE_THUNK_MODULE_DIAGNOSTIC_IAT_ACTIVATION_STATIC_ONLY_ADMISSION_NEXT_DORMANT_LOCALE_INTEGRATION_DIRECT_GUARDS_PATHS,"Exact locale direct entry guards and exact historical fixture tests paths")
         for path,expected in STANDARD_CPWL_SOURCE_PE_THUNK_MODULE_DIAGNOSTIC_IAT_ACTIVATION_STATIC_ONLY_ADMISSION_NEXT_DORMANT_LOCALE_INTEGRATION_DIRECT_GUARDS_MATERIAL_FILES.items():
             need(digest(subprocess.check_output(["git","show",head+":"+path],cwd=ROOT,timeout=30))==expected,"Exact locale direct entry guards and exact historical fixture tests material")
         return
-    if run(["git","rev-parse",head+"^"])==STANDARD_CPWL_SOURCE_PE_THUNK_MODULE_DIAGNOSTIC_IAT_ACTIVATION_STATIC_ONLY_ADMISSION_NEXT_DORMANT_LOCALE_INTEGRATION_BASE:
+    if parent==STANDARD_CPWL_SOURCE_PE_THUNK_MODULE_DIAGNOSTIC_IAT_ACTIVATION_STATIC_ONLY_ADMISSION_NEXT_DORMANT_LOCALE_INTEGRATION_BASE:
         attest_commit_paths(STANDARD_CPWL_SOURCE_PE_THUNK_MODULE_DIAGNOSTIC_IAT_ACTIVATION_STATIC_ONLY_ADMISSION_NEXT_DORMANT_LOCALE_INTEGRATION_BASE)
         need(run(["git","rev-parse",STANDARD_CPWL_SOURCE_PE_THUNK_MODULE_DIAGNOSTIC_IAT_ACTIVATION_STATIC_ONLY_ADMISSION_NEXT_DORMANT_LOCALE_INTEGRATION_BASE+"^{tree}"])==STANDARD_CPWL_SOURCE_PE_THUNK_MODULE_DIAGNOSTIC_IAT_ACTIVATION_STATIC_ONLY_ADMISSION_NEXT_DORMANT_LOCALE_INTEGRATION_TREE,"Exact dormant exclusive CPWL locale loader integration predecessor")
         need(set(run(["git","diff","--name-only",STANDARD_CPWL_SOURCE_PE_THUNK_MODULE_DIAGNOSTIC_IAT_ACTIVATION_STATIC_ONLY_ADMISSION_NEXT_DORMANT_LOCALE_INTEGRATION_BASE,head]).splitlines())==STANDARD_CPWL_SOURCE_PE_THUNK_MODULE_DIAGNOSTIC_IAT_ACTIVATION_STATIC_ONLY_ADMISSION_NEXT_DORMANT_LOCALE_INTEGRATION_PATHS,"Exact dormant exclusive CPWL locale loader integration paths")
         for path,expected in STANDARD_CPWL_SOURCE_PE_THUNK_MODULE_DIAGNOSTIC_IAT_ACTIVATION_STATIC_ONLY_ADMISSION_NEXT_DORMANT_LOCALE_INTEGRATION_MATERIAL_FILES.items():
             need(digest(subprocess.check_output(["git","show",head+":"+path],cwd=ROOT,timeout=30))==expected,"Exact dormant exclusive CPWL locale loader integration material")
         return
-    if run(["git","rev-parse",head+"^"])==STANDARD_CPWL_SOURCE_PE_THUNK_MODULE_DIAGNOSTIC_IAT_ACTIVATION_STATIC_ONLY_ADMISSION_NEXT_DORMANT_BASE:
+    if parent==STANDARD_CPWL_SOURCE_PE_THUNK_MODULE_DIAGNOSTIC_IAT_ACTIVATION_STATIC_ONLY_ADMISSION_NEXT_DORMANT_BASE:
         attest_commit_paths(STANDARD_CPWL_SOURCE_PE_THUNK_MODULE_DIAGNOSTIC_IAT_ACTIVATION_STATIC_ONLY_ADMISSION_NEXT_DORMANT_BASE)
         need(run(["git","rev-parse",STANDARD_CPWL_SOURCE_PE_THUNK_MODULE_DIAGNOSTIC_IAT_ACTIVATION_STATIC_ONLY_ADMISSION_NEXT_DORMANT_BASE+"^{tree}"])==STANDARD_CPWL_SOURCE_PE_THUNK_MODULE_DIAGNOSTIC_IAT_ACTIVATION_STATIC_ONLY_ADMISSION_NEXT_DORMANT_TREE,"Exact dormant exact source structure and locale loader adapter predecessor")
         need(set(run(["git","diff","--name-only",STANDARD_CPWL_SOURCE_PE_THUNK_MODULE_DIAGNOSTIC_IAT_ACTIVATION_STATIC_ONLY_ADMISSION_NEXT_DORMANT_BASE,head]).splitlines())==STANDARD_CPWL_SOURCE_PE_THUNK_MODULE_DIAGNOSTIC_IAT_ACTIVATION_STATIC_ONLY_ADMISSION_NEXT_DORMANT_PATHS,"Exact dormant exact source structure and locale loader adapter paths")
         for path,expected in STANDARD_CPWL_SOURCE_PE_THUNK_MODULE_DIAGNOSTIC_IAT_ACTIVATION_STATIC_ONLY_ADMISSION_NEXT_DORMANT_MATERIAL_FILES.items():
             need(digest(subprocess.check_output(["git","show",head+":"+path],cwd=ROOT,timeout=30))==expected,"Exact dormant exact source structure and locale loader adapter material")
         return
-    if run(["git","rev-parse",head+"^"])==STANDARD_CPWL_SOURCE_PE_THUNK_MODULE_DIAGNOSTIC_IAT_ACTIVATION_STATIC_ONLY_ADMISSION_BASE:
+    if parent==STANDARD_CPWL_SOURCE_PE_THUNK_MODULE_DIAGNOSTIC_IAT_ACTIVATION_STATIC_ONLY_ADMISSION_BASE:
         attest_commit_paths(STANDARD_CPWL_SOURCE_PE_THUNK_MODULE_DIAGNOSTIC_IAT_ACTIVATION_STATIC_ONLY_ADMISSION_BASE)
         need(run(["git","rev-parse",STANDARD_CPWL_SOURCE_PE_THUNK_MODULE_DIAGNOSTIC_IAT_ACTIVATION_STATIC_ONLY_ADMISSION_BASE+"^{tree}"])==STANDARD_CPWL_SOURCE_PE_THUNK_MODULE_DIAGNOSTIC_IAT_ACTIVATION_STATIC_ONLY_ADMISSION_TREE,"Exact exact isolated static-only admission predecessor")
         need(set(run(["git","diff","--name-only",STANDARD_CPWL_SOURCE_PE_THUNK_MODULE_DIAGNOSTIC_IAT_ACTIVATION_STATIC_ONLY_ADMISSION_BASE,head]).splitlines())==STANDARD_CPWL_SOURCE_PE_THUNK_MODULE_DIAGNOSTIC_IAT_ACTIVATION_STATIC_ONLY_ADMISSION_PATHS,"Exact exact isolated static-only admission paths")
         for path,expected in STANDARD_CPWL_SOURCE_PE_THUNK_MODULE_DIAGNOSTIC_IAT_ACTIVATION_STATIC_ONLY_ADMISSION_MATERIAL_FILES.items():
             need(digest(subprocess.check_output(["git","show",head+":"+path],cwd=ROOT,timeout=30))==expected,"Exact exact isolated static-only admission material")
         return
-    if run(["git","rev-parse",head+"^"])==STANDARD_CPWL_SOURCE_PE_THUNK_MODULE_DIAGNOSTIC_IAT_ACTIVATION_STATIC_ONLY_BASE:
+    if parent==STANDARD_CPWL_SOURCE_PE_THUNK_MODULE_DIAGNOSTIC_IAT_ACTIVATION_STATIC_ONLY_BASE:
         attest_commit_paths(STANDARD_CPWL_SOURCE_PE_THUNK_MODULE_DIAGNOSTIC_IAT_ACTIVATION_STATIC_ONLY_BASE)
         need(run(["git","rev-parse",STANDARD_CPWL_SOURCE_PE_THUNK_MODULE_DIAGNOSTIC_IAT_ACTIVATION_STATIC_ONLY_BASE+"^{tree}"])==STANDARD_CPWL_SOURCE_PE_THUNK_MODULE_DIAGNOSTIC_IAT_ACTIVATION_STATIC_ONLY_TREE,"Exact isolated static diagnostic after API-set query unavailability predecessor")
         need(set(run(["git","diff","--name-only",STANDARD_CPWL_SOURCE_PE_THUNK_MODULE_DIAGNOSTIC_IAT_ACTIVATION_STATIC_ONLY_BASE,head]).splitlines())==STANDARD_CPWL_SOURCE_PE_THUNK_MODULE_DIAGNOSTIC_IAT_ACTIVATION_STATIC_ONLY_PATHS,"Exact isolated static diagnostic after API-set query unavailability paths")
         for path,expected in STANDARD_CPWL_SOURCE_PE_THUNK_MODULE_DIAGNOSTIC_IAT_ACTIVATION_STATIC_ONLY_MATERIAL_FILES.items():
             need(digest(subprocess.check_output(["git","show",head+":"+path],cwd=ROOT,timeout=30))==expected,"Exact isolated static diagnostic after API-set query unavailability material")
         return
-    if run(["git","rev-parse",head+"^"])==STANDARD_CPWL_SOURCE_PE_THUNK_MODULE_DIAGNOSTIC_IAT_ACTIVATION_BASE:
+    if parent==STANDARD_CPWL_SOURCE_PE_THUNK_MODULE_DIAGNOSTIC_IAT_ACTIVATION_BASE:
         attest_commit_paths(STANDARD_CPWL_SOURCE_PE_THUNK_MODULE_DIAGNOSTIC_IAT_ACTIVATION_BASE)
         need(run(["git","rev-parse",STANDARD_CPWL_SOURCE_PE_THUNK_MODULE_DIAGNOSTIC_IAT_ACTIVATION_BASE+"^{tree}"])==STANDARD_CPWL_SOURCE_PE_THUNK_MODULE_DIAGNOSTIC_IAT_ACTIVATION_TREE,"Exact exact isolated metadata and static IAT diagnostic admission predecessor")
         need(set(run(["git","diff","--name-only",STANDARD_CPWL_SOURCE_PE_THUNK_MODULE_DIAGNOSTIC_IAT_ACTIVATION_BASE,head]).splitlines())==STANDARD_CPWL_SOURCE_PE_THUNK_MODULE_DIAGNOSTIC_IAT_ACTIVATION_PATHS,"Exact exact isolated metadata and static IAT diagnostic admission paths")
         for path,expected in STANDARD_CPWL_SOURCE_PE_THUNK_MODULE_DIAGNOSTIC_IAT_ACTIVATION_MATERIAL_FILES.items():
             need(digest(subprocess.check_output(["git","show",head+":"+path],cwd=ROOT,timeout=30))==expected,"Exact exact isolated metadata and static IAT diagnostic admission material")
         return
-    if run(["git","rev-parse",head+"^"])==STANDARD_CPWL_SOURCE_PE_THUNK_MODULE_DIAGNOSTIC_IAT_BASE:
+    if parent==STANDARD_CPWL_SOURCE_PE_THUNK_MODULE_DIAGNOSTIC_IAT_BASE:
         attest_commit_paths(STANDARD_CPWL_SOURCE_PE_THUNK_MODULE_DIAGNOSTIC_IAT_BASE)
         need(run(["git","rev-parse",STANDARD_CPWL_SOURCE_PE_THUNK_MODULE_DIAGNOSTIC_IAT_BASE+"^{tree}"])==STANDARD_CPWL_SOURCE_PE_THUNK_MODULE_DIAGNOSTIC_IAT_TREE,"Exact separate declared IAT directory proof predecessor")
         need(set(run(["git","diff","--name-only",STANDARD_CPWL_SOURCE_PE_THUNK_MODULE_DIAGNOSTIC_IAT_BASE,head]).splitlines())==STANDARD_CPWL_SOURCE_PE_THUNK_MODULE_DIAGNOSTIC_IAT_PATHS,"Exact separate declared IAT directory proof paths")
         for path,expected in STANDARD_CPWL_SOURCE_PE_THUNK_MODULE_DIAGNOSTIC_IAT_MATERIAL_FILES.items():
             need(digest(subprocess.check_output(["git","show",head+":"+path],cwd=ROOT,timeout=30))==expected,"Exact separate declared IAT directory proof material")
         return
-    if run(["git","rev-parse",head+"^"])==STANDARD_CPWL_SOURCE_PE_THUNK_MODULE_DIAGNOSTIC_BASE:
+    if parent==STANDARD_CPWL_SOURCE_PE_THUNK_MODULE_DIAGNOSTIC_BASE:
         attest_commit_paths(STANDARD_CPWL_SOURCE_PE_THUNK_MODULE_DIAGNOSTIC_BASE)
         need(run(["git","rev-parse",STANDARD_CPWL_SOURCE_PE_THUNK_MODULE_DIAGNOSTIC_BASE+"^{tree}"])==STANDARD_CPWL_SOURCE_PE_THUNK_MODULE_DIAGNOSTIC_TREE,"Exact separate static thunk and system module metadata diagnostic predecessor")
         need(set(run(["git","diff","--name-only",STANDARD_CPWL_SOURCE_PE_THUNK_MODULE_DIAGNOSTIC_BASE,head]).splitlines())==STANDARD_CPWL_SOURCE_PE_THUNK_MODULE_DIAGNOSTIC_PATHS,"Exact separate static thunk and system module metadata diagnostic paths")
         for path,expected in STANDARD_CPWL_SOURCE_PE_THUNK_MODULE_DIAGNOSTIC_MATERIAL_FILES.items():
             need(digest(subprocess.check_output(["git","show",head+":"+path],cwd=ROOT,timeout=30))==expected,"Exact separate static thunk and system module metadata diagnostic material")
         return
-    if run(["git","rev-parse",head+"^"])==STANDARD_CPWL_SOURCE_PE_DESCRIPTOR_ACTIVATION_BASE:
+    if parent==STANDARD_CPWL_SOURCE_PE_DESCRIPTOR_ACTIVATION_BASE:
         attest_commit_paths(STANDARD_CPWL_SOURCE_PE_DESCRIPTOR_ACTIVATION_BASE)
         need(run(["git","rev-parse",STANDARD_CPWL_SOURCE_PE_DESCRIPTOR_ACTIVATION_BASE+"^{tree}"])==STANDARD_CPWL_SOURCE_PE_DESCRIPTOR_ACTIVATION_TREE,"Exact separate source PE descriptor diagnostic activation predecessor")
         need(set(run(["git","diff","--name-only",STANDARD_CPWL_SOURCE_PE_DESCRIPTOR_ACTIVATION_BASE,head]).splitlines())==STANDARD_CPWL_SOURCE_PE_DESCRIPTOR_ACTIVATION_PATHS,"Exact separate source PE descriptor diagnostic activation paths")
         for path,expected in STANDARD_CPWL_SOURCE_PE_DESCRIPTOR_ACTIVATION_MATERIAL_FILES.items():
             need(digest(subprocess.check_output(["git","show",head+":"+path],cwd=ROOT,timeout=30))==expected,"Exact separate source PE descriptor diagnostic activation material")
         return
-    if run(["git","rev-parse",head+"^"])==STANDARD_CPWL_SOURCE_PE_DESCRIPTOR_DIAGNOSTIC_BASE:
+    if parent==STANDARD_CPWL_SOURCE_PE_DESCRIPTOR_DIAGNOSTIC_BASE:
         attest_commit_paths(STANDARD_CPWL_SOURCE_PE_DESCRIPTOR_DIAGNOSTIC_BASE)
         need(run(["git","rev-parse",STANDARD_CPWL_SOURCE_PE_DESCRIPTOR_DIAGNOSTIC_BASE+"^{tree}"])==STANDARD_CPWL_SOURCE_PE_DESCRIPTOR_DIAGNOSTIC_TREE,"Exact separate source PE descriptor diagnostic predecessor")
         need(set(run(["git","diff","--name-only",STANDARD_CPWL_SOURCE_PE_DESCRIPTOR_DIAGNOSTIC_BASE,head]).splitlines())==STANDARD_CPWL_SOURCE_PE_DESCRIPTOR_DIAGNOSTIC_PATHS,"Exact separate source PE descriptor diagnostic paths")
         for path,expected in STANDARD_CPWL_SOURCE_PE_DESCRIPTOR_DIAGNOSTIC_MATERIAL_FILES.items():
             need(digest(subprocess.check_output(["git","show",head+":"+path],cwd=ROOT,timeout=30))==expected,"Exact separate source PE descriptor diagnostic material")
         return
-    if run(["git","rev-parse",head+"^"])==STANDARD_CPWL_SOURCE_FIRST_ACTIVATION_BASE:
+    if parent==STANDARD_CPWL_SOURCE_FIRST_ACTIVATION_BASE:
         attest_commit_paths(STANDARD_CPWL_SOURCE_FIRST_ACTIVATION_BASE)
         need(run(["git","rev-parse",STANDARD_CPWL_SOURCE_FIRST_ACTIVATION_BASE+"^{tree}"])==STANDARD_CPWL_SOURCE_FIRST_ACTIVATION_TREE,"Exact separate standard native source-first activation predecessor")
         need(set(run(["git","diff","--name-only",STANDARD_CPWL_SOURCE_FIRST_ACTIVATION_BASE,head]).splitlines())==STANDARD_CPWL_SOURCE_FIRST_ACTIVATION_PATHS,"Exact separate standard native source-first activation paths")
         for path,expected in STANDARD_CPWL_SOURCE_FIRST_ACTIVATION_MATERIAL_FILES.items():
             need(digest(subprocess.check_output(["git","show",head+":"+path],cwd=ROOT,timeout=30))==expected,"Exact separate standard native source-first activation material")
         return
-    if run(["git","rev-parse",head+"^"])==STANDARD_CPWL_SOURCE_FIRST_STRICT_BASE:
+    if parent==STANDARD_CPWL_SOURCE_FIRST_STRICT_BASE:
         attest_commit_paths(STANDARD_CPWL_SOURCE_FIRST_STRICT_BASE)
         need(run(["git","rev-parse",STANDARD_CPWL_SOURCE_FIRST_STRICT_BASE+"^{tree}"])==STANDARD_CPWL_SOURCE_FIRST_STRICT_TREE,"Exact separate standard native source-first strict scope predecessor")
         need(set(run(["git","diff","--name-only",STANDARD_CPWL_SOURCE_FIRST_STRICT_BASE,head]).splitlines())==STANDARD_CPWL_SOURCE_FIRST_STRICT_PATHS,"Exact separate standard native source-first strict scope paths")
         for path,expected in STANDARD_CPWL_SOURCE_FIRST_STRICT_MATERIAL_FILES.items():
             need(digest(subprocess.check_output(["git","show",head+":"+path],cwd=ROOT,timeout=30))==expected,"Exact separate standard native source-first strict scope material")
         return
-    if run(["git","rev-parse",head+"^"])==STANDARD_CPWL_SOURCE_FIRST_PREPARATION_BASE:
+    if parent==STANDARD_CPWL_SOURCE_FIRST_PREPARATION_BASE:
         attest_commit_paths(STANDARD_CPWL_SOURCE_FIRST_PREPARATION_BASE)
         need(run(["git","rev-parse",STANDARD_CPWL_SOURCE_FIRST_PREPARATION_BASE+"^{tree}"])==STANDARD_CPWL_SOURCE_FIRST_PREPARATION_TREE,"Exact separate standard native source-first preparation predecessor")
         need(set(run(["git","diff","--name-only",STANDARD_CPWL_SOURCE_FIRST_PREPARATION_BASE,head]).splitlines())==STANDARD_CPWL_SOURCE_FIRST_PREPARATION_PATHS,"Exact separate standard native source-first preparation paths")
         for path,expected in STANDARD_CPWL_SOURCE_FIRST_PREPARATION_MATERIAL_FILES.items():
             need(digest(subprocess.check_output(["git","show",head+":"+path],cwd=ROOT,timeout=30))==expected,"Exact separate standard native source-first preparation material")
         return
-    if run(["git","rev-parse",head+"^"])==STANDARD_CPWL_SOURCE_COMPILE_DIAGNOSTIC_ACTIVATION_BASE:
+    if parent==STANDARD_CPWL_SOURCE_COMPILE_DIAGNOSTIC_ACTIVATION_BASE:
         attest_commit_paths(STANDARD_CPWL_SOURCE_COMPILE_DIAGNOSTIC_ACTIVATION_BASE)
         need(run(["git","rev-parse",STANDARD_CPWL_SOURCE_COMPILE_DIAGNOSTIC_ACTIVATION_BASE+"^{tree}"])==STANDARD_CPWL_SOURCE_COMPILE_DIAGNOSTIC_ACTIVATION_TREE,"Exact separate source compile diagnostic activation predecessor")
         need(set(run(["git","diff","--name-only",STANDARD_CPWL_SOURCE_COMPILE_DIAGNOSTIC_ACTIVATION_BASE,head]).splitlines())==STANDARD_CPWL_SOURCE_COMPILE_DIAGNOSTIC_ACTIVATION_PATHS,"Exact separate source compile diagnostic activation paths")
         for path,expected in STANDARD_CPWL_SOURCE_COMPILE_DIAGNOSTIC_ACTIVATION_MATERIAL_FILES.items():
             need(digest(subprocess.check_output(["git","show",head+":"+path],cwd=ROOT,timeout=30))==expected,"Exact separate source compile diagnostic activation material")
         return
-    if run(["git","rev-parse",head+"^"])==STANDARD_CPWL_SOURCE_COMPILE_DIAGNOSTIC_READBACK_BASE:
+    if parent==STANDARD_CPWL_SOURCE_COMPILE_DIAGNOSTIC_READBACK_BASE:
         attest_commit_paths(STANDARD_CPWL_SOURCE_COMPILE_DIAGNOSTIC_READBACK_BASE)
         need(run(["git","rev-parse",STANDARD_CPWL_SOURCE_COMPILE_DIAGNOSTIC_READBACK_BASE+"^{tree}"])==STANDARD_CPWL_SOURCE_COMPILE_DIAGNOSTIC_READBACK_TREE,"Exact separate source compile drained readback predecessor")
         need(set(run(["git","diff","--name-only",STANDARD_CPWL_SOURCE_COMPILE_DIAGNOSTIC_READBACK_BASE,head]).splitlines())==STANDARD_CPWL_SOURCE_COMPILE_DIAGNOSTIC_READBACK_PATHS,"Exact separate source compile drained readback paths")
         for path,expected in STANDARD_CPWL_SOURCE_COMPILE_DIAGNOSTIC_READBACK_MATERIAL_FILES.items():
             need(digest(subprocess.check_output(["git","show",head+":"+path],cwd=ROOT,timeout=30))==expected,"Exact separate source compile drained readback material")
         return
-    if run(["git","rev-parse",head+"^"])==STANDARD_CPWL_SOURCE_COMPILE_DIAGNOSTIC_BASE:
+    if parent==STANDARD_CPWL_SOURCE_COMPILE_DIAGNOSTIC_BASE:
         attest_commit_paths(STANDARD_CPWL_SOURCE_COMPILE_DIAGNOSTIC_BASE)
         need(run(["git","rev-parse",STANDARD_CPWL_SOURCE_COMPILE_DIAGNOSTIC_BASE+"^{tree}"])==STANDARD_CPWL_SOURCE_COMPILE_DIAGNOSTIC_TREE,"Exact separate source compile diagnostic predecessor")
         need(set(run(["git","diff","--name-only",STANDARD_CPWL_SOURCE_COMPILE_DIAGNOSTIC_BASE,head]).splitlines())==STANDARD_CPWL_SOURCE_COMPILE_DIAGNOSTIC_PATHS,"Exact separate source compile diagnostic paths")
         for path,expected in STANDARD_CPWL_SOURCE_COMPILE_DIAGNOSTIC_MATERIAL_FILES.items():
             need(digest(subprocess.check_output(["git","show",head+":"+path],cwd=ROOT,timeout=30))==expected,"Exact separate source compile diagnostic material")
         return
-    if run(["git","rev-parse",head+"^"])==STANDARD_CPWL_STANDARD_EXITSTACK_FIX_BASE:
+    if parent==STANDARD_CPWL_STANDARD_EXITSTACK_FIX_BASE:
         attest_commit_paths(STANDARD_CPWL_STANDARD_EXITSTACK_FIX_BASE)
         need(run(["git","rev-parse",STANDARD_CPWL_STANDARD_EXITSTACK_FIX_BASE+"^{tree}"])==STANDARD_CPWL_STANDARD_EXITSTACK_FIX_TREE,"Exact standard exact ExitStack scope fix predecessor")
         need(set(run(["git","diff","--name-only",STANDARD_CPWL_STANDARD_EXITSTACK_FIX_BASE,head]).splitlines())==STANDARD_CPWL_STANDARD_EXITSTACK_FIX_PATHS,"Exact standard exact ExitStack scope fix paths")
         for path,expected in STANDARD_CPWL_STANDARD_EXITSTACK_FIX_MATERIAL_FILES.items():
             need(digest(subprocess.check_output(["git","show",head+":"+path],cwd=ROOT,timeout=30))==expected,"Exact standard exact ExitStack scope fix material")
         return
-    if run(["git","rev-parse",head+"^"])==STANDARD_CPWL_CURRENT_MAP_ORDINARY_INTEGRATED_BASE:
+    if parent==STANDARD_CPWL_CURRENT_MAP_ORDINARY_INTEGRATED_BASE:
         attest_commit_paths(STANDARD_CPWL_CURRENT_MAP_ORDINARY_INTEGRATED_BASE)
         need(run(["git","rev-parse",STANDARD_CPWL_CURRENT_MAP_ORDINARY_INTEGRATED_BASE+"^{tree}"])==STANDARD_CPWL_CURRENT_MAP_ORDINARY_INTEGRATED_TREE,"Exact current exact MAP ordinary integrated predecessor")
         need(set(run(["git","diff","--name-only",STANDARD_CPWL_CURRENT_MAP_ORDINARY_INTEGRATED_BASE,head]).splitlines())==STANDARD_CPWL_CURRENT_MAP_ORDINARY_INTEGRATED_PATHS,"Exact current exact MAP ordinary integrated paths")
         for path,expected in STANDARD_CPWL_CURRENT_MAP_ORDINARY_INTEGRATED_MATERIAL_FILES.items():
             need(digest(subprocess.check_output(["git","show",head+":"+path],cwd=ROOT,timeout=30))==expected,"Exact current exact MAP ordinary integrated material")
         return
-    if run(["git","rev-parse",head+"^"])==STANDARD_CPWL_CURRENT_MAP_RAW_PATH_BASE:
+    if parent==STANDARD_CPWL_CURRENT_MAP_RAW_PATH_BASE:
         attest_commit_paths(STANDARD_CPWL_CURRENT_MAP_RAW_PATH_BASE)
         need(run(["git","rev-parse",STANDARD_CPWL_CURRENT_MAP_RAW_PATH_BASE+"^{tree}"])==STANDARD_CPWL_CURRENT_MAP_RAW_PATH_TREE,"Exact current exact MAP raw path predecessor")
         need(set(run(["git","diff","--name-only",STANDARD_CPWL_CURRENT_MAP_RAW_PATH_BASE,head]).splitlines())==STANDARD_CPWL_CURRENT_MAP_RAW_PATH_PATHS,"Exact current exact MAP raw path paths")
         for path,expected in STANDARD_CPWL_CURRENT_MAP_RAW_PATH_MATERIAL_FILES.items():
             need(digest(subprocess.check_output(["git","show",head+":"+path],cwd=ROOT,timeout=30))==expected,"Exact current exact MAP raw path material")
         return
-    if run(["git","rev-parse",head+"^"])==STANDARD_CPWL_CURRENT_MAP_MEMBER_REPLAY_BASE:
+    if parent==STANDARD_CPWL_CURRENT_MAP_MEMBER_REPLAY_BASE:
         attest_commit_paths(STANDARD_CPWL_CURRENT_MAP_MEMBER_REPLAY_BASE)
         need(run(["git","rev-parse",STANDARD_CPWL_CURRENT_MAP_MEMBER_REPLAY_BASE+"^{tree}"])==STANDARD_CPWL_CURRENT_MAP_MEMBER_REPLAY_TREE,"Exact current exact MAP member replay predecessor")
         need(set(run(["git","diff","--name-only",STANDARD_CPWL_CURRENT_MAP_MEMBER_REPLAY_BASE,head]).splitlines())==STANDARD_CPWL_CURRENT_MAP_MEMBER_REPLAY_PATHS,"Exact current exact MAP member replay paths")
         for path,expected in STANDARD_CPWL_CURRENT_MAP_MEMBER_REPLAY_MATERIAL_FILES.items():
             need(digest(subprocess.check_output(["git","show",head+":"+path],cwd=ROOT,timeout=30))==expected,"Exact current exact MAP member replay material")
         return
-    if run(["git","rev-parse",head+"^"])==STANDARD_CPWL_CURRENT_MAP_MEMBER_PROOF_BASE:
+    if parent==STANDARD_CPWL_CURRENT_MAP_MEMBER_PROOF_BASE:
         attest_commit_paths(STANDARD_CPWL_CURRENT_MAP_MEMBER_PROOF_BASE)
         need(run(["git","rev-parse",STANDARD_CPWL_CURRENT_MAP_MEMBER_PROOF_BASE+"^{tree}"])==STANDARD_CPWL_CURRENT_MAP_MEMBER_PROOF_TREE,"Exact current exact MAP member proof predecessor")
         need(set(run(["git","diff","--name-only",STANDARD_CPWL_CURRENT_MAP_MEMBER_PROOF_BASE,head]).splitlines())==STANDARD_CPWL_CURRENT_MAP_MEMBER_PROOF_PATHS,"Exact current exact MAP member proof paths")
         for path,expected in STANDARD_CPWL_CURRENT_MAP_MEMBER_PROOF_MATERIAL_FILES.items():
             need(digest(subprocess.check_output(["git","show",head+":"+path],cwd=ROOT,timeout=30))==expected,"Exact current exact MAP member proof material")
         return
-    if run(["git","rev-parse",head+"^"])==STANDARD_CPWL_LINK_FORMAT_LINK_EXPORT_BASE:
+    if parent==STANDARD_CPWL_LINK_FORMAT_LINK_EXPORT_BASE:
         attest_commit_paths(STANDARD_CPWL_LINK_FORMAT_LINK_EXPORT_BASE)
         need(run(["git","rev-parse",STANDARD_CPWL_LINK_FORMAT_LINK_EXPORT_BASE+"^{tree}"])==STANDARD_CPWL_LINK_FORMAT_LINK_EXPORT_TREE,"Exact tiny exact LINK export predecessor")
         need(set(run(["git","diff","--name-only",STANDARD_CPWL_LINK_FORMAT_LINK_EXPORT_BASE,head]).splitlines())==STANDARD_CPWL_LINK_FORMAT_LINK_EXPORT_PATHS,"Exact tiny exact LINK export paths")
         for path,expected in STANDARD_CPWL_LINK_FORMAT_LINK_EXPORT_MATERIAL_FILES.items():
             need(digest(subprocess.check_output(["git","show",head+":"+path],cwd=ROOT,timeout=30))==expected,"Exact tiny exact LINK export material")
         return
-    if run(["git","rev-parse",head+"^"])==STANDARD_CPWL_LINK_FORMAT_LINK_CONTROL_BASE:
+    if parent==STANDARD_CPWL_LINK_FORMAT_LINK_CONTROL_BASE:
         attest_commit_paths(STANDARD_CPWL_LINK_FORMAT_LINK_CONTROL_BASE)
         need(run(["git","rev-parse",STANDARD_CPWL_LINK_FORMAT_LINK_CONTROL_BASE+"^{tree}"])==STANDARD_CPWL_LINK_FORMAT_LINK_CONTROL_TREE,"Exact tiny exact LINK control predecessor")
         need(set(run(["git","diff","--name-only",STANDARD_CPWL_LINK_FORMAT_LINK_CONTROL_BASE,head]).splitlines())==STANDARD_CPWL_LINK_FORMAT_LINK_CONTROL_PATHS,"Exact tiny exact LINK control paths")
         for path,expected in STANDARD_CPWL_LINK_FORMAT_LINK_CONTROL_MATERIAL_FILES.items():
             need(digest(subprocess.check_output(["git","show",head+":"+path],cwd=ROOT,timeout=30))==expected,"Exact tiny exact LINK control material")
         return
-    if run(["git","rev-parse",head+"^"])==STANDARD_CPWL_LINK_FORMAT_UCRT_FREE_BASE:
+    if parent==STANDARD_CPWL_LINK_FORMAT_UCRT_FREE_BASE:
         attest_commit_paths(STANDARD_CPWL_LINK_FORMAT_UCRT_FREE_BASE)
         need(run(["git","rev-parse",STANDARD_CPWL_LINK_FORMAT_UCRT_FREE_BASE+"^{tree}"])==STANDARD_CPWL_LINK_FORMAT_UCRT_FREE_TREE,"Exact tiny UCRT free predecessor")
         need(set(run(["git","diff","--name-only",STANDARD_CPWL_LINK_FORMAT_UCRT_FREE_BASE,head]).splitlines())==STANDARD_CPWL_LINK_FORMAT_UCRT_FREE_PATHS,"Exact tiny UCRT free paths")
         for path,expected in STANDARD_CPWL_LINK_FORMAT_UCRT_FREE_MATERIAL_FILES.items():
             need(digest(subprocess.check_output(["git","show",head+":"+path],cwd=ROOT,timeout=30))==expected,"Exact tiny UCRT free material")
         return
-    if run(["git","rev-parse",head+"^"])==STANDARD_CPWL_LINK_FORMAT_FAILED_DIAGNOSTIC_BASE:
+    if parent==STANDARD_CPWL_LINK_FORMAT_FAILED_DIAGNOSTIC_BASE:
         attest_commit_paths(STANDARD_CPWL_LINK_FORMAT_FAILED_DIAGNOSTIC_BASE)
         need(run(["git","rev-parse",STANDARD_CPWL_LINK_FORMAT_FAILED_DIAGNOSTIC_BASE+"^{tree}"])==STANDARD_CPWL_LINK_FORMAT_FAILED_DIAGNOSTIC_TREE,"Exact tiny failed diagnostic predecessor")
         need(set(run(["git","diff","--name-only",STANDARD_CPWL_LINK_FORMAT_FAILED_DIAGNOSTIC_BASE,head]).splitlines())==STANDARD_CPWL_LINK_FORMAT_FAILED_DIAGNOSTIC_PATHS,"Exact tiny failed diagnostic paths")
         for path,expected in STANDARD_CPWL_LINK_FORMAT_FAILED_DIAGNOSTIC_MATERIAL_FILES.items():
             need(digest(subprocess.check_output(["git","show",head+":"+path],cwd=ROOT,timeout=30))==expected,"Exact tiny failed diagnostic material")
         return
-    if run(["git","rev-parse",head+"^"])==STANDARD_CPWL_LINK_FORMAT_CONTROLLED_AUXILIARY_BASE:
+    if parent==STANDARD_CPWL_LINK_FORMAT_CONTROLLED_AUXILIARY_BASE:
         attest_commit_paths(STANDARD_CPWL_LINK_FORMAT_CONTROLLED_AUXILIARY_BASE)
         need(run(["git","rev-parse",STANDARD_CPWL_LINK_FORMAT_CONTROLLED_AUXILIARY_BASE+"^{tree}"])==STANDARD_CPWL_LINK_FORMAT_CONTROLLED_AUXILIARY_TREE,"Exact tiny controlled auxiliary predecessor")
         need(set(run(["git","diff","--name-only",STANDARD_CPWL_LINK_FORMAT_CONTROLLED_AUXILIARY_BASE,head]).splitlines())==STANDARD_CPWL_LINK_FORMAT_CONTROLLED_AUXILIARY_PATHS,"Exact tiny controlled auxiliary paths")
         for path,expected in STANDARD_CPWL_LINK_FORMAT_CONTROLLED_AUXILIARY_MATERIAL_FILES.items():
             need(digest(subprocess.check_output(["git","show",head+":"+path],cwd=ROOT,timeout=30))==expected,"Exact tiny controlled auxiliary material")
         return
-    if run(["git","rev-parse",head+"^"])==STANDARD_CPWL_LINK_FORMAT_RESIDUAL_OBSERVATION_BASE:
+    if parent==STANDARD_CPWL_LINK_FORMAT_RESIDUAL_OBSERVATION_BASE:
         attest_commit_paths(STANDARD_CPWL_LINK_FORMAT_RESIDUAL_OBSERVATION_BASE)
         need(run(["git","rev-parse",STANDARD_CPWL_LINK_FORMAT_RESIDUAL_OBSERVATION_BASE+"^{tree}"])==STANDARD_CPWL_LINK_FORMAT_RESIDUAL_OBSERVATION_TREE,"Exact tiny residual observation predecessor")
         need(set(run(["git","diff","--name-only",STANDARD_CPWL_LINK_FORMAT_RESIDUAL_OBSERVATION_BASE,head]).splitlines())==STANDARD_CPWL_LINK_FORMAT_RESIDUAL_OBSERVATION_PATHS,"Exact tiny residual observation paths")
         for path,expected in STANDARD_CPWL_LINK_FORMAT_RESIDUAL_OBSERVATION_MATERIAL_FILES.items():
             need(digest(subprocess.check_output(["git","show",head+":"+path],cwd=ROOT,timeout=30))==expected,"Exact tiny residual observation material")
         return
-    if run(["git","rev-parse",head+"^"])==STANDARD_CPWL_LINK_FORMAT_RESIDUAL_POSTCHECK_BASE:
+    if parent==STANDARD_CPWL_LINK_FORMAT_RESIDUAL_POSTCHECK_BASE:
         attest_commit_paths(STANDARD_CPWL_LINK_FORMAT_RESIDUAL_POSTCHECK_BASE)
         need(run(["git","rev-parse",STANDARD_CPWL_LINK_FORMAT_RESIDUAL_POSTCHECK_BASE+"^{tree}"])==STANDARD_CPWL_LINK_FORMAT_RESIDUAL_POSTCHECK_TREE,"Exact tiny residual postcheck predecessor")
         need(set(run(["git","diff","--name-only",STANDARD_CPWL_LINK_FORMAT_RESIDUAL_POSTCHECK_BASE,head]).splitlines())==STANDARD_CPWL_LINK_FORMAT_RESIDUAL_POSTCHECK_PATHS,"Exact tiny residual postcheck paths")
         for path,expected in STANDARD_CPWL_LINK_FORMAT_RESIDUAL_POSTCHECK_MATERIAL_FILES.items():
             need(digest(subprocess.check_output(["git","show",head+":"+path],cwd=ROOT,timeout=30))==expected,"Exact tiny residual postcheck material")
         return
-    if run(["git","rev-parse",head+"^"])==STANDARD_CPWL_LINK_FORMAT_RESIDUAL_DRAIN_BASE:
+    if parent==STANDARD_CPWL_LINK_FORMAT_RESIDUAL_DRAIN_BASE:
         attest_commit_paths(STANDARD_CPWL_LINK_FORMAT_RESIDUAL_DRAIN_BASE)
         need(run(["git","rev-parse",STANDARD_CPWL_LINK_FORMAT_RESIDUAL_DRAIN_BASE+"^{tree}"])==STANDARD_CPWL_LINK_FORMAT_RESIDUAL_DRAIN_TREE,"Exact tiny residual drain predecessor")
         need(set(run(["git","diff","--name-only",STANDARD_CPWL_LINK_FORMAT_RESIDUAL_DRAIN_BASE,head]).splitlines())==STANDARD_CPWL_LINK_FORMAT_RESIDUAL_DRAIN_PATHS,"Exact tiny residual drain paths")
         for path,expected in STANDARD_CPWL_LINK_FORMAT_RESIDUAL_DRAIN_MATERIAL_FILES.items():
             need(digest(subprocess.check_output(["git","show",head+":"+path],cwd=ROOT,timeout=30))==expected,"Exact tiny residual drain material")
         return
-    if run(["git","rev-parse",head+"^"])==STANDARD_CPWL_LINK_FORMAT_COMMAND_CAPTURE_BASE:
+    if parent==STANDARD_CPWL_LINK_FORMAT_COMMAND_CAPTURE_BASE:
         attest_commit_paths(STANDARD_CPWL_LINK_FORMAT_COMMAND_CAPTURE_BASE)
         need(run(["git","rev-parse",STANDARD_CPWL_LINK_FORMAT_COMMAND_CAPTURE_BASE+"^{tree}"])==STANDARD_CPWL_LINK_FORMAT_COMMAND_CAPTURE_TREE,"Exact tiny command capture predecessor")
         need(set(run(["git","diff","--name-only",STANDARD_CPWL_LINK_FORMAT_COMMAND_CAPTURE_BASE,head]).splitlines())==STANDARD_CPWL_LINK_FORMAT_COMMAND_CAPTURE_PATHS,"Exact tiny command capture paths")
         for path,expected in STANDARD_CPWL_LINK_FORMAT_COMMAND_CAPTURE_MATERIAL_FILES.items():
             need(digest(subprocess.check_output(["git","show",head+":"+path],cwd=ROOT,timeout=30))==expected,"Exact tiny command capture material")
         return
-    if run(["git","rev-parse",head+"^"])==STANDARD_CPWL_LINK_FORMAT_LIB_PIN_BASE:
+    if parent==STANDARD_CPWL_LINK_FORMAT_LIB_PIN_BASE:
         attest_commit_paths(STANDARD_CPWL_LINK_FORMAT_LIB_PIN_BASE)
         need(run(["git","rev-parse",STANDARD_CPWL_LINK_FORMAT_LIB_PIN_BASE+"^{tree}"])==STANDARD_CPWL_LINK_FORMAT_LIB_PIN_TREE,"Exact tiny library pin predecessor")
         need(set(run(["git","diff","--name-only",STANDARD_CPWL_LINK_FORMAT_LIB_PIN_BASE,head]).splitlines())==STANDARD_CPWL_LINK_FORMAT_LIB_PIN_PATHS,"Exact tiny library pin paths")
         for path,expected in STANDARD_CPWL_LINK_FORMAT_LIB_PIN_MATERIAL_FILES.items():
             need(digest(subprocess.check_output(["git","show",head+":"+path],cwd=ROOT,timeout=30))==expected,"Exact tiny library pin material")
         return
-    if run(["git","rev-parse",head+"^"])==STANDARD_CPWL_LINK_FORMAT_LIB_OBSERVATION_BASE:
+    if parent==STANDARD_CPWL_LINK_FORMAT_LIB_OBSERVATION_BASE:
         attest_commit_paths(STANDARD_CPWL_LINK_FORMAT_LIB_OBSERVATION_BASE)
         need(run(["git","rev-parse",STANDARD_CPWL_LINK_FORMAT_LIB_OBSERVATION_BASE+"^{tree}"])==STANDARD_CPWL_LINK_FORMAT_LIB_OBSERVATION_TREE,"Exact tiny library observation predecessor")
         need(set(run(["git","diff","--name-only",STANDARD_CPWL_LINK_FORMAT_LIB_OBSERVATION_BASE,head]).splitlines())==STANDARD_CPWL_LINK_FORMAT_LIB_OBSERVATION_PATHS,"Exact tiny library observation paths")
         for path,expected in STANDARD_CPWL_LINK_FORMAT_LIB_OBSERVATION_MATERIAL_FILES.items():
             need(digest(subprocess.check_output(["git","show",head+":"+path],cwd=ROOT,timeout=30))==expected,"Exact tiny library observation material")
         return
-    if run(["git","rev-parse",head+"^"])==STANDARD_CPWL_LINK_FORMAT_TOOL_DIAGNOSTIC_BASE:
+    if parent==STANDARD_CPWL_LINK_FORMAT_TOOL_DIAGNOSTIC_BASE:
         attest_commit_paths(STANDARD_CPWL_LINK_FORMAT_TOOL_DIAGNOSTIC_BASE)
         need(run(["git","rev-parse",STANDARD_CPWL_LINK_FORMAT_TOOL_DIAGNOSTIC_BASE+"^{tree}"])==STANDARD_CPWL_LINK_FORMAT_TOOL_DIAGNOSTIC_TREE,"Exact tiny tool diagnostic predecessor")
         need(set(run(["git","diff","--name-only",STANDARD_CPWL_LINK_FORMAT_TOOL_DIAGNOSTIC_BASE,head]).splitlines())==STANDARD_CPWL_LINK_FORMAT_TOOL_DIAGNOSTIC_PATHS,"Exact tiny tool diagnostic paths")
         for path,expected in STANDARD_CPWL_LINK_FORMAT_TOOL_DIAGNOSTIC_MATERIAL_FILES.items():
             need(digest(subprocess.check_output(["git","show",head+":"+path],cwd=ROOT,timeout=30))==expected,"Exact tiny tool diagnostic material")
         return
-    if run(["git","rev-parse",head+"^"])==STANDARD_CPWL_LINK_FORMAT_ACTIVATION_BASE:
+    if parent==STANDARD_CPWL_LINK_FORMAT_ACTIVATION_BASE:
         attest_commit_paths(STANDARD_CPWL_LINK_FORMAT_ACTIVATION_BASE)
         need(run(["git","rev-parse",STANDARD_CPWL_LINK_FORMAT_ACTIVATION_BASE+"^{tree}"])==STANDARD_CPWL_LINK_FORMAT_ACTIVATION_TREE,"Exact CPWL link format activation predecessor")
         need(set(run(["git","diff","--name-only",STANDARD_CPWL_LINK_FORMAT_ACTIVATION_BASE,head]).splitlines())==STANDARD_CPWL_LINK_FORMAT_ACTIVATION_PATHS,"Exact CPWL link format activation paths")
         for path,expected in STANDARD_CPWL_LINK_FORMAT_ACTIVATION_MATERIAL_FILES.items():
             need(digest(subprocess.check_output(["git","show",head+":"+path],cwd=ROOT,timeout=30))==expected,"Exact CPWL link format activation material")
         return
-    if run(["git","rev-parse",head+"^"])==STANDARD_CPWL_LINK_FORMAT_POSTFLIGHT_BASE:
+    if parent==STANDARD_CPWL_LINK_FORMAT_POSTFLIGHT_BASE:
         attest_commit_paths(STANDARD_CPWL_LINK_FORMAT_POSTFLIGHT_BASE)
         need(run(["git","rev-parse",STANDARD_CPWL_LINK_FORMAT_POSTFLIGHT_BASE+"^{tree}"])==STANDARD_CPWL_LINK_FORMAT_POSTFLIGHT_TREE,"Exact CPWL link format postflight predecessor")
         need(set(run(["git","diff","--name-only",STANDARD_CPWL_LINK_FORMAT_POSTFLIGHT_BASE,head]).splitlines())==STANDARD_CPWL_LINK_FORMAT_POSTFLIGHT_PATHS,"Exact CPWL link format postflight paths")
         for path,expected in STANDARD_CPWL_LINK_FORMAT_POSTFLIGHT_MATERIAL_FILES.items():
             need(digest(subprocess.check_output(["git","show",head+":"+path],cwd=ROOT,timeout=30))==expected,"Exact CPWL link format postflight material")
         return
-    if run(["git","rev-parse",head+"^"])==STANDARD_CPWL_LINK_FORMAT_FIXTURE_BASE:
+    if parent==STANDARD_CPWL_LINK_FORMAT_FIXTURE_BASE:
         attest_commit_paths(STANDARD_CPWL_LINK_FORMAT_FIXTURE_BASE)
         need(run(["git","rev-parse",STANDARD_CPWL_LINK_FORMAT_FIXTURE_BASE+"^{tree}"])==STANDARD_CPWL_LINK_FORMAT_FIXTURE_TREE,"Exact CPWL link format fixture predecessor")
         need(set(run(["git","diff","--name-only",STANDARD_CPWL_LINK_FORMAT_FIXTURE_BASE,head]).splitlines())==STANDARD_CPWL_LINK_FORMAT_FIXTURE_PATHS,"Exact CPWL link format fixture paths")
         for path,expected in STANDARD_CPWL_LINK_FORMAT_FIXTURE_MATERIAL_FILES.items():
             need(digest(subprocess.check_output(["git","show",head+":"+path],cwd=ROOT,timeout=30))==expected,"Exact CPWL link format fixture material")
         return
-    if run(["git","rev-parse",head+"^"])==STANDARD_CPWL_NATIVE_MODE_FIX_BASE:
+    if parent==STANDARD_CPWL_NATIVE_MODE_FIX_BASE:
         attest_commit_paths(STANDARD_CPWL_NATIVE_MODE_FIX_BASE)
         need(run(["git","rev-parse",STANDARD_CPWL_NATIVE_MODE_FIX_BASE+"^{tree}"])==STANDARD_CPWL_NATIVE_MODE_FIX_TREE,"Exact CPWL native mode fix predecessor")
         need(set(run(["git","diff","--name-only",STANDARD_CPWL_NATIVE_MODE_FIX_BASE,head]).splitlines())==STANDARD_CPWL_NATIVE_MODE_FIX_PATHS,"Exact CPWL native mode fix paths")
         for path,expected in STANDARD_CPWL_NATIVE_MODE_FIX_MATERIAL_FILES.items():
             need(digest(subprocess.check_output(["git","show",head+":"+path],cwd=ROOT,timeout=30))==expected,"Exact CPWL native mode fix material")
         return
-    if run(["git","rev-parse",head+"^"])==STANDARD_CPWL_NATIVE_ACTIVATION_BASE:
+    if parent==STANDARD_CPWL_NATIVE_ACTIVATION_BASE:
         attest_commit_paths(STANDARD_CPWL_NATIVE_ACTIVATION_BASE)
         need(run(["git","rev-parse",STANDARD_CPWL_NATIVE_ACTIVATION_BASE+"^{tree}"])==STANDARD_CPWL_NATIVE_ACTIVATION_TREE,"Exact CPWL native activation predecessor")
         need(set(run(["git","diff","--name-only",STANDARD_CPWL_NATIVE_ACTIVATION_BASE,head]).splitlines())==STANDARD_CPWL_NATIVE_ACTIVATION_PATHS,"Exact CPWL native activation paths")
         for path,expected in STANDARD_CPWL_NATIVE_ACTIVATION_MATERIAL_FILES.items():
             need(digest(subprocess.check_output(["git","show",head+":"+path],cwd=ROOT,timeout=30))==expected,"Exact CPWL native activation material")
         return
-    if run(["git","rev-parse",head+"^"])==STANDARD_CPWL_NATIVE_INTEGRATED_BASE:
+    if parent==STANDARD_CPWL_NATIVE_INTEGRATED_BASE:
         attest_commit_paths(STANDARD_CPWL_NATIVE_INTEGRATED_BASE)
         need(run(["git","rev-parse",STANDARD_CPWL_NATIVE_INTEGRATED_BASE+"^{tree}"])==STANDARD_CPWL_NATIVE_INTEGRATED_TREE,"Exact CPWL integrated native predecessor")
         need(set(run(["git","diff","--name-only",STANDARD_CPWL_NATIVE_INTEGRATED_BASE,head]).splitlines())==STANDARD_CPWL_NATIVE_INTEGRATED_PATHS,"Exact CPWL integrated native paths")
         for path,expected in STANDARD_CPWL_NATIVE_INTEGRATED_MATERIAL_FILES.items():
             need(digest(subprocess.check_output(["git","show",head+":"+path],cwd=ROOT,timeout=30))==expected,"Exact CPWL integrated native material")
         return
-    if run(["git","rev-parse",head+"^"])==STANDARD_CPWL_NATIVE_LAYOUT_BASE:
+    if parent==STANDARD_CPWL_NATIVE_LAYOUT_BASE:
         attest_commit_paths(STANDARD_CPWL_NATIVE_LAYOUT_BASE)
         need(run(["git","rev-parse",STANDARD_CPWL_NATIVE_LAYOUT_BASE+"^{tree}"])==STANDARD_CPWL_NATIVE_LAYOUT_TREE,"Exact CPWL native layout predecessor")
         need(set(run(["git","diff","--name-only",STANDARD_CPWL_NATIVE_LAYOUT_BASE,head]).splitlines())==STANDARD_CPWL_NATIVE_LAYOUT_PATHS,"Exact CPWL native layout paths")
         for path,expected in STANDARD_CPWL_NATIVE_LAYOUT_MATERIAL_FILES.items():
             need(digest(subprocess.check_output(["git","show",head+":"+path],cwd=ROOT,timeout=30))==expected,"Exact CPWL native layout material")
         return
-    if run(["git","rev-parse",head+"^"])==STANDARD_CPWL_NATIVE_PLAN_BASE:
+    if parent==STANDARD_CPWL_NATIVE_PLAN_BASE:
         attest_commit_paths(STANDARD_CPWL_NATIVE_PLAN_BASE)
         need(run(["git","rev-parse",STANDARD_CPWL_NATIVE_PLAN_BASE+"^{tree}"])==STANDARD_CPWL_NATIVE_PLAN_TREE,"Exact CPWL native plan predecessor")
         need(set(run(["git","diff","--name-only",STANDARD_CPWL_NATIVE_PLAN_BASE,head]).splitlines())==STANDARD_CPWL_NATIVE_PLAN_PATHS,"Exact CPWL native plan paths")
         for path,expected in STANDARD_CPWL_NATIVE_PLAN_MATERIAL_FILES.items():
             need(digest(subprocess.check_output(["git","show",head+":"+path],cwd=ROOT,timeout=30))==expected,"Exact CPWL native plan material")
         return
-    if run(["git","rev-parse",head+"^"])==STANDARD_CPWL_CLOSURE_BASE:
+    if parent==STANDARD_CPWL_CLOSURE_BASE:
         attest_commit_paths(STANDARD_CPWL_CLOSURE_BASE)
         need(run(["git","rev-parse",STANDARD_CPWL_CLOSURE_BASE+"^{tree}"])==STANDARD_CPWL_CLOSURE_TREE,"Exact CPWL source closure predecessor")
         need(set(run(["git","diff","--name-only",STANDARD_CPWL_CLOSURE_BASE,head]).splitlines())==STANDARD_CPWL_CLOSURE_PATHS,"Exact CPWL source closure paths")
         for path,expected in STANDARD_CPWL_CLOSURE_MATERIAL_FILES.items():
             need(digest(subprocess.check_output(["git","show",head+":"+path],cwd=ROOT,timeout=30))==expected,"Exact CPWL source closure material")
         return
-    if run(["git","rev-parse",head+"^"])==STANDARD_CPWL_DEFER_BASE:
+    if parent==STANDARD_CPWL_DEFER_BASE:
         attest_commit_paths(STANDARD_CPWL_DEFER_BASE)
         need(run(["git","rev-parse",STANDARD_CPWL_DEFER_BASE+"^{tree}"])==STANDARD_CPWL_DEFER_TREE,"Exact CPWL deferred failure predecessor")
         need(set(run(["git","diff","--name-only",STANDARD_CPWL_DEFER_BASE,head]).splitlines())==STANDARD_CPWL_DEFER_PATHS,"Exact CPWL deferred failure paths")
         for path,expected in STANDARD_CPWL_DEFER_MATERIAL_FILES.items():
             need(digest(subprocess.check_output(["git","show",head+":"+path],cwd=ROOT,timeout=30))==expected,"Exact CPWL deferred failure material")
         return
-    if run(["git","rev-parse",head+"^"])==STANDARD_CPWL_CONHOST_BASE:
+    if parent==STANDARD_CPWL_CONHOST_BASE:
         attest_commit_paths(STANDARD_CPWL_CONHOST_BASE)
         need(run(["git","rev-parse",STANDARD_CPWL_CONHOST_BASE+"^{tree}"])==STANDARD_CPWL_CONHOST_TREE,"Exact CPWL console predecessor")
         need(set(run(["git","diff","--name-only",STANDARD_CPWL_CONHOST_BASE,head]).splitlines())==STANDARD_CPWL_CONHOST_PATHS,"Exact CPWL console paths")
         for path,expected in STANDARD_CPWL_CONHOST_MATERIAL_FILES.items():
             need(digest(subprocess.check_output(["git","show",head+":"+path],cwd=ROOT,timeout=30))==expected,"Exact CPWL console material")
         return
-    if run(["git","rev-parse",head+"^"])==STANDARD_CPWL_ENTRY_BASE:
+    if parent==STANDARD_CPWL_ENTRY_BASE:
         attest_commit_paths(STANDARD_CPWL_ENTRY_BASE)
         need(run(["git","rev-parse",STANDARD_CPWL_ENTRY_BASE+"^{tree}"])==STANDARD_CPWL_ENTRY_TREE,"Exact CPWL entry predecessor")
         need(set(run(["git","diff","--name-only",STANDARD_CPWL_ENTRY_BASE,head]).splitlines())==STANDARD_CPWL_ENTRY_PATHS,"Exact CPWL entry paths")
         for path,expected in STANDARD_CPWL_ENTRY_MATERIAL_FILES.items():
             need(digest(subprocess.check_output(["git","show",head+":"+path],cwd=ROOT,timeout=30))==expected,"Exact CPWL entry material")
         return
-    if run(["git","rev-parse",head+"^"])==STANDARD_CPWL_DIAGNOSTIC_BASE:
+    if parent==STANDARD_CPWL_DIAGNOSTIC_BASE:
         attest_commit_paths(STANDARD_CPWL_DIAGNOSTIC_BASE)
         need(run(["git","rev-parse",STANDARD_CPWL_DIAGNOSTIC_BASE+"^{tree}"])==STANDARD_CPWL_DIAGNOSTIC_TREE,"Exact CPWL diagnostic predecessor")
         need(set(run(["git","diff","--name-only",STANDARD_CPWL_DIAGNOSTIC_BASE,head]).splitlines())==STANDARD_CPWL_DIAGNOSTIC_PATHS,"Exact CPWL diagnostic paths")
         for path,expected in STANDARD_CPWL_DIAGNOSTIC_MATERIAL_FILES.items():
             need(digest(subprocess.check_output(["git","show",head+":"+path],cwd=ROOT,timeout=30))==expected,"Exact CPWL diagnostic material")
         return
-    if run(["git","rev-parse",head+"^"])==STANDARD_CPWL_USERENV_BASE:
+    if parent==STANDARD_CPWL_USERENV_BASE:
         attest_commit_paths(STANDARD_CPWL_USERENV_BASE)
         need(run(["git","rev-parse",STANDARD_CPWL_USERENV_BASE+"^{tree}"])==STANDARD_CPWL_USERENV_TREE,"Exact CPWL userenv predecessor")
         need(set(run(["git","diff","--name-only",STANDARD_CPWL_USERENV_BASE,head]).splitlines())==STANDARD_CPWL_USERENV_PATHS,"Exact CPWL userenv pin paths")
         for path,expected in STANDARD_CPWL_USERENV_MATERIAL_FILES.items():
             need(digest(subprocess.check_output(["git","show",head+":"+path],cwd=ROOT,timeout=30))==expected,"Exact CPWL userenv pin material")
         return
-    if run(["git","rev-parse",head+"^"])==STANDARD_CPWL_MATERIAL_BASE:
+    if parent==STANDARD_CPWL_MATERIAL_BASE:
         attest_commit_paths(STANDARD_CPWL_MATERIAL_BASE)
         need(run(["git","rev-parse",STANDARD_CPWL_MATERIAL_BASE+"^{tree}"])==STANDARD_CPWL_MATERIAL_TREE,"Exact previous CPWL hosted predecessor")
         need(set(run(["git","diff","--name-only",STANDARD_CPWL_MATERIAL_BASE,head]).splitlines())==STANDARD_CPWL_MATERIAL_PATHS,"Exact CPWL material observation paths")
         for path,expected in STANDARD_CPWL_MATERIAL_MATERIAL_FILES.items():
             need(digest(subprocess.check_output(["git","show",head+":"+path],cwd=ROOT,timeout=30))==expected,"Exact CPWL material observation file")
         return
-    if run(["git","rev-parse",head+"^"])==STANDARD_CPWL_UPLOAD_TEST_BASE:
+    if parent==STANDARD_CPWL_UPLOAD_TEST_BASE:
         attest_commit_paths(STANDARD_CPWL_UPLOAD_TEST_BASE)
         need(run(["git","rev-parse",STANDARD_CPWL_UPLOAD_TEST_BASE+"^{tree}"])==STANDARD_CPWL_UPLOAD_TEST_TREE,"Exact CPWL activation predecessor")
         need(set(run(["git","diff","--name-only",STANDARD_CPWL_UPLOAD_TEST_BASE,head]).splitlines())==STANDARD_CPWL_UPLOAD_TEST_PATHS,"Exact CPWL upload test paths")
         for path,expected in STANDARD_CPWL_UPLOAD_TEST_MATERIAL_FILES.items():
             need(digest(subprocess.check_output(["git","show",head+":"+path],cwd=ROOT,timeout=30))==expected,"Exact CPWL upload test material")
         return
-    if run(["git","rev-parse",head+"^"])==STANDARD_CPWL_ACTIVATION_BASE:
+    if parent==STANDARD_CPWL_ACTIVATION_BASE:
         attest_commit_paths(STANDARD_CPWL_ACTIVATION_BASE)
         need(run(["git","rev-parse",STANDARD_CPWL_ACTIVATION_BASE+"^{tree}"])==STANDARD_CPWL_ACTIVATION_TREE,"Exact previous CPWL backend predecessor")
         need(set(run(["git","diff","--name-only",STANDARD_CPWL_ACTIVATION_BASE,head]).splitlines())==STANDARD_CPWL_ACTIVATION_PATHS,"Exact CPWL hosted activation paths")
         for path,expected in STANDARD_CPWL_ACTIVATION_MATERIAL_FILES.items():
             need(digest(subprocess.check_output(["git","show",head+":"+path],cwd=ROOT,timeout=30))==expected,"Exact CPWL hosted activation material")
         return
-    if run(["git","rev-parse",head+"^"])==STANDARD_CPWL_WIPE_BASE:
+    if parent==STANDARD_CPWL_WIPE_BASE:
         attest_commit_paths(STANDARD_CPWL_WIPE_BASE)
         need(run(["git","rev-parse",STANDARD_CPWL_WIPE_BASE+"^{tree}"])==STANDARD_CPWL_WIPE_TREE,"Exact previous CPWL source predecessor")
         need(set(run(["git","diff","--name-only",STANDARD_CPWL_WIPE_BASE,head]).splitlines())==STANDARD_CPWL_WIPE_PATHS,"Exact CPWL credential completion paths")
         for path,expected in STANDARD_CPWL_WIPE_MATERIAL_FILES.items():
             need(digest(subprocess.check_output(["git","show",head+":"+path],cwd=ROOT,timeout=30))==expected,"Exact source-only CPWL credential completion material")
         return
-    if run(["git","rev-parse",head+"^"])==STANDARD_CPWL_BASE:
+    if parent==STANDARD_CPWL_BASE:
         attest_commit_paths(STANDARD_CPWL_BASE)
         need(run(["git","rev-parse",STANDARD_CPWL_BASE+"^{tree}"])==STANDARD_CPWL_TREE,"Exact previous CPAS predecessor")
         need(set(run(["git","diff","--name-only",STANDARD_CPWL_BASE,head]).splitlines())==STANDARD_CPWL_PATHS,"Exact standard CPWL source paths")
         for path,expected in STANDARD_CPWL_MATERIAL_FILES.items():
             need(digest(subprocess.check_output(["git","show",head+":"+path],cwd=ROOT,timeout=30))==expected,"Exact source-only CPWL material")
         return
-    if run(["git","rev-parse",head+"^"])==STANDARD_JOB_COUNTS_BASE:
+    if parent==STANDARD_JOB_COUNTS_BASE:
         attest_commit_paths(STANDARD_JOB_COUNTS_BASE)
         need(run(["git","rev-parse",STANDARD_JOB_COUNTS_BASE+"^{tree}"])==STANDARD_JOB_COUNTS_TREE,"Exact previous standard Job counts predecessor")
         need(set(run(["git","diff","--name-only",STANDARD_JOB_COUNTS_BASE,head]).splitlines())==STANDARD_JOB_COUNTS_PATHS,"Exact standard Job counts paths")
         for path,expected in STANDARD_JOB_COUNTS_MATERIAL_FILES.items():
             need(digest(subprocess.check_output(["git","show",head+":"+path],cwd=ROOT,timeout=30))==expected,"Exact standard Job counts material")
         return
-    if run(["git","rev-parse",head+"^"])==STANDARD_JOB_DRAIN_BASE:
+    if parent==STANDARD_JOB_DRAIN_BASE:
         attest_commit_paths(STANDARD_JOB_DRAIN_BASE)
         need(run(["git","rev-parse",STANDARD_JOB_DRAIN_BASE+"^{tree}"])==STANDARD_JOB_DRAIN_TREE,"Exact previous standard Job drain predecessor")
         need(set(run(["git","diff","--name-only",STANDARD_JOB_DRAIN_BASE,head]).splitlines())==STANDARD_JOB_DRAIN_PATHS,"Exact standard Job drain paths")
         for path,expected in STANDARD_JOB_DRAIN_MATERIAL_FILES.items():
             need(digest(subprocess.check_output(["git","show",head+":"+path],cwd=ROOT,timeout=30))==expected,"Exact standard Job drain material")
         return
-    if run(["git","rev-parse",head+"^"])==STANDARD_JOB_BASE:
+    if parent==STANDARD_JOB_BASE:
         attest_commit_paths(STANDARD_JOB_BASE)
         need(run(["git","rev-parse",STANDARD_JOB_BASE+"^{tree}"])==STANDARD_JOB_TREE,"Exact previous standard Job predecessor")
         need(set(run(["git","diff","--name-only",STANDARD_JOB_BASE,head]).splitlines())==STANDARD_JOB_PATHS,"Exact standard Job paths")
         for path,expected in STANDARD_JOB_MATERIAL_FILES.items():
             need(digest(subprocess.check_output(["git","show",head+":"+path],cwd=ROOT,timeout=30))==expected,"Exact standard Job material")
         return
-    if run(["git","rev-parse",head+"^"])==STANDARD_UI_BASE:
+    if parent==STANDARD_UI_BASE:
         attest_commit_paths(STANDARD_UI_BASE)
         need(run(["git","rev-parse",STANDARD_UI_BASE+"^{tree}"])==STANDARD_UI_TREE,"Exact previous standard UI predecessor")
         need(set(run(["git","diff","--name-only",STANDARD_UI_BASE,head]).splitlines())==STANDARD_UI_PATHS,"Exact standard UI paths")
         for path,expected in STANDARD_UI_MATERIAL_FILES.items():
             need(digest(subprocess.check_output(["git","show",head+":"+path],cwd=ROOT,timeout=30))==expected,"Exact standard UI material")
         return
-    if run(["git","rev-parse",head+"^"])==STANDARD_MAPPING_BASE:
+    if parent==STANDARD_MAPPING_BASE:
         attest_commit_paths(STANDARD_MAPPING_BASE)
         need(run(["git","rev-parse",STANDARD_MAPPING_BASE+"^{tree}"])==STANDARD_MAPPING_TREE,"Exact previous standard mapping predecessor")
         need(set(run(["git","diff","--name-only",STANDARD_MAPPING_BASE,head]).splitlines())==STANDARD_MAPPING_PATHS,"Exact standard profile mapping paths")
         for path,expected in STANDARD_MAPPING_MATERIAL_FILES.items():
             need(digest(subprocess.check_output(["git","show",head+":"+path],cwd=ROOT,timeout=30))==expected,"Exact standard profile mapping material")
         return
-    if run(["git","rev-parse",head+"^"])==STANDARD_PROFILE_BASE:
+    if parent==STANDARD_PROFILE_BASE:
         attest_commit_paths(STANDARD_PROFILE_BASE)
         need(run(["git","rev-parse",STANDARD_PROFILE_BASE+"^{tree}"])==STANDARD_PROFILE_TREE,"Exact prior standard profile predecessor")
         need(set(run(["git","diff","--name-only",STANDARD_PROFILE_BASE,head]).splitlines())==STANDARD_PROFILE_PATHS,"Exact standard-user profile diagnostic paths")
         for path,expected in STANDARD_PROFILE_MATERIAL_FILES.items():
             need(digest(subprocess.check_output(["git","show",head+":"+path],cwd=ROOT,timeout=30))==expected,"Exact standard-user profile material")
         return
-    if run(["git","rev-parse",head+"^"])==STANDARD_STDLIB_BASE:
+    if parent==STANDARD_STDLIB_BASE:
         attest_commit_paths(STANDARD_STDLIB_BASE)
         need(run(["git","rev-parse",STANDARD_STDLIB_BASE+"^{tree}"])==STANDARD_STDLIB_TREE,"Exact prior standard stdlib predecessor")
         need(set(run(["git","diff","--name-only",STANDARD_STDLIB_BASE,head]).splitlines())==STANDARD_STDLIB_PATHS,"Exact standard-user stdlib paths")
         for path,expected in STANDARD_STDLIB_MATERIAL_FILES.items():
             need(digest(subprocess.check_output(["git","show",head+":"+path],cwd=ROOT,timeout=30))==expected,"Exact standard-user stdlib material")
         return
-    if run(["git","rev-parse",head+"^"])==STANDARD_HOLD_BASE:
+    if parent==STANDARD_HOLD_BASE:
         attest_commit_paths(STANDARD_HOLD_BASE)
         need(run(["git","rev-parse",STANDARD_HOLD_BASE+"^{tree}"])==STANDARD_HOLD_TREE,"Exact prior standard hold predecessor")
         need(set(run(["git","diff","--name-only",STANDARD_HOLD_BASE,head]).splitlines())==STANDARD_HOLD_PATHS,"Exact standard-user bound hold paths")
         for path,expected in STANDARD_HOLD_MATERIAL_FILES.items():
             need(digest(subprocess.check_output(["git","show",head+":"+path],cwd=ROOT,timeout=30))==expected,"Exact standard-user hold material")
         return
-    if run(["git","rev-parse",head+"^"])==STANDARD_LIFECYCLE_BASE:
+    if parent==STANDARD_LIFECYCLE_BASE:
         attest_commit_paths(STANDARD_LIFECYCLE_BASE)
         need(run(["git","rev-parse",STANDARD_LIFECYCLE_BASE+"^{tree}"])==STANDARD_LIFECYCLE_TREE,"Exact prior standard lifecycle predecessor")
         need(set(run(["git","diff","--name-only",STANDARD_LIFECYCLE_BASE,head]).splitlines())==STANDARD_LIFECYCLE_PATHS,"Exact standard-user lifecycle diagnostic paths")
         for path,expected in STANDARD_LIFECYCLE_MATERIAL_FILES.items():
             need(digest(subprocess.check_output(["git","show",head+":"+path],cwd=ROOT,timeout=30))==expected,"Exact standard-user lifecycle material")
         return
-    if run(["git","rev-parse",head+"^"])==STANDARD_STAGE_BASE:
+    if parent==STANDARD_STAGE_BASE:
         attest_commit_paths(STANDARD_STAGE_BASE)
         need(run(["git","rev-parse",STANDARD_STAGE_BASE+"^{tree}"])==STANDARD_STAGE_TREE,"Exact prior standard stage predecessor")
         need(set(run(["git","diff","--name-only",STANDARD_STAGE_BASE,head]).splitlines())==STANDARD_STAGE_PATHS,"Exact standard-user owned stage paths")
         for path,expected in STANDARD_STAGE_MATERIAL_FILES.items():
             need(digest(subprocess.check_output(["git","show",head+":"+path],cwd=ROOT,timeout=30))==expected,"Exact standard-user stage material")
         return
-    if run(["git","rev-parse",head+"^"])==STANDARD_MATERIAL_BASE:
+    if parent==STANDARD_MATERIAL_BASE:
         attest_commit_paths(STANDARD_MATERIAL_BASE)
         need(run(["git","rev-parse",STANDARD_MATERIAL_BASE+"^{tree}"])==STANDARD_MATERIAL_TREE,"Exact prior standard material predecessor")
         need(set(run(["git","diff","--name-only",STANDARD_MATERIAL_BASE,head]).splitlines())==STANDARD_MATERIAL_PATHS,"Exact standard-user material diagnostic paths")
         for path,expected in STANDARD_MATERIAL_MATERIAL_FILES.items():
             need(digest(subprocess.check_output(["git","show",head+":"+path],cwd=ROOT,timeout=30))==expected,"Exact standard-user material diagnostic material")
         return
-    if run(["git","rev-parse",head+"^"])==STANDARD_PRIVILEGE_BASE:
+    if parent==STANDARD_PRIVILEGE_BASE:
         attest_commit_paths(STANDARD_PRIVILEGE_BASE)
         need(run(["git","rev-parse",STANDARD_PRIVILEGE_BASE+"^{tree}"])==STANDARD_PRIVILEGE_TREE,"Exact prior standard privilege predecessor")
         need(set(run(["git","diff","--name-only",STANDARD_PRIVILEGE_BASE,head]).splitlines())==STANDARD_PRIVILEGE_PATHS,"Exact standard-user privilege profile paths")
         for path,expected in STANDARD_PRIVILEGE_MATERIAL_FILES.items():
             need(digest(subprocess.check_output(["git","show",head+":"+path],cwd=ROOT,timeout=30))==expected,"Exact standard-user privilege profile material")
         return
-    if run(["git","rev-parse",head+"^"])==STANDARD_TOKEN_BASE:
+    if parent==STANDARD_TOKEN_BASE:
         attest_commit_paths(STANDARD_TOKEN_BASE)
         need(run(["git","rev-parse",STANDARD_TOKEN_BASE+"^{tree}"])==STANDARD_TOKEN_TREE,"Exact prior standard token predecessor")
         need(set(run(["git","diff","--name-only",STANDARD_TOKEN_BASE,head]).splitlines())==STANDARD_TOKEN_PATHS,"Exact standard-user token diagnostic paths")
         for path,expected in STANDARD_TOKEN_MATERIAL_FILES.items():
             need(digest(subprocess.check_output(["git","show",head+":"+path],cwd=ROOT,timeout=30))==expected,"Exact standard-user token diagnostic material")
         return
-    if run(["git","rev-parse",head+"^"])==STANDARD_PROVISION_BASE:
+    if parent==STANDARD_PROVISION_BASE:
         attest_commit_paths(STANDARD_PROVISION_BASE)
         need(run(["git","rev-parse",STANDARD_PROVISION_BASE+"^{tree}"])==STANDARD_PROVISION_TREE,"Exact prior empty membership predecessor")
         need(set(run(["git","diff","--name-only",STANDARD_PROVISION_BASE,head]).splitlines())==STANDARD_PROVISION_PATHS,"Exact standard-user provisioning paths")
         for path,expected in STANDARD_PROVISION_MATERIAL_FILES.items():
             need(digest(subprocess.check_output(["git","show",head+":"+path],cwd=ROOT,timeout=30))==expected,"Exact standard-user provisioning material")
         return
-    if run(["git","rev-parse",head+"^"])==STANDARD_MEMBERSHIP_BASE:
+    if parent==STANDARD_MEMBERSHIP_BASE:
         attest_commit_paths(STANDARD_MEMBERSHIP_BASE)
         need(run(["git","rev-parse",STANDARD_MEMBERSHIP_BASE+"^{tree}"])==STANDARD_MEMBERSHIP_TREE,"Exact prior standard membership predecessor")
         need(set(run(["git","diff","--name-only",STANDARD_MEMBERSHIP_BASE,head]).splitlines())==STANDARD_MEMBERSHIP_PATHS,"Exact standard-user membership diagnostic paths")
         for path,expected in STANDARD_MEMBERSHIP_MATERIAL_FILES.items():
             need(digest(subprocess.check_output(["git","show",head+":"+path],cwd=ROOT,timeout=30))==expected,"Exact standard-user membership diagnostic material")
         return
-    if run(["git","rev-parse",head+"^"])==STANDARD_ACTIVATION_BASE:
+    if parent==STANDARD_ACTIVATION_BASE:
         attest_commit_paths(STANDARD_ACTIVATION_BASE)
         need(run(["git","rev-parse",STANDARD_ACTIVATION_BASE+"^{tree}"])==STANDARD_ACTIVATION_TREE,"Exact standard-user activation predecessor")
         need(set(run(["git","diff","--name-only",STANDARD_ACTIVATION_BASE,head]).splitlines())==STANDARD_ACTIVATION_PATHS,"Exact standard-user harmless activation paths")
         for path,expected in STANDARD_ACTIVATION_MATERIAL_FILES.items():
             need(digest(subprocess.check_output(["git","show",head+":"+path],cwd=ROOT,timeout=30))==expected,"Exact standard-user activation material")
         return
-    if run(["git","rev-parse",head+"^"])==STANDARD_USER_BASE:
+    if parent==STANDARD_USER_BASE:
         attest_commit_paths(STANDARD_USER_ORIGIN)
         for commit,tree,parent in ((STANDARD_USER_BASE,STANDARD_USER_BASE_TREE,STANDARD_USER_ACCOUNT),(STANDARD_USER_ACCOUNT,STANDARD_USER_ACCOUNT_TREE,STANDARD_USER_CONTRACT),(STANDARD_USER_CONTRACT,STANDARD_USER_CONTRACT_TREE,STANDARD_USER_ORIGIN)):
             need(run(["git","rev-parse",commit+"^{tree}"])==tree and run(["git","rev-parse",commit+"^"])==parent,"Exact standard-user source ancestry")
@@ -1524,112 +1556,112 @@ def attest_commit_paths(head):
         for path,expected in STANDARD_USER_MATERIAL_FILES.items():
             need(digest(subprocess.check_output(["git","show",head+":"+path],cwd=ROOT,timeout=30))==expected,"Exact standard-user material")
         return
-    if run(["git","rev-parse",head+"^"])==BASELINE_STATION_MATRIX_BASE:
+    if parent==BASELINE_STATION_MATRIX_BASE:
         attest_commit_paths(BASELINE_STATION_MATRIX_BASE)
         need(run(["git","rev-parse",BASELINE_STATION_MATRIX_BASE+"^{tree}"])==BASELINE_STATION_MATRIX_BASE_TREE,"Exact baseline station diagnostic predecessor")
         need(set(run(["git","diff","--name-only",BASELINE_STATION_MATRIX_BASE,head]).splitlines())==BASELINE_STATION_MATRIX_PATHS,"Exact baseline station diagnostic paths")
         for path,expected in BASELINE_STATION_MATRIX_MATERIAL_FILES.items():
             need(digest(subprocess.check_output(["git","show",head+":"+path],cwd=ROOT,timeout=30))==expected,"Exact baseline station diagnostic material")
         return
-    if run(["git","rev-parse",head+"^"])==BASELINE_STATION_MASK_BASE:
+    if parent==BASELINE_STATION_MASK_BASE:
         attest_commit_paths(BASELINE_STATION_MASK_BASE)
         need(run(["git","rev-parse",BASELINE_STATION_MASK_BASE+"^{tree}"])==BASELINE_STATION_MASK_BASE_TREE,"Exact baseline station mask predecessor")
         need(set(run(["git","diff","--name-only",BASELINE_STATION_MASK_BASE,head]).splitlines())==BASELINE_STATION_MASK_PATHS,"Exact baseline station mask paths")
         for path,expected in BASELINE_STATION_MASK_MATERIAL_FILES.items():
             need(digest(subprocess.check_output(["git","show",head+":"+path],cwd=ROOT,timeout=30))==expected,"Exact baseline station mask material")
         return
-    if run(["git","rev-parse",head+"^"])==BASELINE_OWNED_UI_BASE:
+    if parent==BASELINE_OWNED_UI_BASE:
         attest_commit_paths(BASELINE_OWNED_UI_BASE)
         need(run(["git","rev-parse",BASELINE_OWNED_UI_BASE+"^{tree}"])==BASELINE_OWNED_UI_BASE_TREE,"Exact baseline owned UI predecessor")
         need(set(run(["git","diff","--name-only",BASELINE_OWNED_UI_BASE,head]).splitlines())==BASELINE_OWNED_UI_PATHS,"Exact baseline owned UI paths")
         for path,expected in BASELINE_OWNED_UI_MATERIAL_FILES.items():
             need(digest(subprocess.check_output(["git","show",head+":"+path],cwd=ROOT,timeout=30))==expected,"Exact baseline owned UI material")
         return
-    if run(["git","rev-parse",head+"^"])==BASELINE_PREREQ_BASE:
+    if parent==BASELINE_PREREQ_BASE:
         attest_commit_paths(BASELINE_PREREQ_BASE)
         need(run(["git","rev-parse",BASELINE_PREREQ_BASE+"^{tree}"])==BASELINE_PREREQ_BASE_TREE,"Exact baseline startup prerequisite predecessor")
         need(set(run(["git","diff","--name-only",BASELINE_PREREQ_BASE,head]).splitlines())==BASELINE_PREREQ_PATHS,"Exact baseline startup prerequisite paths")
         for path,expected in BASELINE_PREREQ_MATERIAL_FILES.items():
             need(digest(subprocess.check_output(["git","show",head+":"+path],cwd=ROOT,timeout=30))==expected,"Exact baseline startup prerequisite material")
         return
-    if run(["git","rev-parse",head+"^"])==BASELINE_CAPTURE_DIAGNOSTIC_BASE:
+    if parent==BASELINE_CAPTURE_DIAGNOSTIC_BASE:
         attest_commit_paths(BASELINE_CAPTURE_DIAGNOSTIC_BASE)
         need(run(["git","rev-parse",BASELINE_CAPTURE_DIAGNOSTIC_BASE+"^{tree}"])==BASELINE_CAPTURE_DIAGNOSTIC_BASE_TREE,"Exact baseline capture diagnostic predecessor")
         need(set(run(["git","diff","--name-only",BASELINE_CAPTURE_DIAGNOSTIC_BASE,head]).splitlines())==BASELINE_CAPTURE_DIAGNOSTIC_PATHS,"Exact baseline capture diagnostic paths")
         for path,expected in BASELINE_CAPTURE_DIAGNOSTIC_MATERIAL_FILES.items():
             need(digest(subprocess.check_output(["git","show",head+":"+path],cwd=ROOT,timeout=30))==expected,"Exact baseline capture diagnostic material")
         return
-    if run(["git","rev-parse",head+"^"])==BASELINE_LAUNCH_DIAGNOSTIC_BASE:
+    if parent==BASELINE_LAUNCH_DIAGNOSTIC_BASE:
         attest_commit_paths(BASELINE_LAUNCH_DIAGNOSTIC_BASE)
         need(run(["git","rev-parse",BASELINE_LAUNCH_DIAGNOSTIC_BASE+"^{tree}"])==BASELINE_LAUNCH_DIAGNOSTIC_BASE_TREE,"Exact baseline launch diagnostic predecessor")
         need(set(run(["git","diff","--name-only",BASELINE_LAUNCH_DIAGNOSTIC_BASE,head]).splitlines())==BASELINE_LAUNCH_DIAGNOSTIC_PATHS,"Exact baseline launch diagnostic paths")
         for path,expected in BASELINE_LAUNCH_DIAGNOSTIC_MATERIAL_FILES.items():
             need(digest(subprocess.check_output(["git","show",head+":"+path],cwd=ROOT,timeout=30))==expected,"Exact baseline launch diagnostic material")
         return
-    if run(["git","rev-parse",head+"^"])==BASELINE_CANONICAL_TEST_FIX_BASE:
+    if parent==BASELINE_CANONICAL_TEST_FIX_BASE:
         attest_commit_paths(BASELINE_CANONICAL_TEST_FIX_BASE)
         need(run(["git","rev-parse",BASELINE_CANONICAL_TEST_FIX_BASE+"^{tree}"])==BASELINE_CANONICAL_TEST_FIX_BASE_TREE,"Exact baseline canonical-test predecessor")
         need(set(run(["git","diff","--name-only",BASELINE_CANONICAL_TEST_FIX_BASE,head]).splitlines())==BASELINE_CANONICAL_TEST_FIX_PATHS,"Exact baseline canonical-test paths")
         for path,expected in BASELINE_CANONICAL_TEST_FIX_MATERIAL_FILES.items():
             need(digest(subprocess.check_output(["git","show",head+":"+path],cwd=ROOT,timeout=30))==expected,"Exact baseline canonical-test material")
         return
-    if run(["git","rev-parse",head+"^"])==BASELINE_ENV_TEST_FIX_BASE:
+    if parent==BASELINE_ENV_TEST_FIX_BASE:
         attest_commit_paths(BASELINE_ENV_TEST_FIX_BASE)
         need(run(["git","rev-parse",BASELINE_ENV_TEST_FIX_BASE+"^{tree}"])==BASELINE_ENV_TEST_FIX_BASE_TREE,"Exact baseline environment-test predecessor")
         need(set(run(["git","diff","--name-only",BASELINE_ENV_TEST_FIX_BASE,head]).splitlines())==BASELINE_ENV_TEST_FIX_PATHS,"Exact baseline environment-test paths")
         for path,expected in BASELINE_ENV_TEST_FIX_MATERIAL_FILES.items():
             need(digest(subprocess.check_output(["git","show",head+":"+path],cwd=ROOT,timeout=30))==expected,"Exact baseline environment-test material")
         return
-    if run(["git","rev-parse",head+"^"])==BASELINE_ACTIVATION_BASE:
+    if parent==BASELINE_ACTIVATION_BASE:
         attest_commit_paths(BASELINE_ACTIVATION_BASE)
         need(run(["git","rev-parse",BASELINE_ACTIVATION_BASE+"^{tree}"])==BASELINE_ACTIVATION_BASE_TREE,"Exact baseline-only activation predecessor")
         need(set(run(["git","diff","--name-only",BASELINE_ACTIVATION_BASE,head]).splitlines())==BASELINE_ACTIVATION_PATHS,"Exact baseline-only activation paths")
         for path,expected in BASELINE_ACTIVATION_MATERIAL_FILES.items():
             need(digest(subprocess.check_output(["git","show",head+":"+path],cwd=ROOT,timeout=30))==expected,"Exact baseline-only activation material")
         return
-    if run(["git","rev-parse",head+"^"])==BASELINE_ONLY_BASE:
+    if parent==BASELINE_ONLY_BASE:
         attest_commit_paths(BASELINE_ONLY_BASE)
         need(run(["git","rev-parse",BASELINE_ONLY_BASE+"^{tree}"])==BASELINE_ONLY_BASE_TREE,"Exact baseline-only owner predecessor")
         need(set(run(["git","diff","--name-only",BASELINE_ONLY_BASE,head]).splitlines())==BASELINE_ONLY_PATHS,"Exact baseline-only owner paths")
         for path,expected in BASELINE_ONLY_MATERIAL_FILES.items():
             need(digest(subprocess.check_output(["git","show",head+":"+path],cwd=ROOT,timeout=30))==expected,"Exact baseline-only owner material")
         return
-    if run(["git","rev-parse",head+"^"])==NATIVE_POLICY_PREP_BASE:
+    if parent==NATIVE_POLICY_PREP_BASE:
         attest_commit_paths(NATIVE_POLICY_PREP_BASE)
         need(run(["git","rev-parse",NATIVE_POLICY_PREP_BASE+"^{tree}"])==NATIVE_POLICY_PREP_BASE_TREE,"Exact native policy preparation predecessor")
         need(set(run(["git","diff","--name-only",NATIVE_POLICY_PREP_BASE,head]).splitlines())==NATIVE_POLICY_PREP_PATHS,"Exact native policy preparation paths")
         for path,expected in NATIVE_POLICY_PREP_MATERIAL_FILES.items():
             need(digest(subprocess.check_output(["git","show",head+":"+path],cwd=ROOT,timeout=30))==expected,"Exact native policy preparation material")
         return
-    if run(["git","rev-parse",head+"^"])==HOST_STABLE_BASE:
+    if parent==HOST_STABLE_BASE:
         attest_commit_paths(HOST_STABLE_BASE)
         need(run(["git","rev-parse",HOST_STABLE_BASE+"^{tree}"])==HOST_STABLE_BASE_TREE,"Exact stable host discovery predecessor")
         need(set(run(["git","diff","--name-only",HOST_STABLE_BASE,head]).splitlines())==HOST_STABLE_PATHS,"Exact stable host discovery paths")
         for path,expected in HOST_STABLE_MATERIAL_FILES.items():
             need(digest(subprocess.check_output(["git","show",head+":"+path],cwd=ROOT,timeout=30))==expected,"Exact stable host discovery material")
         return
-    if run(["git","rev-parse",head+"^"])==HOST_FIX_BASE:
+    if parent==HOST_FIX_BASE:
         attest_commit_paths(HOST_FIX_BASE)
         need(run(["git","rev-parse",HOST_FIX_BASE+"^{tree}"])==HOST_FIX_BASE_TREE,"Exact strict host discovery predecessor")
         need(set(run(["git","diff","--name-only",HOST_FIX_BASE,head]).splitlines())==HOST_FIX_PATHS,"Exact strict host discovery paths")
         for path,expected in HOST_FIX_MATERIAL_FILES.items():
             need(digest(subprocess.check_output(["git","show",head+":"+path],cwd=ROOT,timeout=30))==expected,"Exact strict host discovery material")
         return
-    if run(["git","rev-parse",head+"^"])==HOST_BASE:
+    if parent==HOST_BASE:
         attest_commit_paths(HOST_BASE)
         need(run(["git","rev-parse",HOST_BASE+"^{tree}"])==HOST_BASE_TREE,"Exact host discovery predecessor")
         need(set(run(["git","diff","--name-only",HOST_BASE,head]).splitlines())==HOST_PATHS,"Exact host discovery paths")
         for path,expected in HOST_MATERIAL_FILES.items():
             need(digest(subprocess.check_output(["git","show",head+":"+path],cwd=ROOT,timeout=30))==expected,"Exact host discovery material")
         return
-    if run(["git","rev-parse",head+"^"])==NATIVE_BASE:
+    if parent==NATIVE_BASE:
         attest_commit_paths(NATIVE_V6_BASE)
         need(run(["git","rev-parse",NATIVE_BASE+"^"])==NATIVE_V6_BASE and run(["git","rev-parse",NATIVE_BASE+"^{tree}"])==NATIVE_BASE_TREE and run(["git","rev-parse",NATIVE_V6_BASE+"^{tree}"])==NATIVE_V6_BASE_TREE,"Exact native predecessor")
         need(set(run(["git","diff","--name-only",NATIVE_BASE,head]).splitlines())==NATIVE_PATHS,"Exact native wiring paths")
         for path,expected in NATIVE_MATERIAL_FILES.items():
             need(digest(subprocess.check_output(["git","show",head+":"+path],cwd=ROOT,timeout=30))==expected,"Exact native material")
         return
-    if head!=V6_PARENT and run(["git","rev-parse",head+"^"])==V6_RECIPE_PARENT:
+    if head!=V6_PARENT and parent==V6_RECIPE_PARENT:
         attest_commit_paths(V6_PARENT)
         need(run(["git","rev-parse",V6_PARENT+"^{tree}"])==V6_PARENT_TREE and run(["git","rev-parse",V6_RECIPE_PARENT+"^"])==V6_PARENT and run(["git","rev-parse",V6_RECIPE_PARENT+"^{tree}"])==V6_RECIPE_PARENT_TREE,"V6 base tree differs")
         need(set(run(["git","diff","--name-only",V6_PARENT,head]).splitlines())==V6_PATHS,"V6 exact evidence-only paths differ")
@@ -1639,7 +1671,7 @@ def attest_commit_paths(head):
         return
     need(run(["git", "rev-parse", SOURCE + "^{tree}"]) == SOURCE_TREE, "Previously validated source tree differs")
     subprocess.run(["git", "merge-base", "--is-ancestor", SOURCE, head], cwd=ROOT, check=True, timeout=30)
-    need(run(["git", "rev-parse", head+"^"]) == WIRE_PARENT and run(["git", "rev-parse", WIRE_PARENT+"^{tree}"]) == WIRE_PARENT_TREE and run(["git", "rev-parse", WIRE_PARENT+"^"]) == WIRE_BASE and run(["git","rev-parse",WIRE_BASE+"^{tree}"])==WIRE_BASE_TREE and run(["git","rev-parse",WIRE_BASE+"^"])==PROOF_PARENT and run(["git", "rev-parse", PROOF_PARENT+"^{tree}"]) == PROOF_PARENT_TREE and run(["git", "rev-parse", PROOF_PARENT+"^"]) == PREVIOUS_RECIPE and run(["git", "rev-parse", PREVIOUS_RECIPE+"^{tree}"]) == PREVIOUS_RECIPE_TREE and run(["git", "rev-parse", PREVIOUS_RECIPE+"^"]) == FIRST_V4_RECIPE and run(["git", "rev-parse", FIRST_V4_RECIPE+"^{tree}"]) == FIRST_V4_TREE and run(["git", "rev-parse", FIRST_V4_RECIPE+"^"]) == COMBINED and run(["git", "rev-parse", COMBINED+"^{tree}"]) == COMBINED_TREE,
+    need(parent == WIRE_PARENT and run(["git", "rev-parse", WIRE_PARENT+"^{tree}"]) == WIRE_PARENT_TREE and run(["git", "rev-parse", WIRE_PARENT+"^"]) == WIRE_BASE and run(["git","rev-parse",WIRE_BASE+"^{tree}"])==WIRE_BASE_TREE and run(["git","rev-parse",WIRE_BASE+"^"])==PROOF_PARENT and run(["git", "rev-parse", PROOF_PARENT+"^{tree}"]) == PROOF_PARENT_TREE and run(["git", "rev-parse", PROOF_PARENT+"^"]) == PREVIOUS_RECIPE and run(["git", "rev-parse", PREVIOUS_RECIPE+"^{tree}"]) == PREVIOUS_RECIPE_TREE and run(["git", "rev-parse", PREVIOUS_RECIPE+"^"]) == FIRST_V4_RECIPE and run(["git", "rev-parse", FIRST_V4_RECIPE+"^{tree}"]) == FIRST_V4_TREE and run(["git", "rev-parse", FIRST_V4_RECIPE+"^"]) == COMBINED and run(["git", "rev-parse", COMBINED+"^{tree}"]) == COMBINED_TREE,
          "Exact combined source parent/tree differs")
     need(set(run(["git", "diff", "--name-only", COMBINED, head]).splitlines()) == COMBINED_PATHS,
          "Combined recipe candidate changes are not exact evidence-only allowlist")
@@ -1654,138 +1686,140 @@ def attest_commit_paths(head):
 def attest_source_paths():
     head=run(["git","rev-parse","HEAD"])
     attest_commit_paths(head)
-    host_only_ordinary_activation=(run(["git","rev-parse",head+"^"])==HOST_ONLY_ORDINARY_ACTIVATION_BASE)
-    ordinary_composite_boundary_dormant=host_only_ordinary_activation or (run(["git","rev-parse",head+"^"])==ORDINARY_COMPOSITE_BOUNDARY_DORMANT_BASE)
-    host_product_role_union_dormant=ordinary_composite_boundary_dormant or (run(["git","rev-parse",head+"^"])==HOST_PRODUCT_ROLE_UNION_DORMANT_BASE)
-    host_git_core_observation_dormant=host_product_role_union_dormant or (run(["git","rev-parse",head+"^"])==HOST_GIT_CORE_OBSERVATION_DORMANT_BASE)
-    standard_layout_outer_dormant=host_git_core_observation_dormant or (run(["git","rev-parse",head+"^"])==STANDARD_LAYOUT_OUTER_DORMANT_BASE)
-    source_first_git_core_overlay_dormant=standard_layout_outer_dormant or (run(["git","rev-parse",head+"^"])==SOURCE_FIRST_GIT_CORE_OVERLAY_DORMANT_BASE)
-    a_composite_outer_finalization_active=source_first_git_core_overlay_dormant or (run(["git","rev-parse",head+"^"])==A_COMPOSITE_OUTER_FINALIZATION_ACTIVE_BASE)
-    a_composite_outer_finalization_dormant=a_composite_outer_finalization_active or (run(["git","rev-parse",head+"^"])==A_COMPOSITE_OUTER_FINALIZATION_DORMANT_BASE)
-    a_composite_capture_budget_active=a_composite_outer_finalization_dormant or (run(["git","rev-parse",head+"^"])==A_COMPOSITE_CAPTURE_BUDGET_ACTIVE_BASE)
-    a_composite_capture_budget_dormant=a_composite_capture_budget_active or (run(["git","rev-parse",head+"^"])==A_COMPOSITE_CAPTURE_BUDGET_DORMANT_BASE)
-    product_initial_env_test_fix=a_composite_capture_budget_dormant or (run(["git","rev-parse",head+"^"])==PRODUCT_INITIAL_ENV_TEST_FIX_BASE)
-    a_locale_phase_baseline_only_admission=product_initial_env_test_fix or (run(["git","rev-parse",head+"^"])==A_LOCALE_PHASE_BASELINE_ONLY_ADMISSION_BASE)
-    imported_product_root_route=a_locale_phase_baseline_only_admission or (run(["git","rev-parse",head+"^"])==IMPORTED_PRODUCT_ROOT_ROUTE_BASE)
-    a_locale_phase_baseline_dormant=imported_product_root_route or (run(["git","rev-parse",head+"^"])==A_LOCALE_PHASE_BASELINE_DORMANT_BASE)
-    a_locale_boundary_only_admission=a_locale_phase_baseline_dormant or (run(["git","rev-parse",head+"^"])==A_LOCALE_BOUNDARY_ONLY_ADMISSION_BASE)
-    a_locale_boundary_gate_dormant=a_locale_boundary_only_admission or (run(["git","rev-parse",head+"^"])==A_LOCALE_BOUNDARY_GATE_DORMANT_BASE)
-    a_locale_boundary_dormant=a_locale_boundary_gate_dormant or (run(["git","rev-parse",head+"^"])==A_LOCALE_BOUNDARY_DORMANT_BASE)
-    a_finite_exit_only_admission=a_locale_boundary_dormant or (run(["git","rev-parse",head+"^"])==A_FINITE_EXIT_ONLY_ADMISSION_BASE)
-    a_finite_exit_fallback=a_finite_exit_only_admission or (run(["git","rev-parse",head+"^"])==A_FINITE_EXIT_FALLBACK_BASE)
-    dual_diagnostic_separate_publication=a_finite_exit_fallback or (run(["git","rev-parse",head+"^"])==DUAL_DIAGNOSTIC_SEPARATE_PUBLICATION_BASE)
-    dual_diagnostic_postsource_pending=dual_diagnostic_separate_publication or (run(["git","rev-parse",head+"^"])==DUAL_DIAGNOSTIC_POSTSOURCE_PENDING_BASE)
-    a_self_preread_diagnostic_activation=dual_diagnostic_postsource_pending or (run(["git","rev-parse",head+"^"])==A_SELF_PREREAD_DIAGNOSTIC_ACTIVATION_BASE)
-    a_preread_actual_status_test=a_self_preread_diagnostic_activation or (run(["git","rev-parse",head+"^"])==A_PREREAD_ACTUAL_STATUS_TEST_BASE)
-    current_notice_materialization_dormant=a_preread_actual_status_test or (run(["git","rev-parse",head+"^"])==CURRENT_NOTICE_MATERIALIZATION_DORMANT_BASE)
-    a_self_primary_preread_dormant=current_notice_materialization_dormant or (run(["git","rev-parse",head+"^"])==A_SELF_PRIMARY_PREREAD_DORMANT_BASE)
-    foreign_census_historical_tests=a_self_primary_preread_dormant or (run(["git","rev-parse",head+"^"])==FOREIGN_CENSUS_HISTORICAL_TESTS_BASE)
-    foreign_self_primary_census_dormant=foreign_census_historical_tests or (run(["git","rev-parse",head+"^"])==FOREIGN_SELF_PRIMARY_CENSUS_DORMANT_BASE)
-    tiny_fullpath_prelaunch_activation=foreign_self_primary_census_dormant or (run(["git","rev-parse",head+"^"])==TINY_FULLPATH_PRELAUNCH_ACTIVATION_BASE)
-    tiny_fullpath_prelaunch_dormant=tiny_fullpath_prelaunch_activation or (run(["git","rev-parse",head+"^"])==TINY_FULLPATH_PRELAUNCH_DORMANT_BASE)
-    self_primary_diagnostic_admission=tiny_fullpath_prelaunch_dormant or (run(["git","rev-parse",head+"^"])==SELF_PRIMARY_DIAGNOSTIC_ADMISSION_BASE)
-    self_primary_root_bind=self_primary_diagnostic_admission or (run(["git","rev-parse",head+"^"])==SELF_PRIMARY_ROOT_BIND_BASE)
-    composite_self_primary=self_primary_root_bind or (run(["git","rev-parse",head+"^"])==COMPOSITE_SELF_PRIMARY_BASE)
-    fullpath_dormant_dual_probe_admission=composite_self_primary or (run(["git","rev-parse",head+"^"])==FULLPATH_DORMANT_DUAL_PROBE_ADMISSION_BASE)
-    fullpath_dormant=fullpath_dormant_dual_probe_admission or (run(["git","rev-parse",head+"^"])==FULLPATH_DORMANT_BASE)
-    standard_cpwl_source_pe_thunk_module_diagnostic_iat_activation_static_only_admission_next_dormant_locale_integration_direct_guards_locale_admission_capture_diagnostic_baseline_inventory_admission_composite_source_first_dormant_gate_test_early_pins_diagnostics_separate_source_supervisor_nested_direct_gate_exact_three_pin_activation_claim_diagnostic_probe_dormant_restore_primary_and_probe_tests=fullpath_dormant or (run(["git","rev-parse",head+"^"])==STANDARD_CPWL_SOURCE_PE_THUNK_MODULE_DIAGNOSTIC_IAT_ACTIVATION_STATIC_ONLY_ADMISSION_NEXT_DORMANT_LOCALE_INTEGRATION_DIRECT_GUARDS_LOCALE_ADMISSION_CAPTURE_DIAGNOSTIC_BASELINE_INVENTORY_ADMISSION_COMPOSITE_SOURCE_FIRST_DORMANT_GATE_TEST_EARLY_PINS_DIAGNOSTICS_SEPARATE_SOURCE_SUPERVISOR_NESTED_DIRECT_GATE_EXACT_THREE_PIN_ACTIVATION_CLAIM_DIAGNOSTIC_PROBE_DORMANT_RESTORE_PRIMARY_AND_PROBE_TESTS_BASE)
-    standard_cpwl_source_pe_thunk_module_diagnostic_iat_activation_static_only_admission_next_dormant_locale_integration_direct_guards_locale_admission_capture_diagnostic_baseline_inventory_admission_composite_source_first_dormant_gate_test_early_pins_diagnostics_separate_source_supervisor_nested_direct_gate_exact_three_pin_activation_claim_diagnostic_probe_dormant=standard_cpwl_source_pe_thunk_module_diagnostic_iat_activation_static_only_admission_next_dormant_locale_integration_direct_guards_locale_admission_capture_diagnostic_baseline_inventory_admission_composite_source_first_dormant_gate_test_early_pins_diagnostics_separate_source_supervisor_nested_direct_gate_exact_three_pin_activation_claim_diagnostic_probe_dormant_restore_primary_and_probe_tests or (run(["git","rev-parse",head+"^"])==STANDARD_CPWL_SOURCE_PE_THUNK_MODULE_DIAGNOSTIC_IAT_ACTIVATION_STATIC_ONLY_ADMISSION_NEXT_DORMANT_LOCALE_INTEGRATION_DIRECT_GUARDS_LOCALE_ADMISSION_CAPTURE_DIAGNOSTIC_BASELINE_INVENTORY_ADMISSION_COMPOSITE_SOURCE_FIRST_DORMANT_GATE_TEST_EARLY_PINS_DIAGNOSTICS_SEPARATE_SOURCE_SUPERVISOR_NESTED_DIRECT_GATE_EXACT_THREE_PIN_ACTIVATION_CLAIM_DIAGNOSTIC_PROBE_DORMANT_BASE)
-    standard_cpwl_source_pe_thunk_module_diagnostic_iat_activation_static_only_admission_next_dormant_locale_integration_direct_guards_locale_admission_capture_diagnostic_baseline_inventory_admission_composite_source_first_dormant_gate_test_early_pins_diagnostics_separate_source_supervisor_nested_direct_gate_exact_three_pin_activation=standard_cpwl_source_pe_thunk_module_diagnostic_iat_activation_static_only_admission_next_dormant_locale_integration_direct_guards_locale_admission_capture_diagnostic_baseline_inventory_admission_composite_source_first_dormant_gate_test_early_pins_diagnostics_separate_source_supervisor_nested_direct_gate_exact_three_pin_activation_claim_diagnostic_probe_dormant or (run(["git","rev-parse",head+"^"])==STANDARD_CPWL_SOURCE_PE_THUNK_MODULE_DIAGNOSTIC_IAT_ACTIVATION_STATIC_ONLY_ADMISSION_NEXT_DORMANT_LOCALE_INTEGRATION_DIRECT_GUARDS_LOCALE_ADMISSION_CAPTURE_DIAGNOSTIC_BASELINE_INVENTORY_ADMISSION_COMPOSITE_SOURCE_FIRST_DORMANT_GATE_TEST_EARLY_PINS_DIAGNOSTICS_SEPARATE_SOURCE_SUPERVISOR_NESTED_DIRECT_GATE_EXACT_THREE_PIN_ACTIVATION_BASE)
-    standard_cpwl_source_pe_thunk_module_diagnostic_iat_activation_static_only_admission_next_dormant_locale_integration_direct_guards_locale_admission_capture_diagnostic_baseline_inventory_admission_composite_source_first_dormant_gate_test_early_pins_diagnostics_separate_source_supervisor_nested_direct_gate=standard_cpwl_source_pe_thunk_module_diagnostic_iat_activation_static_only_admission_next_dormant_locale_integration_direct_guards_locale_admission_capture_diagnostic_baseline_inventory_admission_composite_source_first_dormant_gate_test_early_pins_diagnostics_separate_source_supervisor_nested_direct_gate_exact_three_pin_activation or (run(["git","rev-parse",head+"^"])==STANDARD_CPWL_SOURCE_PE_THUNK_MODULE_DIAGNOSTIC_IAT_ACTIVATION_STATIC_ONLY_ADMISSION_NEXT_DORMANT_LOCALE_INTEGRATION_DIRECT_GUARDS_LOCALE_ADMISSION_CAPTURE_DIAGNOSTIC_BASELINE_INVENTORY_ADMISSION_COMPOSITE_SOURCE_FIRST_DORMANT_GATE_TEST_EARLY_PINS_DIAGNOSTICS_SEPARATE_SOURCE_SUPERVISOR_NESTED_DIRECT_GATE_BASE)
-    standard_cpwl_source_pe_thunk_module_diagnostic_iat_activation_static_only_admission_next_dormant_locale_integration_direct_guards_locale_admission_capture_diagnostic_baseline_inventory_admission_composite_source_first_dormant_gate_test_early_pins_diagnostics_separate_source_supervisor=standard_cpwl_source_pe_thunk_module_diagnostic_iat_activation_static_only_admission_next_dormant_locale_integration_direct_guards_locale_admission_capture_diagnostic_baseline_inventory_admission_composite_source_first_dormant_gate_test_early_pins_diagnostics_separate_source_supervisor_nested_direct_gate or (run(["git","rev-parse",head+"^"])==STANDARD_CPWL_SOURCE_PE_THUNK_MODULE_DIAGNOSTIC_IAT_ACTIVATION_STATIC_ONLY_ADMISSION_NEXT_DORMANT_LOCALE_INTEGRATION_DIRECT_GUARDS_LOCALE_ADMISSION_CAPTURE_DIAGNOSTIC_BASELINE_INVENTORY_ADMISSION_COMPOSITE_SOURCE_FIRST_DORMANT_GATE_TEST_EARLY_PINS_DIAGNOSTICS_SEPARATE_SOURCE_SUPERVISOR_BASE)
-    standard_cpwl_source_pe_thunk_module_diagnostic_iat_activation_static_only_admission_next_dormant_locale_integration_direct_guards_locale_admission_capture_diagnostic_baseline_inventory_admission_composite_source_first_dormant_gate_test_early_pins_diagnostics=standard_cpwl_source_pe_thunk_module_diagnostic_iat_activation_static_only_admission_next_dormant_locale_integration_direct_guards_locale_admission_capture_diagnostic_baseline_inventory_admission_composite_source_first_dormant_gate_test_early_pins_diagnostics_separate_source_supervisor or (run(["git","rev-parse",head+"^"])==STANDARD_CPWL_SOURCE_PE_THUNK_MODULE_DIAGNOSTIC_IAT_ACTIVATION_STATIC_ONLY_ADMISSION_NEXT_DORMANT_LOCALE_INTEGRATION_DIRECT_GUARDS_LOCALE_ADMISSION_CAPTURE_DIAGNOSTIC_BASELINE_INVENTORY_ADMISSION_COMPOSITE_SOURCE_FIRST_DORMANT_GATE_TEST_EARLY_PINS_DIAGNOSTICS_BASE)
-    standard_cpwl_source_pe_thunk_module_diagnostic_iat_activation_static_only_admission_next_dormant_locale_integration_direct_guards_locale_admission_capture_diagnostic_baseline_inventory_admission_composite_source_first_dormant_gate_test=standard_cpwl_source_pe_thunk_module_diagnostic_iat_activation_static_only_admission_next_dormant_locale_integration_direct_guards_locale_admission_capture_diagnostic_baseline_inventory_admission_composite_source_first_dormant_gate_test_early_pins_diagnostics or (run(["git","rev-parse",head+"^"])==STANDARD_CPWL_SOURCE_PE_THUNK_MODULE_DIAGNOSTIC_IAT_ACTIVATION_STATIC_ONLY_ADMISSION_NEXT_DORMANT_LOCALE_INTEGRATION_DIRECT_GUARDS_LOCALE_ADMISSION_CAPTURE_DIAGNOSTIC_BASELINE_INVENTORY_ADMISSION_COMPOSITE_SOURCE_FIRST_DORMANT_GATE_TEST_BASE)
-    standard_cpwl_source_pe_thunk_module_diagnostic_iat_activation_static_only_admission_next_dormant_locale_integration_direct_guards_locale_admission_capture_diagnostic_baseline_inventory_admission_composite_source_first_dormant=standard_cpwl_source_pe_thunk_module_diagnostic_iat_activation_static_only_admission_next_dormant_locale_integration_direct_guards_locale_admission_capture_diagnostic_baseline_inventory_admission_composite_source_first_dormant_gate_test or (run(["git","rev-parse",head+"^"])==STANDARD_CPWL_SOURCE_PE_THUNK_MODULE_DIAGNOSTIC_IAT_ACTIVATION_STATIC_ONLY_ADMISSION_NEXT_DORMANT_LOCALE_INTEGRATION_DIRECT_GUARDS_LOCALE_ADMISSION_CAPTURE_DIAGNOSTIC_BASELINE_INVENTORY_ADMISSION_COMPOSITE_SOURCE_FIRST_DORMANT_BASE)
-    standard_cpwl_source_pe_thunk_module_diagnostic_iat_activation_static_only_admission_next_dormant_locale_integration_direct_guards_locale_admission_capture_diagnostic_baseline_inventory_admission=standard_cpwl_source_pe_thunk_module_diagnostic_iat_activation_static_only_admission_next_dormant_locale_integration_direct_guards_locale_admission_capture_diagnostic_baseline_inventory_admission_composite_source_first_dormant or (run(["git","rev-parse",head+"^"])==STANDARD_CPWL_SOURCE_PE_THUNK_MODULE_DIAGNOSTIC_IAT_ACTIVATION_STATIC_ONLY_ADMISSION_NEXT_DORMANT_LOCALE_INTEGRATION_DIRECT_GUARDS_LOCALE_ADMISSION_CAPTURE_DIAGNOSTIC_BASELINE_INVENTORY_ADMISSION_BASE)
-    standard_cpwl_source_pe_thunk_module_diagnostic_iat_activation_static_only_admission_next_dormant_locale_integration_direct_guards_locale_admission_capture_diagnostic_baseline_inventory=standard_cpwl_source_pe_thunk_module_diagnostic_iat_activation_static_only_admission_next_dormant_locale_integration_direct_guards_locale_admission_capture_diagnostic_baseline_inventory_admission or (run(["git","rev-parse",head+"^"])==STANDARD_CPWL_SOURCE_PE_THUNK_MODULE_DIAGNOSTIC_IAT_ACTIVATION_STATIC_ONLY_ADMISSION_NEXT_DORMANT_LOCALE_INTEGRATION_DIRECT_GUARDS_LOCALE_ADMISSION_CAPTURE_DIAGNOSTIC_BASELINE_INVENTORY_BASE)
-    standard_cpwl_source_pe_thunk_module_diagnostic_iat_activation_static_only_admission_next_dormant_locale_integration_direct_guards_locale_admission_capture_diagnostic=standard_cpwl_source_pe_thunk_module_diagnostic_iat_activation_static_only_admission_next_dormant_locale_integration_direct_guards_locale_admission_capture_diagnostic_baseline_inventory or (run(["git","rev-parse",head+"^"])==STANDARD_CPWL_SOURCE_PE_THUNK_MODULE_DIAGNOSTIC_IAT_ACTIVATION_STATIC_ONLY_ADMISSION_NEXT_DORMANT_LOCALE_INTEGRATION_DIRECT_GUARDS_LOCALE_ADMISSION_CAPTURE_DIAGNOSTIC_BASE)
-    standard_cpwl_source_pe_thunk_module_diagnostic_iat_activation_static_only_admission_next_dormant_locale_integration_direct_guards_locale_admission=standard_cpwl_source_pe_thunk_module_diagnostic_iat_activation_static_only_admission_next_dormant_locale_integration_direct_guards_locale_admission_capture_diagnostic or (run(["git","rev-parse",head+"^"])==STANDARD_CPWL_SOURCE_PE_THUNK_MODULE_DIAGNOSTIC_IAT_ACTIVATION_STATIC_ONLY_ADMISSION_NEXT_DORMANT_LOCALE_INTEGRATION_DIRECT_GUARDS_LOCALE_ADMISSION_BASE)
-    standard_cpwl_source_pe_thunk_module_diagnostic_iat_activation_static_only_admission_next_dormant_locale_integration_direct_guards=standard_cpwl_source_pe_thunk_module_diagnostic_iat_activation_static_only_admission_next_dormant_locale_integration_direct_guards_locale_admission or (run(["git","rev-parse",head+"^"])==STANDARD_CPWL_SOURCE_PE_THUNK_MODULE_DIAGNOSTIC_IAT_ACTIVATION_STATIC_ONLY_ADMISSION_NEXT_DORMANT_LOCALE_INTEGRATION_DIRECT_GUARDS_BASE)
-    standard_cpwl_source_pe_thunk_module_diagnostic_iat_activation_static_only_admission_next_dormant_locale_integration=standard_cpwl_source_pe_thunk_module_diagnostic_iat_activation_static_only_admission_next_dormant_locale_integration_direct_guards or (run(["git","rev-parse",head+"^"])==STANDARD_CPWL_SOURCE_PE_THUNK_MODULE_DIAGNOSTIC_IAT_ACTIVATION_STATIC_ONLY_ADMISSION_NEXT_DORMANT_LOCALE_INTEGRATION_BASE)
-    standard_cpwl_source_pe_thunk_module_diagnostic_iat_activation_static_only_admission_next_dormant=standard_cpwl_source_pe_thunk_module_diagnostic_iat_activation_static_only_admission_next_dormant_locale_integration or (run(["git","rev-parse",head+"^"])==STANDARD_CPWL_SOURCE_PE_THUNK_MODULE_DIAGNOSTIC_IAT_ACTIVATION_STATIC_ONLY_ADMISSION_NEXT_DORMANT_BASE)
-    standard_cpwl_source_pe_thunk_module_diagnostic_iat_activation_static_only_admission=standard_cpwl_source_pe_thunk_module_diagnostic_iat_activation_static_only_admission_next_dormant or (run(["git","rev-parse",head+"^"])==STANDARD_CPWL_SOURCE_PE_THUNK_MODULE_DIAGNOSTIC_IAT_ACTIVATION_STATIC_ONLY_ADMISSION_BASE)
-    standard_cpwl_source_pe_thunk_module_diagnostic_iat_activation_static_only=standard_cpwl_source_pe_thunk_module_diagnostic_iat_activation_static_only_admission or (run(["git","rev-parse",head+"^"])==STANDARD_CPWL_SOURCE_PE_THUNK_MODULE_DIAGNOSTIC_IAT_ACTIVATION_STATIC_ONLY_BASE)
-    standard_cpwl_source_pe_thunk_module_diagnostic_iat_activation=standard_cpwl_source_pe_thunk_module_diagnostic_iat_activation_static_only or (run(["git","rev-parse",head+"^"])==STANDARD_CPWL_SOURCE_PE_THUNK_MODULE_DIAGNOSTIC_IAT_ACTIVATION_BASE)
-    standard_cpwl_source_pe_thunk_module_diagnostic_iat=standard_cpwl_source_pe_thunk_module_diagnostic_iat_activation or (run(["git","rev-parse",head+"^"])==STANDARD_CPWL_SOURCE_PE_THUNK_MODULE_DIAGNOSTIC_IAT_BASE)
-    standard_cpwl_source_pe_thunk_module_diagnostic=standard_cpwl_source_pe_thunk_module_diagnostic_iat or (run(["git","rev-parse",head+"^"])==STANDARD_CPWL_SOURCE_PE_THUNK_MODULE_DIAGNOSTIC_BASE)
-    standard_cpwl_source_pe_descriptor_activation=standard_cpwl_source_pe_thunk_module_diagnostic or (run(["git","rev-parse",head+"^"])==STANDARD_CPWL_SOURCE_PE_DESCRIPTOR_ACTIVATION_BASE)
-    standard_cpwl_source_pe_descriptor_diagnostic=standard_cpwl_source_pe_descriptor_activation or (run(["git","rev-parse",head+"^"])==STANDARD_CPWL_SOURCE_PE_DESCRIPTOR_DIAGNOSTIC_BASE)
-    standard_cpwl_source_first_activation=standard_cpwl_source_pe_descriptor_diagnostic or (run(["git","rev-parse",head+"^"])==STANDARD_CPWL_SOURCE_FIRST_ACTIVATION_BASE)
-    standard_cpwl_source_first_strict=standard_cpwl_source_first_activation or (run(["git","rev-parse",head+"^"])==STANDARD_CPWL_SOURCE_FIRST_STRICT_BASE)
-    standard_cpwl_source_first_preparation=standard_cpwl_source_first_strict or (run(["git","rev-parse",head+"^"])==STANDARD_CPWL_SOURCE_FIRST_PREPARATION_BASE)
-    standard_cpwl_source_compile_diagnostic_activation=standard_cpwl_source_first_preparation or (run(["git","rev-parse",head+"^"])==STANDARD_CPWL_SOURCE_COMPILE_DIAGNOSTIC_ACTIVATION_BASE)
-    standard_cpwl_source_compile_diagnostic_readback=standard_cpwl_source_compile_diagnostic_activation or (run(["git","rev-parse",head+"^"])==STANDARD_CPWL_SOURCE_COMPILE_DIAGNOSTIC_READBACK_BASE)
-    standard_cpwl_source_compile_diagnostic=standard_cpwl_source_compile_diagnostic_readback or (run(["git","rev-parse",head+"^"])==STANDARD_CPWL_SOURCE_COMPILE_DIAGNOSTIC_BASE)
-    standard_cpwl_standard_exitstack_fix=standard_cpwl_source_compile_diagnostic or (run(["git","rev-parse",head+"^"])==STANDARD_CPWL_STANDARD_EXITSTACK_FIX_BASE)
-    standard_cpwl_current_map_ordinary_integrated=standard_cpwl_standard_exitstack_fix or (run(["git","rev-parse",head+"^"])==STANDARD_CPWL_CURRENT_MAP_ORDINARY_INTEGRATED_BASE)
-    standard_cpwl_current_map_raw_path=standard_cpwl_current_map_ordinary_integrated or (run(["git","rev-parse",head+"^"])==STANDARD_CPWL_CURRENT_MAP_RAW_PATH_BASE)
-    standard_cpwl_current_map_member_replay=standard_cpwl_current_map_raw_path or (run(["git","rev-parse",head+"^"])==STANDARD_CPWL_CURRENT_MAP_MEMBER_REPLAY_BASE)
-    standard_cpwl_current_map_member_proof=standard_cpwl_current_map_member_replay or (run(["git","rev-parse",head+"^"])==STANDARD_CPWL_CURRENT_MAP_MEMBER_PROOF_BASE)
-    standard_cpwl_link_format_link_export=standard_cpwl_current_map_member_proof or (run(["git","rev-parse",head+"^"])==STANDARD_CPWL_LINK_FORMAT_LINK_EXPORT_BASE)
-    standard_cpwl_link_format_link_control=standard_cpwl_link_format_link_export or (run(["git","rev-parse",head+"^"])==STANDARD_CPWL_LINK_FORMAT_LINK_CONTROL_BASE)
-    standard_cpwl_link_format_ucrt_free=standard_cpwl_link_format_link_control or (run(["git","rev-parse",head+"^"])==STANDARD_CPWL_LINK_FORMAT_UCRT_FREE_BASE)
-    standard_cpwl_link_format_failed_diagnostic=standard_cpwl_link_format_ucrt_free or (run(["git","rev-parse",head+"^"])==STANDARD_CPWL_LINK_FORMAT_FAILED_DIAGNOSTIC_BASE)
-    standard_cpwl_link_format_controlled_auxiliary=standard_cpwl_link_format_failed_diagnostic or (run(["git","rev-parse",head+"^"])==STANDARD_CPWL_LINK_FORMAT_CONTROLLED_AUXILIARY_BASE)
-    standard_cpwl_link_format_residual_observation=standard_cpwl_link_format_controlled_auxiliary or (run(["git","rev-parse",head+"^"])==STANDARD_CPWL_LINK_FORMAT_RESIDUAL_OBSERVATION_BASE)
-    standard_cpwl_link_format_residual_postcheck=standard_cpwl_link_format_residual_observation or (run(["git","rev-parse",head+"^"])==STANDARD_CPWL_LINK_FORMAT_RESIDUAL_POSTCHECK_BASE)
-    standard_cpwl_link_format_residual_drain=standard_cpwl_link_format_residual_postcheck or (run(["git","rev-parse",head+"^"])==STANDARD_CPWL_LINK_FORMAT_RESIDUAL_DRAIN_BASE)
-    standard_cpwl_link_format_command_capture=standard_cpwl_link_format_residual_drain or (run(["git","rev-parse",head+"^"])==STANDARD_CPWL_LINK_FORMAT_COMMAND_CAPTURE_BASE)
-    standard_cpwl_link_format_lib_pin=standard_cpwl_link_format_command_capture or (run(["git","rev-parse",head+"^"])==STANDARD_CPWL_LINK_FORMAT_LIB_PIN_BASE)
-    standard_cpwl_link_format_lib_observation=standard_cpwl_link_format_lib_pin or (run(["git","rev-parse",head+"^"])==STANDARD_CPWL_LINK_FORMAT_LIB_OBSERVATION_BASE)
-    standard_cpwl_link_format_tool_diagnostic=standard_cpwl_link_format_lib_observation or (run(["git","rev-parse",head+"^"])==STANDARD_CPWL_LINK_FORMAT_TOOL_DIAGNOSTIC_BASE)
-    standard_cpwl_link_format_activation=standard_cpwl_link_format_tool_diagnostic or (run(["git","rev-parse",head+"^"])==STANDARD_CPWL_LINK_FORMAT_ACTIVATION_BASE)
-    standard_cpwl_link_format_postflight=standard_cpwl_link_format_activation or (run(["git","rev-parse",head+"^"])==STANDARD_CPWL_LINK_FORMAT_POSTFLIGHT_BASE)
-    standard_cpwl_link_format_fixture=standard_cpwl_link_format_postflight or (run(["git","rev-parse",head+"^"])==STANDARD_CPWL_LINK_FORMAT_FIXTURE_BASE)
-    standard_cpwl_native_mode_fix=standard_cpwl_link_format_fixture or (run(["git","rev-parse",head+"^"])==STANDARD_CPWL_NATIVE_MODE_FIX_BASE)
-    standard_cpwl_native_activation=standard_cpwl_native_mode_fix or (run(["git","rev-parse",head+"^"])==STANDARD_CPWL_NATIVE_ACTIVATION_BASE)
-    standard_cpwl_native_integrated=standard_cpwl_native_activation or (run(["git","rev-parse",head+"^"])==STANDARD_CPWL_NATIVE_INTEGRATED_BASE)
-    standard_cpwl_native_layout=standard_cpwl_native_integrated or (run(["git","rev-parse",head+"^"])==STANDARD_CPWL_NATIVE_LAYOUT_BASE)
-    standard_cpwl_native_plan=standard_cpwl_native_layout or (run(["git","rev-parse",head+"^"])==STANDARD_CPWL_NATIVE_PLAN_BASE)
-    standard_cpwl_closure=standard_cpwl_native_plan or (run(["git","rev-parse",head+"^"])==STANDARD_CPWL_CLOSURE_BASE)
-    standard_cpwl_defer=standard_cpwl_closure or (run(["git","rev-parse",head+"^"])==STANDARD_CPWL_DEFER_BASE)
-    standard_cpwl_conhost=standard_cpwl_defer or (run(["git","rev-parse",head+"^"])==STANDARD_CPWL_CONHOST_BASE)
-    standard_cpwl_entry=standard_cpwl_conhost or (run(["git","rev-parse",head+"^"])==STANDARD_CPWL_ENTRY_BASE)
-    standard_cpwl_diagnostic=standard_cpwl_entry or (run(["git","rev-parse",head+"^"])==STANDARD_CPWL_DIAGNOSTIC_BASE)
-    standard_cpwl_userenv=standard_cpwl_diagnostic or (run(["git","rev-parse",head+"^"])==STANDARD_CPWL_USERENV_BASE)
-    standard_cpwl_material=standard_cpwl_userenv or (run(["git","rev-parse",head+"^"])==STANDARD_CPWL_MATERIAL_BASE)
-    standard_cpwl_upload_test=standard_cpwl_material or (run(["git","rev-parse",head+"^"])==STANDARD_CPWL_UPLOAD_TEST_BASE)
-    standard_cpwl_activation=standard_cpwl_upload_test or (run(["git","rev-parse",head+"^"])==STANDARD_CPWL_ACTIVATION_BASE)
-    standard_cpwl_wipe=standard_cpwl_activation or (run(["git","rev-parse",head+"^"])==STANDARD_CPWL_WIPE_BASE)
-    standard_cpwl=standard_cpwl_wipe or (run(["git","rev-parse",head+"^"])==STANDARD_CPWL_BASE)
-    standard_job_counts=standard_cpwl or (run(["git","rev-parse",head+"^"])==STANDARD_JOB_COUNTS_BASE)
-    standard_job_drain=standard_job_counts or (run(["git","rev-parse",head+"^"])==STANDARD_JOB_DRAIN_BASE)
-    standard_job=standard_job_drain or (run(["git","rev-parse",head+"^"])==STANDARD_JOB_BASE)
-    standard_ui=standard_job or (run(["git","rev-parse",head+"^"])==STANDARD_UI_BASE)
-    standard_mapping=standard_ui or (run(["git","rev-parse",head+"^"])==STANDARD_MAPPING_BASE)
-    standard_profile=standard_mapping or (run(["git","rev-parse",head+"^"])==STANDARD_PROFILE_BASE)
-    standard_stdlib=standard_profile or (run(["git","rev-parse",head+"^"])==STANDARD_STDLIB_BASE)
-    standard_hold=standard_stdlib or (run(["git","rev-parse",head+"^"])==STANDARD_HOLD_BASE)
-    standard_lifecycle=standard_hold or (run(["git","rev-parse",head+"^"])==STANDARD_LIFECYCLE_BASE)
-    standard_stage=standard_lifecycle or (run(["git","rev-parse",head+"^"])==STANDARD_STAGE_BASE)
-    standard_material=standard_stage or (run(["git","rev-parse",head+"^"])==STANDARD_MATERIAL_BASE)
-    standard_privilege=standard_material or (run(["git","rev-parse",head+"^"])==STANDARD_PRIVILEGE_BASE)
-    standard_token=standard_privilege or (run(["git","rev-parse",head+"^"])==STANDARD_TOKEN_BASE)
-    standard_provision=standard_token or (run(["git","rev-parse",head+"^"])==STANDARD_PROVISION_BASE)
-    standard_membership=standard_provision or (run(["git","rev-parse",head+"^"])==STANDARD_MEMBERSHIP_BASE)
-    standard_activation=standard_membership or (run(["git","rev-parse",head+"^"])==STANDARD_ACTIVATION_BASE)
-    standard_user=standard_activation or (run(["git","rev-parse",head+"^"])==STANDARD_USER_BASE)
-    baseline_station_matrix=standard_user or (run(["git","rev-parse",head+"^"])==BASELINE_STATION_MATRIX_BASE)
-    baseline_station_mask=baseline_station_matrix or (run(["git","rev-parse",head+"^"])==BASELINE_STATION_MASK_BASE)
-    baseline_owned_ui=baseline_station_mask or (run(["git","rev-parse",head+"^"])==BASELINE_OWNED_UI_BASE)
-    baseline_prereq=baseline_owned_ui or (run(["git","rev-parse",head+"^"])==BASELINE_PREREQ_BASE)
-    baseline_capture_diagnostic=baseline_prereq or (run(["git","rev-parse",head+"^"])==BASELINE_CAPTURE_DIAGNOSTIC_BASE)
-    baseline_launch_diagnostic=baseline_capture_diagnostic or (run(["git","rev-parse",head+"^"])==BASELINE_LAUNCH_DIAGNOSTIC_BASE)
-    baseline_canonical_test_fix=baseline_launch_diagnostic or (run(["git","rev-parse",head+"^"])==BASELINE_CANONICAL_TEST_FIX_BASE)
-    baseline_env_test_fix=baseline_canonical_test_fix or (run(["git","rev-parse",head+"^"])==BASELINE_ENV_TEST_FIX_BASE)
-    baseline_activation=baseline_env_test_fix or (run(["git","rev-parse",head+"^"])==BASELINE_ACTIVATION_BASE)
-    baseline_only_recipe=baseline_activation or (run(["git","rev-parse",head+"^"])==BASELINE_ONLY_BASE)
-    native_policy_prep=baseline_only_recipe or (run(["git","rev-parse",head+"^"])==NATIVE_POLICY_PREP_BASE)
-    host_stable=native_policy_prep or (run(["git","rev-parse",head+"^"])==HOST_STABLE_BASE)
-    host_fix=host_stable or (run(["git","rev-parse",head+"^"])==HOST_FIX_BASE)
-    host=host_fix or (run(["git","rev-parse",head+"^"])==HOST_BASE)
-    native=host or (run(["git","rev-parse",head+"^"])==NATIVE_BASE)
-    v6=native or (head!=V6_PARENT and run(["git","rev-parse",head+"^"])==V6_RECIPE_PARENT)
-    for path in set(COMBINED_SOURCE_FILES)|set(WIRE_MATERIAL_FILES)|({*V6_PATHS} if v6 else set())|({*NATIVE_PATHS} if native else set())|({*HOST_PATHS} if host else set())|({*HOST_FIX_PATHS} if host_fix else set())|({*HOST_STABLE_PATHS} if host_stable else set())|({*NATIVE_POLICY_PREP_PATHS} if native_policy_prep else set())|({*BASELINE_ONLY_PATHS} if baseline_only_recipe else set())|({*BASELINE_ACTIVATION_PATHS} if baseline_activation else set())|({*BASELINE_ENV_TEST_FIX_PATHS} if baseline_env_test_fix else set())|({*BASELINE_CANONICAL_TEST_FIX_PATHS} if baseline_canonical_test_fix else set())|({*BASELINE_LAUNCH_DIAGNOSTIC_PATHS} if baseline_launch_diagnostic else set())|({*BASELINE_CAPTURE_DIAGNOSTIC_PATHS} if baseline_capture_diagnostic else set())|({*BASELINE_PREREQ_PATHS} if baseline_prereq else set())|({*BASELINE_OWNED_UI_PATHS} if baseline_owned_ui else set())|({*BASELINE_STATION_MASK_PATHS} if baseline_station_mask else set())|({*BASELINE_STATION_MATRIX_PATHS} if baseline_station_matrix else set())|({*STANDARD_USER_PATHS} if standard_user else set())|({*STANDARD_ACTIVATION_PATHS} if standard_activation else set())|({*STANDARD_MEMBERSHIP_PATHS} if standard_membership else set())|({*STANDARD_PROVISION_PATHS} if standard_provision else set())|({*STANDARD_TOKEN_PATHS} if standard_token else set())|({*STANDARD_PRIVILEGE_PATHS} if standard_privilege else set())|({*STANDARD_MATERIAL_PATHS} if standard_material else set())|({*STANDARD_STAGE_PATHS} if standard_stage else set())|({*STANDARD_LIFECYCLE_PATHS} if standard_lifecycle else set())|({*STANDARD_HOLD_PATHS} if standard_hold else set())|({*STANDARD_STDLIB_PATHS} if standard_stdlib else set())|({*STANDARD_PROFILE_PATHS} if standard_profile else set())|({*STANDARD_MAPPING_PATHS} if standard_mapping else set())|({*STANDARD_UI_PATHS} if standard_ui else set())|({*STANDARD_JOB_PATHS} if standard_job else set())|({*STANDARD_JOB_DRAIN_PATHS} if standard_job_drain else set())|({*STANDARD_JOB_COUNTS_PATHS} if standard_job_counts else set())|({*STANDARD_CPWL_PATHS} if standard_cpwl else set())|({*STANDARD_CPWL_WIPE_PATHS} if standard_cpwl_wipe else set())|({*STANDARD_CPWL_ACTIVATION_PATHS} if standard_cpwl_activation else set())|({*STANDARD_CPWL_UPLOAD_TEST_PATHS} if standard_cpwl_upload_test else set())|({*STANDARD_CPWL_MATERIAL_PATHS} if standard_cpwl_material else set())|({*STANDARD_CPWL_USERENV_PATHS} if standard_cpwl_userenv else set())|({*STANDARD_CPWL_DIAGNOSTIC_PATHS} if standard_cpwl_diagnostic else set())|({*STANDARD_CPWL_ENTRY_PATHS} if standard_cpwl_entry else set())|({*STANDARD_CPWL_CONHOST_PATHS} if standard_cpwl_conhost else set())|({*STANDARD_CPWL_DEFER_PATHS} if standard_cpwl_defer else set())|({*STANDARD_CPWL_CLOSURE_PATHS} if standard_cpwl_closure else set())|({*STANDARD_CPWL_NATIVE_PLAN_PATHS} if standard_cpwl_native_plan else set())|({*STANDARD_CPWL_NATIVE_LAYOUT_PATHS} if standard_cpwl_native_layout else set())|({*STANDARD_CPWL_NATIVE_INTEGRATED_PATHS} if standard_cpwl_native_integrated else set())|({*STANDARD_CPWL_NATIVE_ACTIVATION_PATHS} if standard_cpwl_native_activation else set())|({*STANDARD_CPWL_NATIVE_MODE_FIX_PATHS} if standard_cpwl_native_mode_fix else set())|({*STANDARD_CPWL_LINK_FORMAT_FIXTURE_PATHS} if standard_cpwl_link_format_fixture else set())|({*STANDARD_CPWL_LINK_FORMAT_POSTFLIGHT_PATHS} if standard_cpwl_link_format_postflight else set())|({*STANDARD_CPWL_LINK_FORMAT_ACTIVATION_PATHS} if standard_cpwl_link_format_activation else set())|({*STANDARD_CPWL_LINK_FORMAT_TOOL_DIAGNOSTIC_PATHS} if standard_cpwl_link_format_tool_diagnostic else set())|({*STANDARD_CPWL_LINK_FORMAT_LIB_OBSERVATION_PATHS} if standard_cpwl_link_format_lib_observation else set())|({*STANDARD_CPWL_LINK_FORMAT_LIB_PIN_PATHS} if standard_cpwl_link_format_lib_pin else set())|({*STANDARD_CPWL_LINK_FORMAT_COMMAND_CAPTURE_PATHS} if standard_cpwl_link_format_command_capture else set())|({*STANDARD_CPWL_LINK_FORMAT_RESIDUAL_DRAIN_PATHS} if standard_cpwl_link_format_residual_drain else set())|({*STANDARD_CPWL_LINK_FORMAT_RESIDUAL_POSTCHECK_PATHS} if standard_cpwl_link_format_residual_postcheck else set())|({*STANDARD_CPWL_LINK_FORMAT_RESIDUAL_OBSERVATION_PATHS} if standard_cpwl_link_format_residual_observation else set())|({*STANDARD_CPWL_LINK_FORMAT_CONTROLLED_AUXILIARY_PATHS} if standard_cpwl_link_format_controlled_auxiliary else set())|({*STANDARD_CPWL_LINK_FORMAT_FAILED_DIAGNOSTIC_PATHS} if standard_cpwl_link_format_failed_diagnostic else set())|({*STANDARD_CPWL_LINK_FORMAT_UCRT_FREE_PATHS} if standard_cpwl_link_format_ucrt_free else set())|({*STANDARD_CPWL_LINK_FORMAT_LINK_CONTROL_PATHS} if standard_cpwl_link_format_link_control else set())|({*STANDARD_CPWL_LINK_FORMAT_LINK_EXPORT_PATHS} if standard_cpwl_link_format_link_export else set())|({*STANDARD_CPWL_CURRENT_MAP_MEMBER_PROOF_PATHS} if standard_cpwl_current_map_member_proof else set())|({*STANDARD_CPWL_CURRENT_MAP_MEMBER_REPLAY_PATHS} if standard_cpwl_current_map_member_replay else set())|({*STANDARD_CPWL_CURRENT_MAP_RAW_PATH_PATHS} if standard_cpwl_current_map_raw_path else set())|({*STANDARD_CPWL_CURRENT_MAP_ORDINARY_INTEGRATED_PATHS} if standard_cpwl_current_map_ordinary_integrated else set())|({*STANDARD_CPWL_STANDARD_EXITSTACK_FIX_PATHS} if standard_cpwl_standard_exitstack_fix else set())|({*STANDARD_CPWL_SOURCE_COMPILE_DIAGNOSTIC_PATHS} if standard_cpwl_source_compile_diagnostic else set())|({*STANDARD_CPWL_SOURCE_COMPILE_DIAGNOSTIC_READBACK_PATHS} if standard_cpwl_source_compile_diagnostic_readback else set())|({*STANDARD_CPWL_SOURCE_COMPILE_DIAGNOSTIC_ACTIVATION_PATHS} if standard_cpwl_source_compile_diagnostic_activation else set())|({*STANDARD_CPWL_SOURCE_FIRST_PREPARATION_PATHS} if standard_cpwl_source_first_preparation else set())|({*STANDARD_CPWL_SOURCE_FIRST_STRICT_PATHS} if standard_cpwl_source_first_strict else set())|({*STANDARD_CPWL_SOURCE_FIRST_ACTIVATION_PATHS} if standard_cpwl_source_first_activation else set())|({*STANDARD_CPWL_SOURCE_PE_DESCRIPTOR_DIAGNOSTIC_PATHS} if standard_cpwl_source_pe_descriptor_diagnostic else set())|({*STANDARD_CPWL_SOURCE_PE_DESCRIPTOR_ACTIVATION_PATHS} if standard_cpwl_source_pe_descriptor_activation else set())|({*STANDARD_CPWL_SOURCE_PE_THUNK_MODULE_DIAGNOSTIC_PATHS} if standard_cpwl_source_pe_thunk_module_diagnostic else set())|({*STANDARD_CPWL_SOURCE_PE_THUNK_MODULE_DIAGNOSTIC_IAT_PATHS} if standard_cpwl_source_pe_thunk_module_diagnostic_iat else set())|({*STANDARD_CPWL_SOURCE_PE_THUNK_MODULE_DIAGNOSTIC_IAT_ACTIVATION_PATHS} if standard_cpwl_source_pe_thunk_module_diagnostic_iat_activation else set())|({*STANDARD_CPWL_SOURCE_PE_THUNK_MODULE_DIAGNOSTIC_IAT_ACTIVATION_STATIC_ONLY_PATHS} if standard_cpwl_source_pe_thunk_module_diagnostic_iat_activation_static_only else set())|({*STANDARD_CPWL_SOURCE_PE_THUNK_MODULE_DIAGNOSTIC_IAT_ACTIVATION_STATIC_ONLY_ADMISSION_PATHS} if standard_cpwl_source_pe_thunk_module_diagnostic_iat_activation_static_only_admission else set())|({*STANDARD_CPWL_SOURCE_PE_THUNK_MODULE_DIAGNOSTIC_IAT_ACTIVATION_STATIC_ONLY_ADMISSION_NEXT_DORMANT_PATHS} if standard_cpwl_source_pe_thunk_module_diagnostic_iat_activation_static_only_admission_next_dormant else set())|({*STANDARD_CPWL_SOURCE_PE_THUNK_MODULE_DIAGNOSTIC_IAT_ACTIVATION_STATIC_ONLY_ADMISSION_NEXT_DORMANT_LOCALE_INTEGRATION_PATHS} if standard_cpwl_source_pe_thunk_module_diagnostic_iat_activation_static_only_admission_next_dormant_locale_integration else set())|({*STANDARD_CPWL_SOURCE_PE_THUNK_MODULE_DIAGNOSTIC_IAT_ACTIVATION_STATIC_ONLY_ADMISSION_NEXT_DORMANT_LOCALE_INTEGRATION_DIRECT_GUARDS_PATHS} if standard_cpwl_source_pe_thunk_module_diagnostic_iat_activation_static_only_admission_next_dormant_locale_integration_direct_guards else set())|({*STANDARD_CPWL_SOURCE_PE_THUNK_MODULE_DIAGNOSTIC_IAT_ACTIVATION_STATIC_ONLY_ADMISSION_NEXT_DORMANT_LOCALE_INTEGRATION_DIRECT_GUARDS_LOCALE_ADMISSION_PATHS} if standard_cpwl_source_pe_thunk_module_diagnostic_iat_activation_static_only_admission_next_dormant_locale_integration_direct_guards_locale_admission else set())|({*STANDARD_CPWL_SOURCE_PE_THUNK_MODULE_DIAGNOSTIC_IAT_ACTIVATION_STATIC_ONLY_ADMISSION_NEXT_DORMANT_LOCALE_INTEGRATION_DIRECT_GUARDS_LOCALE_ADMISSION_CAPTURE_DIAGNOSTIC_PATHS} if standard_cpwl_source_pe_thunk_module_diagnostic_iat_activation_static_only_admission_next_dormant_locale_integration_direct_guards_locale_admission_capture_diagnostic else set())|({*STANDARD_CPWL_SOURCE_PE_THUNK_MODULE_DIAGNOSTIC_IAT_ACTIVATION_STATIC_ONLY_ADMISSION_NEXT_DORMANT_LOCALE_INTEGRATION_DIRECT_GUARDS_LOCALE_ADMISSION_CAPTURE_DIAGNOSTIC_BASELINE_INVENTORY_PATHS} if standard_cpwl_source_pe_thunk_module_diagnostic_iat_activation_static_only_admission_next_dormant_locale_integration_direct_guards_locale_admission_capture_diagnostic_baseline_inventory else set())|({*STANDARD_CPWL_SOURCE_PE_THUNK_MODULE_DIAGNOSTIC_IAT_ACTIVATION_STATIC_ONLY_ADMISSION_NEXT_DORMANT_LOCALE_INTEGRATION_DIRECT_GUARDS_LOCALE_ADMISSION_CAPTURE_DIAGNOSTIC_BASELINE_INVENTORY_ADMISSION_PATHS} if standard_cpwl_source_pe_thunk_module_diagnostic_iat_activation_static_only_admission_next_dormant_locale_integration_direct_guards_locale_admission_capture_diagnostic_baseline_inventory_admission else set())|({*STANDARD_CPWL_SOURCE_PE_THUNK_MODULE_DIAGNOSTIC_IAT_ACTIVATION_STATIC_ONLY_ADMISSION_NEXT_DORMANT_LOCALE_INTEGRATION_DIRECT_GUARDS_LOCALE_ADMISSION_CAPTURE_DIAGNOSTIC_BASELINE_INVENTORY_ADMISSION_COMPOSITE_SOURCE_FIRST_DORMANT_PATHS} if standard_cpwl_source_pe_thunk_module_diagnostic_iat_activation_static_only_admission_next_dormant_locale_integration_direct_guards_locale_admission_capture_diagnostic_baseline_inventory_admission_composite_source_first_dormant else set())|({*STANDARD_CPWL_SOURCE_PE_THUNK_MODULE_DIAGNOSTIC_IAT_ACTIVATION_STATIC_ONLY_ADMISSION_NEXT_DORMANT_LOCALE_INTEGRATION_DIRECT_GUARDS_LOCALE_ADMISSION_CAPTURE_DIAGNOSTIC_BASELINE_INVENTORY_ADMISSION_COMPOSITE_SOURCE_FIRST_DORMANT_GATE_TEST_PATHS} if standard_cpwl_source_pe_thunk_module_diagnostic_iat_activation_static_only_admission_next_dormant_locale_integration_direct_guards_locale_admission_capture_diagnostic_baseline_inventory_admission_composite_source_first_dormant_gate_test else set())|({*STANDARD_CPWL_SOURCE_PE_THUNK_MODULE_DIAGNOSTIC_IAT_ACTIVATION_STATIC_ONLY_ADMISSION_NEXT_DORMANT_LOCALE_INTEGRATION_DIRECT_GUARDS_LOCALE_ADMISSION_CAPTURE_DIAGNOSTIC_BASELINE_INVENTORY_ADMISSION_COMPOSITE_SOURCE_FIRST_DORMANT_GATE_TEST_EARLY_PINS_DIAGNOSTICS_PATHS} if standard_cpwl_source_pe_thunk_module_diagnostic_iat_activation_static_only_admission_next_dormant_locale_integration_direct_guards_locale_admission_capture_diagnostic_baseline_inventory_admission_composite_source_first_dormant_gate_test_early_pins_diagnostics else set())|({*STANDARD_CPWL_SOURCE_PE_THUNK_MODULE_DIAGNOSTIC_IAT_ACTIVATION_STATIC_ONLY_ADMISSION_NEXT_DORMANT_LOCALE_INTEGRATION_DIRECT_GUARDS_LOCALE_ADMISSION_CAPTURE_DIAGNOSTIC_BASELINE_INVENTORY_ADMISSION_COMPOSITE_SOURCE_FIRST_DORMANT_GATE_TEST_EARLY_PINS_DIAGNOSTICS_SEPARATE_SOURCE_SUPERVISOR_PATHS} if standard_cpwl_source_pe_thunk_module_diagnostic_iat_activation_static_only_admission_next_dormant_locale_integration_direct_guards_locale_admission_capture_diagnostic_baseline_inventory_admission_composite_source_first_dormant_gate_test_early_pins_diagnostics_separate_source_supervisor else set())|({*STANDARD_CPWL_SOURCE_PE_THUNK_MODULE_DIAGNOSTIC_IAT_ACTIVATION_STATIC_ONLY_ADMISSION_NEXT_DORMANT_LOCALE_INTEGRATION_DIRECT_GUARDS_LOCALE_ADMISSION_CAPTURE_DIAGNOSTIC_BASELINE_INVENTORY_ADMISSION_COMPOSITE_SOURCE_FIRST_DORMANT_GATE_TEST_EARLY_PINS_DIAGNOSTICS_SEPARATE_SOURCE_SUPERVISOR_NESTED_DIRECT_GATE_PATHS} if standard_cpwl_source_pe_thunk_module_diagnostic_iat_activation_static_only_admission_next_dormant_locale_integration_direct_guards_locale_admission_capture_diagnostic_baseline_inventory_admission_composite_source_first_dormant_gate_test_early_pins_diagnostics_separate_source_supervisor_nested_direct_gate else set())|({*STANDARD_CPWL_SOURCE_PE_THUNK_MODULE_DIAGNOSTIC_IAT_ACTIVATION_STATIC_ONLY_ADMISSION_NEXT_DORMANT_LOCALE_INTEGRATION_DIRECT_GUARDS_LOCALE_ADMISSION_CAPTURE_DIAGNOSTIC_BASELINE_INVENTORY_ADMISSION_COMPOSITE_SOURCE_FIRST_DORMANT_GATE_TEST_EARLY_PINS_DIAGNOSTICS_SEPARATE_SOURCE_SUPERVISOR_NESTED_DIRECT_GATE_EXACT_THREE_PIN_ACTIVATION_PATHS} if standard_cpwl_source_pe_thunk_module_diagnostic_iat_activation_static_only_admission_next_dormant_locale_integration_direct_guards_locale_admission_capture_diagnostic_baseline_inventory_admission_composite_source_first_dormant_gate_test_early_pins_diagnostics_separate_source_supervisor_nested_direct_gate_exact_three_pin_activation else set())|({*STANDARD_CPWL_SOURCE_PE_THUNK_MODULE_DIAGNOSTIC_IAT_ACTIVATION_STATIC_ONLY_ADMISSION_NEXT_DORMANT_LOCALE_INTEGRATION_DIRECT_GUARDS_LOCALE_ADMISSION_CAPTURE_DIAGNOSTIC_BASELINE_INVENTORY_ADMISSION_COMPOSITE_SOURCE_FIRST_DORMANT_GATE_TEST_EARLY_PINS_DIAGNOSTICS_SEPARATE_SOURCE_SUPERVISOR_NESTED_DIRECT_GATE_EXACT_THREE_PIN_ACTIVATION_CLAIM_DIAGNOSTIC_PROBE_DORMANT_PATHS} if standard_cpwl_source_pe_thunk_module_diagnostic_iat_activation_static_only_admission_next_dormant_locale_integration_direct_guards_locale_admission_capture_diagnostic_baseline_inventory_admission_composite_source_first_dormant_gate_test_early_pins_diagnostics_separate_source_supervisor_nested_direct_gate_exact_three_pin_activation_claim_diagnostic_probe_dormant else set())|({*STANDARD_CPWL_SOURCE_PE_THUNK_MODULE_DIAGNOSTIC_IAT_ACTIVATION_STATIC_ONLY_ADMISSION_NEXT_DORMANT_LOCALE_INTEGRATION_DIRECT_GUARDS_LOCALE_ADMISSION_CAPTURE_DIAGNOSTIC_BASELINE_INVENTORY_ADMISSION_COMPOSITE_SOURCE_FIRST_DORMANT_GATE_TEST_EARLY_PINS_DIAGNOSTICS_SEPARATE_SOURCE_SUPERVISOR_NESTED_DIRECT_GATE_EXACT_THREE_PIN_ACTIVATION_CLAIM_DIAGNOSTIC_PROBE_DORMANT_RESTORE_PRIMARY_AND_PROBE_TESTS_PATHS} if standard_cpwl_source_pe_thunk_module_diagnostic_iat_activation_static_only_admission_next_dormant_locale_integration_direct_guards_locale_admission_capture_diagnostic_baseline_inventory_admission_composite_source_first_dormant_gate_test_early_pins_diagnostics_separate_source_supervisor_nested_direct_gate_exact_three_pin_activation_claim_diagnostic_probe_dormant_restore_primary_and_probe_tests else set())|{"rillframe-dist/observe-windows-0111-producer.py","rillframe-dist/test-windows-0111-producer-observation.py"}|({*FULLPATH_DORMANT_PATHS} if fullpath_dormant else set())|({*FULLPATH_DORMANT_DUAL_PROBE_ADMISSION_PATHS} if fullpath_dormant_dual_probe_admission else set())|({*COMPOSITE_SELF_PRIMARY_PATHS} if composite_self_primary else set())|({*SELF_PRIMARY_ROOT_BIND_PATHS} if self_primary_root_bind else set())|({*SELF_PRIMARY_DIAGNOSTIC_ADMISSION_PATHS} if self_primary_diagnostic_admission else set())|({*TINY_FULLPATH_PRELAUNCH_DORMANT_PATHS} if tiny_fullpath_prelaunch_dormant else set())|({*TINY_FULLPATH_PRELAUNCH_ACTIVATION_PATHS} if tiny_fullpath_prelaunch_activation else set())|({*FOREIGN_SELF_PRIMARY_CENSUS_DORMANT_PATHS} if foreign_self_primary_census_dormant else set())|({*FOREIGN_CENSUS_HISTORICAL_TESTS_PATHS} if foreign_census_historical_tests else set())|({*A_SELF_PRIMARY_PREREAD_DORMANT_PATHS} if a_self_primary_preread_dormant else set())|({*CURRENT_NOTICE_MATERIALIZATION_DORMANT_PATHS} if current_notice_materialization_dormant else set())|({*A_PREREAD_ACTUAL_STATUS_TEST_PATHS} if a_preread_actual_status_test else set())|({*A_SELF_PREREAD_DIAGNOSTIC_ACTIVATION_PATHS} if a_self_preread_diagnostic_activation else set())|({*DUAL_DIAGNOSTIC_POSTSOURCE_PENDING_PATHS} if dual_diagnostic_postsource_pending else set())|({*DUAL_DIAGNOSTIC_SEPARATE_PUBLICATION_PATHS} if dual_diagnostic_separate_publication else set())|({*A_FINITE_EXIT_FALLBACK_PATHS} if a_finite_exit_fallback else set())|({*A_FINITE_EXIT_ONLY_ADMISSION_PATHS} if a_finite_exit_only_admission else set())|({*A_LOCALE_BOUNDARY_DORMANT_PATHS} if a_locale_boundary_dormant else set())|({*A_LOCALE_BOUNDARY_GATE_DORMANT_PATHS} if a_locale_boundary_gate_dormant else set())|({*A_LOCALE_BOUNDARY_ONLY_ADMISSION_PATHS} if a_locale_boundary_only_admission else set())|({*A_LOCALE_PHASE_BASELINE_DORMANT_PATHS} if a_locale_phase_baseline_dormant else set())|({*IMPORTED_PRODUCT_ROOT_ROUTE_PATHS} if imported_product_root_route else set())|({*A_LOCALE_PHASE_BASELINE_ONLY_ADMISSION_PATHS} if a_locale_phase_baseline_only_admission else set())|({*PRODUCT_INITIAL_ENV_TEST_FIX_PATHS} if product_initial_env_test_fix else set())|({*A_COMPOSITE_CAPTURE_BUDGET_DORMANT_PATHS} if a_composite_capture_budget_dormant else set())|({*A_COMPOSITE_CAPTURE_BUDGET_ACTIVE_PATHS} if a_composite_capture_budget_active else set())|({*A_COMPOSITE_OUTER_FINALIZATION_DORMANT_PATHS} if a_composite_outer_finalization_dormant else set())|({*A_COMPOSITE_OUTER_FINALIZATION_ACTIVE_PATHS} if a_composite_outer_finalization_active else set())|({*SOURCE_FIRST_GIT_CORE_OVERLAY_DORMANT_PATHS} if source_first_git_core_overlay_dormant else set())|({*STANDARD_LAYOUT_OUTER_DORMANT_PATHS} if standard_layout_outer_dormant else set())|({*HOST_GIT_CORE_OBSERVATION_DORMANT_PATHS} if host_git_core_observation_dormant else set())|({*HOST_PRODUCT_ROLE_UNION_DORMANT_PATHS} if host_product_role_union_dormant else set())|({*ORDINARY_COMPOSITE_BOUNDARY_DORMANT_PATHS} if ordinary_composite_boundary_dormant else set())|({*HOST_ONLY_ORDINARY_ACTIVATION_PATHS} if host_only_ordinary_activation else set()):
+    parent=immutable_parent(head)
+    immutable_parent_performance=(parent==IMMUTABLE_PARENT_PERFORMANCE_BASE)
+    host_only_ordinary_activation=immutable_parent_performance or (parent==HOST_ONLY_ORDINARY_ACTIVATION_BASE)
+    ordinary_composite_boundary_dormant=host_only_ordinary_activation or (parent==ORDINARY_COMPOSITE_BOUNDARY_DORMANT_BASE)
+    host_product_role_union_dormant=ordinary_composite_boundary_dormant or (parent==HOST_PRODUCT_ROLE_UNION_DORMANT_BASE)
+    host_git_core_observation_dormant=host_product_role_union_dormant or (parent==HOST_GIT_CORE_OBSERVATION_DORMANT_BASE)
+    standard_layout_outer_dormant=host_git_core_observation_dormant or (parent==STANDARD_LAYOUT_OUTER_DORMANT_BASE)
+    source_first_git_core_overlay_dormant=standard_layout_outer_dormant or (parent==SOURCE_FIRST_GIT_CORE_OVERLAY_DORMANT_BASE)
+    a_composite_outer_finalization_active=source_first_git_core_overlay_dormant or (parent==A_COMPOSITE_OUTER_FINALIZATION_ACTIVE_BASE)
+    a_composite_outer_finalization_dormant=a_composite_outer_finalization_active or (parent==A_COMPOSITE_OUTER_FINALIZATION_DORMANT_BASE)
+    a_composite_capture_budget_active=a_composite_outer_finalization_dormant or (parent==A_COMPOSITE_CAPTURE_BUDGET_ACTIVE_BASE)
+    a_composite_capture_budget_dormant=a_composite_capture_budget_active or (parent==A_COMPOSITE_CAPTURE_BUDGET_DORMANT_BASE)
+    product_initial_env_test_fix=a_composite_capture_budget_dormant or (parent==PRODUCT_INITIAL_ENV_TEST_FIX_BASE)
+    a_locale_phase_baseline_only_admission=product_initial_env_test_fix or (parent==A_LOCALE_PHASE_BASELINE_ONLY_ADMISSION_BASE)
+    imported_product_root_route=a_locale_phase_baseline_only_admission or (parent==IMPORTED_PRODUCT_ROOT_ROUTE_BASE)
+    a_locale_phase_baseline_dormant=imported_product_root_route or (parent==A_LOCALE_PHASE_BASELINE_DORMANT_BASE)
+    a_locale_boundary_only_admission=a_locale_phase_baseline_dormant or (parent==A_LOCALE_BOUNDARY_ONLY_ADMISSION_BASE)
+    a_locale_boundary_gate_dormant=a_locale_boundary_only_admission or (parent==A_LOCALE_BOUNDARY_GATE_DORMANT_BASE)
+    a_locale_boundary_dormant=a_locale_boundary_gate_dormant or (parent==A_LOCALE_BOUNDARY_DORMANT_BASE)
+    a_finite_exit_only_admission=a_locale_boundary_dormant or (parent==A_FINITE_EXIT_ONLY_ADMISSION_BASE)
+    a_finite_exit_fallback=a_finite_exit_only_admission or (parent==A_FINITE_EXIT_FALLBACK_BASE)
+    dual_diagnostic_separate_publication=a_finite_exit_fallback or (parent==DUAL_DIAGNOSTIC_SEPARATE_PUBLICATION_BASE)
+    dual_diagnostic_postsource_pending=dual_diagnostic_separate_publication or (parent==DUAL_DIAGNOSTIC_POSTSOURCE_PENDING_BASE)
+    a_self_preread_diagnostic_activation=dual_diagnostic_postsource_pending or (parent==A_SELF_PREREAD_DIAGNOSTIC_ACTIVATION_BASE)
+    a_preread_actual_status_test=a_self_preread_diagnostic_activation or (parent==A_PREREAD_ACTUAL_STATUS_TEST_BASE)
+    current_notice_materialization_dormant=a_preread_actual_status_test or (parent==CURRENT_NOTICE_MATERIALIZATION_DORMANT_BASE)
+    a_self_primary_preread_dormant=current_notice_materialization_dormant or (parent==A_SELF_PRIMARY_PREREAD_DORMANT_BASE)
+    foreign_census_historical_tests=a_self_primary_preread_dormant or (parent==FOREIGN_CENSUS_HISTORICAL_TESTS_BASE)
+    foreign_self_primary_census_dormant=foreign_census_historical_tests or (parent==FOREIGN_SELF_PRIMARY_CENSUS_DORMANT_BASE)
+    tiny_fullpath_prelaunch_activation=foreign_self_primary_census_dormant or (parent==TINY_FULLPATH_PRELAUNCH_ACTIVATION_BASE)
+    tiny_fullpath_prelaunch_dormant=tiny_fullpath_prelaunch_activation or (parent==TINY_FULLPATH_PRELAUNCH_DORMANT_BASE)
+    self_primary_diagnostic_admission=tiny_fullpath_prelaunch_dormant or (parent==SELF_PRIMARY_DIAGNOSTIC_ADMISSION_BASE)
+    self_primary_root_bind=self_primary_diagnostic_admission or (parent==SELF_PRIMARY_ROOT_BIND_BASE)
+    composite_self_primary=self_primary_root_bind or (parent==COMPOSITE_SELF_PRIMARY_BASE)
+    fullpath_dormant_dual_probe_admission=composite_self_primary or (parent==FULLPATH_DORMANT_DUAL_PROBE_ADMISSION_BASE)
+    fullpath_dormant=fullpath_dormant_dual_probe_admission or (parent==FULLPATH_DORMANT_BASE)
+    standard_cpwl_source_pe_thunk_module_diagnostic_iat_activation_static_only_admission_next_dormant_locale_integration_direct_guards_locale_admission_capture_diagnostic_baseline_inventory_admission_composite_source_first_dormant_gate_test_early_pins_diagnostics_separate_source_supervisor_nested_direct_gate_exact_three_pin_activation_claim_diagnostic_probe_dormant_restore_primary_and_probe_tests=fullpath_dormant or (parent==STANDARD_CPWL_SOURCE_PE_THUNK_MODULE_DIAGNOSTIC_IAT_ACTIVATION_STATIC_ONLY_ADMISSION_NEXT_DORMANT_LOCALE_INTEGRATION_DIRECT_GUARDS_LOCALE_ADMISSION_CAPTURE_DIAGNOSTIC_BASELINE_INVENTORY_ADMISSION_COMPOSITE_SOURCE_FIRST_DORMANT_GATE_TEST_EARLY_PINS_DIAGNOSTICS_SEPARATE_SOURCE_SUPERVISOR_NESTED_DIRECT_GATE_EXACT_THREE_PIN_ACTIVATION_CLAIM_DIAGNOSTIC_PROBE_DORMANT_RESTORE_PRIMARY_AND_PROBE_TESTS_BASE)
+    standard_cpwl_source_pe_thunk_module_diagnostic_iat_activation_static_only_admission_next_dormant_locale_integration_direct_guards_locale_admission_capture_diagnostic_baseline_inventory_admission_composite_source_first_dormant_gate_test_early_pins_diagnostics_separate_source_supervisor_nested_direct_gate_exact_three_pin_activation_claim_diagnostic_probe_dormant=standard_cpwl_source_pe_thunk_module_diagnostic_iat_activation_static_only_admission_next_dormant_locale_integration_direct_guards_locale_admission_capture_diagnostic_baseline_inventory_admission_composite_source_first_dormant_gate_test_early_pins_diagnostics_separate_source_supervisor_nested_direct_gate_exact_three_pin_activation_claim_diagnostic_probe_dormant_restore_primary_and_probe_tests or (parent==STANDARD_CPWL_SOURCE_PE_THUNK_MODULE_DIAGNOSTIC_IAT_ACTIVATION_STATIC_ONLY_ADMISSION_NEXT_DORMANT_LOCALE_INTEGRATION_DIRECT_GUARDS_LOCALE_ADMISSION_CAPTURE_DIAGNOSTIC_BASELINE_INVENTORY_ADMISSION_COMPOSITE_SOURCE_FIRST_DORMANT_GATE_TEST_EARLY_PINS_DIAGNOSTICS_SEPARATE_SOURCE_SUPERVISOR_NESTED_DIRECT_GATE_EXACT_THREE_PIN_ACTIVATION_CLAIM_DIAGNOSTIC_PROBE_DORMANT_BASE)
+    standard_cpwl_source_pe_thunk_module_diagnostic_iat_activation_static_only_admission_next_dormant_locale_integration_direct_guards_locale_admission_capture_diagnostic_baseline_inventory_admission_composite_source_first_dormant_gate_test_early_pins_diagnostics_separate_source_supervisor_nested_direct_gate_exact_three_pin_activation=standard_cpwl_source_pe_thunk_module_diagnostic_iat_activation_static_only_admission_next_dormant_locale_integration_direct_guards_locale_admission_capture_diagnostic_baseline_inventory_admission_composite_source_first_dormant_gate_test_early_pins_diagnostics_separate_source_supervisor_nested_direct_gate_exact_three_pin_activation_claim_diagnostic_probe_dormant or (parent==STANDARD_CPWL_SOURCE_PE_THUNK_MODULE_DIAGNOSTIC_IAT_ACTIVATION_STATIC_ONLY_ADMISSION_NEXT_DORMANT_LOCALE_INTEGRATION_DIRECT_GUARDS_LOCALE_ADMISSION_CAPTURE_DIAGNOSTIC_BASELINE_INVENTORY_ADMISSION_COMPOSITE_SOURCE_FIRST_DORMANT_GATE_TEST_EARLY_PINS_DIAGNOSTICS_SEPARATE_SOURCE_SUPERVISOR_NESTED_DIRECT_GATE_EXACT_THREE_PIN_ACTIVATION_BASE)
+    standard_cpwl_source_pe_thunk_module_diagnostic_iat_activation_static_only_admission_next_dormant_locale_integration_direct_guards_locale_admission_capture_diagnostic_baseline_inventory_admission_composite_source_first_dormant_gate_test_early_pins_diagnostics_separate_source_supervisor_nested_direct_gate=standard_cpwl_source_pe_thunk_module_diagnostic_iat_activation_static_only_admission_next_dormant_locale_integration_direct_guards_locale_admission_capture_diagnostic_baseline_inventory_admission_composite_source_first_dormant_gate_test_early_pins_diagnostics_separate_source_supervisor_nested_direct_gate_exact_three_pin_activation or (parent==STANDARD_CPWL_SOURCE_PE_THUNK_MODULE_DIAGNOSTIC_IAT_ACTIVATION_STATIC_ONLY_ADMISSION_NEXT_DORMANT_LOCALE_INTEGRATION_DIRECT_GUARDS_LOCALE_ADMISSION_CAPTURE_DIAGNOSTIC_BASELINE_INVENTORY_ADMISSION_COMPOSITE_SOURCE_FIRST_DORMANT_GATE_TEST_EARLY_PINS_DIAGNOSTICS_SEPARATE_SOURCE_SUPERVISOR_NESTED_DIRECT_GATE_BASE)
+    standard_cpwl_source_pe_thunk_module_diagnostic_iat_activation_static_only_admission_next_dormant_locale_integration_direct_guards_locale_admission_capture_diagnostic_baseline_inventory_admission_composite_source_first_dormant_gate_test_early_pins_diagnostics_separate_source_supervisor=standard_cpwl_source_pe_thunk_module_diagnostic_iat_activation_static_only_admission_next_dormant_locale_integration_direct_guards_locale_admission_capture_diagnostic_baseline_inventory_admission_composite_source_first_dormant_gate_test_early_pins_diagnostics_separate_source_supervisor_nested_direct_gate or (parent==STANDARD_CPWL_SOURCE_PE_THUNK_MODULE_DIAGNOSTIC_IAT_ACTIVATION_STATIC_ONLY_ADMISSION_NEXT_DORMANT_LOCALE_INTEGRATION_DIRECT_GUARDS_LOCALE_ADMISSION_CAPTURE_DIAGNOSTIC_BASELINE_INVENTORY_ADMISSION_COMPOSITE_SOURCE_FIRST_DORMANT_GATE_TEST_EARLY_PINS_DIAGNOSTICS_SEPARATE_SOURCE_SUPERVISOR_BASE)
+    standard_cpwl_source_pe_thunk_module_diagnostic_iat_activation_static_only_admission_next_dormant_locale_integration_direct_guards_locale_admission_capture_diagnostic_baseline_inventory_admission_composite_source_first_dormant_gate_test_early_pins_diagnostics=standard_cpwl_source_pe_thunk_module_diagnostic_iat_activation_static_only_admission_next_dormant_locale_integration_direct_guards_locale_admission_capture_diagnostic_baseline_inventory_admission_composite_source_first_dormant_gate_test_early_pins_diagnostics_separate_source_supervisor or (parent==STANDARD_CPWL_SOURCE_PE_THUNK_MODULE_DIAGNOSTIC_IAT_ACTIVATION_STATIC_ONLY_ADMISSION_NEXT_DORMANT_LOCALE_INTEGRATION_DIRECT_GUARDS_LOCALE_ADMISSION_CAPTURE_DIAGNOSTIC_BASELINE_INVENTORY_ADMISSION_COMPOSITE_SOURCE_FIRST_DORMANT_GATE_TEST_EARLY_PINS_DIAGNOSTICS_BASE)
+    standard_cpwl_source_pe_thunk_module_diagnostic_iat_activation_static_only_admission_next_dormant_locale_integration_direct_guards_locale_admission_capture_diagnostic_baseline_inventory_admission_composite_source_first_dormant_gate_test=standard_cpwl_source_pe_thunk_module_diagnostic_iat_activation_static_only_admission_next_dormant_locale_integration_direct_guards_locale_admission_capture_diagnostic_baseline_inventory_admission_composite_source_first_dormant_gate_test_early_pins_diagnostics or (parent==STANDARD_CPWL_SOURCE_PE_THUNK_MODULE_DIAGNOSTIC_IAT_ACTIVATION_STATIC_ONLY_ADMISSION_NEXT_DORMANT_LOCALE_INTEGRATION_DIRECT_GUARDS_LOCALE_ADMISSION_CAPTURE_DIAGNOSTIC_BASELINE_INVENTORY_ADMISSION_COMPOSITE_SOURCE_FIRST_DORMANT_GATE_TEST_BASE)
+    standard_cpwl_source_pe_thunk_module_diagnostic_iat_activation_static_only_admission_next_dormant_locale_integration_direct_guards_locale_admission_capture_diagnostic_baseline_inventory_admission_composite_source_first_dormant=standard_cpwl_source_pe_thunk_module_diagnostic_iat_activation_static_only_admission_next_dormant_locale_integration_direct_guards_locale_admission_capture_diagnostic_baseline_inventory_admission_composite_source_first_dormant_gate_test or (parent==STANDARD_CPWL_SOURCE_PE_THUNK_MODULE_DIAGNOSTIC_IAT_ACTIVATION_STATIC_ONLY_ADMISSION_NEXT_DORMANT_LOCALE_INTEGRATION_DIRECT_GUARDS_LOCALE_ADMISSION_CAPTURE_DIAGNOSTIC_BASELINE_INVENTORY_ADMISSION_COMPOSITE_SOURCE_FIRST_DORMANT_BASE)
+    standard_cpwl_source_pe_thunk_module_diagnostic_iat_activation_static_only_admission_next_dormant_locale_integration_direct_guards_locale_admission_capture_diagnostic_baseline_inventory_admission=standard_cpwl_source_pe_thunk_module_diagnostic_iat_activation_static_only_admission_next_dormant_locale_integration_direct_guards_locale_admission_capture_diagnostic_baseline_inventory_admission_composite_source_first_dormant or (parent==STANDARD_CPWL_SOURCE_PE_THUNK_MODULE_DIAGNOSTIC_IAT_ACTIVATION_STATIC_ONLY_ADMISSION_NEXT_DORMANT_LOCALE_INTEGRATION_DIRECT_GUARDS_LOCALE_ADMISSION_CAPTURE_DIAGNOSTIC_BASELINE_INVENTORY_ADMISSION_BASE)
+    standard_cpwl_source_pe_thunk_module_diagnostic_iat_activation_static_only_admission_next_dormant_locale_integration_direct_guards_locale_admission_capture_diagnostic_baseline_inventory=standard_cpwl_source_pe_thunk_module_diagnostic_iat_activation_static_only_admission_next_dormant_locale_integration_direct_guards_locale_admission_capture_diagnostic_baseline_inventory_admission or (parent==STANDARD_CPWL_SOURCE_PE_THUNK_MODULE_DIAGNOSTIC_IAT_ACTIVATION_STATIC_ONLY_ADMISSION_NEXT_DORMANT_LOCALE_INTEGRATION_DIRECT_GUARDS_LOCALE_ADMISSION_CAPTURE_DIAGNOSTIC_BASELINE_INVENTORY_BASE)
+    standard_cpwl_source_pe_thunk_module_diagnostic_iat_activation_static_only_admission_next_dormant_locale_integration_direct_guards_locale_admission_capture_diagnostic=standard_cpwl_source_pe_thunk_module_diagnostic_iat_activation_static_only_admission_next_dormant_locale_integration_direct_guards_locale_admission_capture_diagnostic_baseline_inventory or (parent==STANDARD_CPWL_SOURCE_PE_THUNK_MODULE_DIAGNOSTIC_IAT_ACTIVATION_STATIC_ONLY_ADMISSION_NEXT_DORMANT_LOCALE_INTEGRATION_DIRECT_GUARDS_LOCALE_ADMISSION_CAPTURE_DIAGNOSTIC_BASE)
+    standard_cpwl_source_pe_thunk_module_diagnostic_iat_activation_static_only_admission_next_dormant_locale_integration_direct_guards_locale_admission=standard_cpwl_source_pe_thunk_module_diagnostic_iat_activation_static_only_admission_next_dormant_locale_integration_direct_guards_locale_admission_capture_diagnostic or (parent==STANDARD_CPWL_SOURCE_PE_THUNK_MODULE_DIAGNOSTIC_IAT_ACTIVATION_STATIC_ONLY_ADMISSION_NEXT_DORMANT_LOCALE_INTEGRATION_DIRECT_GUARDS_LOCALE_ADMISSION_BASE)
+    standard_cpwl_source_pe_thunk_module_diagnostic_iat_activation_static_only_admission_next_dormant_locale_integration_direct_guards=standard_cpwl_source_pe_thunk_module_diagnostic_iat_activation_static_only_admission_next_dormant_locale_integration_direct_guards_locale_admission or (parent==STANDARD_CPWL_SOURCE_PE_THUNK_MODULE_DIAGNOSTIC_IAT_ACTIVATION_STATIC_ONLY_ADMISSION_NEXT_DORMANT_LOCALE_INTEGRATION_DIRECT_GUARDS_BASE)
+    standard_cpwl_source_pe_thunk_module_diagnostic_iat_activation_static_only_admission_next_dormant_locale_integration=standard_cpwl_source_pe_thunk_module_diagnostic_iat_activation_static_only_admission_next_dormant_locale_integration_direct_guards or (parent==STANDARD_CPWL_SOURCE_PE_THUNK_MODULE_DIAGNOSTIC_IAT_ACTIVATION_STATIC_ONLY_ADMISSION_NEXT_DORMANT_LOCALE_INTEGRATION_BASE)
+    standard_cpwl_source_pe_thunk_module_diagnostic_iat_activation_static_only_admission_next_dormant=standard_cpwl_source_pe_thunk_module_diagnostic_iat_activation_static_only_admission_next_dormant_locale_integration or (parent==STANDARD_CPWL_SOURCE_PE_THUNK_MODULE_DIAGNOSTIC_IAT_ACTIVATION_STATIC_ONLY_ADMISSION_NEXT_DORMANT_BASE)
+    standard_cpwl_source_pe_thunk_module_diagnostic_iat_activation_static_only_admission=standard_cpwl_source_pe_thunk_module_diagnostic_iat_activation_static_only_admission_next_dormant or (parent==STANDARD_CPWL_SOURCE_PE_THUNK_MODULE_DIAGNOSTIC_IAT_ACTIVATION_STATIC_ONLY_ADMISSION_BASE)
+    standard_cpwl_source_pe_thunk_module_diagnostic_iat_activation_static_only=standard_cpwl_source_pe_thunk_module_diagnostic_iat_activation_static_only_admission or (parent==STANDARD_CPWL_SOURCE_PE_THUNK_MODULE_DIAGNOSTIC_IAT_ACTIVATION_STATIC_ONLY_BASE)
+    standard_cpwl_source_pe_thunk_module_diagnostic_iat_activation=standard_cpwl_source_pe_thunk_module_diagnostic_iat_activation_static_only or (parent==STANDARD_CPWL_SOURCE_PE_THUNK_MODULE_DIAGNOSTIC_IAT_ACTIVATION_BASE)
+    standard_cpwl_source_pe_thunk_module_diagnostic_iat=standard_cpwl_source_pe_thunk_module_diagnostic_iat_activation or (parent==STANDARD_CPWL_SOURCE_PE_THUNK_MODULE_DIAGNOSTIC_IAT_BASE)
+    standard_cpwl_source_pe_thunk_module_diagnostic=standard_cpwl_source_pe_thunk_module_diagnostic_iat or (parent==STANDARD_CPWL_SOURCE_PE_THUNK_MODULE_DIAGNOSTIC_BASE)
+    standard_cpwl_source_pe_descriptor_activation=standard_cpwl_source_pe_thunk_module_diagnostic or (parent==STANDARD_CPWL_SOURCE_PE_DESCRIPTOR_ACTIVATION_BASE)
+    standard_cpwl_source_pe_descriptor_diagnostic=standard_cpwl_source_pe_descriptor_activation or (parent==STANDARD_CPWL_SOURCE_PE_DESCRIPTOR_DIAGNOSTIC_BASE)
+    standard_cpwl_source_first_activation=standard_cpwl_source_pe_descriptor_diagnostic or (parent==STANDARD_CPWL_SOURCE_FIRST_ACTIVATION_BASE)
+    standard_cpwl_source_first_strict=standard_cpwl_source_first_activation or (parent==STANDARD_CPWL_SOURCE_FIRST_STRICT_BASE)
+    standard_cpwl_source_first_preparation=standard_cpwl_source_first_strict or (parent==STANDARD_CPWL_SOURCE_FIRST_PREPARATION_BASE)
+    standard_cpwl_source_compile_diagnostic_activation=standard_cpwl_source_first_preparation or (parent==STANDARD_CPWL_SOURCE_COMPILE_DIAGNOSTIC_ACTIVATION_BASE)
+    standard_cpwl_source_compile_diagnostic_readback=standard_cpwl_source_compile_diagnostic_activation or (parent==STANDARD_CPWL_SOURCE_COMPILE_DIAGNOSTIC_READBACK_BASE)
+    standard_cpwl_source_compile_diagnostic=standard_cpwl_source_compile_diagnostic_readback or (parent==STANDARD_CPWL_SOURCE_COMPILE_DIAGNOSTIC_BASE)
+    standard_cpwl_standard_exitstack_fix=standard_cpwl_source_compile_diagnostic or (parent==STANDARD_CPWL_STANDARD_EXITSTACK_FIX_BASE)
+    standard_cpwl_current_map_ordinary_integrated=standard_cpwl_standard_exitstack_fix or (parent==STANDARD_CPWL_CURRENT_MAP_ORDINARY_INTEGRATED_BASE)
+    standard_cpwl_current_map_raw_path=standard_cpwl_current_map_ordinary_integrated or (parent==STANDARD_CPWL_CURRENT_MAP_RAW_PATH_BASE)
+    standard_cpwl_current_map_member_replay=standard_cpwl_current_map_raw_path or (parent==STANDARD_CPWL_CURRENT_MAP_MEMBER_REPLAY_BASE)
+    standard_cpwl_current_map_member_proof=standard_cpwl_current_map_member_replay or (parent==STANDARD_CPWL_CURRENT_MAP_MEMBER_PROOF_BASE)
+    standard_cpwl_link_format_link_export=standard_cpwl_current_map_member_proof or (parent==STANDARD_CPWL_LINK_FORMAT_LINK_EXPORT_BASE)
+    standard_cpwl_link_format_link_control=standard_cpwl_link_format_link_export or (parent==STANDARD_CPWL_LINK_FORMAT_LINK_CONTROL_BASE)
+    standard_cpwl_link_format_ucrt_free=standard_cpwl_link_format_link_control or (parent==STANDARD_CPWL_LINK_FORMAT_UCRT_FREE_BASE)
+    standard_cpwl_link_format_failed_diagnostic=standard_cpwl_link_format_ucrt_free or (parent==STANDARD_CPWL_LINK_FORMAT_FAILED_DIAGNOSTIC_BASE)
+    standard_cpwl_link_format_controlled_auxiliary=standard_cpwl_link_format_failed_diagnostic or (parent==STANDARD_CPWL_LINK_FORMAT_CONTROLLED_AUXILIARY_BASE)
+    standard_cpwl_link_format_residual_observation=standard_cpwl_link_format_controlled_auxiliary or (parent==STANDARD_CPWL_LINK_FORMAT_RESIDUAL_OBSERVATION_BASE)
+    standard_cpwl_link_format_residual_postcheck=standard_cpwl_link_format_residual_observation or (parent==STANDARD_CPWL_LINK_FORMAT_RESIDUAL_POSTCHECK_BASE)
+    standard_cpwl_link_format_residual_drain=standard_cpwl_link_format_residual_postcheck or (parent==STANDARD_CPWL_LINK_FORMAT_RESIDUAL_DRAIN_BASE)
+    standard_cpwl_link_format_command_capture=standard_cpwl_link_format_residual_drain or (parent==STANDARD_CPWL_LINK_FORMAT_COMMAND_CAPTURE_BASE)
+    standard_cpwl_link_format_lib_pin=standard_cpwl_link_format_command_capture or (parent==STANDARD_CPWL_LINK_FORMAT_LIB_PIN_BASE)
+    standard_cpwl_link_format_lib_observation=standard_cpwl_link_format_lib_pin or (parent==STANDARD_CPWL_LINK_FORMAT_LIB_OBSERVATION_BASE)
+    standard_cpwl_link_format_tool_diagnostic=standard_cpwl_link_format_lib_observation or (parent==STANDARD_CPWL_LINK_FORMAT_TOOL_DIAGNOSTIC_BASE)
+    standard_cpwl_link_format_activation=standard_cpwl_link_format_tool_diagnostic or (parent==STANDARD_CPWL_LINK_FORMAT_ACTIVATION_BASE)
+    standard_cpwl_link_format_postflight=standard_cpwl_link_format_activation or (parent==STANDARD_CPWL_LINK_FORMAT_POSTFLIGHT_BASE)
+    standard_cpwl_link_format_fixture=standard_cpwl_link_format_postflight or (parent==STANDARD_CPWL_LINK_FORMAT_FIXTURE_BASE)
+    standard_cpwl_native_mode_fix=standard_cpwl_link_format_fixture or (parent==STANDARD_CPWL_NATIVE_MODE_FIX_BASE)
+    standard_cpwl_native_activation=standard_cpwl_native_mode_fix or (parent==STANDARD_CPWL_NATIVE_ACTIVATION_BASE)
+    standard_cpwl_native_integrated=standard_cpwl_native_activation or (parent==STANDARD_CPWL_NATIVE_INTEGRATED_BASE)
+    standard_cpwl_native_layout=standard_cpwl_native_integrated or (parent==STANDARD_CPWL_NATIVE_LAYOUT_BASE)
+    standard_cpwl_native_plan=standard_cpwl_native_layout or (parent==STANDARD_CPWL_NATIVE_PLAN_BASE)
+    standard_cpwl_closure=standard_cpwl_native_plan or (parent==STANDARD_CPWL_CLOSURE_BASE)
+    standard_cpwl_defer=standard_cpwl_closure or (parent==STANDARD_CPWL_DEFER_BASE)
+    standard_cpwl_conhost=standard_cpwl_defer or (parent==STANDARD_CPWL_CONHOST_BASE)
+    standard_cpwl_entry=standard_cpwl_conhost or (parent==STANDARD_CPWL_ENTRY_BASE)
+    standard_cpwl_diagnostic=standard_cpwl_entry or (parent==STANDARD_CPWL_DIAGNOSTIC_BASE)
+    standard_cpwl_userenv=standard_cpwl_diagnostic or (parent==STANDARD_CPWL_USERENV_BASE)
+    standard_cpwl_material=standard_cpwl_userenv or (parent==STANDARD_CPWL_MATERIAL_BASE)
+    standard_cpwl_upload_test=standard_cpwl_material or (parent==STANDARD_CPWL_UPLOAD_TEST_BASE)
+    standard_cpwl_activation=standard_cpwl_upload_test or (parent==STANDARD_CPWL_ACTIVATION_BASE)
+    standard_cpwl_wipe=standard_cpwl_activation or (parent==STANDARD_CPWL_WIPE_BASE)
+    standard_cpwl=standard_cpwl_wipe or (parent==STANDARD_CPWL_BASE)
+    standard_job_counts=standard_cpwl or (parent==STANDARD_JOB_COUNTS_BASE)
+    standard_job_drain=standard_job_counts or (parent==STANDARD_JOB_DRAIN_BASE)
+    standard_job=standard_job_drain or (parent==STANDARD_JOB_BASE)
+    standard_ui=standard_job or (parent==STANDARD_UI_BASE)
+    standard_mapping=standard_ui or (parent==STANDARD_MAPPING_BASE)
+    standard_profile=standard_mapping or (parent==STANDARD_PROFILE_BASE)
+    standard_stdlib=standard_profile or (parent==STANDARD_STDLIB_BASE)
+    standard_hold=standard_stdlib or (parent==STANDARD_HOLD_BASE)
+    standard_lifecycle=standard_hold or (parent==STANDARD_LIFECYCLE_BASE)
+    standard_stage=standard_lifecycle or (parent==STANDARD_STAGE_BASE)
+    standard_material=standard_stage or (parent==STANDARD_MATERIAL_BASE)
+    standard_privilege=standard_material or (parent==STANDARD_PRIVILEGE_BASE)
+    standard_token=standard_privilege or (parent==STANDARD_TOKEN_BASE)
+    standard_provision=standard_token or (parent==STANDARD_PROVISION_BASE)
+    standard_membership=standard_provision or (parent==STANDARD_MEMBERSHIP_BASE)
+    standard_activation=standard_membership or (parent==STANDARD_ACTIVATION_BASE)
+    standard_user=standard_activation or (parent==STANDARD_USER_BASE)
+    baseline_station_matrix=standard_user or (parent==BASELINE_STATION_MATRIX_BASE)
+    baseline_station_mask=baseline_station_matrix or (parent==BASELINE_STATION_MASK_BASE)
+    baseline_owned_ui=baseline_station_mask or (parent==BASELINE_OWNED_UI_BASE)
+    baseline_prereq=baseline_owned_ui or (parent==BASELINE_PREREQ_BASE)
+    baseline_capture_diagnostic=baseline_prereq or (parent==BASELINE_CAPTURE_DIAGNOSTIC_BASE)
+    baseline_launch_diagnostic=baseline_capture_diagnostic or (parent==BASELINE_LAUNCH_DIAGNOSTIC_BASE)
+    baseline_canonical_test_fix=baseline_launch_diagnostic or (parent==BASELINE_CANONICAL_TEST_FIX_BASE)
+    baseline_env_test_fix=baseline_canonical_test_fix or (parent==BASELINE_ENV_TEST_FIX_BASE)
+    baseline_activation=baseline_env_test_fix or (parent==BASELINE_ACTIVATION_BASE)
+    baseline_only_recipe=baseline_activation or (parent==BASELINE_ONLY_BASE)
+    native_policy_prep=baseline_only_recipe or (parent==NATIVE_POLICY_PREP_BASE)
+    host_stable=native_policy_prep or (parent==HOST_STABLE_BASE)
+    host_fix=host_stable or (parent==HOST_FIX_BASE)
+    host=host_fix or (parent==HOST_BASE)
+    native=host or (parent==NATIVE_BASE)
+    v6=native or (head!=V6_PARENT and parent==V6_RECIPE_PARENT)
+    for path in set(COMBINED_SOURCE_FILES)|set(WIRE_MATERIAL_FILES)|({*V6_PATHS} if v6 else set())|({*NATIVE_PATHS} if native else set())|({*HOST_PATHS} if host else set())|({*HOST_FIX_PATHS} if host_fix else set())|({*HOST_STABLE_PATHS} if host_stable else set())|({*NATIVE_POLICY_PREP_PATHS} if native_policy_prep else set())|({*BASELINE_ONLY_PATHS} if baseline_only_recipe else set())|({*BASELINE_ACTIVATION_PATHS} if baseline_activation else set())|({*BASELINE_ENV_TEST_FIX_PATHS} if baseline_env_test_fix else set())|({*BASELINE_CANONICAL_TEST_FIX_PATHS} if baseline_canonical_test_fix else set())|({*BASELINE_LAUNCH_DIAGNOSTIC_PATHS} if baseline_launch_diagnostic else set())|({*BASELINE_CAPTURE_DIAGNOSTIC_PATHS} if baseline_capture_diagnostic else set())|({*BASELINE_PREREQ_PATHS} if baseline_prereq else set())|({*BASELINE_OWNED_UI_PATHS} if baseline_owned_ui else set())|({*BASELINE_STATION_MASK_PATHS} if baseline_station_mask else set())|({*BASELINE_STATION_MATRIX_PATHS} if baseline_station_matrix else set())|({*STANDARD_USER_PATHS} if standard_user else set())|({*STANDARD_ACTIVATION_PATHS} if standard_activation else set())|({*STANDARD_MEMBERSHIP_PATHS} if standard_membership else set())|({*STANDARD_PROVISION_PATHS} if standard_provision else set())|({*STANDARD_TOKEN_PATHS} if standard_token else set())|({*STANDARD_PRIVILEGE_PATHS} if standard_privilege else set())|({*STANDARD_MATERIAL_PATHS} if standard_material else set())|({*STANDARD_STAGE_PATHS} if standard_stage else set())|({*STANDARD_LIFECYCLE_PATHS} if standard_lifecycle else set())|({*STANDARD_HOLD_PATHS} if standard_hold else set())|({*STANDARD_STDLIB_PATHS} if standard_stdlib else set())|({*STANDARD_PROFILE_PATHS} if standard_profile else set())|({*STANDARD_MAPPING_PATHS} if standard_mapping else set())|({*STANDARD_UI_PATHS} if standard_ui else set())|({*STANDARD_JOB_PATHS} if standard_job else set())|({*STANDARD_JOB_DRAIN_PATHS} if standard_job_drain else set())|({*STANDARD_JOB_COUNTS_PATHS} if standard_job_counts else set())|({*STANDARD_CPWL_PATHS} if standard_cpwl else set())|({*STANDARD_CPWL_WIPE_PATHS} if standard_cpwl_wipe else set())|({*STANDARD_CPWL_ACTIVATION_PATHS} if standard_cpwl_activation else set())|({*STANDARD_CPWL_UPLOAD_TEST_PATHS} if standard_cpwl_upload_test else set())|({*STANDARD_CPWL_MATERIAL_PATHS} if standard_cpwl_material else set())|({*STANDARD_CPWL_USERENV_PATHS} if standard_cpwl_userenv else set())|({*STANDARD_CPWL_DIAGNOSTIC_PATHS} if standard_cpwl_diagnostic else set())|({*STANDARD_CPWL_ENTRY_PATHS} if standard_cpwl_entry else set())|({*STANDARD_CPWL_CONHOST_PATHS} if standard_cpwl_conhost else set())|({*STANDARD_CPWL_DEFER_PATHS} if standard_cpwl_defer else set())|({*STANDARD_CPWL_CLOSURE_PATHS} if standard_cpwl_closure else set())|({*STANDARD_CPWL_NATIVE_PLAN_PATHS} if standard_cpwl_native_plan else set())|({*STANDARD_CPWL_NATIVE_LAYOUT_PATHS} if standard_cpwl_native_layout else set())|({*STANDARD_CPWL_NATIVE_INTEGRATED_PATHS} if standard_cpwl_native_integrated else set())|({*STANDARD_CPWL_NATIVE_ACTIVATION_PATHS} if standard_cpwl_native_activation else set())|({*STANDARD_CPWL_NATIVE_MODE_FIX_PATHS} if standard_cpwl_native_mode_fix else set())|({*STANDARD_CPWL_LINK_FORMAT_FIXTURE_PATHS} if standard_cpwl_link_format_fixture else set())|({*STANDARD_CPWL_LINK_FORMAT_POSTFLIGHT_PATHS} if standard_cpwl_link_format_postflight else set())|({*STANDARD_CPWL_LINK_FORMAT_ACTIVATION_PATHS} if standard_cpwl_link_format_activation else set())|({*STANDARD_CPWL_LINK_FORMAT_TOOL_DIAGNOSTIC_PATHS} if standard_cpwl_link_format_tool_diagnostic else set())|({*STANDARD_CPWL_LINK_FORMAT_LIB_OBSERVATION_PATHS} if standard_cpwl_link_format_lib_observation else set())|({*STANDARD_CPWL_LINK_FORMAT_LIB_PIN_PATHS} if standard_cpwl_link_format_lib_pin else set())|({*STANDARD_CPWL_LINK_FORMAT_COMMAND_CAPTURE_PATHS} if standard_cpwl_link_format_command_capture else set())|({*STANDARD_CPWL_LINK_FORMAT_RESIDUAL_DRAIN_PATHS} if standard_cpwl_link_format_residual_drain else set())|({*STANDARD_CPWL_LINK_FORMAT_RESIDUAL_POSTCHECK_PATHS} if standard_cpwl_link_format_residual_postcheck else set())|({*STANDARD_CPWL_LINK_FORMAT_RESIDUAL_OBSERVATION_PATHS} if standard_cpwl_link_format_residual_observation else set())|({*STANDARD_CPWL_LINK_FORMAT_CONTROLLED_AUXILIARY_PATHS} if standard_cpwl_link_format_controlled_auxiliary else set())|({*STANDARD_CPWL_LINK_FORMAT_FAILED_DIAGNOSTIC_PATHS} if standard_cpwl_link_format_failed_diagnostic else set())|({*STANDARD_CPWL_LINK_FORMAT_UCRT_FREE_PATHS} if standard_cpwl_link_format_ucrt_free else set())|({*STANDARD_CPWL_LINK_FORMAT_LINK_CONTROL_PATHS} if standard_cpwl_link_format_link_control else set())|({*STANDARD_CPWL_LINK_FORMAT_LINK_EXPORT_PATHS} if standard_cpwl_link_format_link_export else set())|({*STANDARD_CPWL_CURRENT_MAP_MEMBER_PROOF_PATHS} if standard_cpwl_current_map_member_proof else set())|({*STANDARD_CPWL_CURRENT_MAP_MEMBER_REPLAY_PATHS} if standard_cpwl_current_map_member_replay else set())|({*STANDARD_CPWL_CURRENT_MAP_RAW_PATH_PATHS} if standard_cpwl_current_map_raw_path else set())|({*STANDARD_CPWL_CURRENT_MAP_ORDINARY_INTEGRATED_PATHS} if standard_cpwl_current_map_ordinary_integrated else set())|({*STANDARD_CPWL_STANDARD_EXITSTACK_FIX_PATHS} if standard_cpwl_standard_exitstack_fix else set())|({*STANDARD_CPWL_SOURCE_COMPILE_DIAGNOSTIC_PATHS} if standard_cpwl_source_compile_diagnostic else set())|({*STANDARD_CPWL_SOURCE_COMPILE_DIAGNOSTIC_READBACK_PATHS} if standard_cpwl_source_compile_diagnostic_readback else set())|({*STANDARD_CPWL_SOURCE_COMPILE_DIAGNOSTIC_ACTIVATION_PATHS} if standard_cpwl_source_compile_diagnostic_activation else set())|({*STANDARD_CPWL_SOURCE_FIRST_PREPARATION_PATHS} if standard_cpwl_source_first_preparation else set())|({*STANDARD_CPWL_SOURCE_FIRST_STRICT_PATHS} if standard_cpwl_source_first_strict else set())|({*STANDARD_CPWL_SOURCE_FIRST_ACTIVATION_PATHS} if standard_cpwl_source_first_activation else set())|({*STANDARD_CPWL_SOURCE_PE_DESCRIPTOR_DIAGNOSTIC_PATHS} if standard_cpwl_source_pe_descriptor_diagnostic else set())|({*STANDARD_CPWL_SOURCE_PE_DESCRIPTOR_ACTIVATION_PATHS} if standard_cpwl_source_pe_descriptor_activation else set())|({*STANDARD_CPWL_SOURCE_PE_THUNK_MODULE_DIAGNOSTIC_PATHS} if standard_cpwl_source_pe_thunk_module_diagnostic else set())|({*STANDARD_CPWL_SOURCE_PE_THUNK_MODULE_DIAGNOSTIC_IAT_PATHS} if standard_cpwl_source_pe_thunk_module_diagnostic_iat else set())|({*STANDARD_CPWL_SOURCE_PE_THUNK_MODULE_DIAGNOSTIC_IAT_ACTIVATION_PATHS} if standard_cpwl_source_pe_thunk_module_diagnostic_iat_activation else set())|({*STANDARD_CPWL_SOURCE_PE_THUNK_MODULE_DIAGNOSTIC_IAT_ACTIVATION_STATIC_ONLY_PATHS} if standard_cpwl_source_pe_thunk_module_diagnostic_iat_activation_static_only else set())|({*STANDARD_CPWL_SOURCE_PE_THUNK_MODULE_DIAGNOSTIC_IAT_ACTIVATION_STATIC_ONLY_ADMISSION_PATHS} if standard_cpwl_source_pe_thunk_module_diagnostic_iat_activation_static_only_admission else set())|({*STANDARD_CPWL_SOURCE_PE_THUNK_MODULE_DIAGNOSTIC_IAT_ACTIVATION_STATIC_ONLY_ADMISSION_NEXT_DORMANT_PATHS} if standard_cpwl_source_pe_thunk_module_diagnostic_iat_activation_static_only_admission_next_dormant else set())|({*STANDARD_CPWL_SOURCE_PE_THUNK_MODULE_DIAGNOSTIC_IAT_ACTIVATION_STATIC_ONLY_ADMISSION_NEXT_DORMANT_LOCALE_INTEGRATION_PATHS} if standard_cpwl_source_pe_thunk_module_diagnostic_iat_activation_static_only_admission_next_dormant_locale_integration else set())|({*STANDARD_CPWL_SOURCE_PE_THUNK_MODULE_DIAGNOSTIC_IAT_ACTIVATION_STATIC_ONLY_ADMISSION_NEXT_DORMANT_LOCALE_INTEGRATION_DIRECT_GUARDS_PATHS} if standard_cpwl_source_pe_thunk_module_diagnostic_iat_activation_static_only_admission_next_dormant_locale_integration_direct_guards else set())|({*STANDARD_CPWL_SOURCE_PE_THUNK_MODULE_DIAGNOSTIC_IAT_ACTIVATION_STATIC_ONLY_ADMISSION_NEXT_DORMANT_LOCALE_INTEGRATION_DIRECT_GUARDS_LOCALE_ADMISSION_PATHS} if standard_cpwl_source_pe_thunk_module_diagnostic_iat_activation_static_only_admission_next_dormant_locale_integration_direct_guards_locale_admission else set())|({*STANDARD_CPWL_SOURCE_PE_THUNK_MODULE_DIAGNOSTIC_IAT_ACTIVATION_STATIC_ONLY_ADMISSION_NEXT_DORMANT_LOCALE_INTEGRATION_DIRECT_GUARDS_LOCALE_ADMISSION_CAPTURE_DIAGNOSTIC_PATHS} if standard_cpwl_source_pe_thunk_module_diagnostic_iat_activation_static_only_admission_next_dormant_locale_integration_direct_guards_locale_admission_capture_diagnostic else set())|({*STANDARD_CPWL_SOURCE_PE_THUNK_MODULE_DIAGNOSTIC_IAT_ACTIVATION_STATIC_ONLY_ADMISSION_NEXT_DORMANT_LOCALE_INTEGRATION_DIRECT_GUARDS_LOCALE_ADMISSION_CAPTURE_DIAGNOSTIC_BASELINE_INVENTORY_PATHS} if standard_cpwl_source_pe_thunk_module_diagnostic_iat_activation_static_only_admission_next_dormant_locale_integration_direct_guards_locale_admission_capture_diagnostic_baseline_inventory else set())|({*STANDARD_CPWL_SOURCE_PE_THUNK_MODULE_DIAGNOSTIC_IAT_ACTIVATION_STATIC_ONLY_ADMISSION_NEXT_DORMANT_LOCALE_INTEGRATION_DIRECT_GUARDS_LOCALE_ADMISSION_CAPTURE_DIAGNOSTIC_BASELINE_INVENTORY_ADMISSION_PATHS} if standard_cpwl_source_pe_thunk_module_diagnostic_iat_activation_static_only_admission_next_dormant_locale_integration_direct_guards_locale_admission_capture_diagnostic_baseline_inventory_admission else set())|({*STANDARD_CPWL_SOURCE_PE_THUNK_MODULE_DIAGNOSTIC_IAT_ACTIVATION_STATIC_ONLY_ADMISSION_NEXT_DORMANT_LOCALE_INTEGRATION_DIRECT_GUARDS_LOCALE_ADMISSION_CAPTURE_DIAGNOSTIC_BASELINE_INVENTORY_ADMISSION_COMPOSITE_SOURCE_FIRST_DORMANT_PATHS} if standard_cpwl_source_pe_thunk_module_diagnostic_iat_activation_static_only_admission_next_dormant_locale_integration_direct_guards_locale_admission_capture_diagnostic_baseline_inventory_admission_composite_source_first_dormant else set())|({*STANDARD_CPWL_SOURCE_PE_THUNK_MODULE_DIAGNOSTIC_IAT_ACTIVATION_STATIC_ONLY_ADMISSION_NEXT_DORMANT_LOCALE_INTEGRATION_DIRECT_GUARDS_LOCALE_ADMISSION_CAPTURE_DIAGNOSTIC_BASELINE_INVENTORY_ADMISSION_COMPOSITE_SOURCE_FIRST_DORMANT_GATE_TEST_PATHS} if standard_cpwl_source_pe_thunk_module_diagnostic_iat_activation_static_only_admission_next_dormant_locale_integration_direct_guards_locale_admission_capture_diagnostic_baseline_inventory_admission_composite_source_first_dormant_gate_test else set())|({*STANDARD_CPWL_SOURCE_PE_THUNK_MODULE_DIAGNOSTIC_IAT_ACTIVATION_STATIC_ONLY_ADMISSION_NEXT_DORMANT_LOCALE_INTEGRATION_DIRECT_GUARDS_LOCALE_ADMISSION_CAPTURE_DIAGNOSTIC_BASELINE_INVENTORY_ADMISSION_COMPOSITE_SOURCE_FIRST_DORMANT_GATE_TEST_EARLY_PINS_DIAGNOSTICS_PATHS} if standard_cpwl_source_pe_thunk_module_diagnostic_iat_activation_static_only_admission_next_dormant_locale_integration_direct_guards_locale_admission_capture_diagnostic_baseline_inventory_admission_composite_source_first_dormant_gate_test_early_pins_diagnostics else set())|({*STANDARD_CPWL_SOURCE_PE_THUNK_MODULE_DIAGNOSTIC_IAT_ACTIVATION_STATIC_ONLY_ADMISSION_NEXT_DORMANT_LOCALE_INTEGRATION_DIRECT_GUARDS_LOCALE_ADMISSION_CAPTURE_DIAGNOSTIC_BASELINE_INVENTORY_ADMISSION_COMPOSITE_SOURCE_FIRST_DORMANT_GATE_TEST_EARLY_PINS_DIAGNOSTICS_SEPARATE_SOURCE_SUPERVISOR_PATHS} if standard_cpwl_source_pe_thunk_module_diagnostic_iat_activation_static_only_admission_next_dormant_locale_integration_direct_guards_locale_admission_capture_diagnostic_baseline_inventory_admission_composite_source_first_dormant_gate_test_early_pins_diagnostics_separate_source_supervisor else set())|({*STANDARD_CPWL_SOURCE_PE_THUNK_MODULE_DIAGNOSTIC_IAT_ACTIVATION_STATIC_ONLY_ADMISSION_NEXT_DORMANT_LOCALE_INTEGRATION_DIRECT_GUARDS_LOCALE_ADMISSION_CAPTURE_DIAGNOSTIC_BASELINE_INVENTORY_ADMISSION_COMPOSITE_SOURCE_FIRST_DORMANT_GATE_TEST_EARLY_PINS_DIAGNOSTICS_SEPARATE_SOURCE_SUPERVISOR_NESTED_DIRECT_GATE_PATHS} if standard_cpwl_source_pe_thunk_module_diagnostic_iat_activation_static_only_admission_next_dormant_locale_integration_direct_guards_locale_admission_capture_diagnostic_baseline_inventory_admission_composite_source_first_dormant_gate_test_early_pins_diagnostics_separate_source_supervisor_nested_direct_gate else set())|({*STANDARD_CPWL_SOURCE_PE_THUNK_MODULE_DIAGNOSTIC_IAT_ACTIVATION_STATIC_ONLY_ADMISSION_NEXT_DORMANT_LOCALE_INTEGRATION_DIRECT_GUARDS_LOCALE_ADMISSION_CAPTURE_DIAGNOSTIC_BASELINE_INVENTORY_ADMISSION_COMPOSITE_SOURCE_FIRST_DORMANT_GATE_TEST_EARLY_PINS_DIAGNOSTICS_SEPARATE_SOURCE_SUPERVISOR_NESTED_DIRECT_GATE_EXACT_THREE_PIN_ACTIVATION_PATHS} if standard_cpwl_source_pe_thunk_module_diagnostic_iat_activation_static_only_admission_next_dormant_locale_integration_direct_guards_locale_admission_capture_diagnostic_baseline_inventory_admission_composite_source_first_dormant_gate_test_early_pins_diagnostics_separate_source_supervisor_nested_direct_gate_exact_three_pin_activation else set())|({*STANDARD_CPWL_SOURCE_PE_THUNK_MODULE_DIAGNOSTIC_IAT_ACTIVATION_STATIC_ONLY_ADMISSION_NEXT_DORMANT_LOCALE_INTEGRATION_DIRECT_GUARDS_LOCALE_ADMISSION_CAPTURE_DIAGNOSTIC_BASELINE_INVENTORY_ADMISSION_COMPOSITE_SOURCE_FIRST_DORMANT_GATE_TEST_EARLY_PINS_DIAGNOSTICS_SEPARATE_SOURCE_SUPERVISOR_NESTED_DIRECT_GATE_EXACT_THREE_PIN_ACTIVATION_CLAIM_DIAGNOSTIC_PROBE_DORMANT_PATHS} if standard_cpwl_source_pe_thunk_module_diagnostic_iat_activation_static_only_admission_next_dormant_locale_integration_direct_guards_locale_admission_capture_diagnostic_baseline_inventory_admission_composite_source_first_dormant_gate_test_early_pins_diagnostics_separate_source_supervisor_nested_direct_gate_exact_three_pin_activation_claim_diagnostic_probe_dormant else set())|({*STANDARD_CPWL_SOURCE_PE_THUNK_MODULE_DIAGNOSTIC_IAT_ACTIVATION_STATIC_ONLY_ADMISSION_NEXT_DORMANT_LOCALE_INTEGRATION_DIRECT_GUARDS_LOCALE_ADMISSION_CAPTURE_DIAGNOSTIC_BASELINE_INVENTORY_ADMISSION_COMPOSITE_SOURCE_FIRST_DORMANT_GATE_TEST_EARLY_PINS_DIAGNOSTICS_SEPARATE_SOURCE_SUPERVISOR_NESTED_DIRECT_GATE_EXACT_THREE_PIN_ACTIVATION_CLAIM_DIAGNOSTIC_PROBE_DORMANT_RESTORE_PRIMARY_AND_PROBE_TESTS_PATHS} if standard_cpwl_source_pe_thunk_module_diagnostic_iat_activation_static_only_admission_next_dormant_locale_integration_direct_guards_locale_admission_capture_diagnostic_baseline_inventory_admission_composite_source_first_dormant_gate_test_early_pins_diagnostics_separate_source_supervisor_nested_direct_gate_exact_three_pin_activation_claim_diagnostic_probe_dormant_restore_primary_and_probe_tests else set())|{"rillframe-dist/observe-windows-0111-producer.py","rillframe-dist/test-windows-0111-producer-observation.py"}|({*FULLPATH_DORMANT_PATHS} if fullpath_dormant else set())|({*FULLPATH_DORMANT_DUAL_PROBE_ADMISSION_PATHS} if fullpath_dormant_dual_probe_admission else set())|({*COMPOSITE_SELF_PRIMARY_PATHS} if composite_self_primary else set())|({*SELF_PRIMARY_ROOT_BIND_PATHS} if self_primary_root_bind else set())|({*SELF_PRIMARY_DIAGNOSTIC_ADMISSION_PATHS} if self_primary_diagnostic_admission else set())|({*TINY_FULLPATH_PRELAUNCH_DORMANT_PATHS} if tiny_fullpath_prelaunch_dormant else set())|({*TINY_FULLPATH_PRELAUNCH_ACTIVATION_PATHS} if tiny_fullpath_prelaunch_activation else set())|({*FOREIGN_SELF_PRIMARY_CENSUS_DORMANT_PATHS} if foreign_self_primary_census_dormant else set())|({*FOREIGN_CENSUS_HISTORICAL_TESTS_PATHS} if foreign_census_historical_tests else set())|({*A_SELF_PRIMARY_PREREAD_DORMANT_PATHS} if a_self_primary_preread_dormant else set())|({*CURRENT_NOTICE_MATERIALIZATION_DORMANT_PATHS} if current_notice_materialization_dormant else set())|({*A_PREREAD_ACTUAL_STATUS_TEST_PATHS} if a_preread_actual_status_test else set())|({*A_SELF_PREREAD_DIAGNOSTIC_ACTIVATION_PATHS} if a_self_preread_diagnostic_activation else set())|({*DUAL_DIAGNOSTIC_POSTSOURCE_PENDING_PATHS} if dual_diagnostic_postsource_pending else set())|({*DUAL_DIAGNOSTIC_SEPARATE_PUBLICATION_PATHS} if dual_diagnostic_separate_publication else set())|({*A_FINITE_EXIT_FALLBACK_PATHS} if a_finite_exit_fallback else set())|({*A_FINITE_EXIT_ONLY_ADMISSION_PATHS} if a_finite_exit_only_admission else set())|({*A_LOCALE_BOUNDARY_DORMANT_PATHS} if a_locale_boundary_dormant else set())|({*A_LOCALE_BOUNDARY_GATE_DORMANT_PATHS} if a_locale_boundary_gate_dormant else set())|({*A_LOCALE_BOUNDARY_ONLY_ADMISSION_PATHS} if a_locale_boundary_only_admission else set())|({*A_LOCALE_PHASE_BASELINE_DORMANT_PATHS} if a_locale_phase_baseline_dormant else set())|({*IMPORTED_PRODUCT_ROOT_ROUTE_PATHS} if imported_product_root_route else set())|({*A_LOCALE_PHASE_BASELINE_ONLY_ADMISSION_PATHS} if a_locale_phase_baseline_only_admission else set())|({*PRODUCT_INITIAL_ENV_TEST_FIX_PATHS} if product_initial_env_test_fix else set())|({*A_COMPOSITE_CAPTURE_BUDGET_DORMANT_PATHS} if a_composite_capture_budget_dormant else set())|({*A_COMPOSITE_CAPTURE_BUDGET_ACTIVE_PATHS} if a_composite_capture_budget_active else set())|({*A_COMPOSITE_OUTER_FINALIZATION_DORMANT_PATHS} if a_composite_outer_finalization_dormant else set())|({*A_COMPOSITE_OUTER_FINALIZATION_ACTIVE_PATHS} if a_composite_outer_finalization_active else set())|({*SOURCE_FIRST_GIT_CORE_OVERLAY_DORMANT_PATHS} if source_first_git_core_overlay_dormant else set())|({*STANDARD_LAYOUT_OUTER_DORMANT_PATHS} if standard_layout_outer_dormant else set())|({*HOST_GIT_CORE_OBSERVATION_DORMANT_PATHS} if host_git_core_observation_dormant else set())|({*HOST_PRODUCT_ROLE_UNION_DORMANT_PATHS} if host_product_role_union_dormant else set())|({*ORDINARY_COMPOSITE_BOUNDARY_DORMANT_PATHS} if ordinary_composite_boundary_dormant else set())|({*HOST_ONLY_ORDINARY_ACTIVATION_PATHS} if host_only_ordinary_activation else set())|({*IMMUTABLE_PARENT_PERFORMANCE_PATHS} if immutable_parent_performance else set()):
         raw=subprocess.check_output(["git","show",head+":"+path],cwd=ROOT,timeout=30)
         need(digest((ROOT/path).read_bytes().replace(b"\r\n",b"\n"))==digest(raw.replace(b"\r\n",b"\n")),"Combined tracked working source differs")
     need(not run(["git", "status", "--porcelain", "--untracked-files=all"]), "Candidate checkout not clean")

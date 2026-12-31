@@ -24,6 +24,37 @@ ENV = dict(GITHUB_ACTIONS="true", RUNNER_ENVIRONMENT="github-hosted", RUNNER_OS=
 
 
 class Producer(unittest.TestCase):
+    def test_immutable_parent_authenticated_first_parent_and_rejected_object_bytes(self):
+        import hashlib
+        g=M["immutable_parent"].__globals__
+        a,b=b"a"*40,b"b"*40
+        raw=b"tree "+b"c"*40+b"\nparent "+a+b"\nparent "+b+b"\nauthor Test <t@example.invalid> 1 +0000\ncommitter Test <t@example.invalid> 1 +0000\n\nmessage\n"
+        oid=lambda r:hashlib.sha1(b"commit "+str(len(r)).encode()+b"\0"+r).hexdigest()
+        with patch.object(g["subprocess"],"check_output",return_value=raw) as call:
+            self.assertEqual(M["immutable_parent"](oid(raw)),a.decode())
+            call.assert_called_once_with(["git","--no-replace-objects","cat-file","commit",oid(raw)],cwd=M["ROOT"],timeout=30)
+            with self.assertRaisesRegex(ValueError,"identity differs"):M["immutable_parent"]("0"*40)
+        for broken in (raw.replace(b"parent "+a,b"parent invalid"), raw.replace(b"parent "+a+b"\nparent "+b+b"\n", b""), raw.replace(b"\n\n",b"\n",1)):
+            with patch.object(g["subprocess"],"check_output",return_value=broken):
+                with self.assertRaises(ValueError):M["immutable_parent"](oid(broken))
+
+    def test_immutable_parent_ignores_real_disposable_git_replace(self):
+        import os,subprocess
+        env={k:v for k,v in os.environ.items() if not k.startswith("GIT_")}
+        with tempfile.TemporaryDirectory(prefix="rf-immutable-parent-test-") as tmp:
+            root=pathlib.Path(tmp)
+            def git(*args,raw=None):return subprocess.check_output(["git",*args],cwd=root,env=env,input=raw).decode().strip()
+            git("init","--quiet");tree=git("mktree",raw=b"")
+            def commit(*parents,raw):return git("-c","user.name=Fixture","-c","user.email=fixture@example.invalid","commit-tree",tree,*parents,raw=raw)
+            a=commit(raw=b"a\n");b=commit(raw=b"b\n");c=commit("-p",a,"-p",b,raw=b"merge\n");replacement=commit("-p",b,raw=b"replacement\n")
+            git("replace",c,replacement)
+            self.assertEqual(git("rev-parse",c+"^"),b)
+            with patch.dict(os.environ,env,clear=True),patch.dict(M["immutable_parent"].__globals__,{"ROOT":root}):
+                self.assertEqual(M["immutable_parent"](c),a)
+                self.assertEqual(git("--no-replace-objects","rev-parse",c+"^"),a)
+            # A wrong-object result (including a corrupt/forged alternate) is
+            # already denied by the real helper's Git-framing hash check.
+
     def test_exact_hosted_identity(self):
         good = M["hosted_identity"](ENV, SHA, TREE)
         self.assertEqual(good["validatedSourceRevision"], M["SOURCE"])

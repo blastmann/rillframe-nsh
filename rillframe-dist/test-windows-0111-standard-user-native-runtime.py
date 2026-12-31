@@ -39,6 +39,8 @@ def unadmitted_run_path(path,*args,**kwargs):
     return REAL_RUN_PATH(path,*args,**kwargs)
 class Tests(unittest.TestCase):
     def setUp(self):
+        # These are old native pure fixtures, not the exclusive locale mode.
+        mode=patch.dict(os.environ,{"RF_STANDARD_USER_LOCALE_LOADER_PROBE_0111":"false"});mode.start();self.addCleanup(mode.stop)
         self.pins=N["layout_pins"]();old=HIST["runtimeManifest"]["modules"];self.actual=[old[i] for i in HIST["childProof"]["moduleSubset"]["indexes"]]
         self.mapped=[r for r in self.actual if r!=N["LOCAL_VC"]]+[N["SYSTEM_VC"]]
     def test_exact_actual_collision_no_general_waiver(self):
@@ -168,7 +170,7 @@ class Tests(unittest.TestCase):
         G["require_context"](base)
         with patch.object(ctypes,"WinDLL",side_effect=AssertionError("no actual API"),create=True) as api,patch.object(subprocess,"Popen",side_effect=AssertionError("no actual spawn")) as spawn:
             self.assertEqual(N["require_admission"](base),N["native_policy"]())
-            self.assertEqual(G["require_native_admission"](base)["scope"],"windows-0111-hosted-standard-user-cpwl-harmless-preflight-only")
+            with self.assertRaises(ValueError):G["require_native_admission"](base)
             api.assert_not_called();spawn.assert_not_called()
         for k in ("RF_NATIVE_0111","RF_NATIVE_BASELINE_0111","RF_NATIVE_HOST_0111","RF_STANDARD_USER_CPWL_0111","RF_STANDARD_USER_PREFLIGHT_0111"):
             with self.assertRaises(ValueError):G["require_context"]({**base,k:"true"})
@@ -183,8 +185,10 @@ class Tests(unittest.TestCase):
                 with self.assertRaises(ValueError):G["validate_child_profile_mode"](env,a,b)
         with self.assertRaises(ValueError):G["validate_child_profile_mode"](default,False,False)
         with patch.object(ctypes,"WinDLL",side_effect=AssertionError("no actual API"),create=True) as api,patch.object(subprocess,"Popen",side_effect=AssertionError("no actual spawn")) as spawn:
-            self.assertEqual(G["require_cpwl_compatible_admission"](base),G["require_native_admission"](base))
-            self.assertEqual(G["require_cpwl_compatible_admission"](old),G["require_cpwl_admission"](old))
+            # Old current source hash intentionally no longer matches the
+            # immutable CPWL proposal; no native/old scope may reuse it.
+            for env in (base,old):
+                with self.assertRaises(ValueError):G["require_cpwl_compatible_admission"](env)
             for env in (retired,default,{**base,"RF_STANDARD_USER_CPWL_0111":"true"}):
                 with self.assertRaises(ValueError):G["require_cpwl_compatible_admission"](env)
             # Direct helper call sites fail before any Win32 call if no exact

@@ -91,6 +91,7 @@ def preload_fixture_source():
     import argparse
     parser=argparse.ArgumentParser(add_help=False);parser.add_argument("fixture");need(parser.parse_args(["generic"]).fixture=="generic")
 def execute_foreign_fixture(case,candidate,bundle,module,expected_handle,claim):
+    need(os.environ.get("RF_STANDARD_USER_LOCALE_LOADER_PROBE_0111","false")=="false")
     require_admission()
     need(case==claim["case"] and case in CASES and type(expected_handle) is int and expected_handle>0 and module._handle==expected_handle and Path(module._name)==candidate)
     output=U["BoundedFixtureText"]();err=U["BoundedFixtureText"]()
@@ -159,6 +160,7 @@ def validate_ordinary_stage_proof(row):
     return row
 
 def actual_ordinary_stage_access(api,token,work,expected_files,stack):
+    need(os.environ.get("RF_STANDARD_USER_LOCALE_LOADER_PROBE_0111","false")=="false")
     require_admission();rt=runtime();R=runpy.run_path(str(HERE/"windows-0111-restricted-access-observation.py"));probe=U["StartupAPIs"](api,R)
     paths=stage_file_paths(U["canonical"](work));need(set(expected_files)==OWNED_FILES and 0<len(work.parents)<=16)
     paths.update({"external-parent-"+str(i):p for i,p in enumerate(work.parents)})

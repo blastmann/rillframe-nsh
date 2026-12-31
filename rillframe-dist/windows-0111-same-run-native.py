@@ -176,6 +176,7 @@ def exclusive_json(path,value):
     with Path(path).open("xb") as f:f.write(canonical(value))
 
 def require_standard_source_policy(policy,plan):
+    need(os.environ.get("RF_STANDARD_USER_LOCALE_LOADER_PROBE_0111","false")=="false", "Separate locale loader cannot run source fixtures")
     # Distinct dormant standard-user owner admission; never reactivate the
     # historical restricted owner pin or treat old restricted baseline as pass.
     N=runpy.run_path(str(HERE/"windows-0111-standard-user-native-runtime.py"));approved=N["require_admission"]();N["require_current_map"](plan)

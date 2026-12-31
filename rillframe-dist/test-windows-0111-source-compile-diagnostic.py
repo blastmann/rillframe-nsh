@@ -329,16 +329,20 @@ class Tests(unittest.TestCase):
             for fake,inv,token,clock in ((Fake(released=False),lambda:{"exact":1},lambda:True,lambda:0),(Fake(),iter((1,2)).__next__,lambda:True,lambda:0),(Fake(),lambda:1,lambda:True,iter((0,31)).__next__)):
                 with self.assertRaises(ValueError):run(fake,inv,token,clock)
     def test_locale_mode_excludes_all_product_and_foreign(self):
+        import os
         L=runpy.run_path(str(H/"windows-0111-source-locale-loader-probe.py"));env={"RF_STANDARD_USER_LOCALE_LOADER_PROBE_0111":"true","RF_STANDARD_USER_NATIVE_0111":"false"}
         with self.assertRaises(ValueError):L["require_admission"](env)
         with patch.dict(L["require_admission"].__globals__,{"POLICY_SHA256":L["sha"](L["canonical"](L["policy"]())),"G":{**L["G"],"require_context":lambda env:None}}):
             L["require_admission"](env)
             with self.assertRaises(ValueError):L["require_admission"](env,internal=True)
-            for k in D["OTHERS"]:
+            for k in (*D["OTHERS"],D["MODE"]):
                 if k==L["MODE"]:continue
                 with self.assertRaises(ValueError):L["require_admission"]({**env,k:"true"})
             L["require_admission"]({**env,"RF_STANDARD_USER_NATIVE_0111":"true"},internal=True)
         with self.assertRaises(ValueError):O["dispatch_options"](env)
+        with patch.dict(os.environ,env,clear=True):
+            for fn,args in ((L["N"]["execute_foreign_fixture"],(None,)*6),(L["N"]["actual_ordinary_stage_access"],(None,)*5),(D["M"]["require_standard_source_policy"],(None,None))):
+                with self.assertRaises(ValueError):fn(*args)
         workflow=(H.parent/".github/workflows/rillframe-windows-desktop-release-r2.yml").read_text()
         self.assertIn("observe_0111_locale_loader_probe:",workflow)
         self.assertIn("windows-0111-standard-user-native-caller.py locale",workflow)

@@ -558,7 +558,10 @@ class Producer(unittest.TestCase):
         self.assertNotIn("nsh_platform_windows.dll", workflow)
         for name in M["EVIDENCE_NAMES"] | {"SHA256SUMS"}:
             self.assertIn("/evidence/" + name, workflow)
-        self.assertEqual(workflow.count("actions/upload-artifact@"), 12)
+        self.assertEqual(workflow.count("actions/upload-artifact@"), 13)
+        self.assertEqual(workflow.count("/nsh-0111-locale-loader-${{ github.run_id }}/locale-loader.json"),1)
+        self.assertNotIn("/nsh-0111-locale-loader-/**",workflow)
+        self.assertIn("steps.locale_loader.outputs.locale_evidence_ready == 'true'",workflow)
         self.assertEqual(workflow.count("/standard-user-preflight.json"),0)
         self.assertEqual(workflow.count("/standard-user-cpwl-preflight.json"),1)
         self.assertIn("observe_0111_standard_user_cpwl:",workflow)

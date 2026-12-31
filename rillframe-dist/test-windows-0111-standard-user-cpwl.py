@@ -24,7 +24,8 @@ class Tests(unittest.TestCase):
     def test_explicit_cpwl_shared_gate_no_retired_route(self):
         e={"RF_STANDARD_USER_PREFLIGHT_0111":"false","RF_STANDARD_USER_CPWL_0111":"true","RF_NATIVE_HOST_0111":"false","RF_NATIVE_0111":"false","RF_NATIVE_BASELINE_0111":"false","GITHUB_ACTIONS":"true","RUNNER_ENVIRONMENT":"github-hosted","RUNNER_OS":"Windows","GITHUB_REPOSITORY":G["REPO"],"GITHUB_EVENT_NAME":"workflow_dispatch","GITHUB_RUN_ATTEMPT":"1","GITHUB_REF":G["REF"],"GITHUB_WORKFLOW_REF":G["WORKFLOW"],"RF_EXPECTED_RECIPE_SHA":"d"*40,"GITHUB_SHA":"d"*40,"RF_EXPECTED_RECIPE_TREE":"e"*40,"GITHUB_RUN_ID":"123"}
         with patch.dict(os.environ,e,clear=True),patch.object(C,"WinDLL",side_effect=AssertionError("no actual APIs"),create=True) as w:
-            policy=G["require_preflight_admission"](e);self.assertEqual(policy,P["require_admission"]());self.assertEqual(policy["scope"],"windows-0111-hosted-standard-user-cpwl-harmless-preflight-only")
+            with self.assertRaises(ValueError):G["require_preflight_admission"](e)
+            with self.assertRaises(ValueError):P["require_admission"]()
             for key,val in (("RF_STANDARD_USER_PREFLIGHT_0111","true"),("RF_STANDARD_USER_CPWL_0111","false"),("RF_NATIVE_HOST_0111","true"),("RF_NATIVE_0111","true"),("RF_NATIVE_BASELINE_0111","true"),("GITHUB_RUN_ATTEMPT","2"),("RUNNER_ENVIRONMENT","self-hosted"),("GITHUB_REF","refs/heads/main"),("GITHUB_SHA","a"*40)):
                 with self.assertRaises(ValueError):G["require_cpwl_admission"]({**e,key:val})
             for helper in ("windows-0111-standard-user-caller.py","windows-0111-standard-user-owner.py","windows-0111-standard-user-child.py"):
@@ -32,7 +33,7 @@ class Tests(unittest.TestCase):
                 with self.assertRaisesRegex(ValueError,"CPAS_RETIRED_NOT_ADMITTED"):f(*args)
             with self.assertRaisesRegex(ValueError,"CPAS_RETIRED_NOT_ADMITTED"):P["J"]["run_harmless"](*((None,)*12))
             obs=runpy.run_path(str(HERE/"observe-windows-0111-producer.py"))
-            self.assertEqual(obs["standard_preflight"](),policy)
+            with self.assertRaises(ValueError):obs["standard_preflight"]()
             # The new explicit userenv review gate blocks direct launch and
             # child entry even with actual CPWL admission, before any API.
             with self.assertRaises(ValueError):P["run_cpwl"](*((None,)*16))
@@ -52,7 +53,12 @@ class Tests(unittest.TestCase):
             root=Path(tmp).resolve(strict=True);source=root/"runtime"/"source";source.mkdir(parents=True)
             for name in names:
                 if name==helper:continue
-                path=source/name;path.parent.mkdir(parents=True,exist_ok=True);path.write_bytes((HERE/name).read_bytes())
+                path=source/name;path.parent.mkdir(parents=True,exist_ok=True)
+                data=(HERE/name).read_bytes()
+                if name=="windows-0111-standard-user-cpwl.py":
+                    data=subprocess.check_output(["git","show","2e1a36d8538dce8b5451cbc1f7727131c1341bb1:rillframe-dist/"+name],cwd=HERE.parent,timeout=30)
+                    historical=json.loads((HERE/"windows-0111-standard-user-policy-proposal.json").read_bytes());self.assertEqual(hashlib.sha256(data).hexdigest(),historical["sourcePins"][name])
+                path.write_bytes(data)
             env=P["J"]["child_environment"](host,Path(os.environ["SystemRoot"]),root/"profile",root/"temp")
             cmd=[sys.executable,"-I","-S","-B","-c",probe,str(source/"windows-0111-standard-user-cpwl.py")]
             bad=subprocess.run(cmd,cwd=root,env=env,capture_output=True,timeout=60)
@@ -60,6 +66,27 @@ class Tests(unittest.TestCase):
             (source/helper).write_bytes((HERE/helper).read_bytes())
             good=subprocess.run(cmd,cwd=root,env=env,capture_output=True,timeout=60)
             self.assertEqual(good.returncode,0);self.assertEqual(good.stdout,b"");self.assertEqual(good.stderr,b"")
+    def test_prospective_locale_staged_source_closure_no_actual_api(self):
+        import subprocess,tempfile,sys
+        L=runpy.run_path(str(HERE/"windows-0111-source-locale-loader-probe.py"));N=L["N"]
+        host={"RF_STANDARD_USER_PREFLIGHT_0111":"false","RF_STANDARD_USER_CPWL_0111":"false","RF_STANDARD_USER_NATIVE_0111":"true","RF_STANDARD_USER_LOCALE_LOADER_PROBE_0111":"true","RF_NATIVE_HOST_0111":"false","RF_NATIVE_0111":"false","RF_NATIVE_BASELINE_0111":"false","GITHUB_ACTIONS":"true","RUNNER_ENVIRONMENT":"github-hosted","RUNNER_OS":"Windows","GITHUB_REPOSITORY":G["REPO"],"GITHUB_EVENT_NAME":"workflow_dispatch","GITHUB_RUN_ATTEMPT":"1","GITHUB_REF":G["REF"],"GITHUB_WORKFLOW_REF":G["WORKFLOW"],"RF_EXPECTED_RECIPE_SHA":"d"*40,"GITHUB_SHA":"d"*40,"RF_EXPECTED_RECIPE_TREE":"e"*40,"GITHUB_RUN_ID":"123"}
+        with patch.dict(os.environ,host,clear=False):names=N["layout_source_names"]()
+        self.assertIn("windows-0111-source-locale-loader-probe.py",names)
+        hypothetical=L["sha"](L["canonical"](L["policy"]()))
+        probe='import ctypes as C,runpy,sys,subprocess,json; from unittest.mock import patch; from contextlib import ExitStack; stack=ExitStack(); w=stack.enter_context(patch.object(C,"WinDLL",side_effect=AssertionError("no Win32"),create=True)); s=stack.enter_context(patch.object(subprocess,"Popen",side_effect=AssertionError("no subprocess"))); p=runpy.run_path(sys.argv[1]); out=p["require_admission"](); assert len(out["modulePins"])==79 and not out["cargoAuthorized"] and not out["nativeLoadAuthorized"] and not out["releaseAuthorized"]; w.assert_not_called(); s.assert_not_called(); stack.close()'
+        with tempfile.TemporaryDirectory(prefix="rf-locale-source-only-test-") as tmp:
+            root=Path(tmp).resolve(strict=True);source=root/"runtime"/"source";source.mkdir(parents=True)
+            for n in names:
+                p=source/n;p.parent.mkdir(parents=True,exist_ok=True);raw=(HERE/n).read_bytes()
+                if n=="windows-0111-source-locale-loader-probe.py":
+                    needle=b"POLICY_SHA256=None";self.assertEqual(raw.count(needle),1);raw=raw.replace(needle,("POLICY_SHA256=\""+hypothetical+"\"").encode("ascii"))
+                p.write_bytes(raw)
+            env={**host,"SystemRoot":os.environ["SystemRoot"],"WINDIR":os.environ["SystemRoot"],"PATH":"","USERPROFILE":str(root/"profile"),"TEMP":str(root/"temp"),"TMP":str(root/"temp")}
+            cmd=[sys.executable,"-I","-S","-B","-c",probe,str(source/"windows-0111-standard-user-cpwl.py")]
+            good=subprocess.run(cmd,cwd=root,env=env,capture_output=True,timeout=60)
+            self.assertEqual(good.returncode,0,good.stderr.decode("utf8",errors="replace"));self.assertEqual(good.stdout,b"");self.assertEqual(good.stderr,b"")
+            (source/"windows-0111-source-locale-loader-probe.py").unlink()
+            bad=subprocess.run(cmd,cwd=root,env=env,capture_output=True,timeout=60);self.assertNotEqual(bad.returncode,0);self.assertIn(b"windows-0111-source-locale-loader-probe.py",bad.stderr)
     def test_failure_receipt_closed_authority_privacy(self):
         expected={"recipeHead":"a"*40,"recipeTree":"b"*40,"runId":52746097448,"nonce":"c"*32,"policySha256":"d"*64}
         t=P["Trace"]();t.begin("process-create");t.error(1314);t.capture(ValueError("private logon password"))

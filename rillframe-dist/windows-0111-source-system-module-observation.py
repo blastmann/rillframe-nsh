@@ -13,6 +13,11 @@ HELPER_CONTRACT="api-ms-win-core-apiquery-l2-1-1"
 LOCALE_CONTRACT="api-ms-win-crt-locale-l1-1-0.dll"
 DIRECT=("oleacc.dll","propsys.dll")
 KNOWN=("kernelbase.dll","ucrtbase.dll")
+HISTORICAL_FILE="windows-0111-source-system-module-actual-nonpass-52867662481.json"
+HISTORICAL_SHA256="af5fdb5c0a0d1202403bee59389445149d41448718b120aae45285f190563c6f"
+STATIC_STATUS="STATIC_DIAGNOSTIC_ONLY_APISET_NOT_IMPLEMENTED"
+E_NOTIMPL=0x80004001
+DIRECT_PINS={'oleacc.dll': {'relative': 'oleacc.dll', 'size': 491520, 'sha256': '957915a0b89517a6b5ccac4aaa1b1305b0d525917fa57e2ca6f56b8037628d78', 'signatureSha256': '9aa104c677b88e894fc1fd0fd60be0a4c9e445bc6fa799378f61b17a664c231a'}, 'propsys.dll': {'relative': 'propsys.dll', 'size': 1095384, 'sha256': 'ddc4ec5f2915efbbbccd8e3c47c790bde2a214977b55bd6e5a26630cd4d57368', 'signatureSha256': 'e342353786eed68afeb1aa326360a71496934f9a80b9cc1cb03a9810bd2b8c04'}}
 def sha(b):return hashlib.sha256(b).hexdigest()
 def canonical(x):return H["canonical"](x)
 def need(ok):
@@ -20,7 +25,7 @@ def need(ok):
 def policy():
     pins={r["relative"]:r for r in N["layout_pins"]() if r["base"]=="system32" and r["relative"] in KNOWN}
     need(set(pins)==set(KNOWN))
-    return {"schema":1,"scope":"EXACT_SOURCE_IMPORT_CANDIDATE_METADATA_ONLY","directNames":list(DIRECT),"knownHostPins":pins,"queryHelperContract":HELPER_CONTRACT,"queryHelperExpectedHost":"kernelbase.dll","localeContract":LOCALE_CONTRACT,"expectedLocaleHost":"ucrtbase.dll","queryBufferWideChars":260,"observationBoundarySeconds":180,"helperLoadFlags":0x800,"targetModuleLoaded":False,"runtimeTrustAuthorized":False,"newStandardTokenAccessVerified":False,"nativeLoadAuthorized":False}
+    return {"schema":2,"scope":"EXACT_SOURCE_IMPORT_CANDIDATE_METADATA_ONLY","directNames":list(DIRECT),"knownHostPins":pins,"directCandidatePins":DIRECT_PINS,"historicalQueryReceiptSha256":HISTORICAL_SHA256,"historicalQueryRunId":52867662481,"historicalQueryExpectedHresult":E_NOTIMPL,"repeatApiQuery":False,"isolatedStaticContinuationOnly":True,"queryHelperContract":HELPER_CONTRACT,"queryHelperExpectedHost":"kernelbase.dll","localeContract":LOCALE_CONTRACT,"currentLocaleHost":None,"queryBufferWideChars":260,"observationBoundarySeconds":180,"helperLoadFlags":0x800,"targetModuleLoaded":False,"runtimeTrustAuthorized":False,"newStandardTokenAccessVerified":False,"nativeLoadAuthorized":False}
 def direct_export_rva(raw,wanted):
     # Inspect only two documented metadata helper exports of the held
     # already mapped kernelbase image; never inspect the target DLL exports.
@@ -97,11 +102,22 @@ def held_module(api,trust,stack,system,name,expected=None):
     row={"relative":name,"size":len(raw),"sha256":sha(raw),"identitySha256":sha(canonical(list(h["identity"]))),"signature":sig,"signatureSha256":sha(canonical(sig)),"amd64":True,"canonicalSystem32":True,"heldRawRead":True,"standardChildAccessVerified":False,"runtimeTrustAuthorized":False}
     if expected is not None:need(all(row[k]==expected[k] for k in ("relative","size","sha256","signatureSha256")))
     return row,p,h,raw
+def historical_query():
+    # The documented running-schema query returned E_NOTIMPL in actual
+    # run 52867662481. Never retry it here or treat this prior observation
+    # as current runtime mapping. Exact retained immutable sanitized bytes.
+    raw=(HERE/HISTORICAL_FILE).read_bytes();need(sha(raw)==HISTORICAL_SHA256)
+    x=json.loads(raw);prior=x["sourceSystemModuleObservation"];q=prior["query"]
+    need(x["runId"]==52867662481 and x["runAttempt"]==1 and x["status"]=="NONPASS" and x["failedStage"]=="source-system-module-observation" and x["graphSha256"] is x["capture"] is x["compile"] is None)
+    need(prior["status"]=="NONPASS" and prior["moduleIdentityCandidate"] is False and prior["stage"]=="api-set-schema-query" and all(prior[k] is False for k in ("targetModuleLoaded","newStandardTokenAccessVerified","runtimeTrustAuthorized","nativeLoadAuthorized")))
+    need(q=={"actualNameLength":0,"availability":True,"helperContract":HELPER_CONTRACT,"helperMappedKnownKernelbase":True,"localeContract":LOCALE_CONTRACT,"observedHost":None,"queryHelperReleased":True,"queryHresult":E_NOTIMPL,"stage":"locale-schema-query","unexpectedHostSha256":None})
+    return q
+
 def observe(env):
     D=runpy.run_path(str(HERE/"windows-0111-source-compile-diagnostic.py"));D["require_admission"](env)
-    result={"schema":1,"scope":"EXACT_SOURCE_IMPORT_CANDIDATE_METADATA_ONLY","status":"NONPASS","stage":"known-host","modules":[],"query":None,"moduleIdentityCandidate":False,"targetModuleLoaded":False,"newStandardTokenAccessVerified":False,"runtimeTrustAuthorized":False,"nativeLoadAuthorized":False}
+    result={"schema":2,"scope":"EXACT_SOURCE_IMPORT_CANDIDATE_METADATA_ONLY","status":"NONPASS","stage":"known-host","modules":[],"query":None,"queryEvidenceScope":None,"queryEvidenceSha256":None,"moduleIdentityCandidate":False,"targetModuleLoaded":False,"newStandardTokenAccessVerified":False,"runtimeTrustAuthorized":False,"nativeLoadAuthorized":False}
     try:
-        p=policy();deadline=time.monotonic()+180;api=A["APIs"]();trust=T["APIs"]();system=F["canonical"](api.system_root());need(system.name.casefold()=="system32");win=Win(api)
+        p=policy();deadline=time.monotonic()+180;api=A["APIs"]();trust=T["APIs"]();system=F["canonical"](api.system_root());need(system.name.casefold()=="system32")
         with ExitStack() as stack:
             known={}
             for name in KNOWN:
@@ -109,20 +125,20 @@ def observe(env):
             result["stage"]="direct-system-candidate"
             roots={known[n][0]["signature"]["signer"]["derSha256"][-1] for n in KNOWN}
             for name in DIRECT:
-                need(time.monotonic()<deadline);row,*_=held_module(api,trust,stack,system,name);result["modules"].append(row)
+                need(time.monotonic()<deadline);row,*_=held_module(api,trust,stack,system,name,p["directCandidatePins"][name]);result["modules"].append(row)
                 need(row["signature"]["signer"]["derSha256"][-1] in roots)
             result["stage"]="api-set-schema-query"
-            need(time.monotonic()<deadline);row,path,h,raw=known["kernelbase.dll"];kernel=win.get("kernelbase.dll");need(bool(kernel));result["query"]=query_metadata(win,kernel,path,h,raw)
-            q=result["query"];need(q["availability"] is True and q["helperMappedKnownKernelbase"] is True and q["queryHelperReleased"] is True and q["queryHresult"]==0 and q["observedHost"]=="ucrtbase.dll" and q["actualNameLength"]==len("ucrtbase.dll")+1)
+            need(time.monotonic()<deadline);result["query"]=historical_query()
+            result["queryEvidenceScope"]="HISTORICAL_NOT_IMPLEMENTED_NO_CURRENT_MAPPING";result["queryEvidenceSha256"]=HISTORICAL_SHA256
             result["stage"]="held-release";need(time.monotonic()<deadline)
-        need(time.monotonic()<deadline);result["stage"]="complete";result["status"]="CANDIDATE_REVIEW_REQUIRED";result["moduleIdentityCandidate"]=True
+        need(time.monotonic()<deadline);result["stage"]="complete";result["status"]=STATIC_STATUS
     except (OSError,ValueError,RuntimeError,TypeError,KeyError,AttributeError,UnicodeError,A["Stop"],T["Stop"]):pass
     return result
 
 def validate(result):
-    need(type(result) is dict and set(result)=={"schema","scope","status","stage","modules","query","moduleIdentityCandidate","targetModuleLoaded","newStandardTokenAccessVerified","runtimeTrustAuthorized","nativeLoadAuthorized"} and type(result["schema"]) is int and result["schema"]==1 and result["scope"]=="EXACT_SOURCE_IMPORT_CANDIDATE_METADATA_ONLY" and result["status"] in ("NONPASS","CANDIDATE_REVIEW_REQUIRED") and result["stage"] in ("known-host","direct-system-candidate","api-set-schema-query","held-release","complete"))
+    need(type(result) is dict and set(result)=={"schema","scope","status","stage","modules","query","queryEvidenceScope","queryEvidenceSha256","moduleIdentityCandidate","targetModuleLoaded","newStandardTokenAccessVerified","runtimeTrustAuthorized","nativeLoadAuthorized"} and type(result["schema"]) is int and result["schema"]==2 and result["scope"]=="EXACT_SOURCE_IMPORT_CANDIDATE_METADATA_ONLY" and result["status"] in ("NONPASS",STATIC_STATUS) and result["stage"] in ("known-host","direct-system-candidate","api-set-schema-query","held-release","complete"))
     need(all(result[k] is False for k in ("targetModuleLoaded","newStandardTokenAccessVerified","runtimeTrustAuthorized","nativeLoadAuthorized")) and type(result["moduleIdentityCandidate"]) is bool)
-    pins=policy()["knownHostPins"];modules=result["modules"];names=[]
+    p=policy();pins=p["knownHostPins"]|p["directCandidatePins"];modules=result["modules"];names=[]
     need(type(modules) is list and len(modules)<=4)
     for r in modules:
         need(type(r) is dict and set(r)=={"relative","size","sha256","identitySha256","signature","signatureSha256","amd64","canonicalSystem32","heldRawRead","standardChildAccessVerified","runtimeTrustAuthorized"} and r["relative"] in DIRECT+KNOWN and r["relative"] not in names and type(r["size"]) is int and 0<r["size"]<=32<<20 and all(H["digest"](r[k]) for k in ("sha256","identitySha256","signatureSha256")) and all(r[k] is True for k in ("amd64","canonicalSystem32","heldRawRead")) and r["standardChildAccessVerified"] is r["runtimeTrustAuthorized"] is False)
@@ -132,9 +148,12 @@ def validate(result):
     q=result["query"]
     if q is not None:
         need(type(q) is dict and set(q)=={"stage","availability","helperContract","helperMappedKnownKernelbase","queryHelperReleased","queryHresult","actualNameLength","localeContract","observedHost","unexpectedHostSha256"} and q["stage"] in ("kernelbase-backing","direct-availability-export","helper-contract-availability","direct-query-export","helper-load-system32","helper-known-backing","locale-schema-query","helper-release","complete") and q["helperContract"]==HELPER_CONTRACT and q["localeContract"]==LOCALE_CONTRACT and (q["availability"] is None or type(q["availability"]) is bool) and all(type(q[k]) is bool for k in ("helperMappedKnownKernelbase","queryHelperReleased")) and all(q[k] is None or type(q[k]) is int and 0<=q[k]<=2**32-1 for k in ("queryHresult","actualNameLength")) and q["observedHost"] in (None,"ucrtbase.dll") and (q["unexpectedHostSha256"] is None or H["digest"](q["unexpectedHostSha256"])))
-    if result["status"]=="CANDIDATE_REVIEW_REQUIRED":
-        need(result["stage"]=="complete" and result["moduleIdentityCandidate"] is True and names==list(KNOWN+DIRECT))
+    need(result["moduleIdentityCandidate"] is False)
+    if q is None:need(result["queryEvidenceScope"] is result["queryEvidenceSha256"] is None)
+    else:need(q==historical_query() and result["queryEvidenceScope"]=="HISTORICAL_NOT_IMPLEMENTED_NO_CURRENT_MAPPING" and result["queryEvidenceSha256"]==HISTORICAL_SHA256)
+    if result["status"]==STATIC_STATUS:
+        need(result["stage"]=="complete" and names==list(KNOWN+DIRECT) and q is not None)
         roots={r["signature"]["signer"]["derSha256"][-1] for r in modules if r["relative"] in KNOWN}
-        need(all(r["signature"]["signer"]["derSha256"][-1] in roots for r in modules if r["relative"] in DIRECT) and q is not None and q["stage"]=="complete" and q["availability"] is q["helperMappedKnownKernelbase"] is q["queryHelperReleased"] is True and q["queryHresult"]==0 and q["observedHost"]=="ucrtbase.dll" and q["actualNameLength"]==13 and q["unexpectedHostSha256"] is None)
-    else:need(result["status"]=="NONPASS" and result["moduleIdentityCandidate"] is False and result["stage"]!="complete")
+        need(all(r["signature"]["signer"]["derSha256"][-1] in roots for r in modules if r["relative"] in DIRECT))
+    else:need(result["status"]=="NONPASS" and result["stage"]!="complete")
     return result

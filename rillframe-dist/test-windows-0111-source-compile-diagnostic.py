@@ -18,7 +18,7 @@ class Tests(unittest.TestCase):
                 with self.assertRaises(ValueError):D["require_admission"](env|{k:"invalid"})
         with self.assertRaises(ValueError):O["dispatch_options"]({D["MODE"]:"true"})
     def test_descriptor_activation_exact_isolated_only(self):
-        self.assertEqual(D["POLICY_SHA256"],D["sha"](D["canonical"](D["policy"]())))
+        self.assertIsNone(D["POLICY_SHA256"])
         self.assertIsNone(D["SOURCE_FIRST_POLICY_SHA256"])
         with self.assertRaises(ValueError):D["require_source_first_admission"]({"RF_STANDARD_USER_NATIVE_0111":"true"})
     def test_command_scope(self):
@@ -268,6 +268,24 @@ class Tests(unittest.TestCase):
             f=Fake(release_ok=False);r=S["query_metadata"](f,42,Path("kernelbase.dll"),{},b"");self.assertEqual(r["stage"],"helper-release");self.assertFalse(r["queryHelperReleased"])
         source=inspect.getsource(D["parent"]);self.assertLess(source.index("source-system-module-observation"),source.index("locked-metadata"))
         self.assertEqual(D["policy"]()["systemModuleObservationPolicy"],S["policy"]())
+    def test_exact_historical_notimplemented_static_only(self):
+        import copy
+        S=runpy.run_path(str(H/"windows-0111-source-system-module-observation.py"))
+        raw=(H/S["HISTORICAL_FILE"]).read_bytes();self.assertEqual(D["sha"](raw),S["HISTORICAL_SHA256"])
+        previous=json.loads(raw)["sourceSystemModuleObservation"];r=copy.deepcopy(previous)
+        r.update(schema=2,status=S["STATIC_STATUS"],stage="complete",queryEvidenceScope="HISTORICAL_NOT_IMPLEMENTED_NO_CURRENT_MAPPING",queryEvidenceSha256=S["HISTORICAL_SHA256"])
+        self.assertEqual(S["validate"](r),r);self.assertFalse(r["moduleIdentityCandidate"]);self.assertIsNone(r["query"]["observedHost"])
+        for key,value in (("queryHresult",0),("actualNameLength",13),("observedHost","ucrtbase.dll"),("queryHelperReleased",False),("helperMappedKnownKernelbase",False)):
+            bad=copy.deepcopy(r);bad["query"][key]=value
+            with self.assertRaises(ValueError):S["validate"](bad)
+        for key,value in (("nativeLoadAuthorized",True),("runtimeTrustAuthorized",True),("moduleIdentityCandidate",True),("queryEvidenceScope","CURRENT"),("queryEvidenceSha256","0"*64),("status","CANDIDATE_REVIEW_REQUIRED")):
+            bad=copy.deepcopy(r);bad[key]=value
+            with self.assertRaises(ValueError):S["validate"](bad)
+        for i in (2,3):
+            bad=copy.deepcopy(r);bad["modules"][i]["sha256"]="0"*64
+            with self.assertRaises(ValueError):S["validate"](bad)
+        source=inspect.getsource(S["observe"]);self.assertNotIn("query_metadata(",source);self.assertNotIn("Win(api)",source)
+        self.assertIn('receipt["sourceSystemModuleObservation"]["status"]==S["STATIC_STATUS"]',inspect.getsource(D["parent"]))
     def test_workflow(self):
         w=(H.parent/".github/workflows/rillframe-windows-desktop-release-r2.yml").read_text()
         self.assertIn("observe_0111_source_compile_diagnostic:",w);self.assertIn("!inputs.observe_0111_source_compile_diagnostic",w)

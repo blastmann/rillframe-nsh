@@ -7,7 +7,7 @@ M=runpy.run_path(str(HERE/"windows-0111-same-run-native.py"))
 O=runpy.run_path(str(HERE/"observe-windows-0111-producer.py"))
 N=runpy.run_path(str(HERE/"windows-0111-standard-user-native-runtime.py"))
 T=runpy.run_path(str(HERE/"windows-0111-toolchain-observation.py"))
-POLICY_SHA256="2424546ad96104ca407172c53e9bb5e1e84fb4c3b7dc989930c9196d90f9b6d1" # exact isolated structural/import candidate diagnostic
+POLICY_SHA256=None # isolated static diagnostic review required
 SOURCE_FIRST_POLICY_SHA256=None # full source-first role retired pending independent later evidence
 MODE="RF_SOURCE_COMPILE_DIAGNOSTIC_0111"
 OTHERS=("RF_NATIVE_0111","RF_NATIVE_HOST_0111","RF_NATIVE_BASELINE_0111","RF_STANDARD_USER_PREFLIGHT_0111","RF_STANDARD_USER_CPWL_0111","RF_STANDARD_USER_NATIVE_0111","RF_LINK_FORMAT_FIXTURE_0111")
@@ -333,7 +333,7 @@ def parent():
             receipt["failedStage"]="source-system-module-observation"
             S=runpy.run_path(str(HERE/"windows-0111-source-system-module-observation.py"))
             receipt["sourceSystemModuleObservation"]=S["validate"](S["observe"](env))
-            need(receipt["sourceSystemModuleObservation"]["status"]=="CANDIDATE_REVIEW_REQUIRED")
+            need(receipt["sourceSystemModuleObservation"]["status"]==S["STATIC_STATUS"])
             receipt["failedStage"]="locked-metadata"
             graph=work/"cargo-review.json";subprocess.run([str(python),"-B",str(HERE/"audit-windows-counted-license-bom.py"),str(ROOT),str(graph),"--prepare-locked"],cwd=ROOT,env=env,check=True,timeout=900)
             raw=O["ordinary"](graph,O["MAX_JSON"]);g=O["exact_json"](raw);need(g["sourceRevision"]==head and g["sourceTree"]==tree and g["cargoLockSha256"]==M["LOCK"])

@@ -637,3 +637,7 @@ ambiguous or noncoherent, fail before Cargo and retain a finite metadata
 receipt. Even a successful host-base-name lookup does not establish target
 loading or exports. Both diagnostic and full native activation slots remain
 hard false until new exact review; only isolated role can be considered next.
+
+### Isolated static source import diagnostic after API-set query unavailability
+
+Actual hosted attempt 52867662481 stopped before Cargo: four held signed System32 module rows observed; documented query provider mapped to known kernelbase and released, but locale query returned E_NOTIMPL (0x80004001), no host name. The exact sanitized NONPASS receipt is preserved. A separate isolated compile-only policy may reobserve the four exact pinned files, carry the historical query as NOT_IMPLEMENTED with no current mapping, and continue static PE import/thunk diagnostics. No API-set query repeat, target load, duplicate acceptance, runtime mapping/trust, ordinary child access, native or release authority. An actual runtime mapping needs separately reviewed documented proof; static on-disk schema, if independently supported, would not itself be runtime proof.

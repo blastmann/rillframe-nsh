@@ -55,7 +55,7 @@ class Tests(unittest.TestCase):
                 if name==helper:continue
                 path=source/name;path.parent.mkdir(parents=True,exist_ok=True)
                 data=(HERE/name).read_bytes()
-                if name=="windows-0111-standard-user-cpwl.py":
+                if name in ("windows-0111-standard-user-cpwl.py","windows-0111-standard-user-cpwl-child.py"):
                     data=subprocess.check_output(["git","show","2e1a36d8538dce8b5451cbc1f7727131c1341bb1:rillframe-dist/"+name],cwd=HERE.parent,timeout=30)
                     historical=json.loads((HERE/"windows-0111-standard-user-policy-proposal.json").read_bytes());self.assertEqual(hashlib.sha256(data).hexdigest(),historical["sourcePins"][name])
                 path.write_bytes(data)
@@ -85,9 +85,12 @@ class Tests(unittest.TestCase):
             cmd=[sys.executable,"-I","-S","-B","-c",probe,str(source/"windows-0111-standard-user-cpwl.py")]
             old_current=subprocess.run(cmd,cwd=root,env=env,capture_output=True,timeout=60)
             self.assertNotEqual(old_current.returncode,0);self.assertIn(b"EXACT_LOCALE_LOADER_ONLY_NONPASS",old_current.stderr)
-            cpwl="windows-0111-standard-user-cpwl.py"
-            historical=subprocess.check_output(["git","show","926909185a62ca2c8d08a7cb80581806840a2490:rillframe-dist/"+cpwl],cwd=HERE.parent,timeout=30)
-            self.assertEqual(hashlib.sha256(historical).hexdigest(),L["SHARED_PINS"][cpwl]);(source/cpwl).write_bytes(historical)
+            # Exact isolated locale policy remains historical; the new shared
+            # CPWL child is intentionally current-only in the composite route.
+            proposal=json.loads((HERE/"windows-0111-standard-user-policy-proposal.json").read_bytes())
+            for name in ("windows-0111-standard-user-cpwl.py","windows-0111-standard-user-cpwl-child.py"):
+                historical=subprocess.check_output(["git","show","926909185a62ca2c8d08a7cb80581806840a2490:rillframe-dist/"+name],cwd=HERE.parent,timeout=30)
+                self.assertEqual(hashlib.sha256(historical).hexdigest(),L["SHARED_PINS"].get(name,proposal["sourcePins"][name]));(source/name).write_bytes(historical)
             good=subprocess.run(cmd,cwd=root,env=env,capture_output=True,timeout=60)
             self.assertEqual(good.returncode,0,good.stderr.decode("utf8",errors="replace"));self.assertEqual(good.stdout,b"");self.assertEqual(good.stderr,b"")
             (source/"windows-0111-source-locale-loader-probe.py").unlink()

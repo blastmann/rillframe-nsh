@@ -213,9 +213,14 @@ class Tests(unittest.TestCase):
             api.assert_not_called();spawn.assert_not_called()
         with patch.dict(os.environ,base,clear=True),patch.dict(N["require_admission"].__globals__,{"POLICY_SHA256":None}),patch.object(runpy,"run_path",side_effect=unadmitted_run_path),patch.object(ctypes,"WinDLL",side_effect=AssertionError("no actual API"),create=True) as api,patch.object(subprocess,"Popen",side_effect=AssertionError("no actual spawn")) as spawn:
             caller=runpy.run_path(str(HERE/"windows-0111-standard-user-native-caller.py"));M=runpy.run_path(str(HERE/"windows-0111-same-run-native.py"))
-            for fn,args in ((caller["baseline"],()),(caller["foreign_series"],()),(M["require_standard_source_policy"],(None,None)),(P["run_preflight"],(None,None))):
+            for fn,args in ((caller["baseline"],()),(M["require_standard_source_policy"],(None,None)),(P["run_preflight"],(None,None))):
                 with self.assertRaisesRegex(ValueError,"NOT_ADMITTED"):fn(*args)
-            with self.assertRaisesRegex(ValueError,"NOT_ADMITTED"):
+            # New independent foreign gate is dormant before the historic
+            # native gate, even if a caller supplies a foreign-only route.
+            self.assertIsNone(N["SELF_FOREIGN_POLICY_SHA256"])
+            with self.assertRaisesRegex(ValueError,"^STANDARD_USER_NATIVE_LAYOUT_NONPASS$"):N["require_self_foreign"]()
+            with self.assertRaisesRegex(ValueError,"^STANDARD_USER_NATIVE_LAYOUT_NONPASS$"):caller["foreign_series"]()
+            with self.assertRaisesRegex(ValueError,"^STANDARD_USER_NATIVE_LAYOUT_NONPASS$"):
                 with N["held_foreign_stage"](*([None]*9)):self.fail()
             api.assert_not_called();spawn.assert_not_called()
     @patch.dict(os.environ,{"RF_COMPOSITE_LAYOUT_PROBE_0111":"false","RF_STANDARD_USER_LOCALE_LOADER_PROBE_0111":"false"})

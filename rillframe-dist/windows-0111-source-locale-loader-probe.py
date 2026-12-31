@@ -146,6 +146,8 @@ class Win:
     def verify_backing(self,module,path,held):
         b=C.create_unicode_buffer(32768);nt=C.create_unicode_buffer(32768);h=C.create_unicode_buffer(32768)
         need(0<self.file(module,b,len(b))<len(b)-1 and N["U"]["canonical"](Path(b.value))==path and 0<self.mapped(self.api.process(),C.c_void_p(module),nt,len(nt))<len(nt)-1 and 0<self.api.final(held[0],h,len(h),2)<len(h)-1 and nt.value.casefold()==h.value.casefold())
+def exact_inventory(expected,observed):
+    need(observed==expected);return observed
 def actual_child(api,claim,baseline):
     require_admission(os.environ,internal=True)
     need(G["nonce"](claim["nonce"]) and baseline["nonce"]==claim["nonce"] and baseline["token"]==claim["token"]);G["validate_token"](baseline["token"],claim["token"]["userSidSha256"])
@@ -154,7 +156,7 @@ def actual_child(api,claim,baseline):
     system=N["U"]["canonical"](api.system_root());path=N["U"]["canonical"](system/HOST);need(path.parent==system and path.name.casefold()==HOST)
     win=Win(api);host=win.get(HOST);need(type(host) is int and host>0)
     runtime=N["runtime"]()
-    def inventory():return runtime["module_subset"](api,Path(os.sys.executable).parent,system,pins,native_layout=True)
+    def inventory():return exact_inventory(baseline["moduleSubset"],runtime["module_subset"](api,Path(os.sys.executable).parent,system,pins,native_layout=True))
     def token_check():return current_token_matches(api,claim)
     with api.held(path,False) as held:
         need(held[2]==pin["sha256"] and api.file_identity(held[0],False)[3]==pin["size"] and inventory()==baseline["moduleSubset"])

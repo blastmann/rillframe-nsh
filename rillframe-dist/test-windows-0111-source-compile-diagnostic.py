@@ -392,6 +392,15 @@ class Tests(unittest.TestCase):
             with self.assertRaises(ValueError):L["exact_token"](token,{**token,k:v})
         direct=inspect.getsource(L["current_token_matches"]);self.assertIn('A["read_token_row"]',direct);self.assertIn('api.current_token(query_only=True)',direct);self.assertIn('no_thread_token()',direct)
         actual=inspect.getsource(L["actual_child"]);self.assertNotIn("collect(",actual);self.assertIn("current_token_matches(api,claim)",actual)
+        pins=L["N"]["layout_pins"]();baseline={"indexes":list(range(len(pins))),"count":len(pins),"sha256":L["sha"](L["canonical"](pins))}
+        changed={"indexes":list(range(1,len(pins))),"count":len(pins)-1,"sha256":L["sha"](L["canonical"](pins[1:]))}
+        # Both subsets are structurally valid, but an allowed module census
+        # changing after initial hold and before observe_exact must refuse.
+        self.assertEqual(L["N"]["selected_rows"](pins,changed),pins[1:])
+        self.assertEqual(L["exact_inventory"](baseline,baseline),baseline)
+        with self.assertRaises(ValueError):L["exact_inventory"](baseline,changed)
+        self.assertIn('exact_inventory(baseline["moduleSubset"],runtime["module_subset"]',actual)
+
     def test_workflow(self):
         w=(H.parent/".github/workflows/rillframe-windows-desktop-release-r2.yml").read_text()
         self.assertIn("observe_0111_source_compile_diagnostic:",w);self.assertIn("!inputs.observe_0111_source_compile_diagnostic",w)

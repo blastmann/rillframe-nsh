@@ -48,7 +48,7 @@ def layout_pins():
 def layout_extra_source_names():
     locale=os.environ.get("RF_STANDARD_USER_LOCALE_LOADER_PROBE_0111")=="true"
     composite=os.environ.get("RF_STANDARD_USER_NATIVE_0111")=="true" and (not locale or os.environ.get("RF_EXACT_SOURCE_FIRST_LAYOUT_0111")=="true")
-    return EXTRA_SOURCE_NAMES+(("windows-0111-source-locale-loader-probe.py",) if locale or composite else ())+(("windows-0111-source-first-composite.py","windows-0111-locale-loader-actual-pass-52885954049.json","windows-0111-locale-loader-official-witness-52885954049.json","windows-0111-composite-layout-actual-nonpass-52892490624.json") if composite else ())
+    return EXTRA_SOURCE_NAMES+(("windows-0111-source-locale-loader-probe.py",) if locale or composite else ())+(("windows-0111-source-first-composite.py","windows-0111-locale-loader-actual-pass-52885954049.json","windows-0111-locale-loader-official-witness-52885954049.json","windows-0111-composite-layout-actual-nonpass-52892490624.json","windows-0111-composite-layout-probe-actual-nonpass-52898163801.json") if composite else ())
 def layout_source_names():
     old=runtime()["source_inventory_names"]();extra=layout_extra_source_names()
     need(not set(old)&set(extra))

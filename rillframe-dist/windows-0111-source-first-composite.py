@@ -5,7 +5,7 @@ from ctypes import wintypes as W
 from pathlib import Path
 HERE=Path(__file__).resolve().parent
 POLICY_SHA256=None # parked after current composite claim-bind NONPASS
-PROBE_POLICY_SHA256="c8c71b2fead325840b299eaf1a8325929e735526db04b6134b65502647ec1df3" # exact separately reviewed composite layout diagnostic only
+PROBE_POLICY_SHA256=None # parked after actual cross-account TOKEN_DUPLICATE denial
 LOCALE_PRIOR="windows-0111-locale-loader-actual-pass-52885954049.json"
 LOCALE_PRIOR_SHA="9106b80ce4cdd4d5540021e178430ad459f3b0f73b2bccd0d955c6d1492e1ed3"
 OFFICIAL_WITNESS="windows-0111-locale-loader-official-witness-52885954049.json"
@@ -16,9 +16,12 @@ INTERNAL="RF_EXACT_SOURCE_FIRST_LAYOUT_0111"
 PROBE_MODE="RF_COMPOSITE_LAYOUT_PROBE_0111"
 CLAIM_NONPASS="windows-0111-composite-layout-actual-nonpass-52892490624.json"
 CLAIM_NONPASS_SHA="b9c83019d25145fe8a55b0cbe71ff525fe7f07bda55c448cfc5e7cccc83f11f2"
+SELF_NONPASS="windows-0111-composite-layout-probe-actual-nonpass-52898163801.json"
+SELF_NONPASS_SHA="a9dbfce90dc6de654bb2e790dd5a8a00686234f3c8331556b8dbb1687f485ecf"
 STATIC_POLICY_SHA="6c59a614b6eafb1090556c4985a0a129517ab1c1324c53bc2fd1d4c941e5aead"
 DIRECT_PINS={'oleacc.dll': {'relative': 'oleacc.dll', 'size': 491520, 'sha256': '957915a0b89517a6b5ccac4aaa1b1305b0d525917fa57e2ca6f56b8037628d78', 'signatureSha256': '9aa104c677b88e894fc1fd0fd60be0a4c9e445bc6fa799378f61b17a664c231a'}, 'propsys.dll': {'relative': 'propsys.dll', 'size': 1095384, 'sha256': 'ddc4ec5f2915efbbbccd8e3c47c790bde2a214977b55bd6e5a26630cd4d57368', 'signatureSha256': 'e342353786eed68afeb1aa326360a71496934f9a80b9cc1cb03a9810bd2b8c04'}}
-SHARED_PINS={'windows-0111-standard-user-cpwl.py':'66f919797a92c58c874922b6b71924eb126e36cfdfefa44296be48390b11a8c7'}
+SHARED_PINS={'windows-0111-standard-user-cpwl.py': '55fa061a5fad0600c3d8d1e0e823233518b5330f0d1d25b10e40bf238d997636'}
+EXTRA_PINS={'windows-0111-standard-user-native-child.py': 'f95a4e970bf024cc2131472337def785e64a1b78d131750d5bcba52f8f503590', 'windows-0111-standard-user-native-runtime.py': '369c7762cb16c9b5b20ec09347f662636d86b72d291f7f1fad1a7ff483cbbe45'}
 LOCALE="RF_STANDARD_USER_LOCALE_LOADER_PROBE_0111"
 OTHERS=("RF_NATIVE_0111","RF_NATIVE_HOST_0111","RF_NATIVE_BASELINE_0111","RF_STANDARD_USER_PREFLIGHT_0111","RF_STANDARD_USER_CPWL_0111","RF_LINK_FORMAT_FIXTURE_0111","RF_SOURCE_COMPILE_DIAGNOSTIC_0111")
 def need(ok):
@@ -31,7 +34,8 @@ def policy():
     wraw=(HERE/OFFICIAL_WITNESS).read_bytes();need(sha(wraw)==OFFICIAL_WITNESS_SHA)
     w=json.loads(wraw);need(w["runId"]==old["recipe"]["runId"] and w["recipeHead"]==old["recipe"]["recipeHead"] and w["recipeTree"]==old["recipe"]["recipeTree"] and w["runAttempt"]==1 and w["workflowId"]==470318517 and w["jobId"]==163726038563 and w["jobConclusion"]==w["runConclusion"]=="success" and w["artifact"]["receiptSha256"]==LOCALE_PRIOR_SHA and len(w["steps"])==24 and all(r["conclusion"]==("success" if r["number"]<=5 else "skipped") for r in w["steps"]))
     nonpass=(HERE/CLAIM_NONPASS).read_bytes();need(sha(nonpass)==CLAIM_NONPASS_SHA);failure=json.loads(nonpass);j=failure["jobDiagnostic"];need(failure["runId"]==52892490624 and failure["status"]=="STANDARD_USER_CPWL_NONPASS" and failure["accountCleanupVerified"] is False and j["firstFailure"]=={"phase":"claim-bind","errorCode":None,"ctypesArgumentError":False} and j["assigned"] and not j["resumed"] and j["cleanupDrainVerified"] and j["totalProcesses"]==1 and j["activeProcesses"]==0)
-    return {"schema":1,"scope":"EXACT_SAME_RUN_SOURCE_FIRST_CANDIDATE_ONLY","historicalCompositeClaimNonpassSha256":CLAIM_NONPASS_SHA,"historicalLocaleOfficialWitnessSha256":OFFICIAL_WITNESS_SHA,"historicalLocaleRawSha256":LOCALE_PRIOR_SHA,"historicalLocaleRunId":52885954049,"historicalLocaleJobId":163726038563,"historicalLocaleExternalStep":"success","freshLocalePolicySha256":LOCALE_POLICY_SHA,"staticImportPolicySha256":STATIC_POLICY_SHA,"directSystemPins":DIRECT_PINS,"sharedSourcePins":SHARED_PINS,"currentLocaleRequired":True,"productBuildAuthorizedByThisGate":False,"nativeLoadAuthorizedByThisGate":False,"releaseAuthorized":False}
+    observed=(HERE/SELF_NONPASS).read_bytes();need(sha(observed)==SELF_NONPASS_SHA);actual=json.loads(observed);need(actual["status"]=="NONPASS" and actual["directClaimDiagnostic"]["firstFailure"]=={"apiStage":None,"kind":"VALIDATION","phase":"primary-open","role":None,"round":"pre","win32Error":5} and actual["owned"]["jobDiagnostic"]["resumed"] is False)
+    return {"schema":2,"scope":"EXACT_SAME_RUN_SOURCE_FIRST_CANDIDATE_ONLY","crossAccountDuplicateNonpassSha256":SELF_NONPASS_SHA,"directProofMeaning":"SELF_PRIMARY_READ_BEFORE_AFTER_PARENT_POSTDRAIN_HOLD","selfChildExitCodes":SELF_EXIT,"historicalCompositeClaimNonpassSha256":CLAIM_NONPASS_SHA,"historicalLocaleOfficialWitnessSha256":OFFICIAL_WITNESS_SHA,"historicalLocaleRawSha256":LOCALE_PRIOR_SHA,"historicalLocaleRunId":52885954049,"historicalLocaleJobId":163726038563,"historicalLocaleExternalStep":"success","freshLocalePolicySha256":LOCALE_POLICY_SHA,"staticImportPolicySha256":STATIC_POLICY_SHA,"directSystemPins":DIRECT_PINS,"sharedSourcePins":SHARED_PINS,"exactExtraSourcePins":EXTRA_PINS,"currentLocaleRequired":True,"productBuildAuthorizedByThisGate":False,"nativeLoadAuthorizedByThisGate":False,"releaseAuthorized":False}
 def probe_policy():
     return {"schema":1,"scope":"EXACT_COMPOSITE_LAYOUT_CLAIM_DIAGNOSTIC_ONLY","compositePolicy":policy(),"fullNativeWorkflowInput":False,"currentSameJobLocaleAndDirectPair":True,"cargoAuthorized":False,"productBuildAuthorized":False,"candidateLoadAuthorized":False,"releaseAuthorized":False}
 def require_probe_external(env):
@@ -65,7 +69,7 @@ def material(raw,current,env):
     need(type(raw) is bytes and sha(raw)=="d13427972ab22982abe6dc7ec8caecbdd3d242d4381f82781f6a520fb5a941f5")
     old=json.loads(raw);need(raw==canonical(old)+b"\n")
     expected={**old,"sourcePins":{**old["sourcePins"],**SHARED_PINS}}
-    need(current==expected and all((HERE/k).is_file() and sha((HERE/k).read_bytes())==v for k,v in SHARED_PINS.items()))
+    need(current==expected and all((HERE/k).is_file() and sha((HERE/k).read_bytes())==v for k,v in {**SHARED_PINS,**EXTRA_PINS}.items()))
     return expected
 def validate_layout(row,scope):
     P=runpy.run_path(str(HERE/"windows-0111-standard-user-cpwl.py"))
@@ -74,7 +78,7 @@ def validate_layout(row,scope):
     ui=row["ownedUI"]
     claim={"nonce":scope["nonce"],"token":row["actualChildToken"],"profileIdentitySha256":row["profileIdentitySha256"],**{k:ui[k] for k in ("stationIdentitySha256","desktopIdentitySha256","stationDescriptorSha256","desktopDescriptorSha256")}}
     L["validate_result"](row["localeLoader"],claim,row["childProof"])
-    validate_direct(row["sourceDirectSystemProof"],row["actualChildToken"]);return row
+    current_direct(row["sourceDirectSystemProof"],row["actualChildToken"],row["job"]["rootIdentitySha256"]);return row
 
 
 def validate_direct(row,actual):
@@ -86,7 +90,7 @@ def validate_direct(row,actual):
         pin=DIRECT_PINS[r["relative"]];need(G["exact"](r,"relative size sha256 signatureSha256 identitySha256 maximumAllowedMappedAccess") and all(r[k]==v and type(r[k]) is type(v) for k,v in pin.items()) and G["digest"](r["identitySha256"]) and type(r["maximumAllowedMappedAccess"]) is int and r["maximumAllowedMappedAccess"]&0x120089==0x120089 and r["maximumAllowedMappedAccess"]&~0x1200a9==0)
     return row
 
-DIRECT_PHASES=("claim-start","primary-open","primary-token-recheck","direct-admission","api-setup","system-directory","duplicate-impersonation","effective-token-state","ancestor-hold","file-hold","file-meta","signature","effective-access","impersonation","file-open","file-read","file-identity","restore","normalized","file-close","direct-pre-ready","claim-write","root-recheck","ready-to-resume","post-drain-token","post-drain-recheck","complete")
+DIRECT_PHASES=("child-own-root","child-own-token","child-own-duplicate","child-own-state","child-own-pre-read","child-own-post-read","child-own-close","claim-start","primary-open","primary-token-recheck","direct-admission","api-setup","system-directory","duplicate-impersonation","effective-token-state","ancestor-hold","file-hold","file-meta","signature","effective-access","impersonation","file-open","file-read","file-identity","restore","normalized","file-close","direct-pre-ready","claim-write","root-recheck","ready-to-resume","post-drain-token","post-drain-recheck","complete")
 ROLES=tuple(DIRECT_PINS)
 ROLE_PHASES=frozenset(("ancestor-hold","file-hold","file-meta","signature","effective-access","file-open","file-read","file-identity","normalized","file-close"))
 API_STAGES=frozenset(("held-open","held-path","held-canonical","held-changed","file-identity","file-read","handle-close","system-dir","token-info-size","token-info","known-sid","sid-free","sid-state","privilege-query","access-security","access-check","security-descriptor","group-count","group-size","privilege-count","privilege-identity","privilege-lookup","sid-size","descriptor-free","held-hash","identity","catalog-admin","catalog-changed","catalog-close","catalog-identity","catalog-info","catalog-member-hash","catalog-not-found","catalog-open","catalog-path","catalog-read","catalog-release-admin","catalog-release-context","cert-chain","cert-der","cert-eku","cert-name","counter-signer-count","multiple-signers","provider-state","signer","simple-chain","simple-chain-der","state-close"))
@@ -147,20 +151,13 @@ def validate_claim_diagnostic(d):
         need(r["maximumAllowedMappedAccess"] is None or type(r["maximumAllowedMappedAccess"]) is int and 0<=r["maximumAllowedMappedAccess"]<=0xffffffff)
     return d
 
-def held_direct(api,primary,actual,stack,diagnostic):
+# Parent QUERY identity remains authoritative for the exact suspended root.
+# The parent must not request TOKEN_DUPLICATE on a different account's process.
+def hold_direct_parent(api,stack,diagnostic,root_identity):
     mark_claim(diagnostic,"direct-admission");require(os.environ,internal=True)
-    mark_claim(diagnostic,"api-setup")
-    G=runpy.run_path(str(HERE/"windows-0111-standard-user-contract.py"));U=runpy.run_path(str(HERE/"windows-0111-restricted-native-candidate.py"));R=runpy.run_path(str(HERE/"windows-0111-restricted-access-observation.py"));T=runpy.run_path(str(HERE/"windows-0111-held-signature-observation.py"));H=runpy.run_path(str(HERE/"windows-0111-native-host-preflight.py"));rt=runpy.run_path(str(HERE/"windows-0111-standard-user-runtime.py"))
-    mark_claim(diagnostic,"system-directory");system=U["canonical"](api.system_root());need(system.name.casefold()=="system32")
-    mark_claim(diagnostic,"api-setup");probe=U["StartupAPIs"](api,R);trust=T["APIs"]()
-    mark_claim(diagnostic,"duplicate-impersonation");imp=W.HANDLE();C.set_last_error(0);ok=api.duplicate(primary,0x8|0x4,None,2,2,C.byref(imp))
-    if not ok:note_claim_error(diagnostic,C.get_last_error()&0xffffffff)
-    need(ok and imp.value);stack.callback(lambda:need(api.close(imp)))
-    mark_claim(diagnostic,"effective-token-state")
-    with api.known_sid("S-1-5-32-544") as admin,api.known_sid("S-1-5-32-545") as users:
-        ah=api.sid_hash(admin);uh=api.sid_hash(users);dangerous=api.dangerous_ids();state=api.token_state(primary,ah,uh,dangerous);istate=api.token_state(imp,ah,uh,dangerous)
-    need(state["tokenType"]==1 and istate["tokenType"]==2 and state["restricted"] is istate["restricted"] is False and state["adminEnabled"] is istate["adminEnabled"] is False and state["effectiveStateSha256"]==istate["effectiveStateSha256"])
-    held={}
+    G=runpy.run_path(str(HERE/"windows-0111-standard-user-contract.py"));U=runpy.run_path(str(HERE/"windows-0111-restricted-native-candidate.py"));R=runpy.run_path(str(HERE/"windows-0111-restricted-access-observation.py"));T=runpy.run_path(str(HERE/"windows-0111-held-signature-observation.py"));H=runpy.run_path(str(HERE/"windows-0111-native-host-preflight.py"))
+    need(G["digest"](root_identity));mark_claim(diagnostic,"system-directory");system=U["canonical"](api.system_root());need(system.name.casefold()=="system32")
+    mark_claim(diagnostic,"api-setup");trust=T["APIs"]();held={};rows=[]
     for name,pin in DIRECT_PINS.items():
         mark_claim(diagnostic,"ancestor-hold",name);path=U["canonical"](system/name);need(path.parent==system and path.name.casefold()==name)
         for q in reversed((path.parent,*path.parent.parents)):stack.enter_context(api.held(U["canonical"](q),True))
@@ -169,51 +166,99 @@ def held_direct(api,primary,actual,stack,diagnostic):
         mark_claim(diagnostic,"signature",name);it=T["FILE_INFO"](C.sizeof(T["FILE_INFO"]),str(path),h[0],None);sig=trust.verify(1,it)
         if sig["winVerifyTrustStatus"]==T["NOSIG"]:sig=trust.catalog(path,h[0])
         projected=H["signature_projection"](sig);digest=sha(H["canonical"](projected));diagnostic["rows"][name].update(signatureStatus=sig["winVerifyTrustStatus"],signatureSha256=digest);need(H["coherent_signature"](projected) and digest==pin["signatureSha256"])
-        held[name]=(path,h)
-    def observe(round):
-        mark_claim(diagnostic,"effective-token-state",round=round)
-        with api.known_sid("S-1-5-32-544") as admin,api.known_sid("S-1-5-32-545") as users:
-            need(api.token_state(primary,api.sid_hash(admin),api.sid_hash(users),api.dangerous_ids())==state and api.token_state(imp,api.sid_hash(admin),api.sid_hash(users),api.dangerous_ids())==istate)
-        rows=[];opened=[];thread_trace=U["empty_token_trace"]()
-        for name,(p,h) in held.items():
-            mark_claim(diagnostic,"file-meta",name);pin=DIRECT_PINS[name];identity=api.file_identity(h[0],False);need(identity[3]==pin["size"] and h[2]==pin["sha256"] and api.file_hash(h[0],identity[3])==pin["sha256"] and R["canonical_hash"](identity)==h[1])
-            mark_claim(diagnostic,"effective-access",name);access=api.effective_access(h[0],imp)
-            diagnostic["rows"][name].update({k:access[k] for k in ("accessCheckApiSuccess","accessStatus","maximumAllowedMappedAccess")});need(rt["read_only_mask"](access,False))
-            rows.append({**pin,"identitySha256":h[1],"maximumAllowedMappedAccess":access["maximumAllowedMappedAccess"]})
-        try:
-            mark_claim(diagnostic,"impersonation")
-            try:
-                with probe.same_impersonation(imp,istate,thread_trace):
-                    try:
-                        for name,(p,h) in held.items():
-                            mark_claim(diagnostic,"file-open",name);opened_h=probe.restricted_file_open(p,False,0x80000000);opened.append((name,p,h,opened_h))
-                            mark_claim(diagnostic,"file-read",name);probe.restricted_file_read(opened_h)
-                            mark_claim(diagnostic,"file-identity",name);probe.restricted_file_identity(opened_h,h,False)
-                    except Exception as e:fail_claim(diagnostic,e);raise
-                    mark_claim(diagnostic,"restore")
-            except Exception as e:
-                fail_impersonation(diagnostic,e,thread_trace);raise
-            need(thread_trace["verified"] is True and thread_trace["restoreStage"]=="restored")
-            for name,p,h,opened_h in opened:mark_claim(diagnostic,"normalized",name);probe.normalized_file_after_restore(opened_h,p,h,False)
-        except Exception as e:fail_claim(diagnostic,e);raise
-        finally:
-            for name,_,_,opened_h in reversed(opened):
-                mark_claim(diagnostic,"file-close",name)
-                try:probe.close_restricted_file(opened_h)
-                except Exception as e:fail_claim(diagnostic,e);raise
-        return rows
-    first=observe("pre");mark_claim(diagnostic,"direct-pre-ready")
+        held[name]=h;rows.append({**pin,"identitySha256":h[1]})
+    claim={"schema":2,"rootIdentitySha256":root_identity,"rows":rows};validate_parent_claim(claim)
     def after():
-        need(observe("post")==first);mark_claim(diagnostic,"post-drain-recheck",round="post")
-        return validate_direct({"schema":1,"scope":"EXACT_SUSPENDED_ORDINARY_SOURCE_SYSTEM_FILES_ONLY","tokenSha256":sha(G["canonical"](actual)),"rows":first,"sameTokenNonmutatingOpenVerified":True,"normalizedAfterRestoreVerified":True,"postDrainRechecked":True,"targetModuleLoaded":False,"runtimeTrustAuthorized":False},actual)
-    return after
+        for name,h in held.items():
+            mark_claim(diagnostic,"file-meta",name,round="post");pin=DIRECT_PINS[name];identity=api.file_identity(h[0],False);need(identity[3]==pin["size"] and api.file_hash(h[0],identity[3])==pin["sha256"] and R["canonical_hash"](identity)==h[1])
+        mark_claim(diagnostic,"post-drain-recheck",round="post")
+    return claim,after
+
+def validate_parent_claim(row):
+    G=runpy.run_path(str(HERE/"windows-0111-standard-user-contract.py"))
+    need(G["exact"](row,"schema rootIdentitySha256 rows") and type(row["schema"]) is int and row["schema"]==2 and G["digest"](row["rootIdentitySha256"]))
+    need(type(row["rows"]) is list and [r["relative"] for r in row["rows"]]==list(DIRECT_PINS))
+    for r in row["rows"]:
+        pin=DIRECT_PINS[r["relative"]];need(G["exact"](r,"relative size sha256 signatureSha256 identitySha256") and all(r[k]==v and type(r[k]) is type(v) for k,v in pin.items()) and G["digest"](r["identitySha256"]))
+    return row
+
+def validate_self_child(row,parent,actual):
+    G=runpy.run_path(str(HERE/"windows-0111-standard-user-contract.py"));validate_parent_claim(parent)
+    need(G["exact"](row,"schema rootIdentitySha256 tokenSha256 rows currentPrimaryBeforeAfter noThreadImpersonation readBeforeAfter normalizedBeforeAfter targetModuleLoaded runtimeTrustAuthorized") and type(row["schema"]) is int and row["schema"]==2 and row["rootIdentitySha256"]==parent["rootIdentitySha256"] and row["tokenSha256"]==sha(canonical(actual)))
+    need(all(row[k] is True for k in ("currentPrimaryBeforeAfter","noThreadImpersonation","readBeforeAfter","normalizedBeforeAfter")) and row["targetModuleLoaded"] is row["runtimeTrustAuthorized"] is False)
+    need(type(row["rows"]) is list and len(row["rows"])==len(parent["rows"]))
+    for r,p in zip(row["rows"],parent["rows"]):
+        need(G["exact"](r,"relative size sha256 signatureSha256 identitySha256 maximumAllowedMappedAccess") and all(r[k]==v and type(r[k]) is type(v) for k,v in p.items()) and type(r["maximumAllowedMappedAccess"]) is int and r["maximumAllowedMappedAccess"]&0x120089==0x120089 and r["maximumAllowedMappedAccess"]&~0x1200a9==0)
+    return row
+
+def current_direct(row,actual,root_identity):
+    G=runpy.run_path(str(HERE/"windows-0111-standard-user-contract.py"))
+    need(G["exact"](row,"schema scope parentClaim childProof parentPostDrainRechecked rows") and type(row["schema"]) is int and row["schema"]==2 and row["scope"]=="EXACT_SELF_PRIMARY_SOURCE_SYSTEM_FILES_ONLY" and row["parentPostDrainRechecked"] is True)
+    validate_parent_claim(row["parentClaim"]);need(row["parentClaim"]["rootIdentitySha256"]==root_identity)
+    validate_self_child(row["childProof"],row["parentClaim"],actual);need(row["rows"]==row["childProof"]["rows"]);return row
+
+# Finite root exit codes can describe this child-only proof, not admission.
+SELF_EXIT={"child-own-root":150,"child-own-token":151,"child-own-duplicate":152,"child-own-state":153,"child-own-pre-read":154,"child-own-post-read":155,"child-own-close":156}
+class SelfFailure(ValueError):
+    def __init__(self,stage):self.code=SELF_EXIT[stage];super().__init__("EXACT_CHILD_SELF_ACCESS_NONPASS")
+class CompositeLocaleFailure(ValueError):
+    def __init__(self,code):self.code=code;super().__init__("EXACT_LOCALE_LOADER_ONLY_NONPASS")
+
+def self_child(api,claim,parent,baseline):
+    require(os.environ,internal=True);validate_parent_claim(parent)
+    G=runpy.run_path(str(HERE/"windows-0111-standard-user-contract.py"));U=runpy.run_path(str(HERE/"windows-0111-restricted-native-candidate.py"));R=runpy.run_path(str(HERE/"windows-0111-restricted-access-observation.py"));L=runpy.run_path(str(HERE/"windows-0111-source-locale-loader-probe.py"));rt=runpy.run_path(str(HERE/"windows-0111-standard-user-runtime.py"))
+    stage="child-own-root"
+    try:
+        need(baseline["nonce"]==claim["nonce"] and baseline["token"]==claim["token"])
+        k=C.WinDLL("kernel32.dll",winmode=0x800,use_last_error=True);get_times=R["api"](k,"GetProcessTimes",W.BOOL,[W.HANDLE,*([C.POINTER(W.FILETIME)]*4)])
+        times=[W.FILETIME() for _ in range(4)];need(get_times(api.process(),*[C.byref(t) for t in times]));birth=int(times[0].dwHighDateTime)<<32|int(times[0].dwLowDateTime);need(birth>0 and parent["rootIdentitySha256"]==sha(canonical([os.getpid(),str(birth)])))
+        stage="child-own-token";need(L["current_token_matches"](api,claim));probe=U["StartupAPIs"](api,R);probe.no_thread_token()
+        with _own_read_handles(api) as (primary,imp,phase):
+            stage=phase
+            with api.known_sid("S-1-5-32-544") as admin,api.known_sid("S-1-5-32-545") as users:
+                ah=api.sid_hash(admin);uh=api.sid_hash(users);dangerous=api.dangerous_ids();state=api.token_state(primary,ah,uh,dangerous);istate=api.token_state(imp,ah,uh,dangerous)
+            need(state["tokenType"]==1 and istate["tokenType"]==2 and state["restricted"] is istate["restricted"] is False and state["adminEnabled"] is istate["adminEnabled"] is False and state["effectiveStateSha256"]==istate["effectiveStateSha256"])
+            def observe():
+                need(L["current_token_matches"](api,claim));probe.no_thread_token()
+                need(api.token_state(primary,ah,uh,dangerous)==state and api.token_state(imp,ah,uh,dangerous)==istate)
+                rows=[];system=U["canonical"](api.system_root())
+                for p in parent["rows"]:
+                    path=U["canonical"](system/p["relative"]);need(path.parent==system and path.name.casefold()==p["relative"])
+                    with api.held(path,False) as h:
+                        size=api.file_identity(h[0],False)[3];need(size==p["size"] and h[1]==p["identitySha256"] and h[2]==p["sha256"] and api.file_hash(h[0],size)==p["sha256"])
+                        access=api.effective_access(h[0],imp);need(rt["read_only_mask"](access,False))
+                        rows.append({**p,"maximumAllowedMappedAccess":access["maximumAllowedMappedAccess"]})
+                need(L["current_token_matches"](api,claim));probe.no_thread_token()
+                return rows
+            stage="child-own-pre-read";first=observe()
+            result=L["actual_child"](api,claim,baseline)
+            stage="child-own-post-read";need(observe()==first)
+            stage="child-own-close"
+        raw={"schema":2,"rootIdentitySha256":parent["rootIdentitySha256"],"tokenSha256":sha(canonical(claim["token"])),"rows":first,"currentPrimaryBeforeAfter":True,"noThreadImpersonation":True,"readBeforeAfter":True,"normalizedBeforeAfter":True,"targetModuleLoaded":False,"runtimeTrustAuthorized":False}
+        return result,validate_self_child(raw,parent,claim["token"])
+    except L["ProbeFailure"] as problem:raise CompositeLocaleFailure(problem.code) from None
+    except SelfFailure:raise
+    except Exception:raise SelfFailure(stage) from None
+
+@contextmanager
+def _own_read_handles(api):
+    require(os.environ,internal=True)
+    primary=W.HANDLE();imp=W.HANDLE()
+    if not api.openToken(api.process(),0x8|0x2,C.byref(primary)) or not primary.value:raise SelfFailure("child-own-token")
+    try:
+        # AccessCheck needs an impersonation token, but no thread assignment.
+        if not api.duplicate(primary,0x8,None,2,2,C.byref(imp)) or not imp.value:raise SelfFailure("child-own-duplicate")
+        try:yield primary,imp,"child-own-state"
+        finally:need(api.close(imp))
+    finally:need(api.close(primary))
+
 
 def source_runtime_observer(api,layout,stack):
     """Only the exact three relevant mapped system files, under live owned
     source-test root (not a claim of complete runtime module inventory)."""
     require(os.environ)
     G=runpy.run_path(str(HERE/"windows-0111-standard-user-contract.py"));U=runpy.run_path(str(HERE/"windows-0111-restricted-native-candidate.py"));R=runpy.run_path(str(HERE/"windows-0111-restricted-access-observation.py"));L=runpy.run_path(str(HERE/"windows-0111-source-locale-loader-probe.py"))
-    validate_direct(layout["sourceDirectSystemProof"],layout["actualChildToken"])
+    current_direct(layout["sourceDirectSystemProof"],layout["actualChildToken"],layout["job"]["rootIdentitySha256"])
     direct={r["relative"]:r for r in layout["sourceDirectSystemProof"]["rows"]};pin=L["policy"]()["expectedExistingSystemHost"]
     expected={**direct,"ucrtbase.dll":{**pin,"identitySha256":layout["localeLoader"]["hostIdentitySha256"]}}
     system=U["canonical"](api.system_root());need(system.name.casefold()=="system32");held={}
@@ -278,6 +323,7 @@ def validate_layout_report(row,scope):
         if d is not None:
             validate_claim_diagnostic(d)
             need(j["assigned"] is True and j["processCreated"] is True and (not d["readyToResume"] or j["firstFailure"] is not None) and (not d["postDrainRechecked"] or j["resumed"] is True))
-            if d["firstFailure"] is not None and d["firstFailure"]["round"]=="pre":need(j["resumed"] is False and j["firstFailure"]["phase"]=="claim-bind")
+            if d["firstFailure"] is not None and d["firstFailure"]["phase"] in SELF_EXIT:need(j["resumed"] is True and j["rootExit"]==SELF_EXIT[d["firstFailure"]["phase"]] and j["activeProcesses"]==0 and d["readyToResume"] is True)
+            elif d["firstFailure"] is not None and d["firstFailure"]["round"]=="pre":need(j["resumed"] is False and j["firstFailure"]["phase"]=="claim-bind")
         if row["localeCaptureDiagnostic"] is not None:runpy.run_path(str(HERE/"windows-0111-source-locale-loader-probe.py"))["validate_capture_diagnostic"](row["localeCaptureDiagnostic"])
     return row

@@ -22,13 +22,22 @@ def main():
     claim=U["canonical"](work/"cpwl-claim.json");result=U["canonical"](work/"cpwl-result.json")
     with contextmanager(C["read_claim"])(api,claim) as env:
         if case=="locale":
-            raw,failed=C["collect_bound"](env,nonce,lambda raw,n,**kw:collect(raw,n,native_layout=True,**kw))
+            composite=os.environ.get("RF_EXACT_SOURCE_FIRST_LAYOUT_0111","false")=="true"
+            child_env=env;F=None
+            if composite:
+                F=runpy.run_path(str(HERE/"windows-0111-source-first-composite.py"));F["require"](os.environ,internal=True)
+                need(G["exact"](env["claim"],"harmlessClaim directClaim"));child_env={**env,"claim":env["claim"]["harmlessClaim"]}
+            raw,failed=C["collect_bound"](child_env,nonce,lambda raw,n,**kw:collect(raw,n,native_layout=True,**kw))
             if not failed:
                 harmless=json.loads(raw)
-                try:probe=L["actual_child"](api,env["claim"],harmless)
+                try:
+                    if composite:probe,direct=F["self_child"](api,child_env["claim"],env["claim"]["directClaim"],harmless)
+                    else:probe=L["actual_child"](api,child_env["claim"],harmless)
                 except L["ProbeFailure"] as problem:raise SystemExit(problem.code) from None
-                except Exception:raise SystemExit(L["EXIT_CODES"]["pre-probe"]) from None
-                raw=G["canonical"]({"baselineProof":harmless,"localeLoader":probe})
+                except Exception as problem:
+                    if composite and isinstance(problem,(F["SelfFailure"],F["CompositeLocaleFailure"])):raise SystemExit(problem.code) from None
+                    raise SystemExit(L["EXIT_CODES"]["pre-probe"]) from None
+                raw=G["canonical"]({"baselineProof":harmless,"localeLoader":probe,**({"directChildProof":direct} if composite else {})})
         elif case=="baseline":
             raw,failed=C["collect_bound"](env,nonce,lambda raw,n,**kw:collect(raw,n,native_layout=True,**kw))
         else:

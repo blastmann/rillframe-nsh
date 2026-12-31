@@ -404,7 +404,7 @@ class Tests(unittest.TestCase):
 
     def test_composite_retains_exact_prior_and_exclusive_dormant_gate(self):
         F=runpy.run_path(str(H/"windows-0111-source-first-composite.py"));G=runpy.run_path(str(H/"windows-0111-standard-user-contract.py"))
-        self.assertIsNone(F["POLICY_SHA256"]);self.assertEqual(F["PROBE_POLICY_SHA256"],F["sha"](F["canonical"](F["probe_policy"]())))
+        self.assertIsNone(F["POLICY_SHA256"]);self.assertIsNone(F["PROBE_POLICY_SHA256"])
         self.assertEqual(F["policy"]()["historicalLocaleRawSha256"],F["LOCALE_PRIOR_SHA"])
         env={"GITHUB_ACTIONS":"true","RUNNER_ENVIRONMENT":"github-hosted","RUNNER_OS":"Windows","GITHUB_REPOSITORY":O["REPO"],"GITHUB_REF":O["COMBINED_REF"],"GITHUB_WORKFLOW_REF":O["REPO"]+"/"+O["WORKFLOW"]+"@"+O["COMBINED_REF"],"GITHUB_EVENT_NAME":"workflow_dispatch","GITHUB_RUN_ATTEMPT":"1","GITHUB_SHA":"a"*40,"RF_EXPECTED_RECIPE_SHA":"a"*40,"RF_EXPECTED_RECIPE_TREE":"b"*40,"GITHUB_RUN_ID":"123",F["MODE"]:"true",**{k:"false" for k in F["OTHERS"]}}
         with patch.dict(F["require"].__globals__,{"POLICY_SHA256":None}):
@@ -531,6 +531,90 @@ class Tests(unittest.TestCase):
             with self.assertRaisesRegex(AssertionError,"intentional API boundary"):V["capture_source_runtime_proof"]([str(exe)],exe.parent,{},timeout=180,root_observer=lambda *_:None,source_meta=meta)
         self.assertEqual(events,["route","held","first API","released"])
 
+    def test_current_self_proof_rejects_old_cross_account_semantics(self):
+        F=runpy.run_path(str(H/"windows-0111-source-first-composite.py"));raw=(H/F["SELF_NONPASS"]).read_bytes();self.assertEqual(F["sha"](raw),F["SELF_NONPASS_SHA"])
+        nonpass=json.loads(raw);self.assertEqual(nonpass["directClaimDiagnostic"]["firstFailure"]["win32Error"],5)
+        actual=json.loads((H/F["LOCALE_PRIOR"]).read_bytes())["owned"]["actualChildToken"]
+        parent={"schema":2,"rootIdentitySha256":"a"*64,"rows":[{**pin,"identitySha256":str(i+1)*64} for i,pin in enumerate(F["DIRECT_PINS"].values())]}
+        child={"schema":2,"rootIdentitySha256":"a"*64,"tokenSha256":F["sha"](F["canonical"](actual)),"rows":[{**p,"maximumAllowedMappedAccess":0x120089} for p in parent["rows"]],"currentPrimaryBeforeAfter":True,"noThreadImpersonation":True,"readBeforeAfter":True,"normalizedBeforeAfter":True,"targetModuleLoaded":False,"runtimeTrustAuthorized":False}
+        row={"schema":2,"scope":"EXACT_SELF_PRIMARY_SOURCE_SYSTEM_FILES_ONLY","parentClaim":parent,"childProof":child,"parentPostDrainRechecked":True,"rows":child["rows"]}
+        self.assertEqual(F["current_direct"](row,actual,"a"*64),row)
+        for k,v in (("rootIdentitySha256","b"*64),("tokenSha256","b"*64),("currentPrimaryBeforeAfter",False),("noThreadImpersonation",False),("normalizedBeforeAfter",False),("runtimeTrustAuthorized",True),("readBeforeAfter",False)):
+            with self.assertRaises(ValueError):F["current_direct"]({**row,"childProof":{**child,k:v}},actual,"a"*64)
+        for k,v in (("identitySha256","f"*64),("sha256","b"*64),("maximumAllowedMappedAccess",0x1301bf)):
+            bad=copy.deepcopy(row);bad["childProof"]["rows"][0][k]=v
+            with self.assertRaises(ValueError):F["current_direct"](bad,actual,"a"*64)
+        with self.assertRaises(ValueError):F["current_direct"]({**row,"parentPostDrainRechecked":False},actual,"a"*64)
+        with self.assertRaises(ValueError):F["current_direct"](row,actual,"c"*64)
+        with self.assertRaises(ValueError):F["current_direct"]({"schema":1},actual,"a"*64)
+        self.assertNotIn("open_token(proc,0x8|0x2",inspect.getsource(runpy.run_path(str(H/"windows-0111-standard-user-cpwl.py"))["_run_cpwl"]).split("if native_intent is not None:")[0])
+    def test_self_token_handles_only_query_duplicate_and_no_thread_assignment(self):
+        F=runpy.run_path(str(H/"windows-0111-source-first-composite.py"));events=[]
+        class Fake:
+            def process(self):return 77
+            def openToken(self,proc,mask,out):events.append(("open",proc,mask));out._obj.value=101;return True
+            def duplicate(self,token,mask,sa,level,kind,out):events.append(("duplicate",token.value,mask,level,kind));out._obj.value=102;return True
+            def close(self,h):events.append(("close",h.value));return True
+        with patch.dict(F["_own_read_handles"].__wrapped__.__globals__,{"require":lambda *_a,**_k:None}):
+            with F["_own_read_handles"](Fake()) as (p,i,phase):self.assertEqual((p.value,i.value,phase),(101,102,"child-own-state"))
+            self.assertEqual(events,[("open",77,0xA),("duplicate",101,0x8,2,2),("close",102),("close",101)])
+            class Denied(Fake):
+                def duplicate(self,*a):return False
+            with self.assertRaises(F["SelfFailure"]) as err:
+                with F["_own_read_handles"](Denied()):self.fail("denied duplicate yielded")
+            self.assertEqual(err.exception.code,F["SELF_EXIT"]["child-own-duplicate"]);self.assertEqual(events[-1],("close",101))
+        with self.assertRaises(ValueError):
+            with F["_own_read_handles"](Fake()):self.fail("dormant gate")
+    def test_self_direct_actual_sequence_pure(self):
+        import ctypes,os
+        F=runpy.run_path(str(H/"windows-0111-source-first-composite.py"));G=runpy.run_path(str(H/"windows-0111-standard-user-contract.py"));prior=json.loads((H/F["LOCALE_PRIOR"]).read_bytes())["owned"]
+        actual=prior["actualChildToken"];claim={"nonce":prior["nonce"],"token":actual};baseline=prior["childProof"];rid=F["sha"](F["canonical"]([os.getpid(),"7"]))
+        parent={"schema":2,"rootIdentitySha256":rid,"rows":[{**pin,"identitySha256":str(i+1)*64} for i,pin in enumerate(F["DIRECT_PINS"].values())]}
+        byname={p["relative"]:p for p in parent["rows"]};events=[];system=Path("C:/Windows/System32")
+        def times(h,*ts):ts[0]._obj.dwLowDateTime=7;return True
+        class Probe:
+            def __init__(self,*a):pass
+            def no_thread_token(self):events.append("no-thread")
+        class Fake:
+            def process(self):return 77
+            def openToken(self,proc,mask,out):self.assert_mask=(proc,mask);out._obj.value=101;return True
+            def duplicate(self,token,mask,sa,level,kind,out):out._obj.value=102;return True
+            def close(self,h):events.append(("close",h.value));return True
+            @contextlib.contextmanager
+            def known_sid(self,s):yield s
+            def sid_hash(self,s):return s
+            def dangerous_ids(self):return {}
+            def token_state(self,h,*a):return {"tokenType":1 if h.value==101 else 2,"restricted":False,"adminEnabled":False,"effectiveStateSha256":"x"}
+            def system_root(self):return system
+            @contextlib.contextmanager
+            def held(self,path,d):
+                self_test.assertFalse(d);row=byname[path.name];events.append(("hold",path.name));yield path.name,row["identitySha256"],row["sha256"]
+            def file_identity(self,key,d):return (0,0,0,byname[key]["size"])
+            def file_hash(self,key,size):events.append(("read",key));return byname[key]["sha256"]
+            def effective_access(self,key,imp):self_test.assertEqual(imp.value,102);return {"maximumAllowedMappedAccess":0x120089}
+        self_test=self
+        class LoaderFailure(ValueError):pass
+        def locale(*a):events.append("locale");return prior["localeLoader"]
+        real=runpy.run_path
+        def mocked(path):
+            n=Path(path).name
+            if n=="windows-0111-source-locale-loader-probe.py":return {"current_token_matches":lambda *_:True,"actual_child":locale,"ProbeFailure":LoaderFailure}
+            if n=="windows-0111-restricted-native-candidate.py":return {"canonical":lambda p:p,"StartupAPIs":Probe}
+            if n=="windows-0111-restricted-access-observation.py":return {"api":lambda *a:times}
+            if n=="windows-0111-standard-user-runtime.py":return {"read_only_mask":lambda row,d:row["maximumAllowedMappedAccess"]==0x120089}
+            return real(path)
+        with patch.dict(F["self_child"].__globals__,{"require":lambda *_a,**_k:None}),patch.object(runpy,"run_path",side_effect=mocked),patch.object(ctypes,"WinDLL",return_value=object(),create=True):
+            api=Fake();locale_row,proof=F["self_child"](api,claim,parent,baseline)
+            self.assertEqual(locale_row,prior["localeLoader"]);self.assertEqual(api.assert_mask,(77,0xA));self.assertEqual(F["validate_self_child"](proof,parent,actual),proof)
+            i=events.index("locale");self.assertEqual([x for x in events[:i] if type(x) is tuple and x[0]=="read"],[("read","oleacc.dll"),("read","propsys.dll")]);self.assertEqual([x for x in events[i+1:] if type(x) is tuple and x[0]=="read"],[("read","oleacc.dll"),("read","propsys.dll")]);self.assertEqual(events[-2:],[("close",102),("close",101)])
+            with self.assertRaises(F["SelfFailure"]) as e:F["self_child"](api,claim,{**parent,"rootIdentitySha256":"f"*64},baseline)
+            self.assertEqual(e.exception.code,F["SELF_EXIT"]["child-own-root"])
+            class Denied(Fake):
+                def effective_access(self,*a):return {"maximumAllowedMappedAccess":0x1301bf}
+            before=events.count("locale")
+            with self.assertRaises(F["SelfFailure"]) as e:F["self_child"](Denied(),claim,parent,baseline)
+            self.assertEqual(e.exception.code,F["SELF_EXIT"]["child-own-pre-read"]);self.assertEqual(events.count("locale"),before)
+        packed=F["canonical"]({"baselineProof":baseline,"localeLoader":locale_row,"directChildProof":proof});self.assertLessEqual(len(packed),4096)
     def test_claim_diagnostic_exact_prior_and_first_subphase(self):
         F=runpy.run_path(str(H/"windows-0111-source-first-composite.py"));raw=(H/F["CLAIM_NONPASS"]).read_bytes();self.assertEqual(F["sha"](raw),F["CLAIM_NONPASS_SHA"])
         prior=json.loads(raw);P=runpy.run_path(str(H/"windows-0111-standard-user-cpwl.py"));scope={k:prior[k] for k in ("recipeHead","recipeTree","runId","nonce","policySha256")};self.assertEqual(P["validate_failure"](prior,scope),prior)
@@ -546,10 +630,9 @@ class Tests(unittest.TestCase):
     def test_composite_probe_only_dormant_and_exclusive(self):
         F=runpy.run_path(str(H/"windows-0111-source-first-composite.py"));G=runpy.run_path(str(H/"windows-0111-standard-user-contract.py"))
         env={"GITHUB_ACTIONS":"true","RUNNER_ENVIRONMENT":"github-hosted","RUNNER_OS":"Windows","GITHUB_REPOSITORY":O["REPO"],"GITHUB_REF":O["COMBINED_REF"],"GITHUB_WORKFLOW_REF":O["REPO"]+"/"+O["WORKFLOW"]+"@"+O["COMBINED_REF"],"GITHUB_EVENT_NAME":"workflow_dispatch","GITHUB_RUN_ATTEMPT":"1","GITHUB_SHA":"a"*40,"RF_EXPECTED_RECIPE_SHA":"a"*40,"RF_EXPECTED_RECIPE_TREE":"b"*40,"GITHUB_RUN_ID":"123",F["MODE"]:"false",F["PROBE_MODE"]:"true",**{k:"false" for k in F["OTHERS"]}}
-        self.assertEqual(F["PROBE_POLICY_SHA256"],F["sha"](F["canonical"](F["probe_policy"]())));self.assertIsNone(F["POLICY_SHA256"])
+        self.assertIsNone(F["PROBE_POLICY_SHA256"]);self.assertIsNone(F["POLICY_SHA256"])
         with patch.dict(F["require_probe_external"].__globals__,{"PROBE_POLICY_SHA256":None}):
             with self.assertRaises(ValueError):F["require_probe_external"](env)
-        self.assertEqual(F["require_probe_external"](env),F["probe_policy"]())
         with patch.dict(F["require_probe_external"].__globals__,{"PROBE_POLICY_SHA256":F["sha"](F["canonical"](F["probe_policy"]()))}):
             self.assertEqual(F["require_probe_external"](env),F["probe_policy"]())
             for k in (*F["OTHERS"],F["MODE"],F["LOCALE"],F["INTERNAL"]):

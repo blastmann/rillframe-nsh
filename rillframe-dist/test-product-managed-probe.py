@@ -5,14 +5,14 @@ O=runpy.run_path(str(HERE/"windows-0111-product-owned-link.py"))
 P=runpy.run_path(str(HERE/"windows-0111-product-managed-probe.py"))
 class ManagedProbe(unittest.TestCase):
  def test_exact_fixture_only_active_and_no_raw_launcher(self):
-    self.assertIsNone(P["METADATA_POLICY_SHA256"]);self.assertIsNone(P["METADATA_MATERIAL"])
+    self.assertEqual(P["METADATA_POLICY_SHA256"],"7be94c92f1169381394302d0941182a2ca517a0b81cc0a563028427f77505ec7");self.assertEqual(P["sha"](P["canonical"](P["METADATA_MATERIAL"])),P["METADATA_POLICY_SHA256"])
     self.assertEqual(P["FIXTURE_POLICY_SHA256"],"7e7796bf2c345fcfbb2f9464bd892782d507be9efc9692512c481033ff5e305e")
     self.assertEqual(P["sha"](P["canonical"](P["FIXTURE_MATERIAL"])),P["FIXTURE_POLICY_SHA256"])
     self.assertIsNone(O["APPROVED_PRODUCT_JOB_SHA256"])
     self.assertNotIn("capture_owned",O);self.assertNotIn("_capture_owned",O)
     with unittest.mock.patch.object(O["C"],"WinDLL") as native:
         with self.assertRaisesRegex(ValueError,"exact hosted metadata/fixture role"):O["capture_probe_fixture"]({})
-        with self.assertRaisesRegex(ValueError,"DORMANT"):P["observe_metadata"](O,{})
+        with self.assertRaisesRegex(ValueError,"exact hosted metadata/fixture role"):P["observe_metadata"](O,{})
         with self.assertRaisesRegex(ValueError,"exact hosted metadata/fixture role"):P["run_fixture"](O,{},capture_owned=lambda *_:self.fail("actual capture"))
         native.assert_not_called()
  def test_exact_fixture_activation_admission_and_mutations(self):
@@ -33,7 +33,7 @@ class ManagedProbe(unittest.TestCase):
     call.assert_called_once_with(HERE.parent,env,material["gitExecutable"]);call.reset_mock()
     for role in ("off","metadata","invalid"):
         with self.assertRaises(ValueError):P["require"](owner,{**env,P["MODE"]:role},"fixture")
-    with self.assertRaisesRegex(ValueError,"DORMANT"):P["require"](owner,{**env,P["MODE"]:"metadata"},"metadata")
+    self.assertEqual(P["require"](owner,{**env,P["MODE"]:"metadata"},"metadata")[0],P["METADATA_MATERIAL"]);call.reset_mock()
     for role in ("RF_PRODUCT_FULLPATH_REPLAY_0111","RF_STANDARD_USER_NATIVE_0111","RF_EXACT_SOURCE_FIRST_LAYOUT_0111","RF_NATIVE_0111","RF_NATIVE_HOST_0111","RF_NATIVE_BASELINE_0111","RF_STANDARD_USER_PREFLIGHT_0111","RF_STANDARD_USER_CPWL_0111","RF_LINK_FORMAT_FIXTURE_0111","RF_COMPOSITE_LAYOUT_PROBE_0111","RF_STANDARD_USER_LOCALE_LOADER_PROBE_0111","RF_SOURCE_COMPILE_DIAGNOSTIC_0111"):
         with self.subTest(role=role),self.assertRaisesRegex(ValueError,"separate cheap role"):P["require"](owner,{**env,role:"true"},"fixture")
     for key,value in (("GITHUB_RUN_ATTEMPT","2"),("GITHUB_SHA","c"*40),("RF_EXPECTED_RECIPE_TREE","bad"),("GITHUB_WORKFLOW_REF","wrong"),("GITHUB_RUN_ID","0")):
@@ -135,6 +135,70 @@ class ManagedProbe(unittest.TestCase):
         self.assertFalse(row["heldMemberMismatch"]["naturalComplete"]);self.assertFalse(row["heldMemberMismatch"]["imageAdmissionAuthorized"])
         raw=P["canonical"](row);self.assertNotIn(b"private-unknown-tool",raw);self.assertNotIn(str(work).encode(),raw)
         self.assertFalse(any(k in row for k in ("job","members","outputs","generatedObject","memberScope")))
+ def test_conhost_metadata_exact_prior_and_signature_scope(self):
+    material=P["METADATA_MATERIAL"];pin=P["conhost_evidence"](material)
+    self.assertEqual(pin,{"role":"SYSTEM32_CONHOST","bytes":1015808,"sha256":"baba49309239d69742d8c7508d21ae2141761b4c194049e42b31c27259b5eb6b"})
+    for key,value in (("priorRoleReceiptSha256","0"*64),("mismatchReceiptSha256","0"*64),("conhost",{**pin,"bytes":1})):
+        with self.assertRaises(ValueError):P["conhost_evidence"]({**material,key:value})
+    chain={"derSha256":["a"*64],"trustedRoot":True,"chainErrorStatus":0,"policyError":0,"providerError":0,"policyApiSuccess":True,"elementErrors":[[0,0,0]]}
+    sig={"status":"OBSERVED","winVerifyTrustStatus":0,"subjectMode":"embedded","wholeChainRevocationRequested":True,"noUI":True,"signer":chain,"timestamps":[],"catalog":None}
+    H=O["load_exact"]("windows-0111-native-host-preflight.py",O["DEPENDENCIES"]["windows-0111-native-host-preflight.py"])
+    self.assertTrue(P["valid_console_signature"](sig,H))
+    catalog={"sha256":"b"*64,"memberHashSha256":"c"*64,"memberTag":"C"*64,"firstCatalogOnly":True}
+    self.assertTrue(P["valid_console_signature"]({**sig,"subjectMode":"catalog","catalog":catalog},H))
+    for bad in ({**sig,"noUI":False},{**sig,"wholeChainRevocationRequested":False},{**sig,"signer":{**chain,"trustedRoot":False}},{**sig,"subjectMode":"catalog","catalog":{**catalog,"memberTag":"bad"}}):
+        self.assertFalse(P["valid_console_signature"](bad,H))
+ def test_conhost_metadata_held_route_no_spawn_catalog_fallback_and_nonpass(self):
+    from contextlib import contextmanager
+    material=P["METADATA_MATERIAL"];pin=material["conhost"]
+    ident={"runId":42,"recipeHead":"a"*40,"recipeTree":"b"*40,"runAttempt":1}
+    system=pathlib.Path(r"C:\Windows\System32");path=system/"conhost.exe"
+    chain={"derSha256":["a"*64],"trustedRoot":True,"chainErrorStatus":0,"policyError":0,"providerError":0,"policyApiSuccess":True,"elementErrors":[[0,0,0]]}
+    sig={"status":"OBSERVED","winVerifyTrustStatus":0,"subjectMode":"embedded","wholeChainRevocationRequested":True,"noUI":True,"signer":chain,"timestamps":[],"catalog":None}
+    H=O["load_exact"]("windows-0111-native-host-preflight.py",O["DEPENDENCIES"]["windows-0111-native-host-preflight.py"])
+    W=O["load_exact"]("windows-0111-held-signature-observation.py",O["DEPENDENCIES"]["windows-0111-held-signature-observation.py"])
+    cat={"sha256":"b"*64,"memberHashSha256":"c"*64,"memberTag":"C"*64,"firstCatalogOnly":True}
+    for mode in ("embedded","catalog","wrong-backing","wrong-bytes","wrong-role","untrusted","close-failure"):
+        with self.subTest(mode=mode):
+            events=[];captured=[]
+            @contextmanager
+            def parents(*args):yield
+            @contextmanager
+            def directory(*args):yield {"handle":1}
+            @contextmanager
+            def held(p,flag):
+                self.assertEqual((p,flag),(path,False));events.append("hold")
+                yield 2,"d"*64,("0"*64 if mode=="wrong-bytes" else pin["sha256"])
+                if mode=="close-failure":raise ValueError("synthetic hold close failure")
+                events.append("file-close")
+            def final(handle,buf,_size,flag):
+                self.assertEqual(flag,2);buf.value=r"\Device\HarddiskVolume1\Windows\System32"+(r"\conhost.exe" if handle==2 and mode!="wrong-backing" else r"\wrong.exe" if handle==2 else "");return len(buf.value)
+            api=unittest.mock.Mock()
+            api.system_root.return_value=pathlib.Path(r"C:\Windows\SysWOW64") if mode=="wrong-role" else system
+            api.held.side_effect=held;api.file_identity.return_value=(1,2,3,pin["bytes"]);api.final.side_effect=final
+            F={"api_scope":lambda:api,"canonical":lambda p:p,"held_parents":parents,"held_identity":directory}
+            trust=unittest.mock.Mock()
+            trust.verify.return_value={"winVerifyTrustStatus":W["NOSIG"]} if mode=="catalog" else {**sig,"noUI":False} if mode=="untrusted" else sig
+            trust.catalog.return_value={**sig,"subjectMode":"catalog","catalog":cat}
+            WR={**W,"APIs":lambda:trust};HR={**H,"signature_projection":lambda x:x}
+            replacements={"require":lambda *_:(material,ident),"source_deps":lambda *_:(F,{},WR,HR),"create_work":lambda *_:system,
+                          "publish":lambda _owner,_work,row,_env:captured.append(row),"locate_linker":lambda *_:self.fail("locator must not run")}
+            with unittest.mock.patch.dict(P["observe_metadata"].__globals__,replacements),unittest.mock.patch.object(P["subprocess"],"check_output",side_effect=AssertionError("no process")) as spawn:
+                if mode in ("embedded","catalog"):P["observe_metadata"](O,{})
+                else:
+                    with self.assertRaisesRegex(ValueError,"metadata NONPASS"):P["observe_metadata"](O,{})
+                spawn.assert_not_called()
+            self.assertEqual(len(captured),1);row=captured[0]
+            self.assertTrue(all(row[k] is False for k in (*P["NEGATIVE"],"consoleExecuted","jobCreated","linkerExecuted","imageAdmissionAuthorized")))
+            if mode in ("embedded","catalog"):
+                self.assertEqual(row["status"],"OBSERVED_REVIEW_REQUIRED");self.assertTrue(row["heldCloseVerified"])
+                self.assertTrue(row["systemRoleVerified"]);self.assertTrue(row["nativeBackingVerified"])
+                self.assertEqual(row["signature"]["subjectMode"],mode);self.assertEqual(events[-1],"file-close")
+                self.assertEqual(trust.catalog.call_count,int(mode=="catalog"))
+            else:
+                self.assertEqual(row["status"],"NONPASS");self.assertFalse(row["heldCloseVerified"]);self.assertNotIn("signature",row)
+                if mode in ("wrong-backing","wrong-bytes","wrong-role"):trust.verify.assert_not_called()
+            self.assertNotIn(str(path).encode(),P["canonical"](row))
  def test_fixed_no_entry_fixture_and_map_contract(self):
     raw=P["fixture_object"]();self.assertEqual(raw,P["fixture_object"]())
     machine,sections,stamp,symbol_at,num_syms,opt,flags=struct.unpack_from("<HHIIIHH",raw)

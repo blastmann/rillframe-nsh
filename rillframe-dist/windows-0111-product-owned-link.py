@@ -7,7 +7,7 @@ from contextlib import ExitStack
 from pathlib import Path
 HERE=Path(__file__).resolve().parent
 APPROVED_PRODUCT_JOB_SHA256=None
-MANAGED_PROBE_SOURCE_SHA="bf393d2407610a6e5c5d9d1265635ee04022389678c311ad4380337a8c245742"
+MANAGED_PROBE_SOURCE_SHA="9b9b5cc63c38f140f138c673ed2c968f281a0b1015c4f196618a21791c5c0464"
 SEAM_SHA="428dc85514dcc6dc86622a4edb8d30ddbc4c2cd32e7e58b57a84a02164a59119"
 DEPENDENCIES={"windows-0111-owned-fixture-capture.py":"a697b8bc58c6e8804973498b27cbc11f24252b411cb522d3a31f810a3a8a8356","windows-0111-held-signature-observation.py":"db38285d102bb59c5666a70d1e92602c8613dc28decd170c034dd76cb6de812b","windows-0111-native-host-preflight.py":"1ed5197811d1447d0adc8b43df1b0d2acefa520fb9dff84ee4fc05cbdef56615","windows-0111-final-link-proof.py":"c24a79aee9a38105723e5cf6acc305738164cc5a37196eab4f483cc2d886da08"}
 HOST_RECEIPT="windows-0111-host-git-core-actual-52971651576.json"

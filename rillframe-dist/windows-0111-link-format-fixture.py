@@ -416,9 +416,10 @@ def evidence_raw(result):
     raw=canonical(result);need(0<len(raw)<=256<<10);runpy.run_path(str(HERE/"windows-desktop-source-paths.py"))["require_no_private_paths"](raw)
     return raw
 
-def mark_evidence_ready(runner,run_id):
+def mark_evidence_ready(runner,run_id,kind="legacy"):
+    markers={"legacy":"format_evidence_ready","pending":"format_evidence_pending_ready","final":"format_evidence_final_ready"};need(kind in markers)
     out=F["canonical"](Path(os.environ["GITHUB_OUTPUT"]));need(out.is_relative_to(runner) and out.parent.name=="_runner_file_commands")
-    with out.open("a",encoding="ascii",newline="\n") as f:f.write("format_evidence_ready=true\nrun_id="+str(run_id)+"\n")
+    with out.open("a",encoding="ascii",newline="\n") as f:f.write(markers[kind]+"=true\nrun_id="+str(run_id)+"\n")
 
 def exclusive_evidence(path,raw):
     path=F["exact_new_path"](path);need(type(raw) is bytes and 0<len(raw)<=256<<10)
@@ -433,25 +434,24 @@ def finalize_fullpath_evidence(result,work,runner,run_id,api,readiness):
     O=runpy.run_path(str(HERE/"observe-windows-0111-producer.py"));head=O["run"](["git","rev-parse","HEAD"]);tree=O["run"](["git","rev-parse","HEAD^{tree}"]);identity=O["hosted_identity"](os.environ,head,tree)
     need(FULLPATH_TINY_POLICY_SHA256 is not None and all(result[k]==v and type(result[k]) is type(v) for k,v in identity.items()) and runner==F["canonical"](Path(os.environ["RUNNER_TEMP"]).resolve(strict=True)) and work==runner/("nsh-0111-link-format-"+str(run_id)) and result["scope"]=="TINY_HOSTED_MSVC_LINK_FORMAT_ONLY" and result["runId"]==run_id and result["status"]=="NONPASS" and result["failedStage"] is None and "fullpathProbe" in result["observations"] and "postSourcePending" not in result["observations"] and readiness=={"published":False})
     pending={**result,"status":"NONPASS","failedStage":"post-source","fixtureExecuted":False,"observations":{**result["observations"],"postSourcePending":{"status":"POST_SOURCE_PENDING","finalAttestationVerified":False,"authority":False}}}
-    pending_raw=evidence_raw(pending);dest=work/"format-evidence.json";tmp=work/"format-evidence-final.tmp"
-    # Parent-owned work directory held against deletion throughout. Pending
-    # is held no-write/no-delete across the entire final lineage operation.
+    pending_raw=evidence_raw(pending);pending_path=work/"format-evidence-pending.json";final_path=work/"format-evidence.json"
+    # Separate immutable pending and positive candidate paths. No positive
+    # file may ever replace pending. The workflow uploads final only on
+    # exact successful outcome AND final-ready after all context exits.
     with F["held_identity"](api,work,True):
-        pending_named=exclusive_evidence(dest,pending_raw)
-        with F["held_identity"](api,dest,limit=256<<10) as held:
-            need(held["meta"]=={"bytes":len(pending_raw),"sha256":sha(pending_raw)} and F["named_id"](dest)==pending_named)
-            mark_evidence_ready(runner,run_id);readiness["published"]=True
+        pending_named=exclusive_evidence(pending_path,pending_raw)
+        with F["held_identity"](api,pending_path,limit=256<<10) as held:
+            need(held["meta"]=={"bytes":len(pending_raw),"sha256":sha(pending_raw)} and F["named_id"](pending_path)==pending_named)
+            mark_evidence_ready(runner,run_id,"pending");readiness["published"]=True
             finalize_success(result,O["attest_source_paths"])
             final_raw=evidence_raw(result)
-            final_named=exclusive_evidence(tmp,final_raw)
-            with F["held_identity"](api,tmp,limit=256<<10) as final:
-                need(final["meta"]=={"bytes":len(final_raw),"sha256":sha(final_raw)} and F["named_id"](tmp)==final_named)
-        # Both no-write/no-delete holds independently rechecked on exit.
-        # Recheck the exact names and bytes before the same-directory atomic
-        # replacement; no actual compiler/fixture process remains in scope.
-        need(F["named_id"](dest)==pending_named and file_raw(dest,256<<10)==pending_raw and F["named_id"](tmp)==final_named and file_raw(tmp,256<<10)==final_raw)
-        os.replace(tmp,dest)
-        need(not tmp.exists() and F["named_id"](dest)==final_named and file_raw(dest,256<<10)==final_raw)
+            final_named=exclusive_evidence(final_path,final_raw)
+            with F["held_identity"](api,final_path,limit=256<<10) as final:
+                need(final["meta"]=={"bytes":len(final_raw),"sha256":sha(final_raw)} and F["named_id"](final_path)==final_named)
+        need(F["named_id"](pending_path)==pending_named and file_raw(pending_path,256<<10)==pending_raw and F["named_id"](final_path)==final_named and file_raw(final_path,256<<10)==final_raw)
+    # The outer no-delete directory context has also closed/rechecked.
+    need(F["named_id"](pending_path)==pending_named and file_raw(pending_path,256<<10)==pending_raw and F["named_id"](final_path)==final_named and file_raw(final_path,256<<10)==final_raw)
+    mark_evidence_ready(runner,run_id,"final")
 
 def main():
     require_admission(os.environ);need(os.name=="nt")

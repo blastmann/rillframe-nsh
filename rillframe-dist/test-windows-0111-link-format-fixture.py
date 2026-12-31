@@ -33,48 +33,67 @@ class Fixture(unittest.TestCase):
         F["finalize_success"](row,lambda:seen.append(row["status"]));self.assertEqual(seen,["NONPASS","NONPASS"]);self.assertEqual(row["status"],"ACTUAL_FORMAT_OBSERVED_REVIEW_REQUIRED")
         import inspect
         source=inspect.getsource(F["main"]);self.assertLess(source.index('finalize_success(result,O["attest_source_paths"])'),source.index('mark_evidence_ready(runner,identity["runId"])'))
-        pending=inspect.getsource(F["finalize_fullpath_evidence"]);self.assertLess(pending.index('pending_raw=evidence_raw(pending)'),pending.index('mark_evidence_ready(runner,run_id)'));self.assertLess(pending.index('finalize_success(result,O["attest_source_paths"])'),pending.index('os.replace(tmp,dest)'))
-    def test_fullpath_pending_is_nonpass_and_only_final_attestation_replaces(self):
+        pending=inspect.getsource(F["finalize_fullpath_evidence"]);self.assertLess(pending.index('pending_raw=evidence_raw(pending)'),pending.index('mark_evidence_ready(runner,run_id,"pending")'));self.assertLess(pending.index('finalize_success(result,O["attest_source_paths"])'),pending.index('mark_evidence_ready(runner,run_id,"final")'));self.assertNotIn("os.replace",pending)
+    def test_fullpath_pending_and_final_are_separate_fail_closed_artifacts(self):
         import contextlib,json,tempfile
         identity={"runId":123};base={"scope":"TINY_HOSTED_MSVC_LINK_FORMAT_ONLY","runId":123,"status":"NONPASS","failedStage":None,"candidateLoaded":False,"cargoInvoked":False,"fixtureExecuted":False,"releaseAuthorized":False,"linkedClosureVerified":False,"observations":{"fullpathProbe":{"status":"synthetic"}}}
-        real=runpy.run_path;events=[]
-        @contextlib.contextmanager
-        def held(api,path,directory=False,limit=None):
-            initial=None if directory else path.read_bytes()
-            yield {"meta":None if directory else {"bytes":len(initial),"sha256":F["sha"](initial)}}
-            if initial is not None:self.assertEqual(path.read_bytes(),initial)
-        for outcome in ("FAIL","INTERRUPT","SUCCESS","TAMPER_AFTER_HOLD"):
+        real=runpy.run_path
+        # Exact workflow predicate and dynamic leaf are mirrored for this
+        # truth table; no positive candidate on failure/cancelled outcome.
+        def selected(outcome,markers):
+            p="pending" in markers;f="final" in markers;l="legacy" in markers
+            if outcome=="success" and p and f:return "format-evidence.json"
+            if outcome!="success" and p:return "format-evidence-pending.json"
+            if l and not p and not f:return "format-evidence.json"
+            return None
+        workflow=(HERE.parent/".github/workflows/rillframe-windows-desktop-release-r2.yml").read_text()
+        self.assertIn("steps.link_format_fixture.outcome == 'success' && steps.link_format_fixture.outputs.format_evidence_final_ready == 'true' && steps.link_format_fixture.outputs.format_evidence_pending_ready == 'true'",workflow)
+        self.assertIn("steps.link_format_fixture.outcome != 'success' && steps.link_format_fixture.outputs.format_evidence_pending_ready == 'true'",workflow)
+        self.assertIn("&& 'format-evidence-pending.json' || 'format-evidence.json'",workflow)
+        self.assertEqual(selected("failure",{"legacy"}),"format-evidence.json")
+        self.assertIsNone(selected("success",{"pending"}));self.assertIsNone(selected("failure",{"final"}))
+        self.assertEqual(selected("cancelled",{"pending","final"}),"format-evidence-pending.json")
+        for outcome in ("FAIL","INTERRUPT","SUCCESS","FINAL_CHANGED","OUTER_EXIT_FAILURE","OUTER_EXIT_INTERRUPT","AFTER_FINAL_MARK"):
             with tempfile.TemporaryDirectory(prefix="rf-tiny-pending-pure-") as td:
-                runner=Path(td).resolve();work=runner/"nsh-0111-link-format-123";work.mkdir();dest=work/"format-evidence.json"
-                row={**base,"observations":dict(base["observations"])};readiness={"published":False};events=[]
-                def mark(r,run_id):
-                    self.assertEqual((r,run_id),(runner,123));pending=json.loads(dest.read_bytes())
+                runner=Path(td).resolve();work=runner/"nsh-0111-link-format-123";work.mkdir();pending_path=work/"format-evidence-pending.json";final_path=work/"format-evidence.json"
+                row={**base,"observations":dict(base["observations"])};readiness={"published":False};events=[];markers=set()
+                @contextlib.contextmanager
+                def held(api,path,directory=False,limit=None):
+                    initial=None if directory else path.read_bytes()
+                    yield {"meta":None if directory else {"bytes":len(initial),"sha256":F["sha"](initial)}}
+                    if initial is not None:self.assertEqual(path.read_bytes(),initial)
+                    if path==final_path and outcome=="FINAL_CHANGED":final_path.write_bytes(b"changed")
+                    if directory and outcome=="OUTER_EXIT_FAILURE":raise ValueError("late directory refusal")
+                    if directory and outcome=="OUTER_EXIT_INTERRUPT":raise KeyboardInterrupt()
+                def mark(r,run_id,kind):
+                    self.assertEqual((r,run_id),(runner,123));pending=json.loads(pending_path.read_bytes())
                     self.assertEqual(pending["status"],"NONPASS");self.assertEqual(pending["failedStage"],"post-source");self.assertFalse(pending["fixtureExecuted"])
-                    self.assertEqual(pending["observations"]["postSourcePending"],{"status":"POST_SOURCE_PENDING","finalAttestationVerified":False,"authority":False});events.append("pending")
+                    self.assertEqual(pending["observations"]["postSourcePending"],{"status":"POST_SOURCE_PENDING","finalAttestationVerified":False,"authority":False});events.append(kind);markers.add(kind)
+                    if kind=="final":
+                        self.assertEqual(json.loads(final_path.read_bytes())["status"],"ACTUAL_FORMAT_OBSERVED_REVIEW_REQUIRED")
+                        if outcome=="AFTER_FINAL_MARK":raise KeyboardInterrupt()
                 def attest():
-                    self.assertEqual(events,["pending"]);self.assertEqual(json.loads(dest.read_bytes())["status"],"NONPASS");events.append("attest")
+                    self.assertEqual(events,["pending"]);self.assertEqual(json.loads(pending_path.read_bytes())["status"],"NONPASS");events.append("attest")
                     if outcome=="FAIL":raise ValueError("late source refusal")
                     if outcome=="INTERRUPT":raise KeyboardInterrupt()
                 def mocked(path):
                     if Path(path).name=="observe-windows-0111-producer.py":return {"run":lambda args:"a"*40,"hosted_identity":lambda *a:identity,"attest_source_paths":attest}
                     return real(path)
-                @contextlib.contextmanager
-                def malicious_hold(api,path,directory=False,limit=None):
-                    with held(api,path,directory,limit) as r:yield r
-                    if path==dest:dest.write_bytes(b"changed")
-                with patch.dict(os.environ,{"RUNNER_TEMP":str(runner)}),patch.dict(F["finalize_fullpath_evidence"].__globals__,{"require_admission":lambda *_:None,"mark_evidence_ready":mark}),patch.dict(F["F"],{"held_identity":malicious_hold if outcome=="TAMPER_AFTER_HOLD" else held}),patch.object(runpy,"run_path",side_effect=mocked):
+                with patch.dict(os.environ,{"RUNNER_TEMP":str(runner)}),patch.dict(F["finalize_fullpath_evidence"].__globals__,{"require_admission":lambda *_:None,"mark_evidence_ready":mark}),patch.dict(F["F"],{"held_identity":held}),patch.object(runpy,"run_path",side_effect=mocked):
                     if outcome=="SUCCESS":
                         F["finalize_fullpath_evidence"](row,work,runner,123,object(),readiness)
-                        final=json.loads(dest.read_bytes());self.assertEqual(final["status"],"ACTUAL_FORMAT_OBSERVED_REVIEW_REQUIRED");self.assertIsNone(final["failedStage"]);self.assertNotIn("postSourcePending",final["observations"]);self.assertFalse(final["fixtureExecuted"])
-                        self.assertFalse((work/"format-evidence-final.tmp").exists())
+                        final=json.loads(final_path.read_bytes());self.assertEqual(final["status"],"ACTUAL_FORMAT_OBSERVED_REVIEW_REQUIRED");self.assertIsNone(final["failedStage"]);self.assertNotIn("postSourcePending",final["observations"]);self.assertFalse(final["fixtureExecuted"])
+                        self.assertEqual(selected("success",markers),final_path.name)
                     else:
-                        exc=KeyboardInterrupt if outcome=="INTERRUPT" else ValueError
+                        exc=KeyboardInterrupt if outcome in ("INTERRUPT","OUTER_EXIT_INTERRUPT","AFTER_FINAL_MARK") else ValueError
                         with self.assertRaises(exc):F["finalize_fullpath_evidence"](row,work,runner,123,object(),readiness)
-                        if outcome=="TAMPER_AFTER_HOLD":self.assertEqual(dest.read_bytes(),b"changed")
-                        else:
-                            pending=json.loads(dest.read_bytes());self.assertEqual(pending["status"],"NONPASS");self.assertEqual(pending["observations"]["postSourcePending"]["status"],"POST_SOURCE_PENDING")
-                            self.assertFalse((work/"format-evidence-final.tmp").exists())
-                    self.assertTrue(readiness["published"]);self.assertEqual(events,["pending","attest"])
+                        pending=json.loads(pending_path.read_bytes());self.assertEqual(pending["status"],"NONPASS");self.assertEqual(pending["observations"]["postSourcePending"]["status"],"POST_SOURCE_PENDING")
+                        if outcome in ("FINAL_CHANGED","OUTER_EXIT_FAILURE","OUTER_EXIT_INTERRUPT","AFTER_FINAL_MARK"):self.assertTrue(final_path.exists())
+                        else:self.assertFalse(final_path.exists())
+                        self.assertEqual(selected("failure",markers),pending_path.name);self.assertEqual(selected("cancelled",markers),pending_path.name)
+                        if outcome!="AFTER_FINAL_MARK":self.assertNotIn("final",markers)
+                    self.assertTrue(readiness["published"])
+                    self.assertEqual(json.loads(pending_path.read_bytes())["status"],"NONPASS")
     def test_tool_failure_exact_finite_and_no_raw(self):
         T=F["T"];diag={"stage":"environment","reason":"KEY_MISSING","completed":{"tools":{}}}
         e=T["PreflightFailure"]("environment","KEY_MISSING",{"tools":{}})

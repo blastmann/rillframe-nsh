@@ -229,11 +229,15 @@ jobs:
         id: link_format_fixture
         run: python -I -S -B rillframe-dist/windows-0111-link-format-fixture.py
       - name: Upload sanitized tiny MSVC format evidence only
-        if: always() && inputs.observe_0111_link_format_fixture && steps.link_format_fixture.outputs.format_evidence_ready == 'true' && steps.link_format_fixture.outputs.run_id == github.run_id
+        if: >-
+          always() && inputs.observe_0111_link_format_fixture && steps.link_format_fixture.outputs.run_id == github.run_id &&
+          ((steps.link_format_fixture.outcome == 'success' && steps.link_format_fixture.outputs.format_evidence_final_ready == 'true' && steps.link_format_fixture.outputs.format_evidence_pending_ready == 'true') ||
+          (steps.link_format_fixture.outcome != 'success' && steps.link_format_fixture.outputs.format_evidence_pending_ready == 'true') ||
+          (steps.link_format_fixture.outputs.format_evidence_ready == 'true' && steps.link_format_fixture.outputs.format_evidence_pending_ready != 'true' && steps.link_format_fixture.outputs.format_evidence_final_ready != 'true'))
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
         with:
           name: nsh-windows-0111-tiny-link-format-only
-          path: ${{ runner.temp }}/nsh-0111-link-format-${{ github.run_id }}/format-evidence.json
+          path: ${{ runner.temp }}/nsh-0111-link-format-${{ github.run_id }}/${{ steps.link_format_fixture.outcome != 'success' && steps.link_format_fixture.outputs.format_evidence_pending_ready == 'true' && 'format-evidence-pending.json' || 'format-evidence.json' }}
           if-no-files-found: error
           retention-days: 7
       - name: Separate harmless CPWL standard-user preflight

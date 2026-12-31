@@ -5,7 +5,7 @@ from ctypes import wintypes as W
 from pathlib import Path
 HERE=Path(__file__).resolve().parent
 POLICY_SHA256=None # parked after current composite claim-bind NONPASS
-PROBE_POLICY_SHA256="58eae5e7cd7eac193479163071e363e582a9c56febc6adef3d589d40c4e4b25a" # exact composite capture budget only
+PROBE_POLICY_SHA256=None # parked after actual composite outer source-finalization NONPASS
 LOCALE_PRIOR="windows-0111-locale-loader-actual-pass-52885954049.json"
 LOCALE_PRIOR_SHA="9106b80ce4cdd4d5540021e178430ad459f3b0f73b2bccd0d955c6d1492e1ed3"
 OFFICIAL_WITNESS="windows-0111-locale-loader-official-witness-52885954049.json"
@@ -33,7 +33,7 @@ LOCALE_TIMEOUT_PRIOR_SHA="bf41ce4b949585bd312b8814be93f5249f933eba56cca03f79d45e
 STATIC_POLICY_SHA="6c59a614b6eafb1090556c4985a0a129517ab1c1324c53bc2fd1d4c941e5aead"
 DIRECT_PINS={'oleacc.dll': {'relative': 'oleacc.dll', 'size': 491520, 'sha256': '957915a0b89517a6b5ccac4aaa1b1305b0d525917fa57e2ca6f56b8037628d78', 'signatureSha256': '9aa104c677b88e894fc1fd0fd60be0a4c9e445bc6fa799378f61b17a664c231a'}, 'propsys.dll': {'relative': 'propsys.dll', 'size': 1095384, 'sha256': 'ddc4ec5f2915efbbbccd8e3c47c790bde2a214977b55bd6e5a26630cd4d57368', 'signatureSha256': 'e342353786eed68afeb1aa326360a71496934f9a80b9cc1cb03a9810bd2b8c04'}}
 SHARED_PINS={'windows-0111-standard-user-cpwl-child.py': 'd8f807873d66f1f23bc82e4c44eb553f507bb3ec4c342e95fa5bf9cdeff34016', 'windows-0111-standard-user-cpwl.py': 'c6a7f0a2c5a322e1783cd59e27596d74b5a347e83f23b68fb503ba633b358747'}
-EXTRA_PINS={'windows-0111-standard-user-native-caller.py': '361144e053829fe342cdc5849cb6c5643ba6b9e0fb38fcd73b870386e8fd66e1', 'windows-0111-standard-user-native-child.py': 'f3595a1713a51f0596c667a03ba3e2143112234a2e0a7f77922c6907eba7f7e0', 'windows-0111-standard-user-native-runtime.py': 'e60678d09a87c6083190e143df573677c91a9b05ee4ce8718f3f755caa5a9b56'}
+EXTRA_PINS={'windows-0111-standard-user-native-caller.py': '97b8ee72d10ce1b8d9d93e3d7975b5ec8242d5831e60c4f8506b036bda4d815c', 'windows-0111-standard-user-native-child.py': 'f3595a1713a51f0596c667a03ba3e2143112234a2e0a7f77922c6907eba7f7e0', 'windows-0111-standard-user-native-runtime.py': 'e60678d09a87c6083190e143df573677c91a9b05ee4ce8718f3f755caa5a9b56'}
 LOCALE="RF_STANDARD_USER_LOCALE_LOADER_PROBE_0111"
 OTHERS=("RF_NATIVE_0111","RF_NATIVE_HOST_0111","RF_NATIVE_BASELINE_0111","RF_STANDARD_USER_PREFLIGHT_0111","RF_STANDARD_USER_CPWL_0111","RF_LINK_FORMAT_FIXTURE_0111","RF_SOURCE_COMPILE_DIAGNOSTIC_0111")
 def need(ok):
@@ -67,7 +67,7 @@ def policy():
     B=locale_boundary_module()
     return {"schema":6,"localeTimeoutPriorSha256":LOCALE_TIMEOUT_PRIOR_SHA,"compositeCaptureBudget":{"nonLoaderSeconds":30,"loaderSeconds":30,"absoluteSecondsFromResume":60,"cleanupSecondsUnchanged":5,"refreshAllowed":False},"forcedDrainEvidenceDiagnosticOnly":True,"scope":"EXACT_SAME_RUN_SOURCE_FIRST_CANDIDATE_ONLY","localeInventoryPriorSha256":LOCALE_INVENTORY_PRIOR_SHA,"localeBoundaryPriorSha256":LOCALE_BOUNDARY_PRIOR_SHA,"localeBoundarySourceSha256":LOCALE_BOUNDARY_SOURCE_SHA,"localeBoundaryPolicy":B["policy"](),"selfPrimaryNoResultNonpassSha256":READ_NO_RESULT_PRIOR_SHA,"finiteExitFallbackOnly":True,"selfPrimaryPreReadNonpassSha256":PREREAD_NONPASS_SHA,"selfPrimaryPreReadDiagnosticOnly":True,"crossAccountDuplicateNonpassSha256":SELF_NONPASS_SHA,"directProofMeaning":"SELF_PRIMARY_READ_BEFORE_AFTER_PARENT_POSTDRAIN_HOLD","selfChildExitCodes":SELF_EXIT,"historicalCompositeClaimNonpassSha256":CLAIM_NONPASS_SHA,"historicalLocaleOfficialWitnessSha256":OFFICIAL_WITNESS_SHA,"historicalLocaleRawSha256":LOCALE_PRIOR_SHA,"historicalLocaleRunId":52885954049,"historicalLocaleJobId":163726038563,"historicalLocaleExternalStep":"success","freshLocalePolicySha256":LOCALE_POLICY_SHA,"staticImportPolicySha256":STATIC_POLICY_SHA,"directSystemPins":DIRECT_PINS,"sharedSourcePins":SHARED_PINS,"exactExtraSourcePins":EXTRA_PINS,"currentLocaleRequired":True,"productBuildAuthorizedByThisGate":False,"nativeLoadAuthorizedByThisGate":False,"releaseAuthorized":False}
 def probe_policy():
-    return {"schema":1,"scope":"EXACT_COMPOSITE_LAYOUT_CLAIM_DIAGNOSTIC_ONLY","compositePolicy":policy(),"fullNativeWorkflowInput":False,"currentSameJobLocaleAndDirectPair":True,"cargoAuthorized":False,"productBuildAuthorized":False,"candidateLoadAuthorized":False,"releaseAuthorized":False}
+    return {"schema":1,"scope":"EXACT_COMPOSITE_LAYOUT_CLAIM_DIAGNOSTIC_ONLY","compositePolicy":policy(),"fullNativeWorkflowInput":False,"currentSameJobLocaleAndDirectPair":True,"outerSourceFinalization":{"outerSeconds":1500,"prePostFullAttestation":True,"pendingEvidenceNonpassOnly":True,"priorOuterTimeoutRunId":52924818778,"priorOuterTimeoutLogSha256":"766f2a9ae40d3357a4b81b23a26c329045b51eec3ff3d49036772bbec02bc618"},"cargoAuthorized":False,"productBuildAuthorized":False,"candidateLoadAuthorized":False,"releaseAuthorized":False}
 def require_probe_external(env):
     need(PROBE_POLICY_SHA256 is not None and sha(canonical(probe_policy()))==PROBE_POLICY_SHA256)
     need(env.get(PROBE_MODE)=="true" and env.get(MODE,"false")=="false" and env.get(LOCALE,"false")=="false" and env.get(INTERNAL,"false")=="false" and all(env.get(k,"false")=="false" for k in OTHERS))

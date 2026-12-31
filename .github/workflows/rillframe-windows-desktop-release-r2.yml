@@ -199,15 +199,19 @@ jobs:
           }
       - name: Separate exact composite layout claim diagnostic only
         if: inputs.observe_0111_composite_layout_probe
-        timeout-minutes: 10
+        timeout-minutes: 25
         id: composite_layout_probe
         run: python -I -S -B rillframe-dist/windows-0111-standard-user-native-caller.py composite-probe
       - name: Upload sanitized composite layout claim diagnostic only
-        if: always() && inputs.observe_0111_composite_layout_probe && steps.composite_layout_probe.outputs.layout_evidence_ready == 'true' && steps.composite_layout_probe.outputs.run_id == github.run_id
+        if: >-
+          always() && inputs.observe_0111_composite_layout_probe && steps.composite_layout_probe.outputs.run_id == github.run_id &&
+          ((steps.composite_layout_probe.outcome == 'success' && steps.composite_layout_probe.outputs.layout_evidence_ready == 'true' && steps.composite_layout_probe.outputs.layout_pending_evidence_ready == 'true') ||
+          (steps.composite_layout_probe.outcome != 'success' && steps.composite_layout_probe.outputs.layout_pending_evidence_ready == 'true') ||
+          (steps.composite_layout_probe.outcome != 'success' && steps.composite_layout_probe.outputs.layout_evidence_ready == 'true' && steps.composite_layout_probe.outputs.layout_pending_evidence_ready != 'true'))
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
         with:
           name: nsh-windows-0111-composite-layout-probe-only
-          path: ${{ runner.temp }}/nsh-0111-composite-layout-probe-${{ github.run_id }}/layout-probe.json
+          path: ${{ runner.temp }}/nsh-0111-composite-layout-probe-${{ github.run_id }}/${{ steps.composite_layout_probe.outcome != 'success' && steps.composite_layout_probe.outputs.layout_pending_evidence_ready == 'true' && 'layout-probe-pending.json' || 'layout-probe.json' }}
           if-no-files-found: error
           retention-days: 7
       - name: Separate exact CPWL system locale loader only

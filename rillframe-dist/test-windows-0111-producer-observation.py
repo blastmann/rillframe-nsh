@@ -579,7 +579,14 @@ class Producer(unittest.TestCase):
         for name in M["EVIDENCE_NAMES"] | {"SHA256SUMS"}:
             self.assertIn("/evidence/" + name, workflow)
         self.assertEqual(workflow.count("actions/upload-artifact@"), 14)
-        self.assertEqual(workflow.count("/nsh-0111-composite-layout-probe-${{ github.run_id }}/layout-probe.json"),1)
+        composite=workflow.split("      - name: Separate exact composite layout claim diagnostic only",1)[1].split("      - name: Separate exact CPWL system locale loader only",1)[0]
+        self.assertIn("timeout-minutes: 25",composite)
+        self.assertIn("path: ${{ runner.temp }}/nsh-0111-composite-layout-probe-${{ github.run_id }}/${{ steps.composite_layout_probe.outcome != 'success' && steps.composite_layout_probe.outputs.layout_pending_evidence_ready == 'true' && 'layout-probe-pending.json' || 'layout-probe.json' }}",composite)
+        self.assertEqual(composite.count("uses: actions/upload-artifact@"),1)
+        self.assertIn("always() && inputs.observe_0111_composite_layout_probe && steps.composite_layout_probe.outputs.run_id == github.run_id",composite)
+        self.assertIn("(steps.composite_layout_probe.outcome == 'success' && steps.composite_layout_probe.outputs.layout_evidence_ready == 'true' && steps.composite_layout_probe.outputs.layout_pending_evidence_ready == 'true')",composite)
+        self.assertIn("(steps.composite_layout_probe.outcome != 'success' && steps.composite_layout_probe.outputs.layout_pending_evidence_ready == 'true')",composite)
+        self.assertIn("(steps.composite_layout_probe.outcome != 'success' && steps.composite_layout_probe.outputs.layout_evidence_ready == 'true' && steps.composite_layout_probe.outputs.layout_pending_evidence_ready != 'true')",composite)
         self.assertNotIn("/nsh-0111-composite-layout-probe-/**",workflow)
         self.assertIn("steps.composite_layout_probe.outputs.layout_evidence_ready == 'true'",workflow)
         self.assertEqual(workflow.count("/nsh-0111-locale-loader-${{ github.run_id }}/locale-loader.json"),1)

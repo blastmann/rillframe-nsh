@@ -33,17 +33,46 @@ def workflow_output(runner,values):
     out=C["ordinary"](Path(os.environ["GITHUB_OUTPUT"]),False);need(out.is_relative_to(runner) and out.parent.name=="_runner_file_commands")
     with out.open("a",encoding="ascii",newline="\n") as f:
         for k,v in values.items():f.write(k+"="+str(v)+"\n")
+def validate_pending_layout_report(report,scope,F):
+    # A distinct failure-only diagnostic, never a layout receipt or qualification.
+    # The candidate must have passed the exact same layout and collision checks,
+    # but the mandatory full post-source attestation has not yet succeeded.
+    false_fields=("postSourceAttestationVerified","externalCallerVerified","cargoInvoked","candidateLoaded","nativeProductAuthorized","releaseAuthorized","retentionAuthorized","acceptanceAuthorized")
+    need(G["exact"](report,"schema scope status recipe probePolicySha256 ownedCandidate ownedCandidateSha256 "+" ".join(false_fields)) and type(report["schema"]) is int and report["schema"]==1 and report["scope"]=="EXACT_COMPOSITE_LAYOUT_POST_SOURCE_NONPASS_ONLY" and report["status"]=="NONPASS")
+    need(report["recipe"]=={k:scope[k] for k in ("recipeHead","recipeTree","runId")} and all(report[k] is False for k in false_fields))
+    need(F["PROBE_POLICY_SHA256"] is not None and report["probePolicySha256"]==F["PROBE_POLICY_SHA256"] and report["probePolicySha256"]==F["sha"](F["canonical"](F["probe_policy"]())))
+    candidate=report["ownedCandidate"]
+    need(report["ownedCandidateSha256"]==sha(G["canonical"](candidate)))
+    F["validate_layout"](candidate,scope)
+    N["validate_collision_free_baseline"](candidate["runtimeManifest"]["modules"],candidate["childProof"]["moduleSubset"])
+    return report
+
+def pending_layout_report(owned,scope,F):
+    report={"schema":1,"scope":"EXACT_COMPOSITE_LAYOUT_POST_SOURCE_NONPASS_ONLY","status":"NONPASS","recipe":{k:scope[k] for k in ("recipeHead","recipeTree","runId")},"probePolicySha256":F["PROBE_POLICY_SHA256"],"ownedCandidate":owned,"ownedCandidateSha256":sha(G["canonical"](owned)),"postSourceAttestationVerified":False,"externalCallerVerified":False,"cargoInvoked":False,"candidateLoaded":False,"nativeProductAuthorized":False,"releaseAuthorized":False,"retentionAuthorized":False,"acceptanceAuthorized":False}
+    return validate_pending_layout_report(report,scope,F)
+
 def baseline(*,probe=False):
     need(type(probe) is bool and probe is (os.environ.get("RF_COMPOSITE_LAYOUT_PROBE_0111","false")=="true") and os.environ.get("RF_STANDARD_USER_LOCALE_LOADER_PROBE_0111","false")=="false")
     observer,base,runner=identity();policy=G["require_native_admission"](os.environ);scope=expected(base,policy)
     dest=runner/(f"nsh-0111-composite-layout-probe-{base['runId']}" if probe else f"nsh-0111-standard-native-layout-{base['runId']}");need(not dest.exists() and not (runner/"nsh-desktop-cargo").exists() and not (runner/f"nsh-0111-producer-{base['runId']}").exists());dest.mkdir(exist_ok=False)
-    F=runpy.run_path(str(HERE/"windows-0111-source-first-composite.py"));direct_diagnostic=locale_diagnostic=None
+    F=runpy.run_path(str(HERE/"windows-0111-source-first-composite.py"));direct_diagnostic=locale_diagnostic=None;pending_published=False
     try:
         with F["locale_context"]():row=P["run_preflight"](effective_policy(policy,base["recipeHead"]),scope,native_layout=True)
         F["validate_layout"](row,scope)
         N["validate_collision_free_baseline"](row["runtimeManifest"]["modules"],row["childProof"]["moduleSubset"])
+        if probe:
+            # Write a separate immutable, explicitly NONPASS candidate before
+            # the interruptible second full source attestation. It is never
+            # permitted to satisfy validate_layout_report or the final selector.
+            need(not (runner/"nsh-desktop-cargo").exists() and not (runner/("rf-standard-preflight-"+scope["nonce"])).exists())
+            pending=pending_layout_report(row,scope,F)
+            pending_sha=save(dest/"layout-probe-pending.json",pending)
+            workflow_output(runner,{"run_id":base["runId"],"layout_pending_receipt_sha":pending_sha,"layout_pending_evidence_ready":"true"})
+            pending_published=True
         observer["attest_source_paths"]();need(not (runner/"nsh-desktop-cargo").exists() and not (runner/("rf-standard-preflight-"+scope["nonce"])).exists());status=0
     except Exception as problem:
+        # The validated pending diagnostic is immutable and still NONPASS.
+        if pending_published:return 2
         row=P["failure"](scope,problem);status=2
         if type(problem) is P["PreflightFailure"]:
             if problem.directClaim is not None:direct_diagnostic=F["validate_claim_diagnostic"](problem.directClaim)
@@ -52,7 +81,7 @@ def baseline(*,probe=False):
         report={"schema":1,"scope":"EXACT_COMPOSITE_LAYOUT_PROBE_ONLY" if probe else "EXACT_COMPOSITE_LAYOUT_NONPASS_ONLY","status":"PENDING_EXTERNAL_CALLER" if status==0 else "NONPASS","recipe":base,"probePolicySha256":F["PROBE_POLICY_SHA256"] if probe else None,"owned":row,"directClaimDiagnostic":direct_diagnostic,"localeCaptureDiagnostic":locale_diagnostic,"externalCallerVerified":False,"cargoInvoked":False,"candidateLoaded":False,"nativeProductAuthorized":False,"releaseAuthorized":False,"retentionAuthorized":False}
         F["validate_layout_report"](report,scope)
         row=report
-    digest=save(dest/("layout-probe.json" if probe else "native-layout.json"),row);workflow_output(runner,{"layout_evidence_ready":"true","run_id":base["runId"],"layout_receipt_sha":digest})
+    digest=save(dest/("layout-probe.json" if probe else "native-layout.json"),row);workflow_output(runner,{"run_id":base["runId"],"layout_receipt_sha":digest,"layout_evidence_ready":"true"})
     return status
 def composite_probe_only():
     F=runpy.run_path(str(HERE/"windows-0111-source-first-composite.py"));F["require_probe_external"](os.environ)

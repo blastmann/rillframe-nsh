@@ -404,7 +404,7 @@ class Tests(unittest.TestCase):
 
     def test_composite_retains_exact_prior_and_exclusive_dormant_gate(self):
         F=runpy.run_path(str(H/"windows-0111-source-first-composite.py"));G=runpy.run_path(str(H/"windows-0111-standard-user-contract.py"))
-        self.assertIsNone(F["POLICY_SHA256"]);self.assertEqual(F["PROBE_POLICY_SHA256"],F["sha"](F["canonical"](F["probe_policy"]())))
+        self.assertIsNone(F["POLICY_SHA256"]);self.assertIsNone(F["PROBE_POLICY_SHA256"])
         self.assertEqual(F["policy"]()["historicalLocaleRawSha256"],F["LOCALE_PRIOR_SHA"])
         env={"GITHUB_ACTIONS":"true","RUNNER_ENVIRONMENT":"github-hosted","RUNNER_OS":"Windows","GITHUB_REPOSITORY":O["REPO"],"GITHUB_REF":O["COMBINED_REF"],"GITHUB_WORKFLOW_REF":O["REPO"]+"/"+O["WORKFLOW"]+"@"+O["COMBINED_REF"],"GITHUB_EVENT_NAME":"workflow_dispatch","GITHUB_RUN_ATTEMPT":"1","GITHUB_SHA":"a"*40,"RF_EXPECTED_RECIPE_SHA":"a"*40,"RF_EXPECTED_RECIPE_TREE":"b"*40,"GITHUB_RUN_ID":"123",F["MODE"]:"true",**{k:"false" for k in F["OTHERS"]}}
         with patch.dict(F["require"].__globals__,{"POLICY_SHA256":None}):
@@ -757,11 +757,11 @@ class Tests(unittest.TestCase):
     def test_composite_probe_only_dormant_and_exclusive(self):
         F=runpy.run_path(str(H/"windows-0111-source-first-composite.py"));G=runpy.run_path(str(H/"windows-0111-standard-user-contract.py"))
         env={"GITHUB_ACTIONS":"true","RUNNER_ENVIRONMENT":"github-hosted","RUNNER_OS":"Windows","GITHUB_REPOSITORY":O["REPO"],"GITHUB_REF":O["COMBINED_REF"],"GITHUB_WORKFLOW_REF":O["REPO"]+"/"+O["WORKFLOW"]+"@"+O["COMBINED_REF"],"GITHUB_EVENT_NAME":"workflow_dispatch","GITHUB_RUN_ATTEMPT":"1","GITHUB_SHA":"a"*40,"RF_EXPECTED_RECIPE_SHA":"a"*40,"RF_EXPECTED_RECIPE_TREE":"b"*40,"GITHUB_RUN_ID":"123",F["MODE"]:"false",F["PROBE_MODE"]:"true",**{k:"false" for k in F["OTHERS"]}}
-        self.assertEqual(F["PROBE_POLICY_SHA256"],F["sha"](F["canonical"](F["probe_policy"]())));self.assertIsNone(F["POLICY_SHA256"])
+        self.assertIsNone(F["PROBE_POLICY_SHA256"]);self.assertIsNone(F["POLICY_SHA256"])
         for wrong in (None,"0"*64):
             with patch.dict(F["require_probe_external"].__globals__,{"PROBE_POLICY_SHA256":wrong}):
                 with self.assertRaises(ValueError):F["require_probe_external"](env)
-        self.assertEqual(F["require_probe_external"](env),F["probe_policy"]())
+        with self.assertRaises(ValueError):F["require_probe_external"](env)
         with self.assertRaises(ValueError):F["require_probe_external"]({**env,"RF_LINK_FORMAT_FIXTURE_0111":"true"})
         with patch.dict(F["require_probe_external"].__globals__,{"PROBE_POLICY_SHA256":F["sha"](F["canonical"](F["probe_policy"]()))}):
             self.assertEqual(F["require_probe_external"](env),F["probe_policy"]())
@@ -776,6 +776,60 @@ class Tests(unittest.TestCase):
         self.assertIn("observe_0111_composite_layout_probe:",workflow);self.assertIn("windows-0111-standard-user-native-caller.py composite-probe",workflow)
         self.assertEqual(workflow.count("!inputs.observe_0111_composite_layout_probe"),3)
         self.assertIn("nsh-0111-composite-layout-probe-",workflow)
+
+    def test_composite_outer_finalization_pending_nonpass_only(self):
+        C=runpy.run_path(str(H/"windows-0111-standard-user-native-caller.py"));real=runpy.run_path(str(H/"windows-0111-source-first-composite.py"));G=C["G"]
+        scope={"recipeHead":"a"*40,"recipeTree":"b"*40,"runId":123,"nonce":"c"*32,"policySha256":"d"*64};base={k:scope[k] for k in ("recipeHead","recipeTree","runId")}
+        policy=real["probe_policy"]();self.assertEqual(policy["outerSourceFinalization"],{"outerSeconds":1500,"prePostFullAttestation":True,"pendingEvidenceNonpassOnly":True,"priorOuterTimeoutRunId":52924818778,"priorOuterTimeoutLogSha256":"766f2a9ae40d3357a4b81b23a26c329045b51eec3ff3d49036772bbec02bc618"})
+        pin=real["sha"](real["canonical"](policy));events=[];candidate={"runtimeManifest":{"modules":["synthetic-only"]},"childProof":{"moduleSubset":{"synthetic":True}}}
+        def layout(row,actual_scope):
+            self.assertEqual(row,candidate);self.assertEqual(actual_scope,scope);events.append("layout")
+        def collision(modules,subset):
+            self.assertEqual(modules,candidate["runtimeManifest"]["modules"]);self.assertEqual(subset,candidate["childProof"]["moduleSubset"]);events.append("collision")
+        N={**C["N"],"validate_collision_free_baseline":collision}
+        F={**real,"PROBE_POLICY_SHA256":pin,"probe_policy":lambda:policy,"validate_layout":layout,"locale_context":contextlib.nullcontext,"validate_layout_report":lambda row,actual_scope:events.append(("final-validated",row["status"]))}
+        cg=C["baseline"].__globals__
+        with patch.dict(cg,{"N":N}):
+            row=C["pending_layout_report"](candidate,scope,F)
+            self.assertEqual(row["status"],"NONPASS");self.assertFalse(row["acceptanceAuthorized"])
+            self.assertEqual(row["ownedCandidateSha256"],real["sha"](G["canonical"](candidate)))
+            self.assertEqual(events,["layout","collision"])
+            for bad in ({**row,"status":"PENDING_EXTERNAL_CALLER"},{**row,"scope":"EXACT_COMPOSITE_LAYOUT_PROBE_ONLY"},{**row,"postSourceAttestationVerified":True},{**row,"acceptanceAuthorized":True},{**row,"ownedCandidateSha256":"0"*64},{**row,"recipe":{**base,"runId":124}},{**row,"probePolicySha256":"0"*64},{**row,"ownedCandidate":{**candidate,"extra":True}}):
+                with self.assertRaises(ValueError):C["validate_pending_layout_report"](bad,scope,F)
+            with self.assertRaises(ValueError):C["validate_pending_layout_report"](row,scope,{**F,"PROBE_POLICY_SHA256":None})
+            with self.assertRaises(ValueError):real["validate_layout_report"](row,scope)
+        # Execute the real parent control flow with a synthetic fixture only.
+        # Pending publication precedes post-source; only exact successful
+        # finalization can write the final layout receipt. Interrupted/failed
+        # post-source leaves the separate NONPASS pending diagnostic untouched.
+        import os
+        original_run_path=runpy.run_path
+        def paths(path):
+            if Path(path).name=="windows-0111-source-first-composite.py":return F
+            return original_run_path(path)
+        def simulate(problem):
+            events.clear()
+            with tempfile.TemporaryDirectory(prefix="rf-composite-outer-source-test-") as tmp:
+                runner=Path(tmp);obs=lambda:events.append("post-source")
+                def attest():
+                    obs()
+                    if problem is not None:raise problem
+                def save(path,data):
+                    events.append(("save",path.name,data["status"]))
+                    return real["sha"](G["canonical"](data))
+                def output(runner,values):events.append(("output",dict(values)))
+                P={**C["P"],"run_preflight":lambda *_a,**_k:candidate}
+                with patch.dict(cg,{"N":N,"G":{**G,"require_native_admission":lambda _:policy},"P":P,"identity":lambda:({"attest_source_paths":attest},base,runner),"expected":lambda *_:scope,"effective_policy":lambda *_:policy,"save":save,"workflow_output":output}),patch.object(runpy,"run_path",side_effect=paths),patch.dict(os.environ,{"RF_COMPOSITE_LAYOUT_PROBE_0111":"true","RF_STANDARD_USER_LOCALE_LOADER_PROBE_0111":"false"}):
+                    if isinstance(problem,KeyboardInterrupt):
+                        with self.assertRaises(KeyboardInterrupt):C["baseline"](probe=True)
+                    else:self.assertEqual(C["baseline"](probe=True),0 if problem is None else 2)
+            p=events.index(("save","layout-probe-pending.json","NONPASS"));s=events.index("post-source")
+            self.assertLess(p,s);self.assertEqual(events[p+1][0],"output");self.assertEqual(events[p+1][1]["layout_pending_evidence_ready"],"true")
+            final=[v for v in events if type(v) is tuple and v[0]=="save" and v[1]=="layout-probe.json"]
+            self.assertEqual(final,[("save","layout-probe.json","PENDING_EXTERNAL_CALLER")] if problem is None else [])
+            if final:self.assertLess(s,events.index(final[0]))
+            self.assertEqual(any(type(v) is tuple and v[0]=="output" and v[1].get("layout_evidence_ready")=="true" for v in events),problem is None)
+        for problem in (None,ValueError("private post-source nonpass"),KeyboardInterrupt()):simulate(problem)
 
     def test_claim_probe_failure_report_never_relabels_cleanup(self):
         F=runpy.run_path(str(H/"windows-0111-source-first-composite.py"));prior=json.loads((H/F["CLAIM_NONPASS"]).read_bytes());scope={k:prior[k] for k in ("recipeHead","recipeTree","runId","nonce","policySha256")}

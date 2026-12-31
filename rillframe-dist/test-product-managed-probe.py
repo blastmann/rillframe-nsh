@@ -6,7 +6,7 @@ P=runpy.run_path(str(HERE/"windows-0111-product-managed-probe.py"))
 class ManagedProbe(unittest.TestCase):
  def test_exact_fixture_only_active_and_no_raw_launcher(self):
     self.assertEqual(P["METADATA_POLICY_SHA256"],"7be94c92f1169381394302d0941182a2ca517a0b81cc0a563028427f77505ec7");self.assertEqual(P["sha"](P["canonical"](P["METADATA_MATERIAL"])),P["METADATA_POLICY_SHA256"])
-    self.assertEqual(P["FIXTURE_POLICY_SHA256"],"bdf496f496e709abb56ce1bada1ca7d5e25fdd5db87838883cbe59702d8dd186")
+    self.assertEqual(P["FIXTURE_POLICY_SHA256"],"1a7107844f76f4cb562637788d4a85f1144658b6b969bf1778968690908a729f")
     self.assertEqual(P["sha"](P["canonical"](P["FIXTURE_MATERIAL"])),P["FIXTURE_POLICY_SHA256"])
     self.assertIsNone(O["APPROVED_PRODUCT_JOB_SHA256"])
     self.assertNotIn("capture_owned",O);self.assertNotIn("_capture_owned",O)
@@ -60,7 +60,7 @@ class ManagedProbe(unittest.TestCase):
  def test_same_nested_job_body_no_natural_gate_weakened(self):
     # AST positions locate the same direct nested definition; hash its exact
     # lexical source, not version-dependent ast.dump serialization of fields.
-    expected="cd1954570d9b3ed5b1348515284ae4f35c104e62a842151d2e8a5dec6cb285d6"
+    expected="675ebe035ab1d7705cec9599aa6af96ee4f4d81b7bdb570ed03d026b6ebd4e23"
     src=inspect.getsource(O["_managed_entry"])
     def nested_source_sha(source):
         dispatcher=ast.parse(source).body[0]
@@ -76,7 +76,7 @@ class ManagedProbe(unittest.TestCase):
         changed=src.replace("term(job,1)","term(job,0)")
         self.assertNotEqual(nested_source_sha(changed),expected)
     self.assertIn('return _capture_product_link(*args,capture_owned=capture_owned)',src);self.assertIn('return P["run_fixture"](globals(),*args,capture_owned=capture_owned)',src)
-    self.assertNotIn("terminate_exact",src);self.assertNotIn("controlled_cleanup",src)
+    self.assertEqual(src.count("fixture_controlled_completion("),1);self.assertNotIn("terminate_exact",src);self.assertNotIn("controlled_cleanup",src)
  def test_held_member_failure_only_witness(self):
     path=pathlib.PureWindowsPath(r"C:\MSVC\bin\link.exe")
     pin={"bytes":3,"sha256":"a"*64,"signatureSha256":"b"*64};held=(None,"c"*64,"a"*64)
@@ -120,7 +120,7 @@ class ManagedProbe(unittest.TestCase):
         def held(*args):yield (None,"a"*64,P["sha"](P["fixture_object"]()))
         api=type("Synthetic",(),{"held":staticmethod(held)})()
         captured=[]
-        def reject(*args,mismatch):
+        def reject(*args,mismatch,**controls):
             with self.assertRaisesRegex(ValueError,"unknown product member image"):
                 O["validate_member_image"](observed,(None,"b"*64,"c"*64),{"role":"OTHER_OWNED_IMAGE","identitySha256":"d"*64,"imageSha256":"c"*64,"size":4},{},mismatch)
             mismatch["cleanup"]="OWNED_FAILURE_TERMINATION_AND_DRAIN_VERIFIED"
@@ -292,7 +292,7 @@ class ManagedProbe(unittest.TestCase):
         @contextmanager
         def console(*args):yield work/"conhost.exe",material["systemConsole"]["heldIdentitySha256"],signed["signature"]
         api=type("Synthetic",(),{"held":staticmethod(held)})();captured=[]
-        def deadline(*args,mismatch):
+        def deadline(*args,mismatch,**controls):
             life=O["Lifetime"](11,3)
             for msg,pid in ((6,11),(6,12),(7,11),(7,12),(4,0)):life.event(O["KEY"],msg,pid)
             rows={11:{"role":"ROOT"},12:{"role":"SYSTEM32_CONHOST"}}
@@ -311,6 +311,105 @@ class ManagedProbe(unittest.TestCase):
         self.assertFalse(any(k in row for k in ("job","members","outputs","generatedObject","memberScope","heldMemberMismatch")))
         self.assertNotIn(str(work).encode(),P["canonical"](row))
     src=inspect.getsource(O["_managed_entry"]);self.assertLess(src.index("fixture_deadline_snapshot"),src.index("term(job,1)"))
+ def test_controlled_auxiliary_exact_only_and_failures(self):
+    import time
+    life_cls=O["Lifetime"];key=O["KEY"];path=pathlib.PureWindowsPath(r"C:\MSVC\bin\vctip.exe");pin={"bytes":3,"sha256":"a"*64,"signatureSha256":"b"*64};held=(None,"c"*64,"a"*64)
+    observed={"role":"TOOLSET_SIBLING","identitySha256":"d"*64,"imageSha256":"a"*64,"size":3}
+    original={11:{"role":"ROOT"},12:{"role":"SYSTEM32_CONHOST"},13:{**observed,"signatureSha256":"b"*64}}
+    for mode in ("ok","event8","wrong_role","wrong_handle","wrong_identity","wrong_signature","wrong_backing","eof","active","exit","gap","output_before","output_after","signal_failure","drain_gap","close_failure"):
+        with self.subTest(mode=mode):
+            life=life_cls(11,3)
+            for msg,pid in ((6,11),(6,12),(6,13),(7,11),(7,12)):life.event(key,msg,pid)
+            rows=copy.deepcopy(original);members={11:101,12:102,13:103};states={101:("EXITED",0),102:("EXITED",0),103:("ACTIVE",None),104:("ACTIVE",None)}
+            if mode=="wrong_role":rows[13]["role"]="OTHER_OWNED_IMAGE"
+            if mode=="exit":states[102]=("EXITED",1)
+            if mode=="gap":life.exits.remove(12)
+            eof=[False,True] if mode=="eof" else [True,True]
+            active=[3,2 if mode=="active" else 1];sig=(path,held[1],pin);images={"vctip.exe":sig}
+            observer=unittest.mock.Mock();observer.material={13:(path.with_name("other.exe") if mode=="wrong_backing" else path,held)}
+            observer.open.return_value=0 if mode=="wrong_handle" else 104
+            observer.observe.return_value=observed
+            observer.birth.side_effect=lambda h,p:2 if mode=="wrong_identity" and h==104 else 1
+            marks=[];output=unittest.mock.Mock(side_effect=[{"x":1},{"x":2}] if mode=="output_before" else [{"x":1},{"x":1},{"x":2}] if mode=="output_after" else [{"x":1}]*3)
+            def signal(handle,code):
+                self.assertEqual((handle,code),(104,O["CONTROLLED_EXIT"]))
+                if mode=="signal_failure":return False
+                states[103]=states[104]=("EXITED",code);active[1]=0
+                if mode!="drain_gap":
+                    life.event(key,8 if mode=="event8" else 7,13,controlled=marks[-1]);life.event(key,4,0)
+                else:active[0]=4
+                return True
+            observer.terminate_exact.side_effect=signal
+            close=unittest.mock.Mock(side_effect=ValueError("close failed") if mode=="close_failure" else None)
+            fn=O["fixture_controlled_completion"]
+            args=(13,life,rows,members,observer,images,states.__getitem__,lambda:tuple(active),eof,b"",lambda:None,lambda:True,marks.append,output,lambda:() if mode=="wrong_signature" else sig,close,time.monotonic()+10)
+            if mode in ("ok","event8"):
+                codes,proof=fn(*args);self.assertEqual(codes,{11:0,12:0,13:O["CONTROLLED_EXIT"]});self.assertEqual(proof["preOutput"],proof["postOutput"]);self.assertTrue(proof["terminationHandleRebound"]);observer.terminate_exact.assert_called_once_with(104,O["CONTROLLED_EXIT"]);close.assert_called_once_with(104)
+                with self.assertRaises(ValueError):life.finish(3,0,{11:0,12:0,13:O["CONTROLLED_EXIT"]})
+            else:
+                with self.assertRaises(ValueError):fn(*args)
+                if mode not in ("signal_failure","drain_gap","output_after","close_failure"):observer.terminate_exact.assert_not_called()
+            if mode=="wrong_handle":close.assert_not_called()
+    # Abnormal event remains inadmissible for any other or ordinary production member.
+    for controlled in (None,12):
+        life=life_cls(11,3);life.event(key,6,13)
+        with self.assertRaises(ValueError):life.event(key,8,13,controlled=controlled)
+
+ def test_controlled_deadline_and_distinct_receipt(self):
+    mat=P["FIXTURE_MATERIAL"];self.assertTrue(P["require_controlled_deadline"](mat,42))
+    for altered,run in (({**mat,"controlledDeadlineSha256":"0"*64},42),(mat,52986315059)):
+        with self.assertRaises(ValueError):P["require_controlled_deadline"](altered,run)
+    pins=mat["imagePins"];console=mat["systemConsole"]
+    rows=[]
+    for i,(role,pin) in enumerate((("ROOT",pins["link.exe"]),("SYSTEM32_CONHOST",console),("TOOLSET_SIBLING",pins["vctip.exe"]))):
+        rows.append({"role":role,"identitySha256":str(i+1)*64,"imageSha256":pin["sha256"],"size":pin["bytes"],"signatureSha256":pin["signatureSha256"],"exitCode":0 if i<2 else O["CONTROLLED_EXIT"],"newObserved":True})
+    res={"jobTotal":3,"jobActive":0,"rootIdentitySha256":rows[0]["identitySha256"],"assignedBeforeResume":True,"naturalDrain":False,"forcedTermination":True,"controlledAuxiliaryDrain":True,"allLifetimeMembersObserved":True}
+    out={"dll":{"bytes":1,"sha256":"a"*64},"map":{"bytes":2,"sha256":"b"*64}}
+    proof={"identitySha256":rows[2]["identitySha256"],"signalExitCode":O["CONTROLLED_EXIT"],"preJobTotal":3,"preJobActive":1,"postJobTotal":3,"postJobActive":0,"terminationHandleRebound":True,"exitEventObserved":True,"zeroObserved":True,"preOutput":out,"postOutput":copy.deepcopy(out)}
+    res["controlledAuxiliaryProof"]=proof
+    scope=P["controlled_member_scope"](O,res,rows,pins,console);self.assertEqual(scope["scope"],"CONTROLLED_TINY_ROOT_CONSOLE_AND_EXACT_VCTIP");self.assertFalse(scope["actualProductLifecycleVerified"])
+    with self.assertRaises(ValueError):P["natural_member_scope"](res,rows,pins,console)
+    for key,val in (("identitySha256","e"*64),("signalExitCode",0),("preJobActive",2),("terminationHandleRebound",False),("exitEventObserved",False),("zeroObserved",False),("postOutput",{})):
+        with self.assertRaises(ValueError):P["controlled_member_scope"](O,{**res,"controlledAuxiliaryProof":{**proof,key:val}},rows,pins,console)
+    for key in ("naturalDrain","forcedTermination","controlledAuxiliaryDrain","allLifetimeMembersObserved"):
+        with self.assertRaises(ValueError):P["controlled_member_scope"](O,{**res,key:not res[key]},rows,pins,console)
+
+ def test_controlled_fixture_publication_not_natural_and_output_drift_rejected(self):
+    import tempfile
+    from contextlib import contextmanager
+    mat=P["FIXTURE_MATERIAL"];pins=mat["imagePins"];console=mat["systemConsole"]
+    signed=json.loads((HERE/P["CONHOST_SIGNED"]).read_bytes());ident={"runId":42,"recipeHead":"a"*40,"recipeTree":"b"*40,"runAttempt":1}
+    members=[{"role":role,"identitySha256":str(i+1)*64,"imageSha256":pin["sha256"],"size":pin["bytes"],"signatureSha256":pin["signatureSha256"],"exitCode":0 if i<2 else O["CONTROLLED_EXIT"],"newObserved":True} for i,(role,pin) in enumerate((("ROOT",pins["link.exe"]),("SYSTEM32_CONHOST",console),("TOOLSET_SIBLING",pins["vctip.exe"])))]
+    for drift in (False,True):
+      with self.subTest(drift=drift),tempfile.TemporaryDirectory(prefix="rf-fixture-controlled-publication-") as tmp:
+        work=pathlib.Path(tmp).resolve();captured=[];path=work/"vctip.exe";fakepins={"vctip.exe":(path,"c"*64,pins["vctip.exe"])}
+        @contextmanager
+        def held(p,*args):
+            yield p,"a"*64,P["sha"](p.read_bytes())
+        @contextmanager
+        def held_console(*args):yield work/"conhost.exe",console["heldIdentitySha256"],signed["signature"]
+        api=type("Synthetic",(),{"held":staticmethod(held),"file_identity":staticmethod(lambda p,_:(0,0,0,p.stat().st_size))})()
+        def capture(*args,mismatch,fixture_output,fixture_signature):
+            (work/"fixture.dll").write_bytes(b"mock-dll");(work/"fixture.map").write_bytes(b"mock-map")
+            self.assertEqual(fixture_signature(),fakepins["vctip.exe"]);pre=fixture_output();self.assertEqual(fixture_output(),pre)
+            proof={"identitySha256":members[2]["identitySha256"],"signalExitCode":O["CONTROLLED_EXIT"],"preJobTotal":3,"preJobActive":1,"postJobTotal":3,"postJobActive":0,"terminationHandleRebound":True,"exitEventObserved":True,"zeroObserved":True,"preOutput":pre,"postOutput":copy.deepcopy(pre)}
+            if drift:(work/"fixture.map").write_bytes(b"mock-modified")
+            return {"jobTotal":3,"jobActive":0,"rootIdentitySha256":members[0]["identitySha256"],"rootExitCode":0,"assignedBeforeResume":True,"naturalDrain":False,"forcedTermination":True,"controlledAuxiliaryDrain":True,"allLifetimeMembersObserved":True,"stdoutEof":True,"stderrEof":True,"controlledAuxiliaryProof":proof},b"",b"",members
+        fmt=unittest.mock.Mock()
+        synthetic_O={**O,"load_exact":lambda *_:{"verify_fixture_link_outputs":fmt}}
+        replacements={"require":lambda *_:(mat,ident),"source_deps":lambda *_:({"api_scope":lambda:api,"canonical":lambda p:p},{},{},{}),"held_system_console":held_console,
+                      "locate_linker":lambda *_:work/"link.exe","create_work":lambda *_:work,"hold_images":lambda *_:({},dict(fakepins)),"publish":lambda _o,_w,row,_e:captured.append(row)}
+        with unittest.mock.patch.dict(P["run_fixture"].__globals__,replacements):
+            if drift:
+                with self.assertRaisesRegex(ValueError,"managed natural fixture NONPASS"):P["run_fixture"](synthetic_O,{},capture_owned=capture)
+            else:P["run_fixture"](synthetic_O,{},capture_owned=capture)
+        self.assertEqual(len(captured),1);row=captured[0];self.assertFalse(row["actualNaturalComplete"]);self.assertTrue(all(row[k] is False for k in P["NEGATIVE"]))
+        self.assertEqual(row["actualControlledAuxiliaryComplete"],not drift)
+        self.assertEqual(row["status"],"NONPASS" if drift else "ACTUAL_CONTROLLED_AUXILIARY_TINY_REVIEW_REQUIRED")
+        if not drift:self.assertEqual(row["outputs"],row["job"]["controlledAuxiliaryProof"]["preOutput"]);self.assertFalse(row["memberScope"]["actualProductLifecycleVerified"])
+        else:self.assertNotIn("job",row);self.assertNotIn("outputs",row)
+        self.assertNotIn(str(work).encode(),P["canonical"](row))
+
  def test_fixed_no_entry_fixture_and_map_contract(self):
     raw=P["fixture_object"]();self.assertEqual(raw,P["fixture_object"]())
     machine,sections,stamp,symbol_at,num_syms,opt,flags=struct.unpack_from("<HHIIIHH",raw)

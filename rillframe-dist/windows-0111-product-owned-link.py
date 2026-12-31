@@ -1,13 +1,13 @@
 """Dormant product-only native root LINK owner.
 Reuses exact tiny image/backing verifier and CPWL completion-port event pattern.
-Never calls tiny controlled cleanup. Product gate is None before any native API.
+Only the exact fixture can test controlled auxiliary completion. Product gate stays None.
 """
 import ctypes as C,hashlib,json,os,re,runpy,subprocess,time,stat
 from contextlib import ExitStack
 from pathlib import Path
 HERE=Path(__file__).resolve().parent
 APPROVED_PRODUCT_JOB_SHA256=None
-MANAGED_PROBE_SOURCE_SHA="c5665882b827a311deb311129702027832efaeb7865dd48599591a8817bfa608"
+MANAGED_PROBE_SOURCE_SHA="561736e78ae46d7c229227175f4ccee19d2554f229c14836f67ce3d500d53f7a"
 SEAM_SHA="428dc85514dcc6dc86622a4edb8d30ddbc4c2cd32e7e58b57a84a02164a59119"
 DEPENDENCIES={"windows-0111-owned-fixture-capture.py":"a697b8bc58c6e8804973498b27cbc11f24252b411cb522d3a31f810a3a8a8356","windows-0111-held-signature-observation.py":"db38285d102bb59c5666a70d1e92602c8613dc28decd170c034dd76cb6de812b","windows-0111-native-host-preflight.py":"1ed5197811d1447d0adc8b43df1b0d2acefa520fb9dff84ee4fc05cbdef56615","windows-0111-final-link-proof.py":"c24a79aee9a38105723e5cf6acc305738164cc5a37196eab4f483cc2d886da08"}
 HOST_RECEIPT="windows-0111-host-git-core-actual-52971651576.json"
@@ -125,11 +125,61 @@ def fixture_deadline_snapshot(life,member_rows,members,wait_state,accounting,eof
             "rootExitState":roles["ROOT"]["waitState"],"rootExitCode":roles["ROOT"]["exitCode"],
             "stdout":{"eof":eof[0],"bytes":stream_sizes[0]},"stderr":{"eof":eof[1],"bytes":stream_sizes[1]},
             "outputs":outputs,"elapsedMs":elapsed_ms if type(elapsed_ms) is int and 0<=elapsed_ms<=600000 else None,"deadlineMs":90000}
+CONTROLLED_EXIT=0xe0000111
+def fixture_aux_candidate(life,rows,members,wait_state,accounting,eof,stderr,last_drain):
+    # Merely return a target identity after all non-auxiliary lifetimes are
+    # complete; no signals, no PID lookup and no acceptance from a sample.
+    if set(rows)!=set(members) or len(rows)!=3 or len(set(members.values()))!=3:return None
+    roles={row["role"]:p for p,row in rows.items()}
+    if set(roles)!=set(FIXTURE_ROLES) or roles["ROOT"]!=life.root:return None
+    aux=roles["TOOLSET_SIBLING"]
+    if life.new!=set(rows) or life.exits!=set(rows)-{aux} or life.zero or life.count!=5 or not last_drain or eof!=[True,True] or stderr or accounting()!=(3,1):return None
+    if any(wait_state(members[p])!=("EXITED",0) for p in life.exits) or wait_state(members[aux])!=("ACTIVE",None):return None
+    return aux
+def fixture_controlled_finish(life,total,active,codes,aux):
+    need(type(aux) is int and aux!=life.root and total==len(codes)==3 and active==0 and life.zero and life.count==7
+         and set(codes)==life.new==life.exits and codes[aux]==CONTROLLED_EXIT
+         and all(type(v) is int and v==0 for p,v in codes.items() if p!=aux),"exact controlled auxiliary final coverage")
+    return True
+def fixture_controlled_completion(aux,life,rows,members,observer,images,wait_state,accounting,eof,stderr,events,drained,mark_signal,verify_output,verify_signature,close,deadline):
+    # Called only in the exclusive fixture route, after the natural branch and
+    # a grace period. No success on incomplete or changed observed ownership.
+    need(fixture_aux_candidate(life,rows,members,wait_state,accounting,eof,stderr,drained())==aux and aux is not None,"exact fixture auxiliary precondition")
+    before=verify_output()
+    need(verify_signature()==images["vctip.exe"],"exact current auxiliary signature")
+    handle=observer.open(0x1000|0x100000|1,False,aux);need(bool(handle),"exact fixture terminate handle unavailable")
+    try:
+        need(wait_state(handle)==("ACTIVE",None),"exact fixture terminate handle inactive")
+        old=rows[aux];fresh=observer.observe(handle,aux)
+        path,held=observer.material[aux]
+        need(validate_member_image(path,held,fresh,images,fixture_console=True)==old and old["role"]=="TOOLSET_SIBLING" and path==images["vctip.exe"][0],"exact fixture terminate handle backing")
+        need(observer.birth(handle,aux)==observer.birth(members[aux],aux),"exact fixture terminate handle identity")
+        events()
+        need(fixture_aux_candidate(life,rows,members,wait_state,accounting,eof,stderr,drained())==aux and verify_output()==before and wait_state(handle)==("ACTIVE",None) and time.monotonic()<deadline-5,"exact fixture final pre-signal proof")
+        need(observer.birth(handle,aux)==observer.birth(members[aux],aux),"exact fixture final handle identity")
+        mark_signal(aux)
+        need(bool(observer.terminate_exact(handle,CONTROLLED_EXIT)),"exact fixture auxiliary signal failed")
+        until=min(deadline,time.monotonic()+5)
+        while time.monotonic()<until:
+            events();total,active=accounting()
+            need(total==3 and active<=1,"exact fixture controlled accounting")
+            if active==0 and life.zero and life.exits==life.new and drained():
+                codes={p:wait_state(h)[1] for p,h in members.items()}
+                need(all(wait_state(h)[0]=="EXITED" for h in members.values()) and wait_state(handle)==("EXITED",CONTROLLED_EXIT),"exact fixture controlled exit handle")
+                fixture_controlled_finish(life,total,active,codes,aux)
+                after=verify_output();events()
+                need(after==before and accounting()==(3,0) and drained() and time.monotonic()<until,"exact fixture controlled stable outputs")
+                fixture_controlled_finish(life,3,0,codes,aux)
+                return codes,{"identitySha256":old["identitySha256"],"signalExitCode":CONTROLLED_EXIT,"preJobTotal":3,"preJobActive":1,"postJobTotal":3,"postJobActive":0,"terminationHandleRebound":True,"exitEventObserved":True,"zeroObserved":True,"preOutput":before,"postOutput":after}
+            time.sleep(.01)
+        raise ValueError("exact fixture controlled drain incomplete")
+    finally:close(handle)
+
 class Lifetime:
     """IOCP event ledger; no sampling-only success and no unknown child."""
     def __init__(self,root,max_members):
         self.root=root;self.cap=max_members;self.new=set();self.exits=set();self.zero=False;self.count=0
-    def event(self,key,msg,pid):
+    def event(self,key,msg,pid,*,controlled=None):
         self.count+=1;need(self.count<=EVENT_CAP and key==KEY and msg in (4,6,7,8),"product Job event outside scope")
         if msg==4:
             need(pid==0 and not self.zero,"invalid active-zero event");self.zero=True;return False
@@ -137,7 +187,7 @@ class Lifetime:
         if msg==6:
             need(not self.zero and pid not in self.new and len(self.new)<self.cap,"duplicate/overcap/late Job new")
             self.new.add(pid);return pid!=self.root
-        need(msg==7 and pid in self.new and pid not in self.exits,"unknown/abnormal/duplicate Job exit")
+        need((msg==7 or msg==8 and controlled is not None and pid==controlled) and pid in self.new and pid not in self.exits,"unknown/abnormal/duplicate Job exit")
         self.exits.add(pid);return False
     def finish(self,total,active,rows):
         need(type(total) is type(active) is int and total==len(rows)==len(self.new)==len(self.exits) and 1<=total<=self.cap and active==0 and self.zero and self.root in rows and set(rows)==self.new==self.exits,"complete natural Job coverage")
@@ -248,7 +298,8 @@ def capture_product_link(policy,env,linker_path,role,original_argv,original_resp
 def capture_probe_fixture(env):
     return _managed_entry("probe",(env,))
 def _managed_entry(kind,args):
-    def capture_owned(policy,run_env,argv,cwd,images,api,T,linker,deadline,*,mismatch=None):
+    def capture_owned(policy,run_env,argv,cwd,images,api,T,linker,deadline,*,mismatch=None,fixture_output=None,fixture_signature=None):
+        need((fixture_output is None and fixture_signature is None) or (policy["scope"]=="EXACT_NATURAL_TINY_MANAGED_JOB_ONLY" and callable(fixture_output) and callable(fixture_signature)),"exclusive fixture controls")
         need(mismatch is None or (type(mismatch) is dict and not mismatch and policy["scope"]=="EXACT_NATURAL_TINY_MANAGED_JOB_ONLY"),"fixture-only diagnostic sink")
         # Low-level scoped launch follows reviewed tiny capture: suspended root,
         # private kill-on-close Job, three explicit inherited handles, polling both
@@ -300,7 +351,11 @@ def _managed_entry(kind,args):
             close(thread);thread=None
             for h in dups:close(h)
             dups.clear();close(writer);writer=None;close(errwriter);errwriter=None
-            last_event_drain=False
+            last_event_drain=False;controlled_pid=None;aux_since=None
+            def mark_aux_signal(pid):
+                nonlocal controlled_pid
+                need(controlled_pid is None and fixture_console,"single fixture auxiliary signal")
+                controlled_pid=pid
             def events():
                 nonlocal last_event_drain
                 last_event_drain=False
@@ -311,7 +366,7 @@ def _managed_entry(kind,args):
                     if not pop(port,C.byref(msg),C.byref(key),C.byref(ptr),0):
                         need(C.get_last_error()==258,"product Job completion query");last_event_drain=True;return
                     member_pid=int(ptr.value or 0)
-                    if life.event(int(key.value),int(msg.value),member_pid):
+                    if life.event(int(key.value),int(msg.value),member_pid,controlled=controlled_pid):
                         handle=observer.open(0x1000|0x100000,False,member_pid);need(bool(handle),"product observed child unavailable")
                         try:
                             need(observer.wait(handle,0)==258,"product child exited before exact observation")
@@ -346,6 +401,14 @@ def _managed_entry(kind,args):
                     life.finish(total,active,rows);need(accounting()==(total,0) and time.monotonic()<deadline,"product final accounting")
                     result={"rootIdentitySha256":root["identitySha256"],"assignedBeforeResume":True,"rootExitCode":rows[int(pid)],"jobTotal":total,"jobActive":0,"allLifetimeMembersObserved":True,"stdoutEof":True,"stderrEof":True,"stdout":{"bytes":len(out),"sha256":sha(out)},"stderr":{"bytes":len(err),"sha256":sha(err)},"naturalDrain":True,"forcedTermination":False,"controlledAuxiliaryDrain":False}
                     complete=True;return result,bytes(out),bytes(err),[{**member_rows[p],"exitCode":rows[p],"newObserved":True} for p in sorted(member_rows)]
+                if fixture_console and fixture_output is not None and controlled_pid is None and deadline-now>5:
+                    aux=fixture_aux_candidate(life,member_rows,members,wait_state,accounting,eof,err,last_event_drain)
+                    if aux is None:aux_since=None
+                    elif aux_since is None:aux_since=now
+                    elif now-aux_since>=5:
+                        codes,control_proof=fixture_controlled_completion(aux,life,member_rows,members,observer,images,wait_state,accounting,eof,err,events,lambda:last_event_drain,mark_aux_signal,fixture_output,fixture_signature,close,deadline)
+                        result={"rootIdentitySha256":root["identitySha256"],"assignedBeforeResume":True,"rootExitCode":0,"jobTotal":3,"jobActive":0,"allLifetimeMembersObserved":True,"stdoutEof":True,"stderrEof":True,"stdout":{"bytes":len(out),"sha256":sha(out)},"stderr":{"bytes":len(err),"sha256":sha(err)},"naturalDrain":False,"forcedTermination":True,"controlledAuxiliaryDrain":True,"controlledAuxiliaryProof":control_proof}
+                        complete=True;return result,bytes(out),bytes(err),[{**member_rows[p],"exitCode":codes[p],"newObserved":True} for p in sorted(member_rows)]
                 time.sleep(.01)
         finally:
             ok=True
@@ -354,8 +417,8 @@ def _managed_entry(kind,args):
                     if assigned:ok=bool(term(job,1)) and ok
                     else:_winapi.TerminateProcess(process,1)
                 except Exception:ok=False
-            # The only possible termination is failed *owned* Job cleanup. Never
-            # signal a member to obtain a success. Kill-on-close remains active.
+            # Failed owned Job cleanup remains separate from the exact
+            # fixture-only controlled completion. Kill-on-close remains active.
             if assigned and not complete:
                 try:
                     until=time.monotonic()+5

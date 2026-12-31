@@ -8,8 +8,11 @@ HERE=Path(__file__).resolve().parent
 MODE="RF_PRODUCT_MANAGED_LINK_PROBE_0111"
 METADATA_MATERIAL={'schema': 1, 'scope': 'EXACT_SYSTEM32_CONHOST_METADATA_ONLY', 'gitExecutable': {'bytes': 5374808, 'role': 'ucrt64/bin/git.exe', 'sha256': 'e7a4965b06aa75ac8f1ed6799e19567c30a268e4f12412e748d162c04414d0f0', 'signatureSha256': '5b8b2da088c9900b3dc9699bf33dc5c611ad11774b1489936811c96bc7463198'}, 'conhost': {'role': 'SYSTEM32_CONHOST', 'bytes': 1015808, 'sha256': 'baba49309239d69742d8c7508d21ae2141761b4c194049e42b31c27259b5eb6b'}, 'priorRoleReceiptSha256': '9106b80ce4cdd4d5540021e178430ad459f3b0f73b2bccd0d955c6d1492e1ed3', 'mismatchReceiptSha256': '9940c34b5bc27e30be682f945780f8fdfdf84d5a4444b86bd74e3cb6459635d9', 'priorRoleRunId': 52885954049, 'mismatchRunId': 52980101423}
 METADATA_POLICY_SHA256='7be94c92f1169381394302d0941182a2ca517a0b81cc0a563028427f77505ec7'
-FIXTURE_MATERIAL={'basisSha256': '3a1e69b9567fb506d14d31c1fe9eb2f141b097653871de2a482c1c5d828c44e9', 'evidenceBasis': 'EXACT_ADMITTED_NATIVE_LINK_PIN_AND_ACTUAL_TINY_VCTIP', 'fixtureObjectSha256': '66cbb06c7abc1c3044f585205437ebf19220227e1e4be8a4fb3d2d5ad4da9b72', 'gitExecutable': {'bytes': 5374808, 'role': 'ucrt64/bin/git.exe', 'sha256': 'e7a4965b06aa75ac8f1ed6799e19567c30a268e4f12412e748d162c04414d0f0', 'signatureSha256': '5b8b2da088c9900b3dc9699bf33dc5c611ad11774b1489936811c96bc7463198'}, 'historicalTinySha256': '6e01f7828774fde461a1aa62b6d053e4b15a71ff807d09084a4d5bfba9f88a09', 'imagePins': {'link.exe': {'bytes': 3592544, 'sha256': '5aaf9365fabd86eb2a7f3fccd85c835e1453c462a93d44270058ba583414c276', 'signatureSha256': 'bbcdb87d89ee70d405a1d27651f4e37ee3429412e65423d585d048d4e071a09c'}, 'vctip.exe': {'bytes': 521696, 'sha256': '726bdba9ae9c4de7a1085825bed6bdb6daee5d41e117059d634cecd5da0839db', 'signatureSha256': '6924ceb7bf428a0c0a6eb018c13f5e6010ecbfa72fa59deb9a5d7ebf9c6ac895'}}, 'linker': {'bytes': 3592544, 'sha256': '5aaf9365fabd86eb2a7f3fccd85c835e1453c462a93d44270058ba583414c276', 'version': '14.52.37032.0'}, 'maxMembers': 3, 'maxSeconds': 90, 'schema': 1, 'scope': 'EXACT_NATURAL_TINY_MANAGED_JOB_ONLY', 'toolsetVersion': '14.52.37025', 'systemConsole': {'bytes': 1015808, 'heldIdentitySha256': '6b182e17a4bec5e7e720ee76dbca22993a7cdcbadda07537b15f47ac7d2e0840', 'role': 'SYSTEM32_CONHOST', 'sha256': 'baba49309239d69742d8c7508d21ae2141761b4c194049e42b31c27259b5eb6b', 'signatureSha256': 'f818f7740f0c7e55147147091a3f27318e8deeac898410a68f75b1b384f3cf58', 'metadataReceiptSha256': '0edd9797f21386f78e64e369023853b2a7ea08c2e7a3ceb4fc841abf227a9ba7', 'metadataRunId': 52982183757}}
-FIXTURE_POLICY_SHA256='bdf496f496e709abb56ce1bada1ca7d5e25fdd5db87838883cbe59702d8dd186'
+FIXTURE_MATERIAL={'basisSha256': '3a1e69b9567fb506d14d31c1fe9eb2f141b097653871de2a482c1c5d828c44e9', 'evidenceBasis': 'EXACT_ADMITTED_NATIVE_LINK_PIN_AND_ACTUAL_TINY_VCTIP', 'fixtureObjectSha256': '66cbb06c7abc1c3044f585205437ebf19220227e1e4be8a4fb3d2d5ad4da9b72', 'gitExecutable': {'bytes': 5374808, 'role': 'ucrt64/bin/git.exe', 'sha256': 'e7a4965b06aa75ac8f1ed6799e19567c30a268e4f12412e748d162c04414d0f0', 'signatureSha256': '5b8b2da088c9900b3dc9699bf33dc5c611ad11774b1489936811c96bc7463198'}, 'historicalTinySha256': '6e01f7828774fde461a1aa62b6d053e4b15a71ff807d09084a4d5bfba9f88a09', 'imagePins': {'link.exe': {'bytes': 3592544, 'sha256': '5aaf9365fabd86eb2a7f3fccd85c835e1453c462a93d44270058ba583414c276', 'signatureSha256': 'bbcdb87d89ee70d405a1d27651f4e37ee3429412e65423d585d048d4e071a09c'}, 'vctip.exe': {'bytes': 521696, 'sha256': '726bdba9ae9c4de7a1085825bed6bdb6daee5d41e117059d634cecd5da0839db', 'signatureSha256': '6924ceb7bf428a0c0a6eb018c13f5e6010ecbfa72fa59deb9a5d7ebf9c6ac895'}}, 'linker': {'bytes': 3592544, 'sha256': '5aaf9365fabd86eb2a7f3fccd85c835e1453c462a93d44270058ba583414c276', 'version': '14.52.37032.0'}, 'maxMembers': 3, 'maxSeconds': 90, 'schema': 1, 'scope': 'EXACT_NATURAL_TINY_MANAGED_JOB_ONLY', 'toolsetVersion': '14.52.37025', 'systemConsole': {'bytes': 1015808, 'heldIdentitySha256': '6b182e17a4bec5e7e720ee76dbca22993a7cdcbadda07537b15f47ac7d2e0840', 'role': 'SYSTEM32_CONHOST', 'sha256': 'baba49309239d69742d8c7508d21ae2141761b4c194049e42b31c27259b5eb6b', 'signatureSha256': 'f818f7740f0c7e55147147091a3f27318e8deeac898410a68f75b1b384f3cf58', 'metadataReceiptSha256': '0edd9797f21386f78e64e369023853b2a7ea08c2e7a3ceb4fc841abf227a9ba7', 'metadataRunId': 52982183757}, 'controlledDeadlineSha256': 'f3b5c3e2c070bc7b6f755a8b9ca44147f5c71550af8d3d42e3d48c9d2356456b'}
+CONTROLLED_DEADLINE_RECEIPT="windows-0111-product-managed-deadline-52986315059.json"
+CONTROLLED_DEADLINE_SHA256="f3b5c3e2c070bc7b6f755a8b9ca44147f5c71550af8d3d42e3d48c9d2356456b"
+# Microsoft BuildXL identifies VCTIP as a surviving telemetry uploader and excludes meaningful-output writers: https://github.com/microsoft/BuildXL/blob/831a2470a80cf7cd5c5d229d4de6e5c9dec922e5/Public/Sdk/Experimental/Msvc/VisualCpp/visualCpp.dsc
+FIXTURE_POLICY_SHA256='1a7107844f76f4cb562637788d4a85f1144658b6b969bf1778968690908a729f'
 METADATA_RECEIPT_FILE="windows-0111-product-managed-image-actual.json"
 CONHOST_PRIOR="windows-0111-locale-loader-actual-pass-52885954049.json"
 CONHOST_MISMATCH="windows-0111-product-managed-conhost-actual-52980101423.json"
@@ -98,6 +101,20 @@ def signed_console_evidence(O,material):
     sig=row["signature"];need(sig["subjectMode"]=="catalog" and valid_console_signature(sig,H)
          and sha(canonical(sig))==row["signatureSha256"]==pin["signatureSha256"],"exact reviewed catalog console signature")
     return pin
+def require_controlled_deadline(material,current_run):
+    raw=(HERE/CONTROLLED_DEADLINE_RECEIPT).read_bytes();row=json.loads(raw)
+    need(sha(raw)==material["controlledDeadlineSha256"]==CONTROLLED_DEADLINE_SHA256 and canonical(row)==raw and row["runId"]==52986315059!=current_run and row["runAttempt"]==1
+         and row["recipeHead"]=="7d426a972bbfea99c37da65974e2cb5a7a9611f6" and row["recipeTree"]=="1e225975b3349f9581d22410986d1119a7552097"
+         and row["status"]=="NONPASS" and row["failureClass"]=="NATURAL_DRAIN_DEADLINE" and all(row[k] is False for k in (*NEGATIVE,"actualNaturalComplete","failedOwnedCleanupAuthority")),"exact historical auxiliary-only deadline evidence")
+    diag=row["deadlineDiagnostic"];snap=diag["preCleanup"];roles=snap["roles"]
+    need(diag["cleanup"]=="OWNED_FAILURE_TERMINATION_AND_DRAIN_VERIFIED" and diag["naturalComplete"] is diag["imageAdmissionAuthorized"] is False
+         and snap["accounting"]=={"total":3,"active":1} and snap["eventLedger"]=={"eventCount":5,"exitCount":2,"lastDrainComplete":True,"newCount":3,"unrecognizedExitCount":0,"unrecognizedNewCount":0,"zeroObserved":False}
+         and all(roles[k]=={"observed":True,"newObserved":True,"exitObserved":True,"waitState":"EXITED","exitCode":0} for k in ("ROOT","SYSTEM32_CONHOST"))
+         and roles["TOOLSET_SIBLING"]=={"observed":True,"newObserved":True,"exitObserved":False,"waitState":"ACTIVE","exitCode":None}
+         and snap["stdout"]["eof"] is snap["stderr"]["eof"] is True and snap["stderr"]["bytes"]==0
+         and all(v["state"]=="NONEMPTY" for v in snap["outputs"].values()),"exact sole auxiliary historical observation")
+    return True
+
 def require(O,env,role):
     material,pin=(METADATA_MATERIAL,METADATA_POLICY_SHA256) if role=="metadata" else (FIXTURE_MATERIAL,FIXTURE_POLICY_SHA256)
     need(role in ("metadata","fixture") and type(material) is dict and pin is not None and sha(canonical(material))==pin,"MANAGED_PROBE_DORMANT")
@@ -105,7 +122,7 @@ def require(O,env,role):
     if console_only:conhost_evidence(material)
     else:
         common="schema scope gitExecutable toolsetVersion linker historicalTinySha256"
-        keys=common if role=="metadata" else common+" imagePins evidenceBasis basisSha256 fixtureObjectSha256 maxSeconds maxMembers systemConsole"
+        keys=common if role=="metadata" else common+" imagePins evidenceBasis basisSha256 fixtureObjectSha256 maxSeconds maxMembers systemConsole controlledDeadlineSha256"
         need(exact(material,keys) and material["schema"]==1 and material["scope"]=="EXACT_READONLY_LINK_IMAGE_METADATA" if role=="metadata" else exact(material,keys) and material["schema"]==1 and material["scope"]=="EXACT_NATURAL_TINY_MANAGED_JOB_ONLY","exact separate managed probe policy")
         need(material["historicalTinySha256"]==TINY_SHA256,"exact tiny source reference")
         hist=tiny_reference();need(material["toolsetVersion"]==hist["toolsetVersion"] and material["linker"]==hist["linker"],"exact prior linker byte identity")
@@ -120,7 +137,7 @@ def require(O,env,role):
     O["immutable_git_object"](git,"commit",head);O["immutable_git_object"](git,"tree",tree)
     tracked=(OWNER,Path(__file__).name,CALLER,FORMAT_SOURCE,TINY,NATIVE_POLICY_FILE,O["HOST_RECEIPT"],"windows-0111-host-git-core-validation.py","windows-0111-host-git-core-observation.py")
     if console_only:tracked+=(CONHOST_PRIOR,CONHOST_MISMATCH)
-    if role=="fixture":tracked+=(CONHOST_PRIOR,CONHOST_MISMATCH,CONHOST_SIGNED)
+    if role=="fixture":tracked+=(CONHOST_PRIOR,CONHOST_MISMATCH,CONHOST_SIGNED,CONTROLLED_DEADLINE_RECEIPT)
     for name in tracked:
         path=HERE/name;need(path.read_bytes()==O["immutable_git_object"](git,"blob",git("rev-parse",head+":rillframe-dist/"+name)),"tracked managed probe source bytes")
     if role=="fixture":
@@ -128,6 +145,7 @@ def require(O,env,role):
         need(type(pins) is dict and set(pins)=={"link.exe","vctip.exe"} and {k:pins["link.exe"][k] for k in ("bytes","sha256")}=={k:material["linker"][k] for k in ("bytes","sha256")} and all(exact(p,"bytes sha256 signatureSha256") and type(p["bytes"]) is int and 0<p["bytes"]<=128<<20 and digest(p["sha256"]) and digest(p["signatureSha256"]) for p in pins.values()),"exact independently reviewed image pins")
         need(digest(material["basisSha256"]) and material["fixtureObjectSha256"]==sha(fixture_object()) and type(material["maxSeconds"]) is int and 1<=material["maxSeconds"]<=90 and type(material["maxMembers"]) is int and material["maxMembers"]==3,"exact independently reviewed tiny limits")
         signed_console_evidence(O,material)
+        require_controlled_deadline(material,int(run))
         if material["evidenceBasis"]==HISTORICAL_BASIS:
             need(material["basisSha256"]==NATIVE_POLICY_SHA256 and pins==historical_image_pins(),"exact already-admitted signed linker and actual historical signed VCTIP")
         else:
@@ -251,18 +269,35 @@ def observe_metadata(O,env):
     publish(O,work,row,env);return row
 def fixture_args(work):
     return ["/DLL","/NOENTRY","/NODEFAULTLIB","/MACHINE:X64","/INCREMENTAL:NO","/EXPORT:rf_fixture_entry","/VERBOSE:LIB","/OUT:"+str(work/"fixture.dll"),"/MAP:"+str(work/"fixture.map"),str(work/"fixture_entry.obj")]
-def natural_member_scope(result,members,pins,console=None):
+def member_scope(result,members,pins,console=None,*,auxiliary_exit=0):
     roles=("ROOT","TOOLSET_SIBLING","SYSTEM32_CONHOST") if console is not None else ("ROOT","TOOLSET_SIBLING")
     need(type(members) is list and type(result["jobTotal"]) is int and len(members)==result["jobTotal"] and len(members)>0,"exact tiny lifetime member count")
-    need(all(exact(row,"role identitySha256 imageSha256 size signatureSha256 exitCode newObserved") and row["role"] in roles and type(row["exitCode"]) is int and row["exitCode"]==0 and row["newObserved"] is True and digest(row["identitySha256"]) for row in members),"exact observed natural member rows")
+    need(all(exact(row,"role identitySha256 imageSha256 size signatureSha256 exitCode newObserved") and row["role"] in roles and type(row["exitCode"]) is int and row["exitCode"]==(auxiliary_exit if row["role"]=="TOOLSET_SIBLING" else 0) and row["newObserved"] is True and digest(row["identitySha256"]) for row in members),"exact observed natural member rows")
     roots=[row for row in members if row["role"]=="ROOT"];siblings=[row for row in members if row["role"]=="TOOLSET_SIBLING"];consoles=[row for row in members if row["role"]=="SYSTEM32_CONHOST"]
     need(len(roots)==1 and roots[0]["identitySha256"]==result["rootIdentitySha256"] and len({row["identitySha256"] for row in members})==len(members),"exact one natural root and distinct lifetime identities")
     need(len(siblings)<=1 and len(consoles)==(1 if console is not None else 0),"exact one observed console and at most one VCTIP")
     for row in members:
         pin={k:console[k] for k in ("bytes","sha256","signatureSha256")} if row["role"]=="SYSTEM32_CONHOST" else pins["link.exe" if row["role"]=="ROOT" else "vctip.exe"]
         need({"bytes":row["size"],"sha256":row["imageSha256"],"signatureSha256":row["signatureSha256"]}==pin,"exact actual observed natural image pin")
-    if console is not None:return {"scope":"NATURAL_TINY_ROOT_CONSOLE_AND_EXACT_VCTIP" if siblings else "NATURAL_TINY_ROOT_CONSOLE_NO_VCTIP_OBSERVED","rootObserved":True,"consoleObserved":True,"consoleMemberCount":1,"vctipObserved":bool(siblings),"vctipMemberCount":len(siblings),"actualProductLifecycleVerified":False}
+    if console is not None:return {"scope":"CONTROLLED_TINY_ROOT_CONSOLE_AND_EXACT_VCTIP" if auxiliary_exit else "NATURAL_TINY_ROOT_CONSOLE_AND_EXACT_VCTIP" if siblings else "NATURAL_TINY_ROOT_CONSOLE_NO_VCTIP_OBSERVED","rootObserved":True,"consoleObserved":True,"consoleMemberCount":1,"vctipObserved":bool(siblings),"vctipMemberCount":len(siblings),"actualProductLifecycleVerified":False}
     return {"scope":"NATURAL_TINY_ROOT_AND_EXACT_VCTIP" if siblings else "NATURAL_TINY_ROOT_ONLY_NO_SIBLING_OBSERVED","rootObserved":True,"vctipObserved":bool(siblings),"vctipMemberCount":len(siblings),"actualProductLifecycleVerified":False}
+def natural_member_scope(result,members,pins,console=None):
+    return member_scope(result,members,pins,console)
+def controlled_member_scope(O,result,members,pins,console):
+    need(result["naturalDrain"] is False and result["forcedTermination"] is result["controlledAuxiliaryDrain"] is result["allLifetimeMembersObserved"] is True
+         and result["jobTotal"]==3 and result["jobActive"]==0 and result["assignedBeforeResume"] is True,"distinct controlled auxiliary result")
+    aux=[r for r in members if r["role"]=="TOOLSET_SIBLING"]
+    need(len(aux)==1 and aux[0]["exitCode"]==O["CONTROLLED_EXIT"],"exact auxiliary forced exit code")
+    proof=result["controlledAuxiliaryProof"]
+    need(exact(proof,"identitySha256 signalExitCode preJobTotal preJobActive postJobTotal postJobActive terminationHandleRebound exitEventObserved zeroObserved preOutput postOutput")
+         and proof["identitySha256"]==aux[0]["identitySha256"] and proof["signalExitCode"]==O["CONTROLLED_EXIT"]
+         and (proof["preJobTotal"],proof["preJobActive"],proof["postJobTotal"],proof["postJobActive"])==(3,1,3,0)
+         and all(proof[k] is True for k in ("terminationHandleRebound","exitEventObserved","zeroObserved"))
+         and proof["preOutput"]==proof["postOutput"] and exact(proof["preOutput"],"dll map"),"exact controlled auxiliary proof")
+    for role,cap in (("dll",16<<20),("map",256<<10)):
+        x=proof["preOutput"][role];need(exact(x,"bytes sha256") and type(x["bytes"]) is int and 0<x["bytes"]<=cap and digest(x["sha256"]),"bounded controlled held output")
+    return member_scope(result,members,pins,console,auxiliary_exit=O["CONTROLLED_EXIT"])
+
 FAILURE_CLASSES={
     "product root deadline":"NATURAL_DRAIN_DEADLINE",
     "unknown product member image":"UNKNOWN_MEMBER_IMAGE",
@@ -344,23 +379,41 @@ def run_fixture(O,env,*,capture_owned):
             helds["conhost.exe"]=(cp,ci,{k:console[k] for k in ("bytes","sha256","signatureSha256")})
             ob=stack.enter_context(api.held(F["canonical"](obj),False));need(ob[2]==sha(fixture),"fixture held object identity")
             args=fixture_args(work)
-            # Exactly the same nested natural IOCP lifecycle core as product.
+            # Only fixture supplies the controlled callbacks; product is strict natural.
+            output_handles={}
+            def verify_output():
+                Fmt=O["load_exact"](FORMAT_SOURCE,FORMAT_SHA256)
+                rows={}
+                for role,name,cap in (("dll","fixture.dll",16<<20),("map","fixture.map",256<<10)):
+                    path=F["canonical"](work/name)
+                    if role not in output_handles:output_handles[role]=stack.enter_context(api.held(path,False))
+                    h=output_handles[role]
+                    need(0<api.file_identity(h[0],False)[3]<=cap,"bounded held outputs")
+                    raw=path.read_bytes();need(h[2]==sha(raw),"held fixture outputs changed");rows[role]=raw
+                need(obj.read_bytes()==fixture,"held fixture object changed")
+                Fmt["verify_fixture_link_outputs"](rows["dll"],rows["map"])
+                return {role:meta(raw) for role,raw in rows.items()}
+            def verify_signature():
+                with ExitStack() as recheck:
+                    _,fresh=hold_images(F,W,H,api,recheck,linker,material)
+                    need(fresh["vctip.exe"]==helds["vctip.exe"],"held auxiliary signature or identity changed")
+                    return fresh["vctip.exe"]
             row["stage"]="natural-managed-job";row["commandDigest"]=sha(canonical(args))
-            result,stdout,stderr,members=capture_owned(material,dict(env),args,work,helds,api,T,linker,time.monotonic()+material["maxSeconds"],mismatch=mismatch)
-            need(result["naturalDrain"] is result["allLifetimeMembersObserved"] is True and result["forcedTermination"] is result["controlledAuxiliaryDrain"] is False and result["stdoutEof"] is result["stderrEof"] is True and not stderr and result["rootExitCode"]==0,"strict actual natural Job nonpass")
-            row["memberScope"]=natural_member_scope(result,members,material["imagePins"],console)
+            result,stdout,stderr,members=capture_owned(material,dict(env),args,work,helds,api,T,linker,time.monotonic()+material["maxSeconds"],mismatch=mismatch,fixture_output=verify_output,fixture_signature=verify_signature)
+            need(result["allLifetimeMembersObserved"] is result["stdoutEof"] is result["stderrEof"] is True and not stderr and result["rootExitCode"]==0,"strict actual fixture Job nonpass")
+            controlled=result["controlledAuxiliaryDrain"] is True
+            if controlled:row["memberScope"]=controlled_member_scope(O,result,members,material["imagePins"],console)
+            else:
+                need(result["naturalDrain"] is True and result["forcedTermination"] is result["controlledAuxiliaryDrain"] is False,"strict actual natural Job nonpass")
+                row["memberScope"]=natural_member_scope(result,members,material["imagePins"],console)
             row["stage"]="held-output-proof"
-            dl=F["canonical"](work/"fixture.dll");mp=F["canonical"](work/"fixture.map")
-            dh=stack.enter_context(api.held(dl,False));mh=stack.enter_context(api.held(mp,False))
-            need(0<api.file_identity(dh[0],False)[3]<=16<<20 and 0<api.file_identity(mh[0],False)[3]<=256<<10,"bounded held outputs")
-            dll=dl.read_bytes();mapped=mp.read_bytes()
-            need(dh[2]==sha(dll) and mh[2]==sha(mapped) and obj.read_bytes()==fixture,"held fixture / outputs changed")
-            Fmt=O["load_exact"](FORMAT_SOURCE,FORMAT_SHA256);Fmt["verify_fixture_link_outputs"](dll,mapped)
-            row.update(stage="owned-handle-close",status="NONPASS",actualNaturalComplete=False,generatedObject=meta(fixture),outputs={"dll":meta(dll),"map":meta(mapped)},job=result,members=members)
+            outputs=verify_output()
+            if controlled:need(outputs==result["controlledAuxiliaryProof"]["postOutput"],"exact final held controlled output")
+            row.update(stage="owned-handle-close",status="NONPASS",actualNaturalComplete=False,generatedObject=meta(fixture),outputs=outputs,job=result,members=members)
     except (OSError,ValueError,RuntimeError,KeyError) as problem:
         # A finite NONPASS is not a claim that any output or child is trusted.
         row.pop("job",None);row.pop("members",None);row.pop("outputs",None);row.pop("generatedObject",None);row.pop("memberScope",None)
-        row.update(status="NONPASS",actualNaturalComplete=False,failureClass=failure_class(problem),failedOwnedCleanupAuthority=False)
+        row.update(status="NONPASS",actualNaturalComplete=False,actualControlledAuxiliaryComplete=False,failureClass=failure_class(problem),failedOwnedCleanupAuthority=False)
         if mismatch:
             # A malformed/incomplete diagnostic never replaces the original
             # finite NONPASS. It also never creates any acceptance authority.
@@ -369,7 +422,7 @@ def run_fixture(O,env,*,capture_owned):
                 else:row["heldMemberMismatch"]=mismatch_receipt(O,mismatch,problem)
             except (ValueError,KeyError,TypeError):pass
         publish(O,work,row,env);raise ValueError("managed natural fixture NONPASS") from None
-    row.update(stage=None,status="ACTUAL_NATURAL_TINY_REVIEW_REQUIRED",actualNaturalComplete=True)
+    row.update(stage=None,status="ACTUAL_CONTROLLED_AUXILIARY_TINY_REVIEW_REQUIRED" if controlled else "ACTUAL_NATURAL_TINY_REVIEW_REQUIRED",actualNaturalComplete=not controlled,actualControlledAuxiliaryComplete=controlled)
     publish(O,work,row,env);return row
 if __name__=="__main__":
     owner=runpy.run_path(str(HERE/OWNER));role=os.environ.get(MODE)

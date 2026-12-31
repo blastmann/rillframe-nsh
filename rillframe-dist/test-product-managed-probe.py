@@ -442,7 +442,8 @@ class ManagedProbe(unittest.TestCase):
     w=(HERE.parent/".github/workflows/rillframe-windows-desktop-release-r2.yml").read_text()
     self.assertIn("observe_0111_managed_probe:",w)
     self.assertIn("default: 'off'",w)
-    self.assertEqual(w.count("&& inputs.observe_0111_managed_probe == 'off'"),3)
+    self.assertEqual(w.count("&& inputs.observe_0111_managed_probe == 'off'"),1)
+    self.assertEqual(w.count("(inputs.observe_0111_managed_probe == 'off' || inputs.observe_0111_managed_probe == 'linker-env')"),2)
     step=w.split("- name: Separate exact cheap product managed linker probe",1)[1].split("- name: Upload only sanitized cheap managed linker probe",1)[0]
     self.assertIn("run: python -I -S -B rillframe-dist/windows-0111-product-managed-probe.py",step)
     self.assertNotIn("cargo",step.lower())

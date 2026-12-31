@@ -49,6 +49,7 @@ on:
           - 'off'
           - metadata
           - fixture
+          - linker-env
         default: 'off'
         required: true
       observe_0111_link_format_fixture:
@@ -129,7 +130,7 @@ jobs:
           if ($env:RF_STANDARD_USER_PREFLIGHT_0111 -ne 'false') { throw 'Old CreateProcessAsUser preflight retired' }
           if ($env:RF_STANDARD_USER_CPWL_0111 -notin @('true','false')) { throw 'Invalid CPWL mode' }
           if ($env:RF_STANDARD_USER_CPWL_0111 -eq 'true' -and ($env:RF_NATIVE_0111 -ne 'false' -or $env:RF_NATIVE_HOST_0111 -ne 'false' -or $env:RF_NATIVE_BASELINE_0111 -ne 'false')) { throw 'Separate CPWL only' }
-          if ($env:RF_PRODUCT_MANAGED_LINK_PROBE_0111 -notin @('off','metadata','fixture')) { throw 'Exact separate managed probe role' }
+          if ($env:RF_PRODUCT_MANAGED_LINK_PROBE_0111 -notin @('off','metadata','fixture','linker-env')) { throw 'Exact separate managed probe role' }
           if ($env:RF_PRODUCT_MANAGED_LINK_PROBE_0111 -ne 'off' -and @($env:RF_PRODUCT_FULLPATH_REPLAY_0111,$env:RF_STANDARD_USER_NATIVE_0111,$env:RF_NATIVE_0111,$env:RF_NATIVE_HOST_0111,$env:RF_NATIVE_BASELINE_0111,$env:RF_STANDARD_USER_PREFLIGHT_0111,$env:RF_STANDARD_USER_CPWL_0111,$env:RF_LINK_FORMAT_FIXTURE_0111,$env:RF_COMPOSITE_LAYOUT_PROBE_0111,$env:RF_STANDARD_USER_LOCALE_LOADER_PROBE_0111,$env:RF_SOURCE_COMPILE_DIAGNOSTIC_0111) -contains 'true') { throw 'Managed probe cannot select another execution role' }
           if ($env:RF_PRODUCT_FULLPATH_REPLAY_0111 -notin @('true','false') -or ($env:RF_PRODUCT_FULLPATH_REPLAY_0111 -eq 'true' -and $env:RF_STANDARD_USER_NATIVE_0111 -ne 'true') -or (Test-Path Env:RF_PRODUCT_LINK_JOB_POLICY_JSON)) { throw 'Explicit product standard-native mode only; no caller policy' }
           if ($env:RF_STANDARD_USER_NATIVE_0111 -notin @('true','false')) { throw 'Invalid standard native mode' }
@@ -174,6 +175,8 @@ jobs:
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           python -B rillframe-dist/test-product-owned-link.py
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          python -B rillframe-dist/test-root-linker-env-probe.py
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           python -B rillframe-dist/test-windows-0111-restricted-native-candidate.py
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           python -B rillframe-dist/test-windows-0111-source-compile-diagnostic.py
@@ -214,7 +217,7 @@ jobs:
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           python -B rillframe-dist/test-windows-0111-tiny-fullpath-probe.py
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          python -B -c "import runpy,os; o=runpy.run_path('rillframe-dist/observe-windows-0111-producer.py'); o['attest_source_paths'](); None if any(os.environ.get(k)=='true' for k in ('RF_LINK_FORMAT_FIXTURE_0111','RF_SOURCE_COMPILE_DIAGNOSTIC_0111','RF_STANDARD_USER_LOCALE_LOADER_PROBE_0111','RF_COMPOSITE_LAYOUT_PROBE_0111')) else (o['standard_preflight']() if os.environ.get('RF_STANDARD_USER_CPWL_0111')=='true' else (o['native_preflight'](),o['baseline_only_preflight']()))"
+          python -B -c "import runpy,os; o=runpy.run_path('rillframe-dist/observe-windows-0111-producer.py'); o['attest_source_paths'](); None if os.environ.get('RF_PRODUCT_MANAGED_LINK_PROBE_0111')=='linker-env' or any(os.environ.get(k)=='true' for k in ('RF_LINK_FORMAT_FIXTURE_0111','RF_SOURCE_COMPILE_DIAGNOSTIC_0111','RF_STANDARD_USER_LOCALE_LOADER_PROBE_0111','RF_COMPOSITE_LAYOUT_PROBE_0111')) else (o['standard_preflight']() if os.environ.get('RF_STANDARD_USER_CPWL_0111')=='true' else (o['native_preflight'](),o['baseline_only_preflight']()))"
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           if ($env:RF_SOURCE_COMPILE_DIAGNOSTIC_0111 -eq 'true') {
             python -I -S -B -c "import os,runpy; runpy.run_path('rillframe-dist/windows-0111-source-compile-diagnostic.py')['require_admission'](os.environ)"
@@ -302,12 +305,12 @@ jobs:
           if-no-files-found: error
           retention-days: 7
       - name: Separate exact cheap product managed linker probe
-        if: inputs.observe_0111_managed_probe != 'off'
+        if: inputs.observe_0111_managed_probe == 'metadata' || inputs.observe_0111_managed_probe == 'fixture'
         id: managed_probe
         timeout-minutes: 5
         run: python -I -S -B rillframe-dist/windows-0111-product-managed-probe.py
       - name: Upload only sanitized cheap managed linker probe
-        if: always() && inputs.observe_0111_managed_probe != 'off' && steps.managed_probe.outputs.managed_probe_ready == 'true' && steps.managed_probe.outputs.run_id == github.run_id
+        if: always() && (inputs.observe_0111_managed_probe == 'metadata' || inputs.observe_0111_managed_probe == 'fixture') && steps.managed_probe.outputs.managed_probe_ready == 'true' && steps.managed_probe.outputs.run_id == github.run_id
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
         with:
           name: nsh-windows-0111-product-managed-probe-only
@@ -315,19 +318,32 @@ jobs:
           if-no-files-found: error
           retention-days: 7
       - uses: actions-rust-lang/setup-rust-toolchain@a188e68d0fd2bd36ad51dccb2b07ba6e75105f30
-        if: ${{ !inputs.observe_0111_standard_user_preflight && !inputs.observe_0111_standard_user_cpwl && !inputs.observe_0111_link_format_fixture && !inputs.observe_0111_locale_loader_probe && !inputs.observe_0111_composite_layout_probe && inputs.observe_0111_managed_probe == 'off' }}
+        if: ${{ !inputs.observe_0111_standard_user_preflight && !inputs.observe_0111_standard_user_cpwl && !inputs.observe_0111_link_format_fixture && !inputs.observe_0111_locale_loader_probe && !inputs.observe_0111_composite_layout_probe && (inputs.observe_0111_managed_probe == 'off' || inputs.observe_0111_managed_probe == 'linker-env') }}
         with:
           toolchain: 1.99.1-x86_64-pc-windows-msvc
           cache: false
           override: false
           build-warnings: ''
       - name: Use exact compiler
-        if: ${{ !inputs.observe_0111_standard_user_preflight && !inputs.observe_0111_standard_user_cpwl && !inputs.observe_0111_link_format_fixture && !inputs.observe_0111_locale_loader_probe && !inputs.observe_0111_composite_layout_probe && inputs.observe_0111_managed_probe == 'off' }}
+        if: ${{ !inputs.observe_0111_standard_user_preflight && !inputs.observe_0111_standard_user_cpwl && !inputs.observe_0111_link_format_fixture && !inputs.observe_0111_locale_loader_probe && !inputs.observe_0111_composite_layout_probe && (inputs.observe_0111_managed_probe == 'off' || inputs.observe_0111_managed_probe == 'linker-env') }}
         shell: pwsh
         run: |
           $rustc = rustup which rustc
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           "RUSTC=$rustc" >> $env:GITHUB_ENV
+      - name: Exact no-dependency Cargo root linker environment probe only
+        if: inputs.observe_0111_managed_probe == 'linker-env'
+        id: linker_env_probe
+        timeout-minutes: 5
+        run: python -I -S -B rillframe-dist/windows-0111-root-linker-env-probe.py
+      - name: Upload only sanitized root linker environment metadata
+        if: always() && inputs.observe_0111_managed_probe == 'linker-env' && steps.linker_env_probe.outputs.linker_env_ready == 'true'
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+        with:
+          name: nsh-windows-0111-root-linker-env-only
+          path: ${{ runner.temp }}/nsh-0111-root-linker-env-${{ github.run_id }}/probe.json
+          if-no-files-found: error
+          retention-days: 7
       - name: Separate exact source-test compile diagnostic only
         if: inputs.observe_0111_source_compile_diagnostic
         id: source_compile_diagnostic

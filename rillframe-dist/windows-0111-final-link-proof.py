@@ -4,7 +4,7 @@ No native/rights approval, no public raw logs; wire only after exact review.
 import ctypes as C
 from contextlib import contextmanager,ExitStack
 from ctypes import wintypes as WT
-import hashlib,os,queue,re,runpy,subprocess,sys,threading,time
+import hashlib,json,os,queue,re,runpy,subprocess,sys,threading,time
 from pathlib import Path
 HERE=Path(__file__).resolve().parent
 OLD=runpy.run_path(str(HERE/"observe-windows-desktop-prelink.py"))
@@ -24,6 +24,94 @@ def exact_new_path(path):
     path=Path(path);need(path.is_absolute() and ".." not in path.parts and path.parent==canonical(path.parent),"noncanonical-output")
     need(not path.exists() and not path.is_symlink(),"output-exists")
     return path
+
+# Diagnostic only: bounded exact source roles/line coordinates, no exception
+# text, caller paths, argv, environment values or process identifiers.
+FAILURE_ROLES = {
+    "windows-0111-final-link-proof.py":"FINAL_LINK",
+    "windows-0111-product-root-route.py":"ROOT_ROUTE",
+    "windows-0111-product-owned-link.py":"OWNED_LINK",
+    "windows-0111-product-fullpath-seam.py":"SEAM",
+    "windows-0111-product-fullpath-replay-plan.py":"PLAN",
+    "windows-0111-product-controlled-evidence.py":"CONTROLLED",
+    "windows-0111-source-compile-diagnostic.py":"SOURCE_FIRST",
+    "windows-0111-toolchain-observation.py":"TOOLCHAIN",
+    "observe-windows-0111-producer.py":"PRODUCER",
+    "observe-windows-desktop-prelink.py":"PRELINK",
+    "windows-0111-map-member-proof.py":"MAP",
+    "windows-0111-restricted-access-observation.py":"HELD",
+}
+FAILURE_KINDS=frozenset(("VALIDATION","MISSING_KEY","OS","COMMAND","TIMEOUT","RUNTIME","OTHER"))
+FAILURE_MARKER="product-root-failure.json"
+def failure_projection(error):
+    kind=("TIMEOUT" if isinstance(error,subprocess.TimeoutExpired) else
+          "COMMAND" if isinstance(error,subprocess.SubprocessError) else
+          "MISSING_KEY" if isinstance(error,KeyError) else
+          "VALIDATION" if isinstance(error,ValueError) else
+          "OS" if isinstance(error,OSError) else
+          "RUNTIME" if isinstance(error,RuntimeError) else "OTHER")
+    frames=[];tb=error.__traceback__
+    while tb is not None:
+        source=Path(tb.tb_frame.f_code.co_filename)
+        role=FAILURE_ROLES.get(source.name)
+        if role and source==HERE/source.name and 0<tb.tb_lineno<=10000:
+            frames.append({"role":role,"line":tb.tb_lineno})
+        tb=tb.tb_next
+    return {"kind":kind,"frames":frames[-6:]}
+def valid_failure_projection(row):
+    return (type(row) is dict and set(row)=={"kind","frames"} and
+            type(row["kind"]) is str and row["kind"] in FAILURE_KINDS and
+            type(row["frames"]) is list and len(row["frames"])<=6 and
+            all(type(x) is dict and set(x)=={"role","line"} and
+                type(x["role"]) is str and x["role"] in FAILURE_ROLES.values() and
+                type(x["line"]) is int and 0<x["line"]<=10000 for x in row["frames"]))
+PARENT_BOUNDARIES=frozenset(("ROOT_SETUP","PARENT_SOURCE_HOLD","COMPILE_PROXY","PROXY_HOLD","CARGO_ROOT","PROXY_FINISH","PARENT_SOURCE_RECHECK","PROXY_SCOPE_CLOSE"))
+def parent_failure_row(env,boundary,error,proxy):
+    row={"scope":"PRODUCT_LOCKED_DLL_FAILURE_ONLY","boundary":boundary,
+         "recipe":env["RF_EXPECTED_RECIPE_SHA"],"tree":env["RF_EXPECTED_RECIPE_TREE"],
+         "runId":int(env["GITHUB_RUN_ID"]),"runAttempt":1,
+         "parent":failure_projection(error),"proxy":proxy,"releaseAuthorized":False}
+    need(valid_parent_failure(row,env),"bounded parent failure shape")
+    return row
+def valid_parent_failure(row,env):
+    return (type(row) is dict and set(row)=={"scope","boundary","recipe","tree","runId","runAttempt","parent","proxy","releaseAuthorized"} and
+            row["scope"]=="PRODUCT_LOCKED_DLL_FAILURE_ONLY" and row["boundary"] in PARENT_BOUNDARIES and
+            row["recipe"]==env.get("RF_EXPECTED_RECIPE_SHA") and row["tree"]==env.get("RF_EXPECTED_RECIPE_TREE") and
+            type(row["runId"]) is int and str(row["runId"])==env.get("GITHUB_RUN_ID") and type(row["runAttempt"]) is int and row["runAttempt"]==1 and env.get("GITHUB_RUN_ATTEMPT")=="1" and
+            row["releaseAuthorized"] is False and valid_failure_projection(row["parent"]) and (row["proxy"] is None or valid_failure_envelope(row["proxy"],env)))
+def failure_marker_path(env):
+    need(env.get("RF_PRODUCT_FULLPATH_REPLAY_0111")=="true","product failure scope")
+    run=env.get("GITHUB_RUN_ID","");need(re.fullmatch(r"[1-9][0-9]{0,18}",run) is not None,"product failure run")
+    work=canonical(Path(env["RUNNER_TEMP"])/("nsh-0111-producer-"+run))
+    runner=canonical(work/"final-link-proxy")
+    need(Path(env["NSH_PRELINK_RECEIPT"])==runner/"receipt.json","product failure location")
+    return runner/FAILURE_MARKER
+def failure_envelope(env,error):
+    recipe=env["RF_EXPECTED_RECIPE_SHA"];tree=env["RF_EXPECTED_RECIPE_TREE"]
+    need(all(re.fullmatch(r"[0-9a-f]{40}",v) for v in (recipe,tree)) and env.get("GITHUB_RUN_ATTEMPT")=="1","product failure identity")
+    return {"scope":"EXACT_ROOT_LINK_FAILURE_ONLY","recipe":recipe,"tree":tree,
+            "runId":int(env["GITHUB_RUN_ID"]),"runAttempt":1,"failure":failure_projection(error),"releaseAuthorized":False}
+def valid_failure_envelope(row,env):
+    return (type(row) is dict and set(row)=={"scope","recipe","tree","runId","runAttempt","failure","releaseAuthorized"} and
+            row["scope"]=="EXACT_ROOT_LINK_FAILURE_ONLY" and row["recipe"]==env.get("RF_EXPECTED_RECIPE_SHA") and
+            row["tree"]==env.get("RF_EXPECTED_RECIPE_TREE") and type(row["runId"]) is int and str(row["runId"])==env.get("GITHUB_RUN_ID") and
+            type(row["runAttempt"]) is int and row["runAttempt"]==1 and env.get("GITHUB_RUN_ATTEMPT")=="1" and
+            row["releaseAuthorized"] is False and valid_failure_projection(row["failure"]))
+def write_product_failure(env,error):
+    # No admission effect. Exclusive fresh output under exact owned runner only.
+    p=exact_new_path(failure_marker_path(env));row=failure_envelope(env,error)
+    need(valid_failure_envelope(row,env),"product failure shape")
+    with p.open("xb") as out:out.write((json.dumps(row,sort_keys=True,separators=(",",":"))+"\n").encode("ascii"))
+def read_product_failure(env):
+    # Failure-only, never a qualification or input to a subsequent launch.
+    try:
+        p=canonical(failure_marker_path(env))
+        with p.open("rb") as f:raw=f.read(2049)
+        need(0<len(raw)<=2048,"product failure size")
+        row=json.loads(raw)
+        need(valid_failure_envelope(row,env) and raw==(json.dumps(row,sort_keys=True,separators=(",",":"))+"\n").encode("ascii"),"product failure shape")
+        return row
+    except (OSError,ValueError,KeyError):return None
 
 def api_scope():
     # Existing reviewed same-host Win32 module; no API instantiated at import.
@@ -481,5 +569,8 @@ def observe_stage_parents(candidate,api,impersonation,impstate,mapped_readonly):
 
 if __name__=="__main__":
     try:invoke(sys.argv[1:])
-    except Exception:
+    except Exception as error:
+        if os.environ.get("RF_PRODUCT_FULLPATH_REPLAY_0111")=="true":
+            try:write_product_failure(os.environ,error)
+            except (OSError,ValueError,KeyError):pass
         print("final_root_link_witness_refused",file=sys.stderr);sys.exit(1)

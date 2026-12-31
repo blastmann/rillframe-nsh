@@ -4,14 +4,14 @@ Sanitized receipt equality is not independent process, source, relink or rights 
 import hashlib,json,re,runpy
 from pathlib import Path
 HERE=Path(__file__).resolve().parent
-PRODUCT_REVIEW_POLICY_SHA256="88e43c70752d7a1feff5bb12d78992e4c6e080faae168bd5004e44504a6c629d"
+PRODUCT_REVIEW_POLICY_SHA256="60336e0093b20806abe75c4949fc0561fec85a3d96fe50dfe6d1310b4412cb98"
 CONTROLLED_LEAF_SHA="198ae61c25ac626eb68186ccf3f2e5f967d542560b710d9894343c1e54917a99"
 PINS={
     "windows-0111-product-controlled-evidence.py":"198ae61c25ac626eb68186ccf3f2e5f967d542560b710d9894343c1e54917a99",
     "windows-0111-v6-validation.py":"83b6d99ca985da2f2ca56c4cc60ccedc30a91a1710ab792b21c6e9aa25abeba5",
     "windows-0111-product-fullpath-seam.py":"b42f5bd1adf553978cdda2817464c648bc94480ed75ceac164c944764ad0c1b8",
     "windows-0111-source-compile-diagnostic.py":"668a6a724f37b0aca97f901abd88a07516898c76c592df206b7625ca07399693",
-    "windows-0111-product-root-route.py":"6d14abb6bc75cacbe330b2b50e066bd8f5c7075205135bdf0cbe04db18dcca2e",
+    "windows-0111-product-root-route.py":"90e8ba94f5d6852bf9d8a1225e414e9853cd9bacd85d87b3845c20f13ee4be75",
 }
 CAP=4<<20;MAX_FILES=1056;MAX_ROWS=16384
 NEGATIVE=("actualProcessProofVerified","nativeOwnerAdmissionVerified","firstImplicitPreheld","rawNamesIncluded","completeLinkedClosureVerified","sourceCorrespondenceVerified","cleanRelinkVerified","rightsApproved","retentionAuthorized","releaseAuthorized")

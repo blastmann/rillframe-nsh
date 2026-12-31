@@ -609,6 +609,7 @@ class Producer(unittest.TestCase):
             "Separate exact CPWL system locale loader only":10,
             "Separate tiny MSVC link format fixture only":20,
             "Separate exact cheap product managed linker probe":5,
+            "Exact no-dependency Cargo root linker environment probe only":5,
             "Separate harmless CPWL standard-user preflight":8,
             "Separate current CPWL native-layout preflight":25,
             "Separate exact source-test compile diagnostic only":82,
@@ -648,7 +649,9 @@ class Producer(unittest.TestCase):
         self.assertNotIn("nsh_platform_windows.dll", workflow)
         for name in M["EVIDENCE_NAMES"] | {"SHA256SUMS"}:
             self.assertIn("/evidence/" + name, workflow)
-        self.assertEqual(workflow.count("actions/upload-artifact@"), 18)
+        self.assertEqual(workflow.count("actions/upload-artifact@"), 19)
+        self.assertEqual(workflow.count("/nsh-0111-root-linker-env-${{ github.run_id }}/probe.json"),1)
+        self.assertNotIn("/nsh-0111-root-linker-env-/**",workflow)
         composite=workflow.split("      - name: Separate exact composite layout claim diagnostic only",1)[1].split("      - name: Separate exact CPWL system locale loader only",1)[0]
         self.assertIn("timeout-minutes: 25",composite)
         self.assertIn("path: ${{ runner.temp }}/nsh-0111-composite-layout-probe-${{ github.run_id }}/${{ steps.composite_layout_probe.outcome != 'success' && steps.composite_layout_probe.outputs.layout_pending_evidence_ready == 'true' && 'layout-probe-pending.json' || 'layout-probe.json' }}",composite)

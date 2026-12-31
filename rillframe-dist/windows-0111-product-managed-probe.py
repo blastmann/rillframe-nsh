@@ -297,6 +297,34 @@ def mismatch_receipt(O,mismatch,problem):
     result={"member":row,"cleanup":cleanup,"naturalComplete":False,"imageAdmissionAuthorized":False}
     need(len(canonical(result))<=2048,"bounded mismatch report")
     return result
+def deadline_receipt(mismatch,problem):
+    need(exact(mismatch,"deadline cleanup"),"exact deadline diagnostic")
+    row=mismatch["deadline"]
+    need(exact(row,"roles recognizedCount accounting eventLedger rootExitState rootExitCode stdout stderr outputs elapsedMs deadlineMs") and row["deadlineMs"]==90000
+         and (row["elapsedMs"] is None or type(row["elapsedMs"]) is int and 0<=row["elapsedMs"]<=600000),"bounded deadline observation")
+    roles=row["roles"];need(exact(roles,"ROOT SYSTEM32_CONHOST TOOLSET_SIBLING"),"exact deadline roles")
+    for role,member in roles.items():
+        need(exact(member,"observed newObserved exitObserved waitState exitCode") and all(type(member[k]) is bool for k in ("observed","newObserved","exitObserved"))
+             and member["waitState"] in ("ACTIVE","EXITED","UNAVAILABLE","NOT_OBSERVED"),"bounded admitted role observation")
+        need(member["observed"] is (member["waitState"]!="NOT_OBSERVED")
+             and (member["observed"] or not member["newObserved"] and not member["exitObserved"])
+             and (not member["exitObserved"] or member["newObserved"])
+             and (type(member["exitCode"]) is int and 0<=member["exitCode"]<=0xffffffff if member["waitState"]=="EXITED" else member["exitCode"] is None),"exact retained role state")
+    need(type(row["recognizedCount"]) is int and row["recognizedCount"]==sum(v["observed"] for v in roles.values()) and row["rootExitState"]==roles["ROOT"]["waitState"] and row["rootExitCode"]==roles["ROOT"]["exitCode"],"exact deadline root state")
+    a=row["accounting"];need(exact(a,"total active") and (a["total"] is a["active"] is None or type(a["total"]) is type(a["active"]) is int and 0<=a["active"]<=a["total"]<=64),"bounded deadline accounting")
+    e=row["eventLedger"];need(exact(e,"newCount exitCount unrecognizedNewCount unrecognizedExitCount zeroObserved eventCount lastDrainComplete") and all(type(e[k]) is bool for k in ("zeroObserved","lastDrainComplete"))
+        and all(type(e[k]) is int and 0<=e[k]<=3 for k in ("newCount","exitCount","unrecognizedNewCount","unrecognizedExitCount")) and type(e["eventCount"]) is int and 0<=e["eventCount"]<=256
+        and e["newCount"]==e["unrecognizedNewCount"]+sum(v["newObserved"] for v in roles.values()) and e["exitCount"]==e["unrecognizedExitCount"]+sum(v["exitObserved"] for v in roles.values()) and e["unrecognizedExitCount"]<=e["unrecognizedNewCount"],"exact event ledger counts")
+    for key in ("stdout","stderr"):
+        x=row[key];need(exact(x,"eof bytes") and type(x["eof"]) is bool and type(x["bytes"]) is int and 0<=x["bytes"]<=16<<20,"bounded deadline pipe state")
+    out=row["outputs"];need(exact(out,"dll map object"),"exact known fixture outputs only")
+    for role,cap in (("dll",16<<20),("map",256<<10),("object",4096)):
+        x=out[role];need(exact(x,"state bytes") and x["state"] in ("NONORDINARY","OUTSIDE_BOUND","EMPTY","NONEMPTY","MISSING","UNAVAILABLE")
+             and (x["bytes"] is None if x["state"] not in ("EMPTY","NONEMPTY") else type(x["bytes"]) is int and 0<=x["bytes"]<=cap and (x["bytes"]==0)==(x["state"]=="EMPTY")),"bounded output presence only")
+    cleanup=mismatch["cleanup"];need((cleanup=="OWNED_FAILURE_TERMINATION_AND_DRAIN_VERIFIED" and failure_class(problem)=="NATURAL_DRAIN_DEADLINE") or (cleanup=="OWNED_FAILURE_CLEANUP_UNVERIFIED" and failure_class(problem)=="OWNED_FAILURE_CLEANUP_UNVERIFIED"),"separate forced deadline cleanup")
+    result={"preCleanup":row,"cleanup":cleanup,"naturalComplete":False,"imageAdmissionAuthorized":False}
+    need(len(canonical(result))<=4096,"bounded deadline report")
+    return result
 def run_fixture(O,env,*,capture_owned):
     # The private capture closure is created only inside owner dispatcher.
     # All material/role/recipe/source checks precede any Win32 API.
@@ -336,7 +364,9 @@ def run_fixture(O,env,*,capture_owned):
         if mismatch:
             # A malformed/incomplete diagnostic never replaces the original
             # finite NONPASS. It also never creates any acceptance authority.
-            try:row["heldMemberMismatch"]=mismatch_receipt(O,mismatch,problem)
+            try:
+                if "deadline" in mismatch:row["deadlineDiagnostic"]=deadline_receipt(mismatch,problem)
+                else:row["heldMemberMismatch"]=mismatch_receipt(O,mismatch,problem)
             except (ValueError,KeyError,TypeError):pass
         publish(O,work,row,env);raise ValueError("managed natural fixture NONPASS") from None
     row.update(stage=None,status="ACTUAL_NATURAL_TINY_REVIEW_REQUIRED",actualNaturalComplete=True)

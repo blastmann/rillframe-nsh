@@ -2,12 +2,12 @@
 Reuses exact tiny image/backing verifier and CPWL completion-port event pattern.
 Never calls tiny controlled cleanup. Product gate is None before any native API.
 """
-import ctypes as C,hashlib,json,os,re,runpy,subprocess,time
+import ctypes as C,hashlib,json,os,re,runpy,subprocess,time,stat
 from contextlib import ExitStack
 from pathlib import Path
 HERE=Path(__file__).resolve().parent
 APPROVED_PRODUCT_JOB_SHA256=None
-MANAGED_PROBE_SOURCE_SHA="4ae2db448b3ccf33632ac18818b8a9f610d613c58f1fe726d658eef510547e15"
+MANAGED_PROBE_SOURCE_SHA="c5665882b827a311deb311129702027832efaeb7865dd48599591a8817bfa608"
 SEAM_SHA="428dc85514dcc6dc86622a4edb8d30ddbc4c2cd32e7e58b57a84a02164a59119"
 DEPENDENCIES={"windows-0111-owned-fixture-capture.py":"a697b8bc58c6e8804973498b27cbc11f24252b411cb522d3a31f810a3a8a8356","windows-0111-held-signature-observation.py":"db38285d102bb59c5666a70d1e92602c8613dc28decd170c034dd76cb6de812b","windows-0111-native-host-preflight.py":"1ed5197811d1447d0adc8b43df1b0d2acefa520fb9dff84ee4fc05cbdef56615","windows-0111-final-link-proof.py":"c24a79aee9a38105723e5cf6acc305738164cc5a37196eab4f483cc2d886da08"}
 HOST_RECEIPT="windows-0111-host-git-core-actual-52971651576.json"
@@ -88,6 +88,43 @@ def validate_member_image(path,held,row,images,mismatch=None,*,fixture_console=F
 def fixture_role_once(seen,role):
     need(role in ("ROOT","SYSTEM32_CONHOST","TOOLSET_SIBLING") and role not in seen,"duplicate or unknown fixture member role")
     seen.add(role)
+FIXTURE_ROLES=("ROOT","SYSTEM32_CONHOST","TOOLSET_SIBLING")
+def fixture_output_states(work):
+    rows={}
+    for role,name,cap in (("dll","fixture.dll",16<<20),("map","fixture.map",256<<10),("object","fixture_entry.obj",4096)):
+        try:
+            st=(Path(work)/name).lstat()
+            if not stat.S_ISREG(st.st_mode) or getattr(st,"st_file_attributes",0)&0x400:state="NONORDINARY";size=None
+            elif not 0<=st.st_size<=cap:state="OUTSIDE_BOUND";size=None
+            else:state="EMPTY" if st.st_size==0 else "NONEMPTY";size=st.st_size
+        except FileNotFoundError:state="MISSING";size=None
+        except OSError:state="UNAVAILABLE";size=None
+        rows[role]={"state":state,"bytes":size}
+    return rows
+def fixture_deadline_snapshot(life,member_rows,members,wait_state,accounting,eof,stream_sizes,outputs,elapsed_ms,last_event_drain):
+    # Failure-only, bounded, nonblocking projection; role labels are only those
+    # already accepted from the held observer, never inferred from a PID.
+    need(set(member_rows)==set(members) and len(members)<=3,"exact observed fixture deadline members")
+    roles={}
+    for pid,row in member_rows.items():
+        role=row["role"];need(role in FIXTURE_ROLES and role not in roles,"exact deadline role")
+        try:state,code=wait_state(members[pid])
+        except (OSError,ValueError,RuntimeError):state,code="UNAVAILABLE",None
+        need(state in ("ACTIVE","EXITED","UNAVAILABLE") and (code is None if state!="EXITED" else type(code) is int and 0<=code<=0xffffffff),"bounded deadline member state")
+        roles[role]={"observed":True,"newObserved":pid in life.new,"exitObserved":pid in life.exits,"waitState":state,"exitCode":code}
+    absent={"observed":False,"newObserved":False,"exitObserved":False,"waitState":"NOT_OBSERVED","exitCode":None}
+    roles={role:roles.get(role,dict(absent)) for role in FIXTURE_ROLES}
+    try:
+        total,active=accounting()
+        if not (type(total) is type(active) is int and 0<=active<=total<=MAX_MEMBERS):total=active=None
+    except (OSError,ValueError,RuntimeError):total=active=None
+    recognized=set(member_rows)
+    return {"roles":roles,"recognizedCount":len(recognized),"accounting":{"total":total,"active":active},
+            "eventLedger":{"newCount":len(life.new),"exitCount":len(life.exits),"unrecognizedNewCount":len(life.new-recognized),
+                          "unrecognizedExitCount":len(life.exits-recognized),"zeroObserved":life.zero,"eventCount":life.count,"lastDrainComplete":last_event_drain},
+            "rootExitState":roles["ROOT"]["waitState"],"rootExitCode":roles["ROOT"]["exitCode"],
+            "stdout":{"eof":eof[0],"bytes":stream_sizes[0]},"stderr":{"eof":eof[1],"bytes":stream_sizes[1]},
+            "outputs":outputs,"elapsedMs":elapsed_ms if type(elapsed_ms) is int and 0<=elapsed_ms<=600000 else None,"deadlineMs":90000}
 class Lifetime:
     """IOCP event ledger; no sampling-only success and no unknown child."""
     def __init__(self,root,max_members):
@@ -263,13 +300,16 @@ def _managed_entry(kind,args):
             close(thread);thread=None
             for h in dups:close(h)
             dups.clear();close(writer);writer=None;close(errwriter);errwriter=None
+            last_event_drain=False
             def events():
+                nonlocal last_event_drain
+                last_event_drain=False
                 # Drain only the exact owned Job completion port; unknown/short
                 # lived members fail rather than infer that they were benign.
                 for _ in range(EVENT_CAP):
                     msg=D();key=C.c_size_t();ptr=P();C.set_last_error(0)
                     if not pop(port,C.byref(msg),C.byref(key),C.byref(ptr),0):
-                        need(C.get_last_error()==258,"product Job completion query");return
+                        need(C.get_last_error()==258,"product Job completion query");last_event_drain=True;return
                     member_pid=int(ptr.value or 0)
                     if life.event(int(key.value),int(msg.value),member_pid):
                         handle=observer.open(0x1000|0x100000,False,member_pid);need(bool(handle),"product observed child unavailable")
@@ -278,8 +318,17 @@ def _managed_entry(kind,args):
                             member_rows[member_pid]=validate_image(member_pid,observer.observe(handle,member_pid));members[member_pid]=handle;handle=None
                         finally:close(handle)
                 need(False,"product Job completion event bound")
+            def wait_state(handle):
+                status=_winapi.WaitForSingleObject(handle,0)
+                if status==_winapi.WAIT_OBJECT_0:return "EXITED",_winapi.GetExitCodeProcess(handle)
+                return ("ACTIVE",None) if status==258 else ("UNAVAILABLE",None)
             while True:
-                need(time.monotonic()<deadline,"product root deadline")
+                now=time.monotonic()
+                if now>=deadline:
+                    if fixture_console and mismatch is not None and not mismatch:
+                        try:mismatch["deadline"]=fixture_deadline_snapshot(life,member_rows,members,wait_state,accounting,eof,(len(out),len(err)),fixture_output_states(cwd),int((now-(deadline-policy["maxSeconds"]))*1000),last_event_drain)
+                        except (OSError,ValueError,RuntimeError,KeyError,TypeError):pass
+                    raise ValueError("product root deadline")
                 events()
                 for i,(h,buf) in enumerate(((reader,out),(errreader,err))):
                     if eof[i]:continue
@@ -327,7 +376,7 @@ def _managed_entry(kind,args):
             if process is not None and process not in members.values():
                 try:close(process)
                 except Exception:ok=False
-            if mismatch is not None and "member" in mismatch:
+            if mismatch is not None and ("member" in mismatch or "deadline" in mismatch):
                 # A rejected member never yields natural success. Only the
                 # existing failed-owned-Job cleanup and handle checks may attest.
                 mismatch["cleanup"]="OWNED_FAILURE_TERMINATION_AND_DRAIN_VERIFIED" if ok and assigned and not complete else "OWNED_FAILURE_CLEANUP_UNVERIFIED"

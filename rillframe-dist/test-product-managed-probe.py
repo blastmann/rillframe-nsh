@@ -60,7 +60,7 @@ class ManagedProbe(unittest.TestCase):
  def test_same_nested_job_body_no_natural_gate_weakened(self):
     # AST positions locate the same direct nested definition; hash its exact
     # lexical source, not version-dependent ast.dump serialization of fields.
-    expected="dcb4dff443e9210e06912e426c075b28e7d30a657a298d79bb45bd1f94d75af9"
+    expected="cd1954570d9b3ed5b1348515284ae4f35c104e62a842151d2e8a5dec6cb285d6"
     src=inspect.getsource(O["_managed_entry"])
     def nested_source_sha(source):
         dispatcher=ast.parse(source).body[0]
@@ -250,6 +250,67 @@ class ManagedProbe(unittest.TestCase):
         O["fixture_role_once"](seen,role)
         with self.assertRaises(ValueError):O["fixture_role_once"](seen,role)
     with self.assertRaises(ValueError):O["fixture_role_once"](seen,"OTHER_OWNED_IMAGE")
+ def test_deadline_snapshot_roles_missing_active_and_event_gaps(self):
+    import tempfile
+    L=O["Lifetime"];key=O["KEY"]
+    with tempfile.TemporaryDirectory(prefix="rf-deadline-pure-") as tmp:
+        work=pathlib.Path(tmp);(work/"fixture.dll").write_bytes(b"1");(work/"fixture.map").write_bytes(b"");(work/"fixture_entry.obj").write_bytes(b"x")
+        outputs=O["fixture_output_states"](work);self.assertEqual(outputs["dll"],{"state":"NONEMPTY","bytes":1});self.assertEqual(outputs["map"],{"state":"EMPTY","bytes":0})
+        for rows,events,states,counts in (
+            ({11:{"role":"ROOT"},12:{"role":"SYSTEM32_CONHOST"}},[(6,11),(6,12),(7,11)],{11:("EXITED",0),12:("ACTIVE",None)},(2,1)),
+            ({11:{"role":"ROOT"},12:{"role":"SYSTEM32_CONHOST"},13:{"role":"TOOLSET_SIBLING"}},[(6,11),(6,12),(6,13),(7,11),(7,12)],{11:("EXITED",0),12:("EXITED",0),13:("ACTIVE",None)},(3,1)),
+            ({11:{"role":"ROOT"}},[(6,11),(6,12)],{11:("ACTIVE",None)},(2,2)),
+            ({11:{"role":"ROOT"}},[],{11:("UNAVAILABLE",None)},(1,1))):
+            life=L(11,3)
+            for msg,pid in events:life.event(key,msg,pid)
+            handles={pid:pid for pid in rows}
+            snap=O["fixture_deadline_snapshot"](life,rows,handles,lambda p:states[p],lambda:counts,[False,True],(23,0),outputs,90001,True)
+            self.assertEqual(snap["recognizedCount"],len(rows));self.assertEqual(snap["rootExitState"],states[11][0])
+            self.assertEqual(snap["eventLedger"]["unrecognizedNewCount"],len(life.new-set(rows)))
+            self.assertEqual(snap["roles"]["TOOLSET_SIBLING"]["observed"],13 in rows)
+            receipt=P["deadline_receipt"]({"deadline":snap,"cleanup":"OWNED_FAILURE_TERMINATION_AND_DRAIN_VERIFIED"},ValueError("product root deadline"))
+            self.assertFalse(receipt["naturalComplete"]);self.assertFalse(receipt["imageAdmissionAuthorized"])
+            self.assertNotIn(str(work).encode(),P["canonical"](receipt))
+            self.assertNotIn(b'"pid"',P["canonical"](receipt))
+            unverified=P["deadline_receipt"]({"deadline":snap,"cleanup":"OWNED_FAILURE_CLEANUP_UNVERIFIED"},ValueError("product owned cleanup unverified"))
+            self.assertFalse(unverified["naturalComplete"])
+            with self.assertRaises(ValueError):P["deadline_receipt"]({"deadline":snap,"cleanup":"OWNED_FAILURE_CLEANUP_UNVERIFIED"},ValueError("product root deadline"))
+            with self.assertRaises(ValueError):P["deadline_receipt"]({"deadline":{**snap,"recognizedCount":9},"cleanup":"OWNED_FAILURE_TERMINATION_AND_DRAIN_VERIFIED"},ValueError("product root deadline"))
+        # An unavailable current accounting/handle status remains unknown.
+        def unavailable(*_):raise ValueError("synthetic inaccessible")
+        snap=O["fixture_deadline_snapshot"](L(11,3),{11:{"role":"ROOT"}},{11:11},unavailable,unavailable,[False,False],(0,0),outputs,90003,False)
+        self.assertEqual(snap["accounting"],{"total":None,"active":None});self.assertEqual(snap["rootExitState"],"UNAVAILABLE")
+        self.assertFalse(P["deadline_receipt"]({"deadline":snap,"cleanup":"OWNED_FAILURE_TERMINATION_AND_DRAIN_VERIFIED"},ValueError("product root deadline"))["naturalComplete"])
+ def test_deadline_nonpass_route_publishes_only_precleanup_status(self):
+    import tempfile
+    from contextlib import contextmanager
+    material=P["FIXTURE_MATERIAL"];signed=json.loads((HERE/P["CONHOST_SIGNED"]).read_bytes());ident={"runId":42,"recipeHead":"a"*40,"recipeTree":"b"*40,"runAttempt":1}
+    with tempfile.TemporaryDirectory(prefix="rf-deadline-route-pure-") as tmp:
+        work=pathlib.Path(tmp).resolve()
+        @contextmanager
+        def held(*args):yield None,"a"*64,P["sha"](P["fixture_object"]())
+        @contextmanager
+        def console(*args):yield work/"conhost.exe",material["systemConsole"]["heldIdentitySha256"],signed["signature"]
+        api=type("Synthetic",(),{"held":staticmethod(held)})();captured=[]
+        def deadline(*args,mismatch):
+            life=O["Lifetime"](11,3)
+            for msg,pid in ((6,11),(6,12),(7,11),(7,12),(4,0)):life.event(O["KEY"],msg,pid)
+            rows={11:{"role":"ROOT"},12:{"role":"SYSTEM32_CONHOST"}}
+            mismatch["deadline"]=O["fixture_deadline_snapshot"](life,rows,{11:11,12:12},lambda _:("EXITED",0),lambda:(2,0),[False,True],(23,0),O["fixture_output_states"](work),90001,True)
+            mismatch["cleanup"]="OWNED_FAILURE_TERMINATION_AND_DRAIN_VERIFIED"
+            raise ValueError("product root deadline")
+        replacements={"require":lambda *_:(material,ident),"source_deps":lambda *_:({"api_scope":lambda:api,"canonical":lambda p:p},{},{},{}),"held_system_console":console,
+                      "locate_linker":lambda *_:work/"link.exe","create_work":lambda *_:work,"hold_images":lambda *_:({},{}),"publish":lambda _o,_w,row,_e:captured.append(row)}
+        with unittest.mock.patch.dict(P["run_fixture"].__globals__,replacements):
+            with self.assertRaisesRegex(ValueError,"managed natural fixture NONPASS"):P["run_fixture"](O,{},capture_owned=deadline)
+        self.assertEqual(len(captured),1);row=captured[0];self.assertEqual(row["failureClass"],"NATURAL_DRAIN_DEADLINE");self.assertEqual(row["status"],"NONPASS")
+        self.assertTrue(all(row[k] is False for k in (*P["NEGATIVE"],"actualNaturalComplete","failedOwnedCleanupAuthority")))
+        diag=row["deadlineDiagnostic"];self.assertFalse(diag["naturalComplete"]);self.assertFalse(diag["imageAdmissionAuthorized"])
+        self.assertTrue(diag["preCleanup"]["eventLedger"]["zeroObserved"]);self.assertFalse(diag["preCleanup"]["stdout"]["eof"])
+        self.assertEqual(diag["preCleanup"]["accounting"]["active"],0)
+        self.assertFalse(any(k in row for k in ("job","members","outputs","generatedObject","memberScope","heldMemberMismatch")))
+        self.assertNotIn(str(work).encode(),P["canonical"](row))
+    src=inspect.getsource(O["_managed_entry"]);self.assertLess(src.index("fixture_deadline_snapshot"),src.index("term(job,1)"))
  def test_fixed_no_entry_fixture_and_map_contract(self):
     raw=P["fixture_object"]();self.assertEqual(raw,P["fixture_object"]())
     machine,sections,stamp,symbol_at,num_syms,opt,flags=struct.unpack_from("<HHIIIHH",raw)

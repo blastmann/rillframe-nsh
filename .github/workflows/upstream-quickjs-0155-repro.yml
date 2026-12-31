@@ -47,11 +47,11 @@ jobs:
           }
           #[derive(rquickjs::class::Trace, rquickjs::JsLifetime)]
           #[rquickjs::class]
-          pub struct ProbeGetters;
+          pub struct ProbeGetters { value: u32 }
           #[rquickjs::methods]
           impl ProbeGetters {
               #[qjs(get, rename = "PROBE_GET_ALPHA")] 
-              pub fn alpha(&self) -> u32 { 1 }
+              pub fn alpha(&self) -> u32 { self.value }
               #[qjs(get, rename = "PROBE_GET_BRAVO")] 
               pub fn bravo(&self) -> u32 { 2 }
               #[qjs(get, rename = "PROBE_GET_CHARLIE")] 

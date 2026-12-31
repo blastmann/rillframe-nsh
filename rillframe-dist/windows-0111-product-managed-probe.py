@@ -2,17 +2,18 @@
 No Rust/Cargo/product inputs/native load/rights/release. Source-only until independent pins.
 """
 import ctypes as C,hashlib,json,os,re,runpy,struct,time,subprocess
-from contextlib import ExitStack
+from contextlib import ExitStack,contextmanager
 from pathlib import Path
 HERE=Path(__file__).resolve().parent
 MODE="RF_PRODUCT_MANAGED_LINK_PROBE_0111"
 METADATA_MATERIAL={'schema': 1, 'scope': 'EXACT_SYSTEM32_CONHOST_METADATA_ONLY', 'gitExecutable': {'bytes': 5374808, 'role': 'ucrt64/bin/git.exe', 'sha256': 'e7a4965b06aa75ac8f1ed6799e19567c30a268e4f12412e748d162c04414d0f0', 'signatureSha256': '5b8b2da088c9900b3dc9699bf33dc5c611ad11774b1489936811c96bc7463198'}, 'conhost': {'role': 'SYSTEM32_CONHOST', 'bytes': 1015808, 'sha256': 'baba49309239d69742d8c7508d21ae2141761b4c194049e42b31c27259b5eb6b'}, 'priorRoleReceiptSha256': '9106b80ce4cdd4d5540021e178430ad459f3b0f73b2bccd0d955c6d1492e1ed3', 'mismatchReceiptSha256': '9940c34b5bc27e30be682f945780f8fdfdf84d5a4444b86bd74e3cb6459635d9', 'priorRoleRunId': 52885954049, 'mismatchRunId': 52980101423}
 METADATA_POLICY_SHA256='7be94c92f1169381394302d0941182a2ca517a0b81cc0a563028427f77505ec7'
-FIXTURE_MATERIAL={'basisSha256': '3a1e69b9567fb506d14d31c1fe9eb2f141b097653871de2a482c1c5d828c44e9', 'evidenceBasis': 'EXACT_ADMITTED_NATIVE_LINK_PIN_AND_ACTUAL_TINY_VCTIP', 'fixtureObjectSha256': '66cbb06c7abc1c3044f585205437ebf19220227e1e4be8a4fb3d2d5ad4da9b72', 'gitExecutable': {'bytes': 5374808, 'role': 'ucrt64/bin/git.exe', 'sha256': 'e7a4965b06aa75ac8f1ed6799e19567c30a268e4f12412e748d162c04414d0f0', 'signatureSha256': '5b8b2da088c9900b3dc9699bf33dc5c611ad11774b1489936811c96bc7463198'}, 'historicalTinySha256': '6e01f7828774fde461a1aa62b6d053e4b15a71ff807d09084a4d5bfba9f88a09', 'imagePins': {'link.exe': {'bytes': 3592544, 'sha256': '5aaf9365fabd86eb2a7f3fccd85c835e1453c462a93d44270058ba583414c276', 'signatureSha256': 'bbcdb87d89ee70d405a1d27651f4e37ee3429412e65423d585d048d4e071a09c'}, 'vctip.exe': {'bytes': 521696, 'sha256': '726bdba9ae9c4de7a1085825bed6bdb6daee5d41e117059d634cecd5da0839db', 'signatureSha256': '6924ceb7bf428a0c0a6eb018c13f5e6010ecbfa72fa59deb9a5d7ebf9c6ac895'}}, 'linker': {'bytes': 3592544, 'sha256': '5aaf9365fabd86eb2a7f3fccd85c835e1453c462a93d44270058ba583414c276', 'version': '14.52.37032.0'}, 'maxMembers': 2, 'maxSeconds': 90, 'schema': 1, 'scope': 'EXACT_NATURAL_TINY_MANAGED_JOB_ONLY', 'toolsetVersion': '14.52.37025'}
-FIXTURE_POLICY_SHA256="7e7796bf2c345fcfbb2f9464bd892782d507be9efc9692512c481033ff5e305e"
+FIXTURE_MATERIAL={'basisSha256': '3a1e69b9567fb506d14d31c1fe9eb2f141b097653871de2a482c1c5d828c44e9', 'evidenceBasis': 'EXACT_ADMITTED_NATIVE_LINK_PIN_AND_ACTUAL_TINY_VCTIP', 'fixtureObjectSha256': '66cbb06c7abc1c3044f585205437ebf19220227e1e4be8a4fb3d2d5ad4da9b72', 'gitExecutable': {'bytes': 5374808, 'role': 'ucrt64/bin/git.exe', 'sha256': 'e7a4965b06aa75ac8f1ed6799e19567c30a268e4f12412e748d162c04414d0f0', 'signatureSha256': '5b8b2da088c9900b3dc9699bf33dc5c611ad11774b1489936811c96bc7463198'}, 'historicalTinySha256': '6e01f7828774fde461a1aa62b6d053e4b15a71ff807d09084a4d5bfba9f88a09', 'imagePins': {'link.exe': {'bytes': 3592544, 'sha256': '5aaf9365fabd86eb2a7f3fccd85c835e1453c462a93d44270058ba583414c276', 'signatureSha256': 'bbcdb87d89ee70d405a1d27651f4e37ee3429412e65423d585d048d4e071a09c'}, 'vctip.exe': {'bytes': 521696, 'sha256': '726bdba9ae9c4de7a1085825bed6bdb6daee5d41e117059d634cecd5da0839db', 'signatureSha256': '6924ceb7bf428a0c0a6eb018c13f5e6010ecbfa72fa59deb9a5d7ebf9c6ac895'}}, 'linker': {'bytes': 3592544, 'sha256': '5aaf9365fabd86eb2a7f3fccd85c835e1453c462a93d44270058ba583414c276', 'version': '14.52.37032.0'}, 'maxMembers': 3, 'maxSeconds': 90, 'schema': 1, 'scope': 'EXACT_NATURAL_TINY_MANAGED_JOB_ONLY', 'toolsetVersion': '14.52.37025', 'systemConsole': {'bytes': 1015808, 'heldIdentitySha256': '6b182e17a4bec5e7e720ee76dbca22993a7cdcbadda07537b15f47ac7d2e0840', 'role': 'SYSTEM32_CONHOST', 'sha256': 'baba49309239d69742d8c7508d21ae2141761b4c194049e42b31c27259b5eb6b', 'signatureSha256': 'f818f7740f0c7e55147147091a3f27318e8deeac898410a68f75b1b384f3cf58', 'metadataReceiptSha256': '0edd9797f21386f78e64e369023853b2a7ea08c2e7a3ceb4fc841abf227a9ba7', 'metadataRunId': 52982183757}}
+FIXTURE_POLICY_SHA256='bdf496f496e709abb56ce1bada1ca7d5e25fdd5db87838883cbe59702d8dd186'
 METADATA_RECEIPT_FILE="windows-0111-product-managed-image-actual.json"
 CONHOST_PRIOR="windows-0111-locale-loader-actual-pass-52885954049.json"
 CONHOST_MISMATCH="windows-0111-product-managed-conhost-actual-52980101423.json"
+CONHOST_SIGNED="windows-0111-system32-conhost-signed-metadata-52982183757.json"
 OWNER="windows-0111-product-owned-link.py"
 CALLER="windows-0111-standard-user-native-caller.py"
 CALLER_SOURCE_SHA256="5a143f7d4a2160ae20d9a93de28faf92dc88570b31768092b75ad2907905145e"
@@ -79,6 +80,24 @@ def conhost_evidence(material):
     pin=material["conhost"]
     need(pin=={"role":"SYSTEM32_CONHOST","bytes":known["size"],"sha256":known["executableSha256"]} and pin["bytes"]==member["size"]==1015808 and pin["sha256"]==member["imageSha256"]=="baba49309239d69742d8c7508d21ae2141761b4c194049e42b31c27259b5eb6b","same exact prior/current console bytes")
     return pin
+def signed_console_evidence(O,material):
+    pin=material["systemConsole"];raw=(HERE/CONHOST_SIGNED).read_bytes()
+    need(exact(pin,"role bytes sha256 heldIdentitySha256 signatureSha256 metadataReceiptSha256 metadataRunId") and sha(raw)==pin["metadataReceiptSha256"],"exact actual signed console receipt")
+    row=json.loads(raw);need(canonical(row)==raw and row["scope"]=="EXACT_SYSTEM32_CONHOST_METADATA_ONLY" and row["schema"]==1
+         and row["runId"]==pin["metadataRunId"]==52982183757 and row["runAttempt"]==1 and row["recipeHead"]=="e77624ca6f28f97a7f20b896adc99f810c17ec3f" and row["recipeTree"]=="a84e4dc23939a0a56dd1cb4d2c76784ae2bf0eb8"
+         and row["status"]=="OBSERVED_REVIEW_REQUIRED" and row["stage"] is None
+         and row["systemRoleVerified"] is row["nativeBackingVerified"] is row["heldCloseVerified"] is True
+         and all(row[k] is False for k in (*NEGATIVE,"consoleExecuted","jobCreated","linkerExecuted","imageAdmissionAuthorized")),"signed console metadata only, no prior authority")
+    known=conhost_evidence(METADATA_MATERIAL)
+    need(row["priorRoleReceiptSha256"]==METADATA_MATERIAL["priorRoleReceiptSha256"] and row["mismatchReceiptSha256"]==METADATA_MATERIAL["mismatchReceiptSha256"]
+         and row["image"]=={**known,"heldIdentitySha256":pin["heldIdentitySha256"]}=={k:pin[k] for k in ("role","bytes","sha256","heldIdentitySha256")}
+         and digest(pin["heldIdentitySha256"]),"exact actual held System32 console identity")
+    rejected=json.loads((HERE/CONHOST_MISMATCH).read_bytes())["heldMemberMismatch"]["member"]
+    need(rejected["heldIdentitySha256"]==pin["heldIdentitySha256"],"same actual rejected held console identity")
+    H=O["load_exact"]("windows-0111-native-host-preflight.py",O["DEPENDENCIES"]["windows-0111-native-host-preflight.py"])
+    sig=row["signature"];need(sig["subjectMode"]=="catalog" and valid_console_signature(sig,H)
+         and sha(canonical(sig))==row["signatureSha256"]==pin["signatureSha256"],"exact reviewed catalog console signature")
+    return pin
 def require(O,env,role):
     material,pin=(METADATA_MATERIAL,METADATA_POLICY_SHA256) if role=="metadata" else (FIXTURE_MATERIAL,FIXTURE_POLICY_SHA256)
     need(role in ("metadata","fixture") and type(material) is dict and pin is not None and sha(canonical(material))==pin,"MANAGED_PROBE_DORMANT")
@@ -86,7 +105,7 @@ def require(O,env,role):
     if console_only:conhost_evidence(material)
     else:
         common="schema scope gitExecutable toolsetVersion linker historicalTinySha256"
-        keys=common if role=="metadata" else common+" imagePins evidenceBasis basisSha256 fixtureObjectSha256 maxSeconds maxMembers"
+        keys=common if role=="metadata" else common+" imagePins evidenceBasis basisSha256 fixtureObjectSha256 maxSeconds maxMembers systemConsole"
         need(exact(material,keys) and material["schema"]==1 and material["scope"]=="EXACT_READONLY_LINK_IMAGE_METADATA" if role=="metadata" else exact(material,keys) and material["schema"]==1 and material["scope"]=="EXACT_NATURAL_TINY_MANAGED_JOB_ONLY","exact separate managed probe policy")
         need(material["historicalTinySha256"]==TINY_SHA256,"exact tiny source reference")
         hist=tiny_reference();need(material["toolsetVersion"]==hist["toolsetVersion"] and material["linker"]==hist["linker"],"exact prior linker byte identity")
@@ -101,12 +120,14 @@ def require(O,env,role):
     O["immutable_git_object"](git,"commit",head);O["immutable_git_object"](git,"tree",tree)
     tracked=(OWNER,Path(__file__).name,CALLER,FORMAT_SOURCE,TINY,NATIVE_POLICY_FILE,O["HOST_RECEIPT"],"windows-0111-host-git-core-validation.py","windows-0111-host-git-core-observation.py")
     if console_only:tracked+=(CONHOST_PRIOR,CONHOST_MISMATCH)
+    if role=="fixture":tracked+=(CONHOST_PRIOR,CONHOST_MISMATCH,CONHOST_SIGNED)
     for name in tracked:
         path=HERE/name;need(path.read_bytes()==O["immutable_git_object"](git,"blob",git("rev-parse",head+":rillframe-dist/"+name)),"tracked managed probe source bytes")
     if role=="fixture":
         pins=material["imagePins"]
         need(type(pins) is dict and set(pins)=={"link.exe","vctip.exe"} and {k:pins["link.exe"][k] for k in ("bytes","sha256")}=={k:material["linker"][k] for k in ("bytes","sha256")} and all(exact(p,"bytes sha256 signatureSha256") and type(p["bytes"]) is int and 0<p["bytes"]<=128<<20 and digest(p["sha256"]) and digest(p["signatureSha256"]) for p in pins.values()),"exact independently reviewed image pins")
-        need(digest(material["basisSha256"]) and material["fixtureObjectSha256"]==sha(fixture_object()) and type(material["maxSeconds"]) is int and 1<=material["maxSeconds"]<=90 and type(material["maxMembers"]) is int and 2<=material["maxMembers"]<=8,"exact independently reviewed tiny limits")
+        need(digest(material["basisSha256"]) and material["fixtureObjectSha256"]==sha(fixture_object()) and type(material["maxSeconds"]) is int and 1<=material["maxSeconds"]<=90 and type(material["maxMembers"]) is int and material["maxMembers"]==3,"exact independently reviewed tiny limits")
+        signed_console_evidence(O,material)
         if material["evidenceBasis"]==HISTORICAL_BASIS:
             need(material["basisSha256"]==NATIVE_POLICY_SHA256 and pins==historical_image_pins(),"exact already-admitted signed linker and actual historical signed VCTIP")
         else:
@@ -186,6 +207,26 @@ def valid_console_signature(sig,H):
     elif not (exact(cat,"sha256 memberHashSha256 memberTag firstCatalogOnly") and digest(cat["sha256"]) and digest(cat["memberHashSha256"])
               and cat["memberTag"]==cat["memberHashSha256"].upper() and cat["firstCatalogOnly"] is True):return False
     return H["coherent_signature"](sig)
+@contextmanager
+def held_system_console(F,W,H,api,pin):
+    system=api.system_root();need(system==F["canonical"](system) and system.name.casefold()=="system32","exact GetSystemDirectory role")
+    path=F["canonical"](system/"conhost.exe");need(path==system/"conhost.exe","exact canonical System32 console role")
+    with F["held_parents"](api,[system]),F["held_identity"](api,system,True) as directory,api.held(path,False) as held:
+        need(digest(held[1]) and held[2]==pin["sha256"] and api.file_identity(held[0],False)[3]==pin["bytes"],"exact observed System32 console bytes")
+        def backing(handle):
+            buf=C.create_unicode_buffer(32768);n=api.final(handle,buf,len(buf),2)
+            need(0<n<len(buf)-1 and n==len(buf.value),"bounded native backing")
+            return buf.value.casefold()
+        def role_check():
+            need(api.system_root()==system and F["canonical"](path)==path and backing(held[0])==backing(directory["handle"])+"\\conhost.exe","native System32 console backing")
+        role_check()
+        trust=W["APIs"]();info=W["FILE_INFO"](C.sizeof(W["FILE_INFO"]),str(path),held[0],None)
+        result=trust.verify(1,info)
+        if result["winVerifyTrustStatus"]==W["NOSIG"]:result=trust.catalog(path,held[0])
+        sig=H["signature_projection"](result);need(valid_console_signature(sig,H),"strict held System32 Authenticode")
+        role_check()
+        yield path,held[1],sig
+        role_check()
 def observe_console_metadata(O,env,material,ident):
     # No locator, linker, console, child process or private Job is launched.
     pin=conhost_evidence(material);F,T,W,H=source_deps(O);api=F["api_scope"]();work=create_work(F,env,ident)
@@ -194,25 +235,10 @@ def observe_console_metadata(O,env,material,ident):
          "systemRoleVerified":False,"nativeBackingVerified":False,"heldCloseVerified":False,"consoleExecuted":False,"jobCreated":False,
          "linkerExecuted":False,"imageAdmissionAuthorized":False,**dict.fromkeys(NEGATIVE,False)}
     try:
-        system=api.system_root();need(system==F["canonical"](system) and system.name.casefold()=="system32","exact GetSystemDirectory role")
-        path=F["canonical"](system/"conhost.exe");need(path==system/"conhost.exe","exact canonical System32 console role")
-        with F["held_parents"](api,[system]),F["held_identity"](api,system,True) as directory,api.held(path,False) as held:
-            need(digest(held[1]) and held[2]==pin["sha256"] and api.file_identity(held[0],False)[3]==pin["bytes"],"exact observed System32 console bytes")
-            def backing(handle):
-                buf=C.create_unicode_buffer(32768);n=api.final(handle,buf,len(buf),2)
-                need(0<n<len(buf)-1 and n==len(buf.value),"bounded native backing")
-                return buf.value.casefold()
-            need(backing(held[0])==backing(directory["handle"])+"\\conhost.exe","native System32 console backing")
-            row.update(systemRoleVerified=True,nativeBackingVerified=True,image={**pin,"heldIdentitySha256":held[1]},stage="held-authenticode")
-            trust=W["APIs"]();info=W["FILE_INFO"](C.sizeof(W["FILE_INFO"]),str(path),held[0],None)
-            result=trust.verify(1,info)
-            if result["winVerifyTrustStatus"]==W["NOSIG"]:result=trust.catalog(path,held[0])
-            sig=H["signature_projection"](result);need(valid_console_signature(sig,H),"strict held System32 Authenticode")
-            row.update(signature=sig,signatureSha256=sha(canonical(sig)),stage="held-close")
-            need(api.system_root()==system and F["canonical"](path)==path and backing(held[0])==backing(directory["handle"])+"\\conhost.exe","System32 console role drift")
+        with held_system_console(F,W,H,api,pin) as (_,identity,sig):
+            row.update(systemRoleVerified=True,nativeBackingVerified=True,image={**pin,"heldIdentitySha256":identity},signature=sig,signatureSha256=sha(canonical(sig)),stage="held-close")
         row.update(status="OBSERVED_REVIEW_REQUIRED",stage=None,heldCloseVerified=True)
     except (OSError,ValueError,RuntimeError,KeyError,TypeError,W["Stop"]):
-        # No raw error or path. Signature fields are not trusted until held-close.
         row.pop("signature",None);row.pop("signatureSha256",None)
         publish(O,work,row,env);raise ValueError("System32 console metadata NONPASS") from None
     publish(O,work,row,env);return row
@@ -225,14 +251,17 @@ def observe_metadata(O,env):
     publish(O,work,row,env);return row
 def fixture_args(work):
     return ["/DLL","/NOENTRY","/NODEFAULTLIB","/MACHINE:X64","/INCREMENTAL:NO","/EXPORT:rf_fixture_entry","/VERBOSE:LIB","/OUT:"+str(work/"fixture.dll"),"/MAP:"+str(work/"fixture.map"),str(work/"fixture_entry.obj")]
-def natural_member_scope(result,members,pins):
+def natural_member_scope(result,members,pins,console=None):
+    roles=("ROOT","TOOLSET_SIBLING","SYSTEM32_CONHOST") if console is not None else ("ROOT","TOOLSET_SIBLING")
     need(type(members) is list and type(result["jobTotal"]) is int and len(members)==result["jobTotal"] and len(members)>0,"exact tiny lifetime member count")
-    need(all(exact(row,"role identitySha256 imageSha256 size signatureSha256 exitCode newObserved") and row["role"] in ("ROOT","TOOLSET_SIBLING") and type(row["exitCode"]) is int and row["exitCode"]==0 and row["newObserved"] is True and digest(row["identitySha256"]) for row in members),"exact observed natural member rows")
-    roots=[row for row in members if row["role"]=="ROOT"];siblings=[row for row in members if row["role"]=="TOOLSET_SIBLING"]
+    need(all(exact(row,"role identitySha256 imageSha256 size signatureSha256 exitCode newObserved") and row["role"] in roles and type(row["exitCode"]) is int and row["exitCode"]==0 and row["newObserved"] is True and digest(row["identitySha256"]) for row in members),"exact observed natural member rows")
+    roots=[row for row in members if row["role"]=="ROOT"];siblings=[row for row in members if row["role"]=="TOOLSET_SIBLING"];consoles=[row for row in members if row["role"]=="SYSTEM32_CONHOST"]
     need(len(roots)==1 and roots[0]["identitySha256"]==result["rootIdentitySha256"] and len({row["identitySha256"] for row in members})==len(members),"exact one natural root and distinct lifetime identities")
+    need(len(siblings)<=1 and len(consoles)==(1 if console is not None else 0),"exact one observed console and at most one VCTIP")
     for row in members:
-        pin=pins["link.exe" if row["role"]=="ROOT" else "vctip.exe"]
+        pin={k:console[k] for k in ("bytes","sha256","signatureSha256")} if row["role"]=="SYSTEM32_CONHOST" else pins["link.exe" if row["role"]=="ROOT" else "vctip.exe"]
         need({"bytes":row["size"],"sha256":row["imageSha256"],"signatureSha256":row["signatureSha256"]}==pin,"exact actual observed natural image pin")
+    if console is not None:return {"scope":"NATURAL_TINY_ROOT_CONSOLE_AND_EXACT_VCTIP" if siblings else "NATURAL_TINY_ROOT_CONSOLE_NO_VCTIP_OBSERVED","rootObserved":True,"consoleObserved":True,"consoleMemberCount":1,"vctipObserved":bool(siblings),"vctipMemberCount":len(siblings),"actualProductLifecycleVerified":False}
     return {"scope":"NATURAL_TINY_ROOT_AND_EXACT_VCTIP" if siblings else "NATURAL_TINY_ROOT_ONLY_NO_SIBLING_OBSERVED","rootObserved":True,"vctipObserved":bool(siblings),"vctipMemberCount":len(siblings),"actualProductLifecycleVerified":False}
 FAILURE_CLASSES={
     "product root deadline":"NATURAL_DRAIN_DEADLINE",
@@ -281,13 +310,17 @@ def run_fixture(O,env,*,capture_owned):
     try:
         with ExitStack() as stack:
             images,helds=hold_images(F,W,H,api,stack,linker,material)
+            console=material["systemConsole"]
+            cp,ci,cs=stack.enter_context(held_system_console(F,W,H,api,console))
+            need(ci==console["heldIdentitySha256"] and cs["subjectMode"]=="catalog" and sha(canonical(cs))==console["signatureSha256"],"exact current signed console pin")
+            helds["conhost.exe"]=(cp,ci,{k:console[k] for k in ("bytes","sha256","signatureSha256")})
             ob=stack.enter_context(api.held(F["canonical"](obj),False));need(ob[2]==sha(fixture),"fixture held object identity")
             args=fixture_args(work)
             # Exactly the same nested natural IOCP lifecycle core as product.
             row["stage"]="natural-managed-job";row["commandDigest"]=sha(canonical(args))
             result,stdout,stderr,members=capture_owned(material,dict(env),args,work,helds,api,T,linker,time.monotonic()+material["maxSeconds"],mismatch=mismatch)
             need(result["naturalDrain"] is result["allLifetimeMembersObserved"] is True and result["forcedTermination"] is result["controlledAuxiliaryDrain"] is False and result["stdoutEof"] is result["stderrEof"] is True and not stderr and result["rootExitCode"]==0,"strict actual natural Job nonpass")
-            row["memberScope"]=natural_member_scope(result,members,material["imagePins"])
+            row["memberScope"]=natural_member_scope(result,members,material["imagePins"],console)
             row["stage"]="held-output-proof"
             dl=F["canonical"](work/"fixture.dll");mp=F["canonical"](work/"fixture.map")
             dh=stack.enter_context(api.held(dl,False));mh=stack.enter_context(api.held(mp,False))

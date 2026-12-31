@@ -1,12 +1,12 @@
 """Source-only managed-probe tests; never invoke Win32 or actual linker."""
-import ast,copy,hashlib,inspect,pathlib,runpy,struct,unittest,unittest.mock
+import ast,copy,hashlib,json,inspect,pathlib,runpy,struct,unittest,unittest.mock
 HERE=pathlib.Path(__file__).resolve().parent
 O=runpy.run_path(str(HERE/"windows-0111-product-owned-link.py"))
 P=runpy.run_path(str(HERE/"windows-0111-product-managed-probe.py"))
 class ManagedProbe(unittest.TestCase):
  def test_exact_fixture_only_active_and_no_raw_launcher(self):
     self.assertEqual(P["METADATA_POLICY_SHA256"],"7be94c92f1169381394302d0941182a2ca517a0b81cc0a563028427f77505ec7");self.assertEqual(P["sha"](P["canonical"](P["METADATA_MATERIAL"])),P["METADATA_POLICY_SHA256"])
-    self.assertEqual(P["FIXTURE_POLICY_SHA256"],"7e7796bf2c345fcfbb2f9464bd892782d507be9efc9692512c481033ff5e305e")
+    self.assertEqual(P["FIXTURE_POLICY_SHA256"],"bdf496f496e709abb56ce1bada1ca7d5e25fdd5db87838883cbe59702d8dd186")
     self.assertEqual(P["sha"](P["canonical"](P["FIXTURE_MATERIAL"])),P["FIXTURE_POLICY_SHA256"])
     self.assertIsNone(O["APPROVED_PRODUCT_JOB_SHA256"])
     self.assertNotIn("capture_owned",O);self.assertNotIn("_capture_owned",O)
@@ -20,7 +20,7 @@ class ManagedProbe(unittest.TestCase):
     # are real, no Win32, Git subprocess, locator or linker invocation.
     head="a"*40;tree="b"*40
     env={P["MODE"]:"fixture","GITHUB_ACTIONS":"true","RUNNER_ENVIRONMENT":"github-hosted","RUNNER_OS":"Windows","GITHUB_REPOSITORY":"blastmann/rillframe-nsh","GITHUB_REF":"refs/heads/dot/windows-0111-notice-candidate-intake","GITHUB_WORKFLOW_REF":"blastmann/rillframe-nsh/.github/workflows/rillframe-windows-desktop-release-r2.yml@refs/heads/dot/windows-0111-notice-candidate-intake","GITHUB_EVENT_NAME":"workflow_dispatch","GITHUB_RUN_ATTEMPT":"1","GITHUB_RUN_ID":"42","GITHUB_SHA":head,"RF_EXPECTED_RECIPE_SHA":head,"RF_EXPECTED_RECIPE_TREE":tree}
-    material=P["FIXTURE_MATERIAL"];self.assertEqual(material["maxSeconds"],90);self.assertEqual(material["maxMembers"],2)
+    material=P["FIXTURE_MATERIAL"];self.assertEqual(material["maxSeconds"],90);self.assertEqual(material["maxMembers"],3)
     self.assertEqual(material["gitExecutable"],O["exact_host_git_pin"]());self.assertEqual(material["imagePins"],P["historical_image_pins"]())
     def git(*args):
         if args==("rev-parse","HEAD"):return head
@@ -42,7 +42,7 @@ class ManagedProbe(unittest.TestCase):
     globals_=P["require"].__globals__
     for key in ("FIXTURE_MATERIAL","FIXTURE_POLICY_SHA256"):
         with unittest.mock.patch.dict(globals_,{key:None}),self.assertRaisesRegex(ValueError,"DORMANT"):P["require"](owner,env,"fixture")
-    for key,value in (("maxSeconds",91),("maxMembers",3),("fixtureObjectSha256","0"*64),("gitExecutable",{}),("imagePins",{})):
+    for key,value in (("maxSeconds",91),("maxMembers",4),("fixtureObjectSha256","0"*64),("gitExecutable",{}),("imagePins",{})):
         with unittest.mock.patch.dict(globals_,{"FIXTURE_MATERIAL":{**material,key:value}}),self.assertRaisesRegex(ValueError,"DORMANT"):P["require"](owner,env,"fixture")
     call.assert_not_called()
  def test_direct_product_owner_rejects_any_mixed_probe_even_with_hypothetical_pin(self):
@@ -60,7 +60,7 @@ class ManagedProbe(unittest.TestCase):
  def test_same_nested_job_body_no_natural_gate_weakened(self):
     # AST positions locate the same direct nested definition; hash its exact
     # lexical source, not version-dependent ast.dump serialization of fields.
-    expected="8fdaadb675e9ef09d4c7c7252a58c3bc3e4664ba35dae3eab3966f4f65d758b6"
+    expected="dcb4dff443e9210e06912e426c075b28e7d30a657a298d79bb45bd1f94d75af9"
     src=inspect.getsource(O["_managed_entry"])
     def nested_source_sha(source):
         dispatcher=ast.parse(source).body[0]
@@ -125,7 +125,11 @@ class ManagedProbe(unittest.TestCase):
                 O["validate_member_image"](observed,(None,"b"*64,"c"*64),{"role":"OTHER_OWNED_IMAGE","identitySha256":"d"*64,"imageSha256":"c"*64,"size":4},{},mismatch)
             mismatch["cleanup"]="OWNED_FAILURE_TERMINATION_AND_DRAIN_VERIFIED"
             raise ValueError("unknown product member image")
-        replacements={"require":lambda *_:(material,ident),"source_deps":lambda *_:({"api_scope":lambda:api,"canonical":lambda p:p},{},{},{}),
+        @contextmanager
+        def console_held(*args):
+            signed=json.loads((HERE/P["CONHOST_SIGNED"]).read_bytes())
+            yield work/"conhost.exe",material["systemConsole"]["heldIdentitySha256"],signed["signature"]
+        replacements={"require":lambda *_:(material,ident),"source_deps":lambda *_:({"api_scope":lambda:api,"canonical":lambda p:p},{},{},{}),"held_system_console":console_held,
                       "locate_linker":lambda *_:linker,"create_work":lambda *_:work,"hold_images":lambda *_:({},{}),
                       "publish":lambda _owner,_work,row,_env:captured.append(row)}
         with unittest.mock.patch.dict(P["run_fixture"].__globals__,replacements):
@@ -199,6 +203,53 @@ class ManagedProbe(unittest.TestCase):
                 self.assertEqual(row["status"],"NONPASS");self.assertFalse(row["heldCloseVerified"]);self.assertNotIn("signature",row)
                 if mode in ("wrong-backing","wrong-bytes","wrong-role"):trust.verify.assert_not_called()
             self.assertNotIn(str(path).encode(),P["canonical"](row))
+ def test_exact_signed_system_console_fixture_roles_and_optional_vctip(self):
+    material=P["FIXTURE_MATERIAL"];console=P["signed_console_evidence"](O,material)
+    self.assertEqual(console["signatureSha256"],"f818f7740f0c7e55147147091a3f27318e8deeac898410a68f75b1b384f3cf58")
+    for key,value in (("metadataReceiptSha256","0"*64),("heldIdentitySha256","1"*64),("signatureSha256","2"*64),("bytes",1)):
+        with self.assertRaises(ValueError):P["signed_console_evidence"](O,{**material,"systemConsole":{**console,key:value}})
+    pins=material["imagePins"]
+    def member(role,pin,token):return {"role":role,"identitySha256":token*64,"imageSha256":pin["sha256"],"size":pin["bytes"],"signatureSha256":pin["signatureSha256"],"exitCode":0,"newObserved":True}
+    root=member("ROOT",pins["link.exe"],"a");con=member("SYSTEM32_CONHOST",console,"b");vctip=member("TOOLSET_SIBLING",pins["vctip.exe"],"c")
+    result={"rootIdentitySha256":"a"*64,"jobTotal":2}
+    proof=P["natural_member_scope"](result,[root,con],pins,console);self.assertTrue(proof["consoleObserved"]);self.assertFalse(proof["vctipObserved"]);self.assertFalse(proof["actualProductLifecycleVerified"])
+    self.assertTrue(P["natural_member_scope"]({**result,"jobTotal":3},[root,con,vctip],pins,console)["vctipObserved"])
+    for rows in ([root,vctip],[root,con,{**con,"identitySha256":"e"*64}],[root,con,{**con,"role":"OTHER_OWNED_IMAGE"}],[root,{**con,"imageSha256":"f"*64}]):
+        with self.assertRaises(ValueError):P["natural_member_scope"]({**result,"jobTotal":len(rows)},rows,pins,console)
+    path=pathlib.PureWindowsPath(r"C:\Windows\System32\conhost.exe");held=(None,console["heldIdentitySha256"],console["sha256"])
+    images={"conhost.exe":(path,held[1],{k:console[k] for k in ("bytes","sha256","signatureSha256")})}
+    row={"role":"OTHER_OWNED_IMAGE","identitySha256":"b"*64,"imageSha256":console["sha256"],"size":console["bytes"]}
+    self.assertEqual(O["validate_member_image"](path,held,row,images,fixture_console=True)["role"],"SYSTEM32_CONHOST")
+    self.assertEqual(O["validate_member_image"](path,held,row,images)["role"],"OTHER_OWNED_IMAGE")
+    for wrong in (pathlib.PureWindowsPath(r"C:\temp\conhost.exe"),path.with_name("unknown.exe")):
+        with self.assertRaises(ValueError):O["validate_member_image"](wrong,held,row,images,fixture_console=True)
+    with self.assertRaises(ValueError):O["validate_member_image"](path,held,{**row,"role":"ROOT"},images,fixture_console=True)
+ def test_fixture_console_pin_drift_precedes_capture_and_roles_unique(self):
+    import tempfile
+    from contextlib import contextmanager
+    material=P["FIXTURE_MATERIAL"];console=material["systemConsole"]
+    signed=json.loads((HERE/P["CONHOST_SIGNED"]).read_bytes())
+    ident={"runId":42,"recipeHead":"a"*40,"recipeTree":"b"*40,"runAttempt":1}
+    for mode in ("held-identity","signature"):
+        with self.subTest(mode=mode),tempfile.TemporaryDirectory(prefix="rf-console-pin-pure-") as tmp:
+            work=pathlib.Path(tmp).resolve();captured=[]
+            @contextmanager
+            def held_console(*args):
+                sig=signed["signature"] if mode=="held-identity" else {**signed["signature"],"noUI":False}
+                yield work/"conhost.exe","0"*64 if mode=="held-identity" else console["heldIdentitySha256"],sig
+            api=object()
+            replacements={"require":lambda *_:(material,ident),"source_deps":lambda *_:({"api_scope":lambda:api,"canonical":lambda p:p},{},{},{}),
+                          "locate_linker":lambda *_:work/"link.exe","create_work":lambda *_:work,"hold_images":lambda *_:({},{}),"held_system_console":held_console,
+                          "publish":lambda _owner,_work,row,_env:captured.append(row)}
+            launch=unittest.mock.Mock(side_effect=AssertionError("must not launch"))
+            with unittest.mock.patch.dict(P["run_fixture"].__globals__,replacements):
+                with self.assertRaisesRegex(ValueError,"managed natural fixture NONPASS"):P["run_fixture"](O,{},capture_owned=launch)
+            launch.assert_not_called();self.assertEqual(captured[0]["stage"],"held-input-and-images");self.assertFalse(captured[0]["actualNaturalComplete"])
+    seen=set()
+    for role in ("ROOT","SYSTEM32_CONHOST","TOOLSET_SIBLING"):
+        O["fixture_role_once"](seen,role)
+        with self.assertRaises(ValueError):O["fixture_role_once"](seen,role)
+    with self.assertRaises(ValueError):O["fixture_role_once"](seen,"OTHER_OWNED_IMAGE")
  def test_fixed_no_entry_fixture_and_map_contract(self):
     raw=P["fixture_object"]();self.assertEqual(raw,P["fixture_object"]())
     machine,sections,stamp,symbol_at,num_syms,opt,flags=struct.unpack_from("<HHIIIHH",raw)

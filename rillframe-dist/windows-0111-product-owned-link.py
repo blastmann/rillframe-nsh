@@ -7,7 +7,7 @@ from contextlib import ExitStack
 from pathlib import Path
 HERE=Path(__file__).resolve().parent
 APPROVED_PRODUCT_JOB_SHA256=None
-MANAGED_PROBE_SOURCE_SHA="9b9b5cc63c38f140f138c673ed2c968f281a0b1015c4f196618a21791c5c0464"
+MANAGED_PROBE_SOURCE_SHA="4ae2db448b3ccf33632ac18818b8a9f610d613c58f1fe726d658eef510547e15"
 SEAM_SHA="428dc85514dcc6dc86622a4edb8d30ddbc4c2cd32e7e58b57a84a02164a59119"
 DEPENDENCIES={"windows-0111-owned-fixture-capture.py":"a697b8bc58c6e8804973498b27cbc11f24252b411cb522d3a31f810a3a8a8356","windows-0111-held-signature-observation.py":"db38285d102bb59c5666a70d1e92602c8613dc28decd170c034dd76cb6de812b","windows-0111-native-host-preflight.py":"1ed5197811d1447d0adc8b43df1b0d2acefa520fb9dff84ee4fc05cbdef56615","windows-0111-final-link-proof.py":"c24a79aee9a38105723e5cf6acc305738164cc5a37196eab4f483cc2d886da08"}
 HOST_RECEIPT="windows-0111-host-git-core-actual-52971651576.json"
@@ -61,7 +61,7 @@ def policy_gate(policy,env):
     return policy
 # Failure-only public names; this is a disclosure vocabulary, not image authority.
 PUBLIC_DIAGNOSTIC_BASENAMES=frozenset(("link.exe","vctip.exe","conhost.exe","mspdbsrv.exe"))
-def validate_member_image(path,held,row,images,mismatch=None):
+def validate_member_image(path,held,row,images,mismatch=None,*,fixture_console=False):
     name=path.name.lower()
     pin=images.get(name)
     checks={"namePinned":pin is not None,"pathMatches":pin is not None and path==pin[0],
@@ -80,7 +80,14 @@ def validate_member_image(path,held,row,images,mismatch=None):
                   "identitySha256":row["identitySha256"],"heldIdentitySha256":held[1],
                   "imageSha256":row["imageSha256"],"size":row["size"],"checks":checks}
         raise ValueError("unknown product member image")
+    if fixture_console:
+        roles={"link.exe":"ROOT","vctip.exe":"TOOLSET_SIBLING","conhost.exe":"OTHER_OWNED_IMAGE"}
+        need(name in roles and row["role"]==roles[name],"exact fixture member role")
+        if name=="conhost.exe":row={**row,"role":"SYSTEM32_CONHOST"}
     return {**row,"signatureSha256":pin[2]["signatureSha256"]}
+def fixture_role_once(seen,role):
+    need(role in ("ROOT","SYSTEM32_CONHOST","TOOLSET_SIBLING") and role not in seen,"duplicate or unknown fixture member role")
+    seen.add(role)
 class Lifetime:
     """IOCP event ledger; no sampling-only success and no unknown child."""
     def __init__(self,root,max_members):
@@ -230,9 +237,15 @@ def _managed_entry(kind,args):
             current=_winapi.GetCurrentProcess();x=_winapi.DuplicateHandle(current,h,current,0,True,_winapi.DUPLICATE_SAME_ACCESS);dups.append(x);return x
         def accounting():
             info=Accounting();need(query(job,1,C.byref(info),C.sizeof(info),None),"product Job accounting");return int(info.TotalProcesses),int(info.ActiveProcesses)
+        fixture_console=policy["scope"]=="EXACT_NATURAL_TINY_MANAGED_JOB_ONLY"
+        roles_seen=set()
+        if fixture_console:need(set(images)=={"link.exe","vctip.exe","conhost.exe"} and policy["maxMembers"]==3,"exact narrow fixture images")
         def validate_image(pid,row):
             path,held=observer.material[pid]
-            return validate_member_image(path,held,row,images,mismatch)
+            observed=validate_member_image(path,held,row,images,mismatch,fixture_console=fixture_console)
+            if fixture_console:
+                fixture_role_once(roles_seen,observed["role"])
+            return observed
         try:
             job=create(None,None);need(bool(job),"product Job create")
             limits=Extended();limits.BasicLimitInformation.LimitFlags=0x2000;need(configure(job,9,C.byref(limits),C.sizeof(limits)),"product Job kill-on-close")

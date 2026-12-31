@@ -9,7 +9,7 @@ PINS={
     "windows-0111-v6-validation.py":"83b6d99ca985da2f2ca56c4cc60ccedc30a91a1710ab792b21c6e9aa25abeba5",
     "windows-0111-product-fullpath-seam.py":"428dc85514dcc6dc86622a4edb8d30ddbc4c2cd32e7e58b57a84a02164a59119",
     "windows-0111-source-compile-diagnostic.py":"ca1480b93b749a7e8a12406a97523a4fc30ca3af3ecad00abcbad272e99d30a0",
-    "windows-0111-product-root-route.py":"387f843a483d39e86b8bff15a346f01e8ab64f721fa406ea765e27a15fc0b303",
+    "windows-0111-product-root-route.py":"7f5c6edd5b9ff459eac8e8a78b7dd6c244bbbf5bca986124aba7a56aba3d90c0",
 }
 CAP=4<<20;MAX_FILES=1056;MAX_ROWS=16384
 NEGATIVE=("actualProcessProofVerified","nativeOwnerAdmissionVerified","firstImplicitPreheld","rawNamesIncluded","completeLinkedClosureVerified","sourceCorrespondenceVerified","cleanRelinkVerified","rightsApproved","retentionAuthorized","releaseAuthorized")

@@ -63,7 +63,7 @@ class Tests(unittest.TestCase):
         with patch.dict(os.environ,env,clear=True):
             with self.assertRaises(ValueError):M["actual_child"](None,None,None,None)
             real=runpy.run_path(str(H/"windows-0111-source-first-composite.py"))
-            self.assertIsNone(real["PROBE_POLICY_SHA256"])
+            self.assertEqual(real["PROBE_POLICY_SHA256"],real["sha"](real["canonical"](real["probe_policy"]())))
             with patch.dict(real["require"].__globals__,{"PROBE_POLICY_SHA256":None}),patch.object(runpy,"run_path",return_value=real):
                 with self.assertRaises(ValueError):M["actual_child"](None,None,None,None)
         native.assert_not_called()

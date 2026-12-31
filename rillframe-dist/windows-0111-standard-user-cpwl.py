@@ -243,6 +243,34 @@ def run_cpwl(ledger,api,stage,credential,name,identity,old,privileges,desktop,pr
     except Exception as problem:
         if trace.first is None and trace.rollback is None:trace.capture(problem)
         raise
+def capture_deadline(started,*,composite=False,loader_seconds=None):
+    # Existing 30s CPWL budget covers all non-loader work; the composite
+    # adds the separately reviewed existing 30s inner locale envelope.
+    # Absolute parent cap from resume, never refreshed by child progress.
+    need(type(composite) is bool and type(started) in (int,float) and 0<=started<1e20)
+    need((composite and type(loader_seconds) is int and loader_seconds==30) or (not composite and loader_seconds is None))
+    return started+DEADLINE+(loader_seconds if composite else 0)
+
+def forced_drain_diagnostic(observer,wait_root,exit_root,job_counts,clock,sleep):
+    # Existing cleanup wait budget only; diagnostic never a natural drain
+    # proof. Preserve actual root/member events before observer.close().
+    end=clock()+5;root_signaled=False;root_exit=None;member=None
+    while clock()<end:
+        if observer is not None:observer.poll()
+        root_signaled=wait_root()==0
+        if root_signaled:root_exit=exit_root()
+        z=job_counts();total,active=int(z.total),int(z.active)
+        if root_signaled and active==0 and observer is not None:
+            complete=set(observer.entries)==observer.new==observer.exits and total==len(observer.entries)
+            if member is None or complete:
+                member=observer.finish(total,active)
+                if not (set(observer.entries)==observer.new==observer.exits and total==len(observer.entries)):
+                    member={**member,"coverageComplete":False,"reasons":sorted(set(member["reasons"])|{"DRAIN_UNPROVEN"})}
+            if complete:break
+        remaining=end-clock()
+        if remaining>0:sleep(min(.02,remaining))
+    return root_signaled,root_exit,member
+
 def _run_cpwl(ledger,api,stage,credential,name,identity,old,privileges,desktop,profile,temp,work,claim,policy,parent,trace,*,native_layout=False,native_intent=None):
     need(type(native_layout) is bool and (native_intent is None or native_layout))
     if native_layout:runpy.run_path(str(HERE/"windows-0111-standard-user-native-runtime.py"))["require_admission"]()
@@ -344,7 +372,9 @@ def _run_cpwl(ledger,api,stage,credential,name,identity,old,privileges,desktop,p
         verify_identity(pi,pb,tb,actual)
         if composite:F["mark_claim"](trace.directClaim,"ready-to-resume");trace.directClaim["readyToResume"]=True
         trace.begin("resume");need(resume(thread)==1);trace.row["resumed"]=True
-        trace.begin("capture");capture_started=time.monotonic();deadline=capture_started+DEADLINE
+        trace.begin("capture");capture_started=time.monotonic()
+        if composite:need(F["policy"]()["compositeCaptureBudget"]=={"nonLoaderSeconds":DEADLINE,"loaderSeconds":L["policy"]()["maxSeconds"],"absoluteSecondsFromResume":60,"cleanupSecondsUnchanged":5,"refreshAllowed":False})
+        deadline=capture_deadline(capture_started,composite=composite,loader_seconds=L["policy"]()["maxSeconds"] if composite else None)
         if locale:trace.localeCapture=L["capture_start"](sha(G["canonical"]([int(pi.pid),str(pb)])))
         while True:
             capture_mark("deadline");need(time.monotonic()<deadline)
@@ -431,15 +461,28 @@ def _run_cpwl(ledger,api,stage,credential,name,identity,old,privileges,desktop,p
             if trace.localeCapture is not None and trace.localeCapture["firstFailure"] is not None and proc:trace.localeCapture["beforeCleanup"]=locale_snapshot()
             trace.begin("cleanup");drained=not created and proc is None
             if proc:
+                forced=False
                 if not natural and wait(proc,0)!=0:
+                    forced=True
                     if trace.localeCapture is not None:trace.localeCapture["forcedCleanupAttempted"]=True
                     need(kill(job,125) if assigned else killroot(proc,125))
-                need(wait(proc,5000)==0);trace.row["rootSignaled"]=True
+                if forced and composite and assigned and trace.row["resumed"]:
+                    def forced_exit():
+                        ec=D();need(exitcode(proc,C.byref(ec)));return int(ec.value)
+                    signaled,actual_exit,diagnostic=forced_drain_diagnostic(observer,lambda:int(wait(proc,0)),forced_exit,counts,time.monotonic,time.sleep)
+                    trace.row["rootSignaled"]=signaled
+                    trace.row["rootExit"]=actual_exit
+                    trace.memberDiagnostic=diagnostic
+                else:
+                    need(wait(proc,5000)==0);trace.row["rootSignaled"]=True
                 if trace.localeCapture is not None and trace.localeCapture["firstFailure"] is not None:trace.localeCapture["afterCleanup"]=locale_snapshot()
                 if assigned:
                     z=counts()
                     close_observer()
                     if trace.row["resumed"]:
+                        # Even a complete observed forced drain never grants
+                        # natural cleanup/account authority under this gate.
+                        need(not (forced and composite))
                         need(z.total==2 and z.active==0 and trace.row["rootExit"] is not None and trace.memberDiagnostic is not None)
                         M["exact_two_drained"](trace.memberDiagnostic,trace.row["rootExit"],actual["sessionId"])
                     else:need(z.total==1 and z.active==0)

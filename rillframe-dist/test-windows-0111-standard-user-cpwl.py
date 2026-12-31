@@ -108,7 +108,7 @@ class Tests(unittest.TestCase):
             for n in names:
                 p=source/n;p.parent.mkdir(parents=True,exist_ok=True);raw=(HERE/n).read_bytes()
                 if n=="windows-0111-source-first-composite.py":
-                    self.assertIsNone(F["POLICY_SHA256"]);self.assertEqual(F["PROBE_POLICY_SHA256"],hypothetical);self.assertIn(("PROBE_POLICY_SHA256=\""+hypothetical+"\"").encode("ascii"),raw)
+                    self.assertIsNone(F["POLICY_SHA256"]);self.assertIsNone(F["PROBE_POLICY_SHA256"]);self.assertIn(b"PROBE_POLICY_SHA256=None",raw);raw=raw.replace(b"PROBE_POLICY_SHA256=None",("PROBE_POLICY_SHA256=\""+hypothetical+"\"").encode("ascii"),1)
                 p.write_bytes(raw)
             env={**host,"SystemRoot":os.environ["SystemRoot"],"WINDIR":os.environ["SystemRoot"],"PATH":"","USERPROFILE":str(root/"profile"),"TEMP":str(root/"temp"),"TMP":str(root/"temp")}
             cmd=[sys.executable,"-I","-S","-B","-c",probe,str(source/"windows-0111-standard-user-cpwl.py")]
@@ -132,6 +132,43 @@ class Tests(unittest.TestCase):
             with self.assertRaises(ValueError):R["imported_stdlib"](root,{"impostor":module})
         for path in (HERE/"unreviewed.py",HERE.parent/"windows-0111-standard-user-cpwl-caller.py"):
             with self.assertRaises((ValueError,OSError)):R["imported_stdlib"](root,{"__main__":SimpleNamespace(__file__=str(path))})
+    def test_composite_absolute_capture_budget_and_forced_diagnostic(self):
+        from types import SimpleNamespace
+        deadline=P["capture_deadline"]
+        self.assertEqual(deadline(10),40)
+        self.assertEqual(deadline(10,composite=True,loader_seconds=30),70)
+        for x in (None,29,31,True):
+            with self.assertRaises(ValueError):deadline(10,composite=True,loader_seconds=x)
+        with self.assertRaises(ValueError):deadline(10,loader_seconds=30)
+        # A fake monotonic clock demonstrates 5s upper bound and that
+        # missing completion events remain explicitly unproven.
+        for events in (False,True):
+            ticks=[0.0]
+            class Observer:
+                def __init__(self): self.entries={1:None,2:None};self.new={1,2};self.exits=set();self.finishes=0
+                def poll(self):
+                    if events and ticks[0]>=.04:self.exits={1,2}
+                def finish(self,total,active):
+                    self.finishes+=1
+                    return {"coverageComplete":True,"reasons":[]}
+            o=Observer()
+            result=P["forced_drain_diagnostic"](o,lambda:0,lambda:125,lambda:SimpleNamespace(total=2,active=0),lambda:ticks[0],lambda step:ticks.__setitem__(0,ticks[0]+step))
+            self.assertEqual(result[:2],(True,125));self.assertLessEqual(ticks[0],5.000001)
+            self.assertEqual(result[2]["coverageComplete"],events)
+            self.assertEqual(result[2]["reasons"],[] if events else ["DRAIN_UNPROVEN"])
+            self.assertLessEqual(o.finishes,2)
+        ticks=[0.0]
+        result=P["forced_drain_diagnostic"](None,lambda:258,lambda:self.fail("unsignaled exit query"),lambda:SimpleNamespace(total=2,active=2),lambda:ticks[0],lambda step:ticks.__setitem__(0,ticks[0]+step))
+        self.assertEqual(result,(False,None,None));self.assertLessEqual(ticks[0],5.000001)
+        raw=(HERE/"windows-0111-standard-user-cpwl.py").read_text()
+        self.assertIn("need(not (forced and composite))",raw)
+        F=runpy.run_path(str(HERE/"windows-0111-source-first-composite.py"))
+        old=(HERE/F["LOCALE_TIMEOUT_PRIOR"]).read_bytes();self.assertEqual((len(old),F["sha"](old)),(8134,F["LOCALE_TIMEOUT_PRIOR_SHA"]))
+        prior=json.loads(old);self.assertEqual(prior["status"],"NONPASS");self.assertFalse(prior["owned"]["accountCleanupVerified"]);self.assertIsNone(prior["localeCaptureDiagnostic"]["childPhase"])
+        policy=F["policy"]();self.assertEqual(policy["compositeCaptureBudget"]["absoluteSecondsFromResume"],60);self.assertTrue(policy["forcedDrainEvidenceDiagnosticOnly"])
+        scope={**prior["recipe"],"nonce":prior["owned"]["nonce"],"policySha256":prior["owned"]["policySha256"]}
+        with patch.dict(F["validate_layout_report"].__globals__,{"PROBE_POLICY_SHA256":prior["probePolicySha256"]}):self.assertEqual(F["validate_layout_report"](prior,scope),prior)
+
     def test_prior_material_failure_propagation_and_cleanup(self):
         O=runpy.run_path(str(HERE/"windows-0111-standard-user-owner.py"));R=O["RUNTIME"];S=O["STAGE"];trace=S["LifecycleTrace"]();trace.accountReady=True;trace.begin("material")
         material=R["MaterialDiagnosticFailure"](R["material_trace"]("stdlib-inventory"));trace.capture(material)

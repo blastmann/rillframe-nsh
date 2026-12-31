@@ -261,7 +261,7 @@ jobs:
           retention-days: 7
       - name: Separate current CPWL native-layout preflight
         if: inputs.observe_0111_standard_user_native
-        timeout-minutes: 8
+        timeout-minutes: 25
         id: native_layout
         run: python -I -S -B rillframe-dist/windows-0111-standard-user-native-caller.py baseline
       - name: Upload sanitized current standard native layout evidence

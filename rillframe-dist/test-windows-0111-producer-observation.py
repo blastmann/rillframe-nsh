@@ -1,3 +1,5 @@
+import re
+import inspect
 """Synthetic producer admission/evidence tests. Never launches Cargo or a DLL."""
 import ast
 import copy
@@ -566,6 +568,42 @@ class Producer(unittest.TestCase):
         self.assertIn("standard_plan_evidence_ready == 'true'",fallback);self.assertIn("standard_source_evidence_ready != 'true'",fallback)
         self.assertIn("inputs.observe_0111_standard_user_native",fallback);self.assertIn("steps.observe.outputs.run_id == github.run_id",fallback)
         self.assertEqual(fallback.count("standard-user-native-plan.json"),1);self.assertNotIn(".dll",fallback);self.assertNotIn("source-evidence.json",fallback)
+    def test_both_layout_outer_budgets_cover_full_pre_post_source(self):
+        workflow=(HERE.parent/M["WORKFLOW"]).read_text(encoding="utf-8")
+        # Both paths call the same baseline() with two full source attestations.
+        # A's observed 314s source-guard tail alone implies about 628s for
+        # both, before the bounded owner native execution.
+        expected={
+            "Separate exact composite layout claim diagnostic only":25,
+            "Separate exact CPWL system locale loader only":10,
+            "Separate tiny MSVC link format fixture only":20,
+            "Separate harmless CPWL standard-user preflight":8,
+            "Separate current CPWL native-layout preflight":25,
+            "Separate exact source-test compile diagnostic only":82,
+            "Observe hosted native tool and module pins only":8,
+            "Exact current standard-user three foreign fixtures":20,
+        }
+        actual={}
+        for step in workflow.split("      - name: ")[1:]:
+            match=re.search(r"^        timeout-minutes: ([0-9]+)$",step,re.M)
+            if match:actual[step.splitlines()[0]]=int(match.group(1))
+        self.assertEqual(actual,expected)
+        self.assertIn("timeout-minutes: ${{ inputs.observe_0111_standard_user_native && 150 || 90 }}",workflow)
+        native=workflow.split("      - name: Separate current CPWL native-layout preflight",1)[1].split("      - name:",1)[0]
+        self.assertIn("if: inputs.observe_0111_standard_user_native",native)
+        self.assertIn("id: native_layout",native)
+        self.assertIn("run: python -I -S -B rillframe-dist/windows-0111-standard-user-native-caller.py baseline",native)
+        caller=runpy.run_path(str(HERE/"windows-0111-standard-user-native-caller.py"))
+        identity=inspect.getsource(caller["identity"]);baseline=inspect.getsource(caller["baseline"])
+        self.assertEqual(identity.count('observer["attest_source_paths"]()'),1)
+        self.assertEqual(baseline.count('observer["attest_source_paths"]()'),1)
+        self.assertLess(baseline.index("identity()"),baseline.index('P["run_preflight"]'))
+        self.assertLess(baseline.index('N["validate_collision_free_baseline"]'),baseline.index('observer["attest_source_paths"]()'))
+        self.assertLess(baseline.index('observer["attest_source_paths"]()'),baseline.index("status=0"))
+        self.assertIn('scope,native_layout=True',baseline)
+        self.assertIn('RF_STANDARD_LAYOUT_OUTCOME',inspect.getsource(caller["layout_step"]))
+        self.assertIn('RF_STANDARD_LAYOUT_RECEIPT_SHA',inspect.getsource(caller["layout_step"]))
+
     def test_workflow_uploads_only_named_evidence(self):
         workflow = (HERE.parent / M["WORKFLOW"]).read_text(encoding="utf-8")
         self.assertIn("contents: read", workflow)

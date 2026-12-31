@@ -5,7 +5,7 @@ from ctypes import wintypes as W
 from pathlib import Path
 HERE=Path(__file__).resolve().parent
 POLICY_SHA256=None # parked after current composite claim-bind NONPASS
-PROBE_POLICY_SHA256=None # parked after actual cross-account TOKEN_DUPLICATE denial
+PROBE_POLICY_SHA256="628758c0e3a1c59257761f0990be753499a564db2b2265bd27e4b6c05a480a8e" # exact self-primary layout diagnostic only
 LOCALE_PRIOR="windows-0111-locale-loader-actual-pass-52885954049.json"
 LOCALE_PRIOR_SHA="9106b80ce4cdd4d5540021e178430ad459f3b0f73b2bccd0d955c6d1492e1ed3"
 OFFICIAL_WITNESS="windows-0111-locale-loader-official-witness-52885954049.json"

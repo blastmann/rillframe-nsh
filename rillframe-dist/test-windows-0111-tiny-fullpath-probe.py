@@ -76,7 +76,7 @@ class TestTiny(unittest.TestCase):
         tree=ast.parse(src)
         slots=[n for n in tree.body if isinstance(n,ast.Assign) and any(isinstance(t,ast.Name) and t.id=="FULLPATH_TINY_POLICY_SHA256" for t in n.targets)]
         self.assertEqual(len(slots),1)
-        self.assertEqual(ast.literal_eval(slots[0].value),P)
+        self.assertIsNone(ast.literal_eval(slots[0].value))
         self.assertLess(src.index('if FULLPATH_TINY_POLICY_SHA256 is not None:'),src.index('tool_substage="discover";paths,tc='))
         self.assertLess(src.index('probe["preflight"]('),src.index('for tag,argv in commands(paths,lib,work,vc_lib,ucrt):'))
         self.assertLess(src.index('stack.enter_context(F["held_identity"](api,path,limit=probe_meta[role]["bytes"]))'),src.index('try:obs=capture(tag'))
@@ -87,13 +87,14 @@ class TestTiny(unittest.TestCase):
         import ctypes,subprocess
         from unittest.mock import patch
         L=runpy.run_path(str(HERE/"windows-0111-link-format-fixture.py"));G=L["G"]
-        self.assertEqual(L["FULLPATH_TINY_POLICY_SHA256"],P);self.assertTrue(M["admitted"](L["FULLPATH_TINY_POLICY_SHA256"],L["POLICY_SHA256"]))
+        self.assertIsNone(L["FULLPATH_TINY_POLICY_SHA256"]);self.assertFalse(M["admitted"](L["FULLPATH_TINY_POLICY_SHA256"],L["POLICY_SHA256"]));self.assertTrue(M["admitted"](P,L["POLICY_SHA256"]))
         env={"RF_LINK_FORMAT_FIXTURE_0111":"true","GITHUB_ACTIONS":"true","RUNNER_ENVIRONMENT":"github-hosted","RUNNER_OS":"Windows","GITHUB_REPOSITORY":G["REPO"],"GITHUB_REF":G["REF"],"GITHUB_WORKFLOW_REF":G["WORKFLOW"],"GITHUB_EVENT_NAME":"workflow_dispatch","GITHUB_RUN_ATTEMPT":"1",**{k:"false" for k in L["MODES"]}}
         with patch.object(ctypes,"WinDLL",side_effect=AssertionError("no actual API"),create=True) as api,patch.object(subprocess,"Popen",side_effect=AssertionError("no actual spawn")) as spawn:
-            self.assertEqual(L["require_admission"](env),L["policy"]())
-            for k in ("RF_COMPOSITE_LAYOUT_PROBE_0111","RF_STANDARD_USER_LOCALE_LOADER_PROBE_0111","RF_SOURCE_COMPILE_DIAGNOSTIC_0111"):
-                for v in ("true","invalid"):
-                    with self.assertRaises(ValueError):L["require_admission"]({**env,k:v})
+            with patch.dict(L["require_admission"].__globals__,{"FULLPATH_TINY_POLICY_SHA256":P}):
+                self.assertEqual(L["require_admission"](env),L["policy"]())
+                for k in ("RF_COMPOSITE_LAYOUT_PROBE_0111","RF_STANDARD_USER_LOCALE_LOADER_PROBE_0111","RF_SOURCE_COMPILE_DIAGNOSTIC_0111"):
+                    for v in ("true","invalid"):
+                        with self.assertRaises(ValueError):L["require_admission"]({**env,k:v})
             # Legacy parked capability branch still has original admission
             # shape; no new role may enter the actual new branch via it.
             with patch.dict(L["require_admission"].__globals__,{"FULLPATH_TINY_POLICY_SHA256":None}):

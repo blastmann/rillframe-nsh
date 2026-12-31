@@ -404,7 +404,7 @@ class Tests(unittest.TestCase):
 
     def test_composite_retains_exact_prior_and_exclusive_dormant_gate(self):
         F=runpy.run_path(str(H/"windows-0111-source-first-composite.py"));G=runpy.run_path(str(H/"windows-0111-standard-user-contract.py"))
-        self.assertIsNone(F["POLICY_SHA256"]);self.assertEqual(F["PROBE_POLICY_SHA256"],F["sha"](F["canonical"](F["probe_policy"]())))
+        self.assertIsNone(F["POLICY_SHA256"]);self.assertIsNone(F["PROBE_POLICY_SHA256"])
         self.assertEqual(F["policy"]()["historicalLocaleRawSha256"],F["LOCALE_PRIOR_SHA"])
         env={"GITHUB_ACTIONS":"true","RUNNER_ENVIRONMENT":"github-hosted","RUNNER_OS":"Windows","GITHUB_REPOSITORY":O["REPO"],"GITHUB_REF":O["COMBINED_REF"],"GITHUB_WORKFLOW_REF":O["REPO"]+"/"+O["WORKFLOW"]+"@"+O["COMBINED_REF"],"GITHUB_EVENT_NAME":"workflow_dispatch","GITHUB_RUN_ATTEMPT":"1","GITHUB_SHA":"a"*40,"RF_EXPECTED_RECIPE_SHA":"a"*40,"RF_EXPECTED_RECIPE_TREE":"b"*40,"GITHUB_RUN_ID":"123",F["MODE"]:"true",**{k:"false" for k in F["OTHERS"]}}
         with patch.dict(F["require"].__globals__,{"POLICY_SHA256":None}):
@@ -594,11 +594,11 @@ class Tests(unittest.TestCase):
             def effective_access(self,key,imp):self_test.assertEqual(imp.value,102);return {"accessCheckApiSuccess":True,"accessStatus":True,"maximumAllowedMappedAccess":0x120089}
         self_test=self
         class LoaderFailure(ValueError):pass
-        locale_problem=[None]
+        locale_problem=[None];B=F["locale_boundary_module"]();N=F["locale_boundary_native"]();transition=B["locale_baseline"](N,N["layout_pins"](),baseline,baseline["moduleSubset"])[1]
         def locale(*a):
             events.append("locale")
             if locale_problem[0] is not None:raise locale_problem[0]
-            return prior["localeLoader"]
+            return prior["localeLoader"],transition
         read_only=runpy.run_path(str(H/"windows-0111-standard-user-runtime.py"))["read_only_mask"]
         real=runpy.run_path
         def mocked(path):
@@ -703,6 +703,45 @@ class Tests(unittest.TestCase):
         with patch.dict(F["emit_locale_boundary"].__globals__,{"locale_boundary_module":lambda:{"emit_failure":fail}}):
             self.assertEqual(F["emit_locale_boundary"](failure,fail,fail),code)
 
+    def test_actual_inventory_transition_red_green_and_parent_binding(self):
+        F=runpy.run_path(str(H/"windows-0111-source-first-composite.py"));G=runpy.run_path(str(H/"windows-0111-standard-user-contract.py"));L=runpy.run_path(str(H/"windows-0111-source-locale-loader-probe.py"));N=F["locale_boundary_native"]();B=F["locale_boundary_module"]();P=runpy.run_path(str(H/"windows-0111-standard-user-cpwl.py"));pins=N["layout_pins"]()
+        raw=(H/F["LOCALE_INVENTORY_PRIOR"]).read_bytes();self.assertEqual((len(raw),F["sha"](raw)),(10381,F["LOCALE_INVENTORY_PRIOR_SHA"]));actual=json.loads(raw);self.assertEqual(actual["status"],"NONPASS");capture=actual["directClaimDiagnostic"]["localeBoundaryCapture"];self.assertEqual(capture["rootExit"],168)
+        delta=capture["ownedResult"]["proof"]["inventoryDelta"];self.assertTrue(delta["childReportedSubsetOnly"]);self.assertFalse(delta["baselineIndependentlyVerified"]);self.assertFalse(delta["observedIndependentlyVerified"])
+        old,new=delta["expected"],delta["observed"];self.assertEqual((old["count"],new["count"]),(34,35));self.assertEqual(set(new["indexes"])-set(old["indexes"]),{48});self.assertEqual(pins[48],B["ALLOWED_ADDITION_PIN"])
+        # Genuine retained subset structures RED under unchanged old strict
+        # compare; only new phase-bound derivation accepts. Other fields below
+        # are the old standalone fixture, never asserted actual current proof.
+        with self.assertRaises(ValueError):L["exact_inventory"](old,new)
+        prior=json.loads((H/F["LOCALE_PRIOR"]).read_bytes())["owned"];baseline={**prior["childProof"],"moduleSubset":old};before=G["canonical"](baseline)
+        current,proof=B["locale_baseline"](N,pins,baseline,new)
+        self.assertEqual(G["canonical"](baseline),before);self.assertEqual(current,{**baseline,"moduleSubset":new});self.assertEqual(proof,48);self.assertEqual(B["validate_locale_baseline"](N,pins,baseline,proof),current)
+        current["token"]["userSidSha256"]="0"*64;self.assertEqual(G["canonical"](baseline),before)
+        current=B["validate_locale_baseline"](N,pins,baseline,proof)
+        def subset(ix):return {"indexes":sorted(ix),"count":len(ix),"sha256":F["sha"](G["canonical"]([pins[i] for i in sorted(ix)]))}
+        unknown=next(i for i in range(78) if i not in new["indexes"])
+        for bad in (subset(set(old["indexes"])-{old["indexes"][-1]}),subset(set(new["indexes"])|{unknown}),subset(set(old["indexes"])|{unknown}),{**new,"sha256":"0"*64},{**new,"indexes":new["indexes"]+[48]}):
+            with self.assertRaises(ValueError):B["locale_baseline"](N,pins,baseline,bad)
+        wrong=copy.deepcopy(pins);wrong[48]["sha256"]="0"*64
+        with self.assertRaises(ValueError):B["locale_baseline"](N,wrong,baseline,new)
+        _,equal=B["locale_baseline"](N,pins,baseline,old);self.assertIsNone(equal)
+        for marker in (True,49,"48"):
+            with self.assertRaises(ValueError):B["validate_locale_baseline"](N,pins,baseline,marker)
+        with self.assertRaises(ValueError):B["validate_locale_baseline"](N,pins,{**baseline,"moduleSubset":new},48)
+        # Old actual failure cannot authorize positive current layout even if
+        # someone replaces its outer status and prospective source hash.
+        prospective=F["sha"](F["canonical"](F["probe_policy"]()));scope={k:actual["owned"][k] for k in ("recipeHead","recipeTree","runId","nonce","policySha256")}
+        with patch.dict(F["validate_layout_report"].__globals__,{"PROBE_POLICY_SHA256":prospective}):
+            with self.assertRaises(ValueError):F["validate_layout_report"]({**actual,"probePolicySha256":prospective,"status":"PENDING_EXTERNAL_CALLER"},scope)
+        # Parent raw exact typed proof with same original full baseline and
+        # only derived locale hash/subset. No current real PASS fabricated.
+        claim={k:baseline[k] for k in ("nonce","token","stationIdentitySha256","desktopIdentitySha256","stationDescriptorSha256","desktopDescriptorSha256","profileIdentitySha256","runtimeManifestSha256")}
+        parent={"schema":2,"rootIdentitySha256":"a"*64,"rows":[{**p,"identitySha256":str(i+1)*64} for i,p in enumerate(F["DIRECT_PINS"].values())]}
+        direct={"schema":3,"localeBaselineAddedIndex":proof,"rootIdentitySha256":parent["rootIdentitySha256"],"tokenSha256":F["sha"](F["canonical"](claim["token"])),"rows":[{**p,"maximumAllowedMappedAccess":0x120089} for p in parent["rows"]],"currentPrimaryBeforeAfter":True,"noThreadImpersonation":True,"readBeforeAfter":True,"normalizedBeforeAfter":True,"targetModuleLoaded":False,"runtimeTrustAuthorized":False}
+        locale={**prior["localeLoader"],"baselineSha256":L["sha"](L["canonical"](current)),"moduleSubsetSha256":new["sha256"]};record={"baselineProof":baseline,"localeLoader":locale,"directChildProof":direct};wrapped={"harmlessClaim":claim,"directClaim":parent}
+        packed=G["canonical"](record);self.assertLessEqual(len(packed),4096);self.assertEqual(P["locale_result"](packed,wrapped,composite=True),record);print("phase-bound synthetic full owned result bytes",len(packed))
+        with self.assertRaises(ValueError):P["locale_result"](packed+b" ",wrapped,composite=True)
+        for bad in ({**record,"baselineProof":{**baseline,"sourceMaterialSha256":"0"*64}},{**record,"localeLoader":{**locale,"baselineSha256":L["sha"](L["canonical"](baseline))}},{**record,"directChildProof":{**direct,"rootIdentitySha256":"b"*64}},{**record,"directChildProof":{**direct,"tokenSha256":"b"*64}},{**record,"directChildProof":{**direct,"localeBaselineAddedIndex":True}},{**record,"directChildProof":{k:v for k,v in {**direct,"schema":2}.items() if k!="localeBaselineAddedIndex"}}):
+            with self.assertRaises(ValueError):P["locale_result"](G["canonical"](bad),wrapped,composite=True)
     def test_claim_diagnostic_exact_prior_and_first_subphase(self):
         F=runpy.run_path(str(H/"windows-0111-source-first-composite.py"));raw=(H/F["CLAIM_NONPASS"]).read_bytes();self.assertEqual(F["sha"](raw),F["CLAIM_NONPASS_SHA"])
         prior=json.loads(raw);P=runpy.run_path(str(H/"windows-0111-standard-user-cpwl.py"));scope={k:prior[k] for k in ("recipeHead","recipeTree","runId","nonce","policySha256")};self.assertEqual(P["validate_failure"](prior,scope),prior)
@@ -718,11 +757,11 @@ class Tests(unittest.TestCase):
     def test_composite_probe_only_dormant_and_exclusive(self):
         F=runpy.run_path(str(H/"windows-0111-source-first-composite.py"));G=runpy.run_path(str(H/"windows-0111-standard-user-contract.py"))
         env={"GITHUB_ACTIONS":"true","RUNNER_ENVIRONMENT":"github-hosted","RUNNER_OS":"Windows","GITHUB_REPOSITORY":O["REPO"],"GITHUB_REF":O["COMBINED_REF"],"GITHUB_WORKFLOW_REF":O["REPO"]+"/"+O["WORKFLOW"]+"@"+O["COMBINED_REF"],"GITHUB_EVENT_NAME":"workflow_dispatch","GITHUB_RUN_ATTEMPT":"1","GITHUB_SHA":"a"*40,"RF_EXPECTED_RECIPE_SHA":"a"*40,"RF_EXPECTED_RECIPE_TREE":"b"*40,"GITHUB_RUN_ID":"123",F["MODE"]:"false",F["PROBE_MODE"]:"true",**{k:"false" for k in F["OTHERS"]}}
-        self.assertEqual(F["PROBE_POLICY_SHA256"],F["sha"](F["canonical"](F["probe_policy"]())));self.assertIsNone(F["POLICY_SHA256"])
+        self.assertIsNone(F["PROBE_POLICY_SHA256"]);self.assertIsNone(F["POLICY_SHA256"])
         for wrong in (None,"0"*64):
             with patch.dict(F["require_probe_external"].__globals__,{"PROBE_POLICY_SHA256":wrong}):
                 with self.assertRaises(ValueError):F["require_probe_external"](env)
-        self.assertEqual(F["require_probe_external"](env),F["probe_policy"]())
+        with self.assertRaises(ValueError):F["require_probe_external"](env)
         with self.assertRaises(ValueError):F["require_probe_external"]({**env,"RF_LINK_FORMAT_FIXTURE_0111":"true"})
         with patch.dict(F["require_probe_external"].__globals__,{"PROBE_POLICY_SHA256":F["sha"](F["canonical"](F["probe_policy"]()))}):
             self.assertEqual(F["require_probe_external"](env),F["probe_policy"]())

@@ -1,15 +1,17 @@
 """Dormant composite-only finite locale boundary diagnostics; standalone unchanged."""
 import hashlib,json,os,time,runpy
 from pathlib import Path
-APPROVED_COMPOSITE_BOUNDARY_SHA256="88ba26ebb7966527a3a1eaab3a70c579a97a73b25bb4b0c64a566606d952aacf"
+APPROVED_COMPOSITE_BOUNDARY_SHA256=None
 PHASES=("admission","claim","layout-pin","system-path","win-bind","host-handle","runtime-bind","held-open","held-pre-meta","initial-inventory-observe","initial-inventory-mismatch","loader-envelope","held-post-meta","held-close","result-assembly","result-validation")
 CODES={phase:158+i for i,phase in enumerate(PHASES)}
+ALLOWED_ADDITION_INDEX=48
+ALLOWED_ADDITION_PIN={"base":"system32","relative":"ntmarta.dll","sha256":"f2bfd7121052ddfa5affae30efa070ac98052d76e6a5723f31ff75171c561974","signatureSha256":"0b13e3bd7119b9382267c8b6892134f9929fcfa8d09e266429391a7e56e94347","size":224584}
 def canonical(o):return json.dumps(o,sort_keys=True,separators=(",",":"),ensure_ascii=True).encode("ascii")
 def sha(raw):return hashlib.sha256(raw).hexdigest()
 def need(ok):
     if not ok:raise ValueError("COMPOSITE_LOCALE_BOUNDARY_NONPASS")
 def policy():
-    return {"schema":1,"scope":"COMPOSITE_LOCALE_BOUNDARY_FAILURE_ONLY","codes":CODES,"inventoryDeltaOnlyOnValidatedSubsetMismatch":True,"standaloneUnchanged":True,"exactCompositeInternalAdmissionRequired":True,"candidateLoaded":False,"nativeAuthorized":False,"releaseAuthorized":False}
+    return {"schema":1,"scope":"COMPOSITE_LOCALE_BOUNDARY_FAILURE_ONLY","codes":CODES,"inventoryDeltaOnlyOnValidatedSubsetMismatch":True,"standaloneUnchanged":True,"exactCompositeInternalAdmissionRequired":True,"localeBaselineAfterDirectPreRead":{"allowEqual":True,"soleAddedIndex":ALLOWED_ADDITION_INDEX,"soleAddedPin":ALLOWED_ADDITION_PIN,"removedAllowed":False,"unknownAllowed":False},"candidateLoaded":False,"nativeAuthorized":False,"releaseAuthorized":False}
 def admit():
     need(APPROVED_COMPOSITE_BOUNDARY_SHA256 is not None and sha(canonical(policy()))==APPROVED_COMPOSITE_BOUNDARY_SHA256)
 def require_composite():
@@ -38,6 +40,28 @@ def subset_delta(N,pins,expected,observed):
 def validate_delta(N,pins,row):
     need(type(row) is dict and set(row)=={"expected","observed","added","removed","knownPolicyMembership","childReportedSubsetOnly","baselineIndependentlyVerified","observedIndependentlyVerified"} and row["knownPolicyMembership"] is row["childReportedSubsetOnly"] is True and row["baselineIndependentlyVerified"] is row["observedIndependentlyVerified"] is False)
     need(row==subset_delta(N,pins,row["expected"],row["observed"]));return row
+def locale_baseline(N,pins,baseline,observed):
+    # No replacement of harmless childProof. Derive a locale-only snapshot
+    # after the same child's actual direct pre-read, from its held verified
+    # mapped module inventory and the parent's still-held exact signed pins.
+    G=N["G"];need(type(baseline) is dict and len(pins)==78 and pins==N["layout_pins"]() and pins[ALLOWED_ADDITION_INDEX]==ALLOWED_ADDITION_PIN)
+    before=baseline["moduleSubset"];N["selected_rows"](pins,before);N["selected_rows"](pins,observed)
+    old=set(before["indexes"]);new=set(observed["indexes"]);added=sorted(new-old)
+    need(old<=new and added in ([],[ALLOWED_ADDITION_INDEX]))
+    current=json.loads(G["canonical"](baseline));current["moduleSubset"]=json.loads(G["canonical"](observed))
+    # Compact marker only; exact original childProof plus this marker
+    # deterministically reconstruct the full derived baseline. Its hashes
+    # are already present in the existing localeLoader record.
+    return current,(ALLOWED_ADDITION_INDEX if added else None)
+def validate_locale_baseline(N,pins,baseline,added_index):
+    need(added_index is None or type(added_index) is int and added_index==ALLOWED_ADDITION_INDEX)
+    G=N["G"];before=baseline["moduleSubset"];N["selected_rows"](pins,before)
+    ix=before["indexes"]
+    if added_index is not None:need(added_index not in ix);ix=sorted([*ix,added_index])
+    subset={"indexes":ix,"count":len(ix),"sha256":sha(G["canonical"]([pins[i] for i in ix]))}
+    current,expected=locale_baseline(N,pins,baseline,subset)
+    need(expected==added_index and type(expected) is type(added_index));return current
+
 def actual_child(L,api,claim,baseline):
     """Same original predicate order; only composite caller after own pre-read.
     Existing ProbeFailure140–148 retained; no new acceptance or loader action."""
@@ -56,7 +80,8 @@ def actual_child(L,api,claim,baseline):
         phase="host-handle";host=win.get(L["HOST"]);need0(type(host) is int and host>0)
         phase="runtime-bind";runtime=N["runtime"]()
         def observe_inventory():return runtime["module_subset"](api,Path(os.sys.executable).parent,system,pins,native_layout=True)
-        def inventory():return L["exact_inventory"](baseline["moduleSubset"],observe_inventory())
+        current=baseline
+        def inventory():return L["exact_inventory"](current["moduleSubset"],observe_inventory())
         def token_check():return L["current_token_matches"](api,claim)
         phase="held-open"
         with api.held(path,False) as held:
@@ -69,15 +94,18 @@ def actual_child(L,api,claim,baseline):
             if observed!=baseline["moduleSubset"]:
                 try:delta=subset_delta(N,pins,baseline["moduleSubset"],observed)
                 except Exception:delta=None
-            need0(L["exact_inventory"](baseline["moduleSubset"],observed)==baseline["moduleSubset"])
+            current,transition=locale_baseline(N,pins,baseline,observed)
+            # Only the derived locale baseline is used from this point. All
+            # subsequent existing before/during/after comparisons stay exact.
+            delta=None
             phase="loader-envelope"
             row=L["observe_exact"](win,path,held,host,inventory,token_check,time.monotonic,os.environ)
             phase="held-post-meta"
             need0(held[2]==pin["sha256"] and api.file_identity(held[0],False)[3]==pin["size"] and G["digest"](held[1]));host_identity=held[1]
             phase="held-close"
         phase="result-assembly"
-        row.update(hostIdentitySha256=host_identity,nonce=claim["nonce"],baselineSha256=L["sha"](L["canonical"](baseline)),hostPinSha256=L["sha"](L["canonical"](pin)),moduleSubsetSha256=baseline["moduleSubset"]["sha256"],tokenSha256=L["sha"](L["canonical"](baseline["token"])))
-        phase="result-validation";return L["validate_result"](row,claim,baseline)
+        row.update(hostIdentitySha256=host_identity,nonce=claim["nonce"],baselineSha256=L["sha"](L["canonical"](current)),hostPinSha256=L["sha"](L["canonical"](pin)),moduleSubsetSha256=current["moduleSubset"]["sha256"],tokenSha256=L["sha"](L["canonical"](current["token"])))
+        phase="result-validation";return L["validate_result"](row,claim,current),transition
     except L["ProbeFailure"]:raise
     except Exception:raise BoundaryFailure(phase,delta) from None
 def failure_payload(problem,binding,N,pins):

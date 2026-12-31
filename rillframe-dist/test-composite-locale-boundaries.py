@@ -7,7 +7,7 @@ C=M["canonical"];sha=M["sha"]
 class ProbeFailure(ValueError):pass
 class Fixtures:
  def __init__(self,mode):
-    self.mode=mode;self.meta_calls=0;self.pins=[{"id":0},{"id":1},{"id":2}];self.base=self.subset([0,1]);self.obs=self.subset([0,2]) if mode=="initial-inventory-mismatch" else self.base
+    self.mode=mode;self.meta_calls=0;self.pins=[{"id":i} for i in range(78)];self.pins[48]=M["ALLOWED_ADDITION_PIN"].copy();self.base=self.subset([0,1]);self.obs=self.subset([0,2]) if mode=="initial-inventory-mismatch" else self.subset([0,1,48]) if mode=="known-addition" else self.base
     self.claim={"nonce":"nonce","token":{"userSidSha256":"sid"}}
     self.baseline={**self.claim,"moduleSubset":self.base}
     def need(x):
@@ -21,10 +21,10 @@ class Fixtures:
         def update(self2,**kw):self.fail("result-assembly");super().update(kw)
     def observed(*_):
         if self.mode=="existing-probe":raise ProbeFailure("old")
-        self.fail("loader-envelope");return Row()
+        self.fail("loader-envelope");_[4]();return Row()
     self.L={"N":self.N,"G":G,"need":need,"require_admission":lambda *a,**k:self.fail("admission"),"policy":lambda:{"expectedExistingSystemHost":self.pins[0]},"HOST":"ucrtbase.dll","Win":Win,"exact_inventory":lambda a,b:need(a==b) or b,"current_token_matches":lambda *_:True,"observe_exact":observed,"sha":sha,"canonical":C,"validate_result":lambda r,*_:self.fail("result-validation") or r,"ProbeFailure":ProbeFailure}
     self.pins[0].update(sha256="a"*64,size=10)
-    self.base=self.subset([0,1]);self.obs=self.subset([0,2]) if mode=="initial-inventory-mismatch" else self.base;self.baseline["moduleSubset"]=self.base
+    self.base=self.subset([0,1]);self.obs=self.subset([0,2]) if mode=="initial-inventory-mismatch" else self.subset([0,1,48]) if mode=="known-addition" else self.base;self.baseline["moduleSubset"]=self.base
  def fail(self,name):
     if self.mode==name:raise ValueError("synthetic injection")
  def subset(self,ix):return {"indexes":ix,"count":len(ix),"sha256":sha(C([self.pins[i] for i in ix]))}
@@ -45,7 +45,7 @@ class Tests(unittest.TestCase):
     with patch.dict(M["actual_child"].__globals__,{"admit":lambda:None,"require_composite":lambda:None}):
         return M["actual_child"](f.L,f,f.claim,f.baseline)
  def test_dormant_and_unique_codes(self):
-    self.assertEqual(M["APPROVED_COMPOSITE_BOUNDARY_SHA256"],M["sha"](M["canonical"](M["policy"]())))
+    self.assertIsNone(M["APPROVED_COMPOSITE_BOUNDARY_SHA256"])
     with patch.dict(M["actual_child"].__globals__,{"APPROVED_COMPOSITE_BOUNDARY_SHA256":None}):
         with self.assertRaises(ValueError):M["actual_child"](None,None,None,None)
     self.assertEqual(len(set(M["CODES"].values())),len(M["PHASES"]))
@@ -63,7 +63,7 @@ class Tests(unittest.TestCase):
         with patch.dict(os.environ,env,clear=True):
             with self.assertRaises(ValueError):M["actual_child"](None,None,None,None)
             real=runpy.run_path(str(H/"windows-0111-source-first-composite.py"))
-            self.assertEqual(real["PROBE_POLICY_SHA256"],real["sha"](real["canonical"](real["probe_policy"]())))
+            self.assertIsNone(real["PROBE_POLICY_SHA256"])
             with patch.dict(real["require"].__globals__,{"PROBE_POLICY_SHA256":None}),patch.object(runpy,"run_path",return_value=real):
                 with self.assertRaises(ValueError):M["actual_child"](None,None,None,None)
         native.assert_not_called()
@@ -73,7 +73,7 @@ class Tests(unittest.TestCase):
         self.assertEqual(e.exception.code,M["CODES"][phase]);self.assertEqual(e.exception.phase,phase)
         self.assertEqual(e.exception.delta is not None,phase=="initial-inventory-mismatch")
     with self.assertRaises(ProbeFailure):self.run_mode("existing-probe")
-    self.assertIn("hostIdentitySha256",self.run_mode("success"))
+    self.assertIn("hostIdentitySha256",self.run_mode("success")[0]);self.assertIsNone(self.run_mode("success")[1]);self.assertEqual(self.run_mode("known-addition")[1],48)
  def test_inventory_delta_and_payload(self):
     f=Fixtures("initial-inventory-mismatch")
     d=M["subset_delta"](f.N,f.pins,f.base,f.obs)

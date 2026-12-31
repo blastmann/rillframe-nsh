@@ -158,8 +158,12 @@ def locale_result(raw,claim,*,composite=False):
     if composite:
         need(G["exact"](claim,"harmlessClaim directClaim"));parent=claim["directClaim"];claim=claim["harmlessClaim"]
     proof=validate_file_proof(G["canonical"](record["baselineProof"]),claim)
-    L=runpy.run_path(str(HERE/"windows-0111-source-locale-loader-probe.py"));L["validate_result"](record["localeLoader"],claim,proof)
-    if composite:runpy.run_path(str(HERE/"windows-0111-source-first-composite.py"))["validate_self_child"](record["directChildProof"],parent,claim["token"])
+    L=runpy.run_path(str(HERE/"windows-0111-source-locale-loader-probe.py"))
+    if composite:
+        F=runpy.run_path(str(HERE/"windows-0111-source-first-composite.py"))
+        current=F["locale_baseline_from_direct"](proof,record["directChildProof"],parent,claim["token"])
+    else:current=proof
+    L["validate_result"](record["localeLoader"],claim,current)
     return record
 
 def validate_capture_receipt(row,raw,claim_raw,*,native_plan=None,locale=False,composite=False,self_foreign=False):

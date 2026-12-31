@@ -17,7 +17,7 @@ DEBUG_ROLES=tuple("DEBUGGER_"+n.split(".")[0].upper() for n in NATVIS)
 PDBALT=("/PDBALTPATH:%_PDB%","/PDBALTPATH:nsh_platform_windows.pdb")
 FILE_ROLES=("dll","map","rsp","implib","exp","pdb")
 CAPS={"dll":128<<20,"map":64<<20,"rsp":16<<20,"implib":128<<20,"exp":128<<20,"pdb":512<<20}
-BARE_SUFFIXES=frozenset((".obj",".lib",".rlib"))
+BARE_SUFFIXES=frozenset((".obj",".o",".lib",".rlib"))
 ADMITTED=False
 # Verified stable runtime r4 output allowlist is historical basis only. The
 # current 0.11.1 observer does not stage or export debug sidecars. A future
@@ -53,6 +53,18 @@ def held_meta(h,n,cap,deadline):
     need(type(h) is dict and str(h["path"])==n and type(h["identity"]) is tuple and len(h["identity"])==6 and all(type(i) is int and i>=0 for i in h["identity"]) and F["valid_meta"](h["meta"],cap) and h["identity"][3]==h["meta"]["bytes"],"EXACT_DEBUG_HELD_OBJECT")
     P["stream"](h["chunks"],h["meta"],deadline)
     return {"meta":h["meta"].copy(),"identitySha256":sha(body(list(h["identity"])))}
+def physical_roles_disjoint(*groups):
+    """Exact volume/file-index roles, not full metadata hash (which could
+    differ on a changed same-file object). Caller excludes deliberate direct
+    and recovered handles of the same exact input from duplicate groups."""
+    seen=set()
+    for group in groups:
+        need(type(group) is dict,"EXACT_PHYSICAL_ROLE_GROUP")
+        for h in group.values():
+            identity=h["identity"]
+            need(type(identity) is tuple and len(identity)==6 and all(type(i) is int and i>=0 for i in identity),"EXACT_PHYSICAL_ROLE_IDENTITY")
+            key=identity[:3];need(key not in seen,"EXACT_DISTINCT_PHYSICAL_ROLES");seen.add(key)
+    return True
 def debugger_holds(rust_sysroot,held,*,deadline):
     """Caller must obtain sysroot from exact current held rustc and retain these
     four independent no-follow/no-delete file and ancestor handles. No discovery
@@ -65,7 +77,7 @@ def debugger_holds(rust_sysroot,held,*,deadline):
         m=held_meta(held[n],n,1<<20,deadline)
         need(m["meta"]=={k:b[leaf][k] for k in ("bytes","sha256")},"EXACT_CURRENT_NATVIS_BYTES")
         result[n]=m
-    need(len({x["identitySha256"] for x in result.values()})==4,"DEBUGGER_PHYSICAL_ALIAS")
+    physical_roles_disjoint(held)
     return result
 def debug_plan(expanded,work,target,out,mapfile,env,rust_sysroot,debugger):
     """Plan v2 rejects unproved flags and keeps original token ordering. Native
@@ -75,27 +87,31 @@ def debug_plan(expanded,work,target,out,mapfile,env,rust_sysroot,debugger):
     need(type(debugger) is dict and list(debugger)==expected,"ORDERED_EXACT_DEBUGGER_HOLDS")
     witness=basis((HERE/TINY_FILE).read_bytes())["debuggerInputs"]
     need(all(type(debugger[n]) is dict and set(debugger[n])=={"meta","identitySha256"} and debugger[n]["meta"]=={k:witness[leaf][k] for k in ("bytes","sha256")} and F["HEX"].fullmatch(debugger[n]["identitySha256"]) for n,leaf in zip(expected,NATVIS)) and len({r["identitySha256"] for r in debugger.values()})==4,"EXACT_DEBUGGER_BOUND_PROJECTION")
-    values=[];alts=[];plain=[];insert=[];debug_count=0
+    values=[];alts=[];plain=[];insert=[];debug_count=0;debug_sequence=[]
     for a in expanded:
         upper=a.upper()
         if upper=="/DEBUG":
-            debug_count+=1;insert.append((len(plain),a))
+            debug_count+=1;debug_sequence.append("/DEBUG");insert.append((len(plain),a))
         elif upper.startswith("/NATVIS:"):
-            n=a.split(":",1)[1];path(n);values.append(n);insert.append((len(plain),a))
+            n=a.split(":",1)[1];path(n);values.append(n);debug_sequence.append("/NATVIS:"+n);insert.append((len(plain),a))
         elif upper.startswith("/PDBALTPATH:"):
-            need(a in PDBALT,"EXACT_PDB_ALT_LITERAL");alts.append(a)
+            need(a in PDBALT,"EXACT_PDB_ALT_LITERAL");alts.append(a);debug_sequence.append(a)
             if a==PDBALT[0]:insert.append((len(plain),a))
             else:plain.append(a)
         else:
             need(upper!="/DEBUG:NONE","NO_CONFLICTING_DEBUG_MODE")
+            if upper=="/BREPRO":debug_sequence.append("/BREPRO")
             plain.append(a)
     need(debug_count==1 and values==expected and alts==list(PDBALT) and sum(a.upper()=="/BREPRO" for a in expanded)==1,"EXACT_PROFILE_DEBUG_FLAGS")
-    # Generic plan still validates all unchanged common flags/paths.
+    need(debug_sequence==["/DEBUG",PDBALT[0],*("/NATVIS:"+n for n in expected),PDBALT[1],"/BREPRO"],"EXACT_PROFILE_DEBUG_ORDER")    # Generic plan still validates all unchanged common flags/paths.
     base=P["plan"](plain,work,target,out,mapfile,env)
     need(sum(a.startswith("/DEF:") for a in plain)==1 and sum(a.startswith("/IMPLIB:") for a in plain)==1,"EXACT_DEF_IMPLIB_FLAGS")
     definition=next(a.split(":",1)[1] for a in plain if a.startswith("/DEF:"))
     need(path(definition).suffix.lower()==".def","EXACT_DEFINITION")
     need(all(path(n).suffix.lower() in BARE_SUFFIXES|{".def",".exp"} for n in base["explicitInputs"]) and base["explicitInputs"].count(definition)==1,"EXACT_PRODUCT_LINKED_INPUT_SUFFIX")
+    for n in base["explicitInputs"]:
+        if path(n).suffix.lower() in (".obj",".o",".def",".exp"):
+            need(sum(a==n or a.partition(":")[0] in ("/DEF","/DEFAULTLIB","/NODEFAULTLIB","/WHOLEARCHIVE") and a.partition(":")[2]==n for a in plain)==1,"EXACT_SINGLE_DIRECT_NONARCHIVE")
     first=list(base["firstExpandedProjection"]);second=list(base["secondArgs"])
     for index,a in reversed(insert):
         first.insert(index,a);second.insert(index,a)
@@ -142,7 +158,7 @@ def typed_rsp(raw,plan,roots,direct):
             n=t[5:];need(n==definition and defs==0,"EXACT_TYPED_DEF");defs+=1
         else:
             n=t;need(path(n).suffix.lower() in BARE_SUFFIXES or (path(n).suffix.lower()==".exp" and n in expected and n in direct),"EXACT_TYPED_BARE_INPUT")
-        q=path(n);need(q not in blocked and (q not in spellings or spellings[q]==n),"NO_OUTPUT_OR_ALIASED_INPUT")
+        q=path(n);need(q not in blocked and (q not in spellings or spellings[q]==n and q.suffix.lower() in (".lib",".rlib")),"NO_OUTPUT_OR_ALIASED_INPUT")
         spellings[q]=n
         roles=[k for k,r in placed.items() if q!=r and q.is_relative_to(r)]
         need(len(roles)==1,"EXACT_RECOVERED_SELECTED_ROLE")
@@ -171,7 +187,7 @@ def held_typed_recovered(plan,raw,roots,direct_held,debugger_held,rust_sysroot,s
                 need(held_meta(h,n,F["MAX_FILE"],deadline)==first_direct[n],"EXACT_DIRECT_RECOVERED_IDENTITY")
             total+=p["bytes"];need(total<=F["MAX_TOTAL"],"EXACT_RECOVERED_AGGREGATE")
             handles[n]=h;byname[n]=p
-        need(len({r["physicalIdentitySha256"] for r in byname.values()})==len(byname),"RECOVERED_PHYSICAL_ALIAS")
+        physical_roles_disjoint(handles,debugger_held)
         metadata=[{"ordinal":i,**byname[n]} for i,(_,n) in enumerate(linked)]
         frozen=body(metadata);state={"closed":False,"handles":dict(handles),"linkedRows":metadata,"debuggerRows":debug,"typedRows":list(rows),"firstRsp":F["meta"](raw),"firstImplicitPreheld":False}
         yield state
@@ -180,6 +196,7 @@ def held_typed_recovered(plan,raw,roots,direct_held,debugger_held,rust_sysroot,s
             need(P["observed_row"](n,role,handles[n],source_evidence.get(n),deadline)==byname[n],"EXACT_RECOVERED_CLOSE_CHANGED")
         need(all(held_meta(h,n,F["MAX_FILE"],deadline)==first_direct[n] for n,h in direct_held.items()),"EXACT_DIRECT_CLOSE_CHANGED")
         need(debugger_holds(rust_sysroot,debugger_held,deadline=deadline)==debug,"EXACT_DEBUGGER_CLOSE_CHANGED")
+        physical_roles_disjoint(handles,debugger_held)
     state["closed"]=True;state["linkedRowsSha256"]=sha(frozen);state["handles"].clear()
 def replay_arguments(plan,raw,roots,direct):
     rows=typed_rsp(raw,plan,roots,direct)
@@ -205,7 +222,7 @@ def output_snapshot(plan,phase,held,*,deadline):
     need(phase in ("first","second") and type(held) is dict and set(held)==set(FILE_ROLES),"EXACT_SIX_OUTPUT_HOLDS")
     names=plan[phase+"Outputs"]
     r={role:held_meta(held[role],names[role],CAPS[role],deadline) for role in FILE_ROLES}
-    need(len({v["identitySha256"] for v in r.values()})==6,"OUTPUT_PHYSICAL_ALIAS")
+    physical_roles_disjoint(held)
     return r
 def close_output_projection(first_before,first_after,first_final,second_before,second_after,second_final):
     need(first_before==first_after==first_final and second_before==second_after==second_final,"OUTPUT_PRE_POST_FINAL_CHANGED")
@@ -221,6 +238,7 @@ def compare_output_bytes(plan,first_held,second_held,first_snapshot,second_snaps
     """Exact unnormalized bytes while both sets of caller-held handles live.
     Native owner must retain/recheck snapshots around this entire comparison."""
     need(output_snapshot(plan,"first",first_held,deadline=deadline)==first_snapshot and output_snapshot(plan,"second",second_held,deadline=deadline)==second_snapshot,"EXACT_SIX_COMPARE_HANDLES")
+    physical_roles_disjoint(first_held,second_held)
     equal={}
     for role in FILE_ROLES:
         a,b=first_held[role],second_held[role]

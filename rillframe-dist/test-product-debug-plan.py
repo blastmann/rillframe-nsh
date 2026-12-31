@@ -46,6 +46,18 @@ class DebugPlan(unittest.TestCase):
         with self.assertRaises(ValueError):plan(args)
     bad={**DEBUG,NAMES[0]:{**DEBUG[NAMES[0]],"meta":F["meta"](b"alien")}}
     with self.assertRaises(ValueError):plan(debug=bad)
+ def test_exact_debug_profile_subsequence_and_rust_object_suffix(self):
+    for args in ([a for a in ARGS if a!="/DEBUG"]+["/DEBUG"],[a for a in ARGS if a!="/Brepro"][:7]+["/Brepro"]+[a for a in ARGS if a!="/Brepro"][7:]):
+        with self.assertRaisesRegex(ValueError,"EXACT_PROFILE_DEBUG_ORDER"):plan(args)
+    obj=WORK+r"\final-link-scratch\symbols.o"
+    p=plan(ARGS+[obj]);direct={**DIRECT,obj:F["meta"](b"held Rust symbols")}
+    rows=D["typed_rsp"](rsp(TOKENS+[obj]),p,ROOTS,direct)
+    self.assertEqual(rows[-1],("linked","owned-root-scratch",obj))
+    self.assertEqual(p["secondArgs"].count(obj),1)
+    with self.assertRaises(ValueError):D["typed_rsp"](rsp(TOKENS+[obj.upper()]),p,ROOTS,direct)
+    with self.assertRaises(ValueError):D["typed_rsp"](rsp(TOKENS+[obj]),p,ROOTS,DIRECT)
+    with self.assertRaises(ValueError):D["typed_rsp"](rsp(TOKENS+[obj,obj]),p,ROOTS,direct)
+    with self.assertRaises(ValueError):plan(ARGS+[obj,obj])
  def test_typed_response_old_red_new_green_order(self):
     raw=rsp(TOKENS)
     with self.assertRaises(ValueError):F["parse_rsp"](raw)
@@ -145,6 +157,15 @@ class DebugPlan(unittest.TestCase):
     pair(a,"dll",no_repro,1);pair(b,"dll",no_repro,7);pair(b,"pdb",bytes(secondpdb),12)
     x2=D["output_snapshot"](p,"first",a,deadline=deadline);y2=D["output_snapshot"](p,"second",b,deadline=deadline)
     with self.assertRaisesRegex(ValueError,"EXACT_ONE_REPRO"):D["observe_held_pairs"](p,a,b,first_before=x2,first_after=x2,second_before=y2,second_after=y2,deadline=deadline)
+ def test_same_physical_identity_different_metadata_is_refused(self):
+    p=plan();a,b=sides(p);deadline=time.monotonic()+30
+    # Same volume/file-index even though bytes, times, names differ.
+    h=b["pdb"];h["identity"]=a["dll"]["identity"][:3]+h["identity"][3:]
+    with self.assertRaisesRegex(ValueError,"EXACT_DISTINCT_PHYSICAL_ROLES"):D["physical_roles_disjoint"](a,b)
+    x=D["output_snapshot"](p,"first",a,deadline=deadline);y=D["output_snapshot"](p,"second",b,deadline=deadline)
+    with self.assertRaisesRegex(ValueError,"EXACT_DISTINCT_PHYSICAL_ROLES"):D["compare_output_bytes"](p,a,b,x,y,deadline=deadline)
+    a["pdb"]["identity"]=a["dll"]["identity"][:3]+a["pdb"]["identity"][3:]
+    with self.assertRaisesRegex(ValueError,"EXACT_DISTINCT_PHYSICAL_ROLES"):D["output_snapshot"](p,"first",a,deadline=deadline)
  def test_six_output_negative(self):
     p=plan();a,b=sides(p);deadline=time.monotonic()+30
     for role in D["FILE_ROLES"]:

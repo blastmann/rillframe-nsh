@@ -46,3 +46,29 @@ actual full product input roots, exact post-link path binding plus held
 member candidates, and preheld second clean relink remain separate and must
 be implemented under exact reviewed release-candidate scope. This is the
 one minimal useful next real run, not another full product build.
+
+## Actual capability NONPASS and dormant capture correction
+
+Actual run52898210164/job163771013144 at exact d60e4b89/cdd7b4c9:
+source gate PASS, step8 NONPASS, step9 uploaded sole evidence
+artifact18303865770 ZIP3319B SHA c6d93e0c84db436b973c2b2337d9aa8ab8b0156694c590801be55a261998b08b.
+Exact retained/committed sanitized JSON8765B SHA13678204ddcdc2daae42db4abd219926bd558ac35e973ee34b272b758ff34d11.
+Guard and entry used previous qualified controlled VCTIP scope; archive
+natural root0/active0. failedStage link, no link command/failure/response
+row; no actual /LINKREPROFULLPATHRSP capability or attempted process proven.
+
+Deterministic source blocker: old capture_fixture_proof controlled link
+prelaunch predicate exact_tiny_link_argv requires 15 arguments. New tiny
+probe appends one option (16), so the old predicate would reject before
+_capture even if all earlier prep passed. No actual first subguard can be
+inferred from the receipt; no claim linker unsupported. Both corrected
+tiny and helper capture pins are parked None. Legacy predicate unchanged,
+separate exact 16-argument route requires original 15 and only the fixed
+fresh response option, exclusive existing hosted fixture, actual exact
+linker, matching reviewed policy and input metadata context. Existing
+root/member/EOF/PE/MAP/SDK control gates unchanged; the wrapped output
+callback additionally verifies the held response on each before-signal
+recheck. Finite prelaunch failure diagnostic is distinct from capture
+post-launch failure; don't synthesize root/drain/response results.
+Source-only proof pending independent review and integration after A.
+No Cargo/product/relink/rights/retention/release authority.

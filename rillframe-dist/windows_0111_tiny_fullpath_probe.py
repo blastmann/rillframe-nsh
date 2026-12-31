@@ -9,6 +9,8 @@ SOURCE=HERE/"windows_0111_fullpath_rsp.py"
 SOURCE_SHA="1202f7dd20ef668da3f121c9302b5ca37669deae202cec2325c73f1370fcb2be"
 ORIGINAL_TINY_POLICY_SHA="2b1a1efeace41b7ace5c9c017b332bb79de483cd9de2d79e4e92b2597ad19c2b"
 MAX_RSP=64<<10
+CAPTURE_SCOPE="TINY_LINK_FULLPATH_EXACT_V1"
+PRELAUNCH_STAGES=("exact-output","held-ancestors","held-inputs","exact-argv","capture-identity","capture-permit")
 ROLES=("root-entry","guard-archive","msvc-vcruntime","msvc-msvcrt","sdk-ucrt")
 def need(ok,msg="tiny fullpath response NONPASS"):
     if not ok:raise ValueError(msg)
@@ -20,6 +22,8 @@ def policy():
     return {"schema":1,"scope":"EXISTING_TINY_LINK_FORMAT_ACTUAL_INPUT_PATHS_ONLY",
             "previousTinyPolicySha256":ORIGINAL_TINY_POLICY_SHA,"projectionSourceSha256":SOURCE_SHA,
             "linker":F["LINKER"],"inputRoles":list(ROLES),"maxRspBytes":MAX_RSP,
+            "captureScope":CAPTURE_SCOPE,"exactPriorArgvCount":15,"exactAugmentedArgvCount":16,"verifyResponseBeforeControlSignal":True,
+            "previousFullpathFailureSha256":"13678204ddcdc2daae42db4abd219926bd558ac35e973ee34b272b758ff34d11",
             "product":False,"cargo":False,"relink":False,"rawPayload":False,"release":False}
 def admitted(policy_sha,old_sha):
     if policy_sha is None:return False
@@ -83,3 +87,24 @@ def failure(raw):
     return {"response":{"bytes":len(raw),"sha256":sha(raw)},
             "parsedInputCount":count,"physicalLineCount":physical,"status":"TINY_RESPONSE_NONPASS","rawPathsIncluded":False,
             "release":False}
+
+def prelaunch_failure(stage):
+    need(stage in PRELAUNCH_STAGES,"unknown tiny prelaunch stage")
+    return {"status":"TINY_FULLPATH_PRELAUNCH_NONPASS","substage":stage,"linkerInvoked":False,
+            "rawPathsIncluded":False,"release":False}
+
+def validate_control_response(row, expected_input_metadata_sha):
+    # Exact sanitized actual held-response result from the reviewed caller;
+    # not a replacement for the caller's raw-response/physical hold checks.
+    need(type(row) is dict and set(row)=={"schema","scope","response","actualInputCount","uniqueInputCount","orderedRoleSha256",
+         "inputMetadataSha256","exactFivePrePostHeldInputs","rawPathsIncluded","product","cargo","relink","release"},
+         "tiny fullpath control response shape")
+    need(type(row["schema"]) is int and row["schema"]==1 and row["scope"]=="TINY_ACTUAL_INPUT_PATH_RESPONSE_MATCH_REVIEW_REQUIRED"
+         and F["valid_meta"](row["response"],MAX_RSP) and type(row["actualInputCount"]) is int and row["actualInputCount"]==5
+         and type(row["uniqueInputCount"]) is int and row["uniqueInputCount"]==5
+         and type(row["orderedRoleSha256"]) is str and F["HEX"].fullmatch(row["orderedRoleSha256"])
+         and type(expected_input_metadata_sha) is str and F["HEX"].fullmatch(expected_input_metadata_sha)
+         and row["inputMetadataSha256"]==expected_input_metadata_sha and row["exactFivePrePostHeldInputs"] is True
+         and all(row[k] is False for k in ("rawPathsIncluded","product","cargo","relink","release")),
+         "tiny held response required before control")
+    return row

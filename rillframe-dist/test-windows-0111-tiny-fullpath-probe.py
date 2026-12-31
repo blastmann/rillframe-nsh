@@ -1,4 +1,5 @@
 import ast
+import json
 import hashlib
 import runpy
 import unittest
@@ -79,8 +80,10 @@ class TestTiny(unittest.TestCase):
         self.assertIsNone(ast.literal_eval(slots[0].value))
         self.assertLess(src.index('if FULLPATH_TINY_POLICY_SHA256 is not None:'),src.index('tool_substage="discover";paths,tc='))
         self.assertLess(src.index('probe["preflight"]('),src.index('for tag,argv in commands(paths,lib,work,vc_lib,ucrt):'))
-        self.assertLess(src.index('stack.enter_context(F["held_identity"](api,path,limit=probe_meta[role]["bytes"]))'),src.index('try:obs=capture(tag'))
-        self.assertLess(src.index('proof=verify_fixture_link_outputs(data,mr)'),src.index('if probe is not None:observe_tiny_response()'))
+        self.assertLess(src.index('stack.enter_context(F["held_identity"](api,path,limit=probe_meta[role]["bytes"]))'),src.index('if fullpath is None:obs=capture(tag'))
+        self.assertIn('"verifyResponse":observe_tiny_response',src)
+        cap=(HERE/"windows-0111-owned-fixture-capture.py").read_text(encoding="utf-8")
+        self.assertLess(cap.index('output=verify_output()'),cap.index('response=probe["validate_control_response"]('))
         self.assertIn('if probe is not None:observe_tiny_response()\n                result["observations"]["commands"]',src)
         self.assertLess(src.index('need(probe_result is not None);result["observations"]["fullpathProbe"]=probe_result'),src.index('stage="post-source";finalize_success'))
     def test_exact_active_tiny_excludes_other_probe_modes_before_api(self):
@@ -100,4 +103,96 @@ class TestTiny(unittest.TestCase):
             with patch.dict(L["require_admission"].__globals__,{"FULLPATH_TINY_POLICY_SHA256":None}):
                 self.assertEqual(L["require_admission"](env),L["policy"]())
             api.assert_not_called();spawn.assert_not_called()
+
+    def actual_capture_context(self):
+        from unittest.mock import Mock
+        C=runpy.run_path(str(HERE/"windows-0111-owned-fixture-capture.py"))
+        L=runpy.run_path(str(HERE/"windows-0111-link-format-fixture.py"))
+        G=L["G"]
+        root=HERE/"VC"/"Tools"/"MSVC"/"14.52.37025";bin=root/"bin/Hostx64/x64"
+        sdk=HERE/"Windows Kits/10/Lib/10.0.26100.0/ucrt/x64/ucrt.lib"
+        argv=list(map(str,L["commands"]({n:bin/n for n in L["T"]["TOOLS"]},bin/"lib.exe",HERE,root/"lib/x64",sdk)[3][1]))
+        env={"RF_LINK_FORMAT_FIXTURE_0111":"true","GITHUB_ACTIONS":"true","RUNNER_ENVIRONMENT":"github-hosted","RUNNER_OS":"Windows","GITHUB_REPOSITORY":G["REPO"],"GITHUB_REF":G["REF"],"GITHUB_WORKFLOW_REF":G["WORKFLOW"],"GITHUB_EVENT_NAME":"workflow_dispatch","GITHUB_RUN_ATTEMPT":"1",**{k:"false" for k in L["MODES"]}}
+        actual=(HERE/"windows-0111-tiny-fullpath-actual-nonpass-52898210164.json").read_bytes()
+        self.assertEqual(M["sha"](actual),"13678204ddcdc2daae42db4abd219926bd558ac35e973ee34b272b758ff34d11")
+        old=json.loads(actual);self.assertEqual(old["status"],"NONPASS");self.assertEqual(old["failedStage"],"link");self.assertNotIn("link",old["observations"]["commands"])
+        control={"path":bin/"vctip.exe","row":old["observations"]["residualToolCandidate"],"recheckSignature":Mock(return_value=old["observations"]["residualToolCandidate"]),"verifyOutput":Mock(return_value={"sha256":"b"*64,"size":100,"map":{"sha256":"c"*64,"size":100}})}
+        self.assertTrue(C["validate_control_context"](control,bin/"link.exe"))
+        names=dict(zip(ROLES,argv[-5:]));out=str(HERE/"root-link-inputs.rsp")
+        aug=M["prepare"](P,argv,out,names,env)
+        data={k:k.encode() for k in ROLES};meta={k:{"bytes":len(data[k]),"sha256":M["sha"](data[k])} for k in ROLES}
+        held={k:{"path":names[k],"meta":meta[k],"chunks":lambda k=k:iter((data[k],))} for k in ROLES}
+        result=M["evaluate"](rsp(*names.values()),names,meta,held)
+        context={"scope":M["CAPTURE_SCOPE"],"policySha256":P,"responsePath":out,"inputMetadataSha256":M["sha"](M["canonical"](meta)),"verifyResponse":Mock(return_value=result)}
+        return C,argv,aug,env,control,context,result
+    def test_actual_capture_route_legacy_15_and_exact_new_16(self):
+        from unittest.mock import patch
+        C,argv,aug,env,control,context,result=self.actual_capture_context()
+        self.assertTrue(C["exact_tiny_link_argv"](argv,HERE))
+        self.assertFalse(C["exact_tiny_link_argv"](aug,HERE))
+        self.assertTrue(C["exact_tiny_fullpath_link_argv"](aug,HERE))
+        cap=C["capture_fixture_proof"];calls=[]
+        def fake(*args,**kwargs):
+            calls.append((args,kwargs));return "mock"
+        pin=C["FULLPATH_CAPTURE_POLICY_SHA256"];self.assertIsNone(pin)
+        with patch.dict(cap.__globals__,{"_capture":fake}):
+            self.assertEqual(cap("link",argv,HERE,env,None,LINK["sha256"],control),"mock")
+            self.assertEqual(calls[-1][1]["control"],control)
+            with self.assertRaises(C["FullpathPrelaunchFailure"]):cap("link",aug,HERE,env,None,LINK["sha256"],control,fullpath=context)
+            self.assertEqual(len(calls),1)
+        with patch.dict(cap.__globals__,{"_capture":fake,"FULLPATH_CAPTURE_POLICY_SHA256":P}):
+            self.assertEqual(cap("link",aug,HERE,env,None,LINK["sha256"],control,fullpath=context),"mock")
+            self.assertEqual(calls[-1][0][0],aug)
+            self.assertIsNot(calls[-1][1]["control"]["verifyOutput"],control["verifyOutput"])
+            before=len(calls)
+            for args,ctx,control_arg,env_arg,root_sha in (
+                (aug,None,control,env,LINK["sha256"]),
+                (aug,context,None,env,LINK["sha256"]),
+                (aug,{**context,"policySha256":"0"*64},control,env,LINK["sha256"]),
+                (aug,{**context,"responsePath":str(HERE/"wrong.rsp")},control,env,LINK["sha256"]),
+                (aug,context,control,{**env,"RF_COMPOSITE_LAYOUT_PROBE_0111":"true"},LINK["sha256"]),
+                (aug,context,control,{**env,"LINK":"/OUT:foreign.dll"},LINK["sha256"]),
+                (aug,context,control,env,"0"*64),
+                (argv,context,control,env,LINK["sha256"]),
+                (aug+[ "/EXTRA" ],context,control,env,LINK["sha256"]),
+                (aug[:-1]+["/LINKREPRO:"+context["responsePath"]],context,control,env,LINK["sha256"]),
+                (aug[:-1]+["/LINKREPROFULLPATHRSP:"+str(HERE/"foreign.rsp")],context,control,env,LINK["sha256"]),
+                (aug[:-1]+["/LINKREPROFULLPATHRSP:"+str(HERE)+"\\.\\root-link-inputs.rsp"],context,control,env,LINK["sha256"])):
+                with self.assertRaises(C["FullpathPrelaunchFailure"]) as err:cap("link",args,HERE,env_arg,None,root_sha,control_arg,fullpath=ctx)
+                self.assertEqual(err.exception.stage,"capture-permit")
+            self.assertEqual(len(calls),before,"no capture on rejected arguments")
+    def test_actual_capture_wraps_both_control_rechecks_no_signal_if_response_bad(self):
+        from unittest.mock import patch,Mock
+        C,argv,aug,env,control,context,result=self.actual_capture_context()
+        cap=C["capture_fixture_proof"];events=[]
+        def fake(*args,**kw):
+            wrapped=kw["control"]
+            events.append("first-output");a=wrapped["verifyOutput"]()
+            events.append("final-output");b=wrapped["verifyOutput"]()
+            self.assertEqual(a,b)
+            events.append("synthetic-signal");return "mock"
+        with patch.dict(cap.__globals__,{"_capture":fake,"FULLPATH_CAPTURE_POLICY_SHA256":P}):
+            self.assertEqual(cap("link",aug,HERE,env,None,LINK["sha256"],control,fullpath=context),"mock")
+            self.assertEqual(context["verifyResponse"].call_count,2)
+            self.assertEqual(events,["first-output","final-output","synthetic-signal"])
+            for wrong in ({**result,"actualInputCount":4},{**result,"inputMetadataSha256":"0"*64},
+                          {**result,"rawPathsIncluded":True},{**result,"response":{"bytes":0,"sha256":"0"*64}},
+                          {**result,"orderedRoleSha256":"0"*64}):
+                events.clear()
+                bad={**context,"verifyResponse":Mock(side_effect=[result,wrong])}
+                with self.assertRaises(C["FixtureCaptureFailure"]):cap("link",aug,HERE,env,None,LINK["sha256"],control,fullpath=bad)
+                self.assertNotIn("synthetic-signal",events)
+            events.clear()
+            mutable=dict(result);count=0
+            def same_object_mutation():
+                nonlocal count
+                count+=1
+                if count==2:mutable["orderedRoleSha256"]="0"*64
+                return mutable
+            with self.assertRaises(C["FixtureCaptureFailure"]):
+                cap("link",aug,HERE,env,None,LINK["sha256"],control,fullpath={**context,"verifyResponse":same_object_mutation})
+            self.assertEqual(count,2)
+            self.assertNotIn("synthetic-signal",events)
+        self.assertEqual(M["prelaunch_failure"]("capture-permit"),{"status":"TINY_FULLPATH_PRELAUNCH_NONPASS","substage":"capture-permit","linkerInvoked":False,"rawPathsIncluded":False,"release":False})
+
 if __name__=="__main__":unittest.main()

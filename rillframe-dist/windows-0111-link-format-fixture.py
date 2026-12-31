@@ -19,7 +19,7 @@ RESIDUAL_IMAGE_SHA256="726bdba9ae9c4de7a1085825bed6bdb6daee5d41e117059d634cecd5d
 RESIDUAL_IMAGE_SIZE=521696
 RESIDUAL_CANDIDATE_NAMES=("vctip.exe","mspdbsrv.exe","mspdbcmf.exe","c1.exe","c1xx.exe","c2.exe","cl.exe","link.exe","lib.exe","dumpbin.exe")
 UCRT_POLICY={"sdkVersion":"10.0.26100.0","imageVersion":"20261213.340.1","runnerManifestCommit":"e0e698c0069024388ecf0f892e63270d337dc4ca","runnerManifestBlob":"f323ae11dc12da17d98245bad897ad977790cc93","archiveSha256":"7ef4eac926bf597d2f243f16cdfed7e0db22cb3ca34a1d7e088a84c994a03d66","archiveSize":285588,"freeMemberSha256":"4e2c510aa4e43c38f3512d6926c048329393e3214b9ce47e02b7554dbd5d4bea","freeMemberSize":56,"freeMemberOffset":137658,"freeImportDll":"api-ms-win-crt-heap-l1-1-0.dll","previousFailedLinkReceiptSha256":"c01886f63b955550b2d2838e32cf8ee6e37dc43b929d77b4d2aeb16f3f457c63"}
-FULLPATH_TINY_POLICY_SHA256=None # parked after actual isolated fullpath-probe NONPASS
+FULLPATH_TINY_POLICY_SHA256=None
 GUARD_SHA="80ef189f8abea60b17d2bcea028ce9a49a7e23584466f26555d89061a214c666"
 ENTRY=b'extern "C" int nsh_cxx_guard(void (*body)(void*), void* context);\nextern "C" __declspec(dllexport) int rf_fixture_entry(void (*body)(void*), void* context) { return nsh_cxx_guard(body, context); }\n'
 MAX_TEXT=256<<10;MAX_LINES=128;MAX_SHAPE=512
@@ -489,18 +489,30 @@ def main():
                     if probe_result is not None and probe_result!=current:
                         result["observations"]["fullpathProbeFailure"]=probe["failure"](raw);need(False)
                     probe_result=current
+                    return current
                 for tag,argv in commands(paths,lib,work,vc_lib,ucrt):
                     stage=tag
+                    fullpath=None
                     if tag=="link" and probe is not None:
-                        expected_paths=[work/"fixture_entry.obj",work/"fixture_guard.lib",vc_lib/"vcruntime.lib",vc_lib/"msvcrt.lib",ucrt]
-                        originals=[observations["entry"]["output"],observations["archive"]["output"],result["observations"]["vcruntime.lib"],result["observations"]["msvcrt.lib"],result["observations"]["ucrt.lib"]]
-                        F["exact_new_path"](probe_rsp)
-                        stack.enter_context(F["held_parents"](api,[*expected_paths,probe_rsp]))
-                        for role,path,previous in zip(probe["ROLES"],expected_paths,originals):
-                            need(F["canonical"](path)==path)
-                            probe_expected[role]=str(path);probe_meta[role]={"bytes":previous["size"],"sha256":previous["sha256"]}
-                            h=stack.enter_context(F["held_identity"](api,path,limit=probe_meta[role]["bytes"]));need(h["meta"]==probe_meta[role]);probe_held[role]=h
-                        argv=probe["prepare"](FULLPATH_TINY_POLICY_SHA256,[str(x) for x in argv],str(probe_rsp),probe_expected,env)
+                        probe_stage="exact-output"
+                        try:
+                            expected_paths=[work/"fixture_entry.obj",work/"fixture_guard.lib",vc_lib/"vcruntime.lib",vc_lib/"msvcrt.lib",ucrt]
+                            originals=[observations["entry"]["output"],observations["archive"]["output"],result["observations"]["vcruntime.lib"],result["observations"]["msvcrt.lib"],result["observations"]["ucrt.lib"]]
+                            F["exact_new_path"](probe_rsp)
+                            probe_stage="held-ancestors"
+                            stack.enter_context(F["held_parents"](api,[*expected_paths,probe_rsp]))
+                            probe_stage="held-inputs"
+                            for role,path,previous in zip(probe["ROLES"],expected_paths,originals):
+                                need(F["canonical"](path)==path)
+                                probe_expected[role]=str(path);probe_meta[role]={"bytes":previous["size"],"sha256":previous["sha256"]}
+                                h=stack.enter_context(F["held_identity"](api,path,limit=probe_meta[role]["bytes"]));need(h["meta"]==probe_meta[role]);probe_held[role]=h
+                            probe_stage="exact-argv"
+                            argv=probe["prepare"](FULLPATH_TINY_POLICY_SHA256,[str(x) for x in argv],str(probe_rsp),probe_expected,env)
+                            fullpath={"scope":probe["CAPTURE_SCOPE"],"policySha256":FULLPATH_TINY_POLICY_SHA256,
+                                "responsePath":str(probe_rsp),"inputMetadataSha256":probe["sha"](probe["canonical"](probe_meta)),
+                                "verifyResponse":observe_tiny_response}
+                        except Exception:
+                            result["observations"]["fullpathProbePrelaunchFailure"]=probe["prelaunch_failure"](probe_stage);raise
                     expected_root=held[Path(argv[0]).name][2]
                     control=None;verified_control_output=None
                     if tag in ("guard","entry","link"):
@@ -510,14 +522,17 @@ def main():
                             if tag=="link":
                                 mp=F["canonical"](work/"fixture.map");mh=stack.enter_context(api.held(mp,False));mr=file_raw(mp,MAX_TEXT);need(mh[2]==sha(mr))
                                 proof=verify_fixture_link_outputs(data,mr)
-                                if probe is not None:observe_tiny_response()
                             else:
                                 verify_fixture_object(data);proof={"sha256":h[2],"size":len(data)}
                             if verified_control_output is not None:need(proof==verified_control_output)
                             verified_control_output=proof
                             return verified_control_output
                         control={"path":residual_path,"row":residual_row,"recheckSignature":recheck_residual_signature,"verifyOutput":verify_control_output}
-                    try:obs=capture(tag,[str(x) for x in argv],work,env,api,expected_root,control)
+                    try:
+                        if fullpath is None:obs=capture(tag,[str(x) for x in argv],work,env,api,expected_root,control)
+                        else:obs=capture(tag,[str(x) for x in argv],work,env,api,expected_root,control,fullpath=fullpath)
+                    except C["FullpathPrelaunchFailure"] as problem:
+                        need(probe is not None);result["observations"]["fullpathProbePrelaunchFailure"]=probe["prelaunch_failure"](problem.stage);raise
                     except C["FixtureCaptureFailure"] as problem:
                         result["observations"]["commandFailure"]=validate_capture_failure(problem.receipt,tag,C);raise
                     body=obs.pop("stdout")

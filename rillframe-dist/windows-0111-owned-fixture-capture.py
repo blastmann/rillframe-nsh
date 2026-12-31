@@ -1,11 +1,20 @@
 """Tiny fixture-only capture, adapted from the immutable reviewed native owner."""
-import ctypes, hashlib, json, os, re, subprocess, time
+import ctypes, hashlib, json, os, re, runpy, subprocess, time
 from pathlib import Path
 from contextlib import ExitStack
 
 def need(ok, message):
     if not ok:
         raise ValueError(message)
+
+FULLPATH_CAPTURE_POLICY_SHA256=None
+FULLPATH_CAPTURE_SCOPE="TINY_LINK_FULLPATH_EXACT_V1"
+
+class FullpathPrelaunchFailure(ValueError):
+    def __init__(self,stage):
+        super().__init__("tiny fullpath prelaunch nonpass")
+        need(stage in ("capture-identity","capture-permit"),"tiny fullpath capture prelaunch stage")
+        self.stage=stage
 
 FIXTURE_COMMANDS={"guard":"cl.exe","entry":"cl.exe","archive":"lib.exe","link":"link.exe","object-symbols":"dumpbin.exe","archive-symbols":"dumpbin.exe","imports":"dumpbin.exe"}
 FIXTURE_FAILURE_STAGES=("job-create","job-configure","pipe-create","launch","job-assign","root-identity","job-observer","resume","pipe-setup","capture","deadline","stdout-read","stderr-read","root-status","job-accounting","residual-identity","controlled-auxiliary","drain-deadline","setup-or-cleanup-unavailable")
@@ -26,16 +35,24 @@ def fixture_failure_receipt(tag,stage,raw,errraw,root_exit,total,active,eof,erre
     return {"command":tag,"substage":stage,"rootExitCode":root_exit,"jobTotalProcesses":total,"jobActiveProcesses":active,
             "stdoutBytes":len(raw),"stdoutSha256":hashlib.sha256(raw).hexdigest(),"stderrBytes":len(errraw),"stderrSha256":hashlib.sha256(errraw).hexdigest(),
             "diagnosticCodes":fixture_diagnostic_codes(raw,errraw),"stderrClass":stderr_class(errraw),"jobObservation":job_observation,"controlledAttempt":controlled_attempt,"stdoutEof":bool(eof),"stderrEof":bool(erreof),"jobAssigned":bool(assigned),"naturalDrain":False,"terminationRequired":bool(termination)}
-def capture_fixture_proof(tag,argv,cwd,env,api,expected_root,control=None):
+def capture_fixture_proof(tag,argv,cwd,env,api,expected_root,control=None,*,fullpath=None):
     # Only the exact tiny fixture caller supplies its already-held executable,
     # arguments and canonical own work root. No PATH fallback, producer/native
     # acceptance mode, or arbitrary additional scope.
-    need(tag in FIXTURE_COMMANDS and type(argv) is list and argv and Path(argv[0]).is_absolute() and Path(argv[0]).name==FIXTURE_COMMANDS[tag] and Path(cwd).is_absolute(),"tiny fixture command identity")
-    repo="blastmann/rillframe-nsh";ref="refs/heads/dot/windows-0111-notice-candidate-intake"
-    exact={"RF_LINK_FORMAT_FIXTURE_0111":"true","GITHUB_ACTIONS":"true","RUNNER_ENVIRONMENT":"github-hosted","RUNNER_OS":"Windows","GITHUB_REPOSITORY":repo,"GITHUB_REF":ref,"GITHUB_WORKFLOW_REF":repo+"/.github/workflows/rillframe-windows-desktop-release-r2.yml@"+ref,"GITHUB_EVENT_NAME":"workflow_dispatch","GITHUB_RUN_ATTEMPT":"1"}
-    need(all(env.get(k)==v for k,v in exact.items()) and all(env.get(k,"false")=="false" for k in ("RF_NATIVE_0111","RF_NATIVE_HOST_0111","RF_NATIVE_BASELINE_0111","RF_STANDARD_USER_PREFLIGHT_0111","RF_STANDARD_USER_CPWL_0111","RF_STANDARD_USER_NATIVE_0111")),"tiny fixture exclusive hosted identity")
-    need(type(expected_root) is str and re.fullmatch("[0-9a-f]{64}",expected_root),"tiny root expected digest")
-    if control is not None:
+    fullpath_requested=fullpath is not None or (type(argv) is list and any(type(x) is str and x.upper().startswith(("/LINKREPRO","-LINKREPRO")) for x in argv))
+    try:
+        need(tag in FIXTURE_COMMANDS and type(argv) is list and argv and Path(argv[0]).is_absolute() and Path(argv[0]).name==FIXTURE_COMMANDS[tag] and Path(cwd).is_absolute(),"tiny fixture command identity")
+        repo="blastmann/rillframe-nsh";ref="refs/heads/dot/windows-0111-notice-candidate-intake"
+        exact={"RF_LINK_FORMAT_FIXTURE_0111":"true","GITHUB_ACTIONS":"true","RUNNER_ENVIRONMENT":"github-hosted","RUNNER_OS":"Windows","GITHUB_REPOSITORY":repo,"GITHUB_REF":ref,"GITHUB_WORKFLOW_REF":repo+"/.github/workflows/rillframe-windows-desktop-release-r2.yml@"+ref,"GITHUB_EVENT_NAME":"workflow_dispatch","GITHUB_RUN_ATTEMPT":"1"}
+        need(all(env.get(k)==v for k,v in exact.items()) and all(env.get(k,"false")=="false" for k in ("RF_NATIVE_0111","RF_NATIVE_HOST_0111","RF_NATIVE_BASELINE_0111","RF_STANDARD_USER_PREFLIGHT_0111","RF_STANDARD_USER_CPWL_0111","RF_STANDARD_USER_NATIVE_0111")),"tiny fixture exclusive hosted identity")
+        need(type(expected_root) is str and re.fullmatch("[0-9a-f]{64}",expected_root),"tiny root expected digest")
+    except Exception:
+        if fullpath_requested:raise FullpathPrelaunchFailure("capture-identity") from None
+        raise
+    if fullpath_requested:
+        try:control=require_fullpath_control(tag,argv,cwd,env,expected_root,control,fullpath)
+        except Exception:raise FullpathPrelaunchFailure("capture-permit") from None
+    elif control is not None:
         need(tag in CONTROL_COMMANDS and validate_control_context(control,Path(argv[0])) and (tag!="link" or exact_tiny_link_argv(argv,cwd)),"tiny controlled auxiliary scope")
     try:return _capture(argv,cwd,env,fixture_tag=tag,api=api,expected_root=expected_root,control=control)
     except FixtureCaptureFailure:raise
@@ -58,6 +75,43 @@ CONTROL_COMMANDS=("guard","entry","link")
 def exact_tiny_link_argv(argv,cwd):
     root=Path(argv[0]);work=Path(cwd);vc=root.parents[3]/"lib/x64"
     return (len(argv)==15 and argv==[str(root),"/DLL","/NOENTRY","/MACHINE:X64","/NODEFAULTLIB","/INCREMENTAL:NO","/OPT:REF","/VERBOSE:LIB","/MAP:"+str(work/"fixture.map"),"/OUT:"+str(work/"fixture.dll"),str(work/"fixture_entry.obj"),str(work/"fixture_guard.lib"),str(vc/"vcruntime.lib"),str(vc/"msvcrt.lib"),str(Path(argv[-1]))] and Path(argv[-1]).is_absolute() and Path(argv[-1]).parts[-7:]==("Windows Kits","10","Lib","10.0.26100.0","ucrt","x64","ucrt.lib"))
+
+
+def exact_tiny_fullpath_link_argv(argv,cwd):
+    # Separate new predicate, never broaden legacy exact_tiny_link_argv.
+    return (type(argv) is list and len(argv)==16 and all(type(a) is str for a in argv)
+            and exact_tiny_link_argv(argv[:-1],cwd)
+            and str(cwd)==str(Path(cwd))
+            and argv[-1]=="/LINKREPROFULLPATHRSP:"+str(Path(cwd)/"root-link-inputs.rsp"))
+
+def require_fullpath_control(tag,argv,cwd,env,expected_root,control,fullpath):
+    need(FULLPATH_CAPTURE_POLICY_SHA256 is not None,"tiny fullpath capture dormant")
+    need(tag=="link" and control is not None and validate_control_context(control,Path(argv[0]))
+         and exact_tiny_fullpath_link_argv(argv,cwd),"tiny exact new controlled link command")
+    need(all(env.get(k,"false")=="false" for k in ("RF_COMPOSITE_LAYOUT_PROBE_0111","RF_STANDARD_USER_LOCALE_LOADER_PROBE_0111","RF_SOURCE_COMPILE_DIAGNOSTIC_0111"))
+         and not any(k.casefold() in {"link","_link_"} for k in env),"tiny fullpath exclusive mode")
+    need(type(fullpath) is dict and set(fullpath)=={"scope","policySha256","responsePath","inputMetadataSha256","verifyResponse"}
+         and fullpath["scope"]==FULLPATH_CAPTURE_SCOPE and fullpath["policySha256"]==FULLPATH_CAPTURE_POLICY_SHA256
+         and fullpath["responsePath"]==str(Path(cwd)/"root-link-inputs.rsp")
+         and type(fullpath["inputMetadataSha256"]) is str and re.fullmatch("[0-9a-f]{64}",fullpath["inputMetadataSha256"])
+         and callable(fullpath["verifyResponse"]),"tiny exact held response context")
+    probe=runpy.run_path(str(Path(__file__).resolve().parent/"windows_0111_tiny_fullpath_probe.py"))
+    need(probe["admitted"](FULLPATH_CAPTURE_POLICY_SHA256,probe["ORIGINAL_TINY_POLICY_SHA"])
+         and expected_root==probe["F"]["LINKER"]["sha256"],"tiny exact fullpath policy and linker")
+    probe["F"]["path_literal"](fullpath["responsePath"])
+    verify_output=control["verifyOutput"];verify_response=fullpath["verifyResponse"]
+    input_metadata_sha=fullpath["inputMetadataSha256"];previous_sha=None
+    def verify():
+        nonlocal previous_sha
+        # Existing PE/MAP proof first. Both invocations by the existing
+        # controlled auxiliary path must independently verify held response.
+        output=verify_output()
+        response=probe["validate_control_response"](verify_response(),input_metadata_sha)
+        current_sha=probe["sha"](probe["canonical"](response))
+        if previous_sha is not None:need(previous_sha==current_sha,"tiny held response changed before control")
+        previous_sha=current_sha
+        return output
+    return {**control,"verifyOutput":verify}
 
 CONTROL_IMAGE="726bdba9ae9c4de7a1085825bed6bdb6daee5d41e117059d634cecd5da0839db"
 CONTROL_SIGNATURE="6924ceb7bf428a0c0a6eb018c13f5e6010ecbfa72fa59deb9a5d7ebf9c6ac895"

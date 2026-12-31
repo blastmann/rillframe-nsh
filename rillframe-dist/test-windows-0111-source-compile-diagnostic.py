@@ -286,6 +286,47 @@ class Tests(unittest.TestCase):
             with self.assertRaises(ValueError):S["validate"](bad)
         source=inspect.getsource(S["observe"]);self.assertNotIn("query_metadata(",source);self.assertNotIn("Win(api)",source)
         self.assertIn('receipt["sourceSystemModuleObservation"]["status"]==S["STATIC_STATUS"]',inspect.getsource(D["parent"]))
+    def test_dormant_exact_source_structure_projection(self):
+        import copy
+        A=runpy.run_path(str(H/"windows-0111-source-import-exact-acceptance.py"))
+        raw=(H/A["PRIOR"]).read_bytes();self.assertEqual(D["sha"](raw),A["PRIOR_SHA256"])
+        row=json.loads(raw)["postCompileProgress"];diag=row["peDescriptorDiagnostic"];proof=row["peThunkProof"]
+        expected=A["historical_projection"]();self.assertEqual(A["projection"](diag,proof),expected)
+        self.assertEqual(len(expected["rows"]),49);self.assertEqual(sum(r["numThunks"] for r in expected["rows"]),612)
+        # Exact relocation-independent semantic projection rejects name/order,
+        # symbol, alias or extra/unknown differences at current comparison.
+        altered=copy.deepcopy(proof);altered["rows"][35]["importSymbolProjectionSha256"]="0"*64
+        self.assertNotEqual(A["projection"](diag,altered),expected)
+        bad=copy.deepcopy(diag);bad["rows"][28]["classification"]="INVALID_NAME"
+        with self.assertRaises(ValueError):A["projection"](bad,proof)
+        for key in ("tablesDisjoint","namesDisjointFromTables"):
+            altered=copy.deepcopy(proof);altered[key]=False
+            with self.assertRaises(ValueError):A["projection"](diag,altered)
+        self.assertIsNone(A["POLICY_SHA256"])
+        with self.assertRaises(ValueError):A["current_proof"](b"",[],"0"*64)
+    def test_dormant_locale_loader_exact_reference_only(self):
+        L=runpy.run_path(str(H/"windows-0111-source-locale-loader-probe.py"))
+        calls=[]
+        class Fake:
+            def __init__(self,returned=42,released=True):self.returned=returned;self.released=released
+            def verify_backing(self,h,path,held):calls.append(("backing",h))
+            def load(self,name,reserved,flags):calls.append(("load",name,reserved,flags));return self.returned
+            def release(self,h):calls.append(("release",h));return self.released
+        def run(fake=Fake(),inv=lambda:{"exact":1},token=lambda:True,clock=lambda:0):
+            return L["observe_exact"](fake,Path("C:/Windows/System32/ucrtbase.dll"),{},42,inv,token,clock,{})
+        self.assertIsNone(L["POLICY_SHA256"])
+        with self.assertRaises(ValueError):run()
+        self.assertEqual(calls,[])
+        with patch.dict(L["observe_exact"].__globals__,{"require_admission":lambda env:None}):
+            actual=run();self.assertEqual(actual["observedHost"],"ucrtbase.dll");self.assertFalse(actual["runtimeTrustAuthorized"]);self.assertEqual(calls.count(("load",L["CONTRACT"],None,0x800)),1);self.assertEqual(calls.count(("release",42)),1)
+            calls.clear()
+            with self.assertRaises(ValueError):run(Fake(returned=43))
+            self.assertEqual(calls.count(("release",43)),1)
+            calls.clear()
+            with self.assertRaises(ValueError):run(token=lambda:False)
+            self.assertEqual(calls,[])
+            for fake,inv,token,clock in ((Fake(released=False),lambda:{"exact":1},lambda:True,lambda:0),(Fake(),iter((1,2)).__next__,lambda:True,lambda:0),(Fake(),lambda:1,lambda:True,iter((0,31)).__next__)):
+                with self.assertRaises(ValueError):run(fake,inv,token,clock)
     def test_workflow(self):
         w=(H.parent/".github/workflows/rillframe-windows-desktop-release-r2.yml").read_text()
         self.assertIn("observe_0111_source_compile_diagnostic:",w);self.assertIn("!inputs.observe_0111_source_compile_diagnostic",w)

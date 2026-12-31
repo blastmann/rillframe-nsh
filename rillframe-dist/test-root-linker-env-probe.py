@@ -26,9 +26,19 @@ class TestProbe(unittest.TestCase):
     e.update({k:"false" for k in L["FALSE_ROLES"]})
     e.update(GITHUB_ACTIONS="true",RUNNER_ENVIRONMENT="github-hosted",RUNNER_OS="Windows",GITHUB_REPOSITORY="blastmann/rillframe-nsh",GITHUB_REF="refs/heads/dot/windows-0111-notice-candidate-intake",GITHUB_EVENT_NAME="workflow_dispatch",GITHUB_RUN_ATTEMPT="1",GITHUB_RUN_ID="42",RF_EXPECTED_RECIPE_SHA="a"*40,RF_EXPECTED_RECIPE_TREE="b"*40,GITHUB_SHA="a"*40)
     with tempfile.TemporaryDirectory() as tmp:
-        e["RUNNER_TEMP"]=tmp;L["require"](e);w=pathlib.Path(tmp)/"nsh-0111-producer-42";p=w/"final-link-proxy";p.mkdir(parents=True)
+        # TEMP can be a short-name alias on hosted Windows. Resolve our new
+        # synthetic root, not any production path, before constructing the fixture.
+        root=pathlib.Path(tmp).resolve(strict=True)
+        e["RUNNER_TEMP"]=str(root);L["require"](e);w=root/"nsh-0111-producer-42";p=w/"final-link-proxy";p.mkdir(parents=True)
         e.update(RF_PRODUCT_FULLPATH_REPLAY_0111="true",NSH_PRELINK_RECEIPT=str(p/"receipt.json"))
         with self.assertRaises(ValueError):L["require"](e)
+        # The same physical directory through a noncanonical alias must still
+        # be refused by the unchanged production marker path guard.
+        (root/"alias-negative").mkdir();alias=root/"alias-negative"/".."
+        self.assertEqual(alias.resolve(strict=True),root);self.assertNotEqual(alias,root)
+        alias_env={**e,"RUNNER_TEMP":str(alias),"NSH_PRELINK_RECEIPT":str(alias/"nsh-0111-producer-42"/"final-link-proxy"/"receipt.json")}
+        with self.assertRaisesRegex(ValueError,"noncanonical-path"):F["write_product_failure"](alias_env,ValueError("private"))
+        self.assertFalse((p/F["FAILURE_MARKER"]).exists());self.assertIsNone(F["read_product_failure"](alias_env))
         try:raise KeyError("private")
         except KeyError as ex:F["write_product_failure"](e,ex)
         row=F["read_product_failure"](e);self.assertEqual(row["failure"]["kind"],"MISSING_KEY");self.assertNotIn("private",str(row));self.assertFalse(row["releaseAuthorized"])

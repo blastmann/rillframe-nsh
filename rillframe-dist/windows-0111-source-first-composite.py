@@ -5,7 +5,7 @@ from ctypes import wintypes as W
 from pathlib import Path
 HERE=Path(__file__).resolve().parent
 POLICY_SHA256=None # parked after current composite claim-bind NONPASS
-PROBE_POLICY_SHA256="05ac12458b84774de5508b2ced14080435cae7cf94b52baef9ea309c64ab663d" # exact isolated finite exit diagnostic only
+PROBE_POLICY_SHA256=None # parked after actual root157; new boundary diagnostic dormant
 LOCALE_PRIOR="windows-0111-locale-loader-actual-pass-52885954049.json"
 LOCALE_PRIOR_SHA="9106b80ce4cdd4d5540021e178430ad459f3b0f73b2bccd0d955c6d1492e1ed3"
 OFFICIAL_WITNESS="windows-0111-locale-loader-official-witness-52885954049.json"
@@ -22,16 +22,26 @@ PREREAD_NONPASS="windows-0111-self-primary-preread-actual-nonpass-52902317030.js
 PREREAD_NONPASS_SHA="2754a07b3fe1a1d8a9b7eab8cb6e343976846dfc5f0c03170fed362800b2b74a"
 READ_NO_RESULT_PRIOR="windows-0111-self-primary-preread-no-result-actual-nonpass-52907851854.json"
 READ_NO_RESULT_PRIOR_SHA="6e0e020fb6fa26304c6ab12f42f47139683e298d67f758ab3af0816b41d255b2"
+LOCALE_BOUNDARY_PRIOR="windows-0111-composite-locale-boundary-actual-nonpass-52912299902.json"
+LOCALE_BOUNDARY_PRIOR_SHA="cd12f2f2e5650afcb7ff2282f54227f58aa1fb797abfe17bdf1572af17b2f45d"
+LOCALE_BOUNDARY_SOURCE="windows-0111-composite-locale-boundaries.py"
+LOCALE_BOUNDARY_SOURCE_SHA="9e0b52ed7a90d547338f325220a4594217b1ce939ff3322c9af8f4696dc8c86c"
 STATIC_POLICY_SHA="6c59a614b6eafb1090556c4985a0a129517ab1c1324c53bc2fd1d4c941e5aead"
 DIRECT_PINS={'oleacc.dll': {'relative': 'oleacc.dll', 'size': 491520, 'sha256': '957915a0b89517a6b5ccac4aaa1b1305b0d525917fa57e2ca6f56b8037628d78', 'signatureSha256': '9aa104c677b88e894fc1fd0fd60be0a4c9e445bc6fa799378f61b17a664c231a'}, 'propsys.dll': {'relative': 'propsys.dll', 'size': 1095384, 'sha256': 'ddc4ec5f2915efbbbccd8e3c47c790bde2a214977b55bd6e5a26630cd4d57368', 'signatureSha256': 'e342353786eed68afeb1aa326360a71496934f9a80b9cc1cb03a9810bd2b8c04'}}
-SHARED_PINS={'windows-0111-standard-user-cpwl-child.py': 'd8f807873d66f1f23bc82e4c44eb553f507bb3ec4c342e95fa5bf9cdeff34016', 'windows-0111-standard-user-cpwl.py': '7aa65159351157d8fc26b8bd04ef94b7e9c640fc2c91255f3c3d6db000c0162d'}
-EXTRA_PINS={'windows-0111-standard-user-native-caller.py': '361144e053829fe342cdc5849cb6c5643ba6b9e0fb38fcd73b870386e8fd66e1', 'windows-0111-standard-user-native-child.py': '8ab5a6456e02b56bea234078e4644b5c75cda84c0fc23a114e9572e81187f094', 'windows-0111-standard-user-native-runtime.py': 'd05bb0ed1b66e26f37edb6e4c7ff7d9bcbe41a94b1313f25d3c7f96582c908b6'}
+SHARED_PINS={'windows-0111-standard-user-cpwl-child.py': 'd8f807873d66f1f23bc82e4c44eb553f507bb3ec4c342e95fa5bf9cdeff34016', 'windows-0111-standard-user-cpwl.py': '16daf80b668348d59b4f248481b984c2f5db5363404f55d154a9b79bb82dadc4'}
+EXTRA_PINS={'windows-0111-standard-user-native-caller.py': '361144e053829fe342cdc5849cb6c5643ba6b9e0fb38fcd73b870386e8fd66e1', 'windows-0111-standard-user-native-child.py': 'f3595a1713a51f0596c667a03ba3e2143112234a2e0a7f77922c6907eba7f7e0', 'windows-0111-standard-user-native-runtime.py': 'a05e43a4e91f43d33cabed34c118df7ccf31b94a44339c41bd6ec15c3074b29b'}
 LOCALE="RF_STANDARD_USER_LOCALE_LOADER_PROBE_0111"
 OTHERS=("RF_NATIVE_0111","RF_NATIVE_HOST_0111","RF_NATIVE_BASELINE_0111","RF_STANDARD_USER_PREFLIGHT_0111","RF_STANDARD_USER_CPWL_0111","RF_LINK_FORMAT_FIXTURE_0111","RF_SOURCE_COMPILE_DIAGNOSTIC_0111")
 def need(ok):
     if not ok:raise ValueError("EXACT_COMPOSITE_SOURCE_FIRST_NONPASS")
 def sha(raw):return hashlib.sha256(raw).hexdigest()
 def canonical(x):return json.dumps(x,sort_keys=True,separators=(",",":"),ensure_ascii=True).encode("ascii")
+def locale_boundary_module():
+    p=HERE/LOCALE_BOUNDARY_SOURCE;need(sha(p.read_bytes())==LOCALE_BOUNDARY_SOURCE_SHA)
+    return runpy.run_path(str(p))
+def locale_boundary_native():
+    return runpy.run_path(str(HERE/"windows-0111-standard-user-native-runtime.py"))
+def locale_boundary_code(code):return locale_boundary_module()["decode"](code)
 def policy():
     raw=(HERE/LOCALE_PRIOR).read_bytes();need(sha(raw)==LOCALE_PRIOR_SHA)
     old=json.loads(raw);need(old["status"]=="PENDING_EXTERNAL_CALLER" and old["recipe"]["runId"]==52885954049 and old["localePolicySha256"]==LOCALE_POLICY_SHA and old["externalCallerVerified"] is False and old["owned"]["job"]["naturalDrain"] is True and old["owned"]["localeLoader"]["observedHost"]=="ucrtbase.dll")
@@ -43,7 +53,10 @@ def policy():
     need(actual["status"]=="NONPASS" and actual["recipe"]["runId"]==52902317030 and d["firstFailure"]["phase"]=="child-own-pre-read" and d["readyToResume"] is True and job["rootExit"]==154 and job["totalProcesses"]==2 and job["activeProcesses"]==0 and job["cleanupDrainVerified"] is True and actual["owned"]["accountCleanupVerified"] is True)
     no_result=(HERE/READ_NO_RESULT_PRIOR).read_bytes();need(sha(no_result)==READ_NO_RESULT_PRIOR_SHA);previous=json.loads(no_result);previous_job=previous["owned"]["jobDiagnostic"];previous_direct=previous["directClaimDiagnostic"]
     need(previous["status"]=="NONPASS" and previous["recipe"]["runId"]==52907851854 and previous_direct["schema"]==2 and previous_direct["childReadBinding"] is not None and previous_direct["childReadCapture"] is None and previous_job["rootExit"]==154 and previous_job["totalProcesses"]==2 and previous_job["activeProcesses"]==0 and previous_job["cleanupDrainVerified"] is True and previous["owned"]["accountCleanupVerified"] is True)
-    return {"schema":3,"scope":"EXACT_SAME_RUN_SOURCE_FIRST_CANDIDATE_ONLY","selfPrimaryNoResultNonpassSha256":READ_NO_RESULT_PRIOR_SHA,"finiteExitFallbackOnly":True,"selfPrimaryPreReadNonpassSha256":PREREAD_NONPASS_SHA,"selfPrimaryPreReadDiagnosticOnly":True,"crossAccountDuplicateNonpassSha256":SELF_NONPASS_SHA,"directProofMeaning":"SELF_PRIMARY_READ_BEFORE_AFTER_PARENT_POSTDRAIN_HOLD","selfChildExitCodes":SELF_EXIT,"historicalCompositeClaimNonpassSha256":CLAIM_NONPASS_SHA,"historicalLocaleOfficialWitnessSha256":OFFICIAL_WITNESS_SHA,"historicalLocaleRawSha256":LOCALE_PRIOR_SHA,"historicalLocaleRunId":52885954049,"historicalLocaleJobId":163726038563,"historicalLocaleExternalStep":"success","freshLocalePolicySha256":LOCALE_POLICY_SHA,"staticImportPolicySha256":STATIC_POLICY_SHA,"directSystemPins":DIRECT_PINS,"sharedSourcePins":SHARED_PINS,"exactExtraSourcePins":EXTRA_PINS,"currentLocaleRequired":True,"productBuildAuthorizedByThisGate":False,"nativeLoadAuthorizedByThisGate":False,"releaseAuthorized":False}
+    prior=(HERE/LOCALE_BOUNDARY_PRIOR).read_bytes();need(sha(prior)==LOCALE_BOUNDARY_PRIOR_SHA);old_boundary=json.loads(prior);old_job=old_boundary["owned"]["jobDiagnostic"];old_diag=old_boundary["directClaimDiagnostic"]
+    need(old_boundary["status"]=="NONPASS" and old_boundary["recipe"]["runId"]==52912299902 and old_job["rootExit"]==157 and old_job["totalProcesses"]==2 and old_job["activeProcesses"]==0 and old_job["cleanupDrainVerified"] is True and old_diag["schema"]==3 and old_diag["firstFailure"]["phase"]=="child-own-locale" and old_boundary["owned"]["accountCleanupVerified"] is True)
+    B=locale_boundary_module()
+    return {"schema":4,"scope":"EXACT_SAME_RUN_SOURCE_FIRST_CANDIDATE_ONLY","localeBoundaryPriorSha256":LOCALE_BOUNDARY_PRIOR_SHA,"localeBoundarySourceSha256":LOCALE_BOUNDARY_SOURCE_SHA,"localeBoundaryPolicy":B["policy"](),"selfPrimaryNoResultNonpassSha256":READ_NO_RESULT_PRIOR_SHA,"finiteExitFallbackOnly":True,"selfPrimaryPreReadNonpassSha256":PREREAD_NONPASS_SHA,"selfPrimaryPreReadDiagnosticOnly":True,"crossAccountDuplicateNonpassSha256":SELF_NONPASS_SHA,"directProofMeaning":"SELF_PRIMARY_READ_BEFORE_AFTER_PARENT_POSTDRAIN_HOLD","selfChildExitCodes":SELF_EXIT,"historicalCompositeClaimNonpassSha256":CLAIM_NONPASS_SHA,"historicalLocaleOfficialWitnessSha256":OFFICIAL_WITNESS_SHA,"historicalLocaleRawSha256":LOCALE_PRIOR_SHA,"historicalLocaleRunId":52885954049,"historicalLocaleJobId":163726038563,"historicalLocaleExternalStep":"success","freshLocalePolicySha256":LOCALE_POLICY_SHA,"staticImportPolicySha256":STATIC_POLICY_SHA,"directSystemPins":DIRECT_PINS,"sharedSourcePins":SHARED_PINS,"exactExtraSourcePins":EXTRA_PINS,"currentLocaleRequired":True,"productBuildAuthorizedByThisGate":False,"nativeLoadAuthorizedByThisGate":False,"releaseAuthorized":False}
 def probe_policy():
     return {"schema":1,"scope":"EXACT_COMPOSITE_LAYOUT_CLAIM_DIAGNOSTIC_ONLY","compositePolicy":policy(),"fullNativeWorkflowInput":False,"currentSameJobLocaleAndDirectPair":True,"cargoAuthorized":False,"productBuildAuthorized":False,"candidateLoadAuthorized":False,"releaseAuthorized":False}
 def require_probe_external(env):
@@ -103,7 +116,7 @@ ROLES=tuple(DIRECT_PINS)
 ROLE_PHASES=frozenset(("ancestor-hold","file-hold","file-meta","signature","effective-access","file-open","file-read","file-identity","normalized","file-close"))
 API_STAGES=frozenset(("held-open","held-path","held-canonical","held-changed","file-identity","file-read","handle-close","system-dir","token-info-size","token-info","known-sid","sid-free","sid-state","privilege-query","access-security","access-check","security-descriptor","group-count","group-size","privilege-count","privilege-identity","privilege-lookup","sid-size","descriptor-free","held-hash","identity","catalog-admin","catalog-changed","catalog-close","catalog-identity","catalog-info","catalog-member-hash","catalog-not-found","catalog-open","catalog-path","catalog-read","catalog-release-admin","catalog-release-context","cert-chain","cert-der","cert-eku","cert-name","counter-signer-count","multiple-signers","provider-state","signer","simple-chain","simple-chain-der","state-close"))
 def claim_diagnostic():
-    return {"schema":3,"scope":"EXACT_COMPOSITE_CLAIM_DIAGNOSTIC_ONLY","childReadBinding":None,"childReadCapture":None,"childReadExitFallback":None,"phase":"claim-start","role":None,"round":"pre","firstFailure":None,"restoreFailure":None,"impersonationTrace":None,"immediateWin32Error":None,"rows":{n:{"observedSize":None,"observedSha256":None,"signatureStatus":None,"signatureSha256":None,"accessCheckApiSuccess":None,"accessStatus":None,"maximumAllowedMappedAccess":None} for n in ROLES},"readyToResume":False,"postDrainRechecked":False,"authority":False}
+    return {"schema":4,"scope":"EXACT_COMPOSITE_CLAIM_DIAGNOSTIC_ONLY","localeBoundaryCapture":None,"childReadBinding":None,"childReadCapture":None,"childReadExitFallback":None,"phase":"claim-start","role":None,"round":"pre","firstFailure":None,"restoreFailure":None,"impersonationTrace":None,"immediateWin32Error":None,"rows":{n:{"observedSize":None,"observedSha256":None,"signatureStatus":None,"signatureSha256":None,"accessCheckApiSuccess":None,"accessStatus":None,"maximumAllowedMappedAccess":None} for n in ROLES},"readyToResume":False,"postDrainRechecked":False,"authority":False}
 def mark_claim(d,phase,role=None,*,round=None):
     need(phase in DIRECT_PHASES and role in (None,*ROLES) and (role is not None)==(phase in ROLE_PHASES) and (round is None or round in ("pre","post")))
     d["phase"]=phase;d["role"]=role;d["immediateWin32Error"]=None
@@ -134,20 +147,22 @@ def fail_impersonation(d,problem,trace):
 
 def validate_claim_diagnostic(d):
     G=runpy.run_path(str(HERE/"windows-0111-standard-user-contract.py"))
-    need(type(d) is dict and type(d.get("schema")) is int and d["schema"] in (1,2,3))
-    need(G["exact"](d,"schema scope phase role round firstFailure restoreFailure impersonationTrace immediateWin32Error rows readyToResume postDrainRechecked authority"+(" childReadBinding childReadCapture" if d["schema"] in (2,3) else "")+(" childReadExitFallback" if d["schema"]==3 else "")) and d["scope"]=="EXACT_COMPOSITE_CLAIM_DIAGNOSTIC_ONLY")
-    if d["schema"] in (2,3):
+    need(type(d) is dict and type(d.get("schema")) is int and d["schema"] in (1,2,3,4))
+    need(G["exact"](d,"schema scope phase role round firstFailure restoreFailure impersonationTrace immediateWin32Error rows readyToResume postDrainRechecked authority"+(" childReadBinding childReadCapture" if d["schema"] in (2,3,4) else "")+(" childReadExitFallback" if d["schema"] in (3,4) else "")+(" localeBoundaryCapture" if d["schema"]==4 else "")) and d["scope"]=="EXACT_COMPOSITE_CLAIM_DIAGNOSTIC_ONLY")
+    if d["schema"] in (2,3,4):
         if d["childReadBinding"] is not None:validate_read_binding(d["childReadBinding"])
         if d["childReadCapture"] is not None:
             need(d["childReadBinding"] is not None and d["readyToResume"] is True and type(d["firstFailure"]) is dict and d["firstFailure"].get("phase")=="child-own-pre-read")
             validate_read_capture(d["childReadCapture"],d["childReadBinding"])
-    if d["schema"]==3 and d["childReadExitFallback"] is not None:
+    if d["schema"] in (3,4) and d["childReadExitFallback"] is not None:
         need(d["childReadBinding"] is not None and d["readyToResume"] is True and type(d["firstFailure"]) is dict and d["firstFailure"].get("phase")=="child-own-pre-read")
         check_exit_fallback(d["childReadExitFallback"],d["childReadBinding"])
         if d["childReadCapture"] is not None:
             observed=d["childReadCapture"];fb=d["childReadExitFallback"];need(fb["projection"]["disposition"]=="WRITER_RETURNED" and fallback_projection(observed["proof"])=={k:v for k,v in fb["projection"].items() if k!="disposition"} and observed["claimSha256"]==fb["claimSha256"] and observed["claimBytes"]==fb["claimBytes"] and observed["claimIdentitySha256"]==fb["claimIdentitySha256"] and observed["resultIdentitySha256"]==fb["resultIdentitySha256"])
-    if d["schema"]==3 and d["childReadCapture"] is not None:need(d["childReadExitFallback"] is not None)
-    if d["schema"]!=3:need(d["phase"]!="child-own-locale" and (d["firstFailure"] is None or d["firstFailure"].get("phase")!="child-own-locale"))
+    if d["schema"] in (3,4) and d["childReadCapture"] is not None:need(d["childReadExitFallback"] is not None)
+    if d["schema"]==4 and d["localeBoundaryCapture"] is not None:
+        q=d["localeBoundaryCapture"];need(d["childReadBinding"] is not None and d["readyToResume"] is True and type(d["firstFailure"]) is dict and d["firstFailure"].get("phase")=="child-own-locale" and d["childReadCapture"] is None and d["childReadExitFallback"] is None and type(q) is dict and q.get("binding")==d["childReadBinding"] and q.get("authority") is False)
+    if d["schema"] not in (3,4):need(d["phase"]!="child-own-locale" and (d["firstFailure"] is None or d["firstFailure"].get("phase")!="child-own-locale"))
     need(d["phase"] in DIRECT_PHASES and d["role"] in (None,*ROLES) and (d["role"] is not None)==(d["phase"] in ROLE_PHASES) and d["round"] in ("pre","post") and d["authority"] is False and all(type(d[k]) is bool for k in ("readyToResume","postDrainRechecked")) and (not d["postDrainRechecked"] or d["readyToResume"]))
     need(d["immediateWin32Error"] is None or type(d["immediateWin32Error"]) is int and 0<d["immediateWin32Error"]<=0xffffffff)
     first=d["firstFailure"]
@@ -371,6 +386,16 @@ class SelfFailure(ValueError):
     def __init__(self,stage,diagnostic=None):self.code=SELF_EXIT[stage];self.diagnostic=diagnostic;self.fallback=fallback_projection(diagnostic) if stage=="child-own-pre-read" else None;super().__init__("EXACT_CHILD_SELF_ACCESS_NONPASS")
 class CompositeLocaleFailure(ValueError):
     def __init__(self,code):self.code=code;super().__init__("EXACT_LOCALE_LOADER_ONLY_NONPASS")
+class CompositeLocaleBoundaryFailure(ValueError):
+    def __init__(self,problem):self.problem=problem;self.code=problem.code;super().__init__("EXACT_LOCALE_BOUNDARY_NONPASS")
+def emit_locale_boundary(problem,binding,writer):
+    B=locale_boundary_module();N=locale_boundary_native()
+    return B["emit_failure"](problem.problem,binding,writer,N,N["layout_pins"]())
+def read_locale_boundary(code,raw,held_claim,expected_claim,binding,job,member):
+    B=locale_boundary_module();N=locale_boundary_native();M=runpy.run_path(str(HERE/"windows-0111-standard-user-cpwl-diagnostic.py"))
+    q=B["parent_capture"](code,raw,held_claim,expected_claim,binding,job,member,{"read_binding":read_binding},M,N,N["layout_pins"]())
+    return B["validate_parent_projection"](q,binding,job,member,M,N,N["layout_pins"]())
+
 
 def self_child(api,claim,parent,baseline):
     require(os.environ,internal=True);validate_parent_claim(parent)
@@ -422,13 +447,15 @@ def self_child(api,claim,parent,baseline):
                     return rows
                 except Exception as e:fail_read(d,e);raise
             stage="child-own-pre-read";diagnostic=read_diagnostic(claim,parent);first=observe(diagnostic);diagnostic=None
-            stage="child-own-locale";result=L["actual_child"](api,claim,baseline)
+            stage="child-own-locale";B=locale_boundary_module()
+            try:result=B["actual_child"](L,api,claim,baseline)
+            except B["BoundaryFailure"] as problem:raise CompositeLocaleBoundaryFailure(problem) from None
             stage="child-own-post-read";need(observe()==first)
             stage="child-own-close"
         raw={"schema":2,"rootIdentitySha256":parent["rootIdentitySha256"],"tokenSha256":sha(canonical(claim["token"])),"rows":first,"currentPrimaryBeforeAfter":True,"noThreadImpersonation":True,"readBeforeAfter":True,"normalizedBeforeAfter":True,"targetModuleLoaded":False,"runtimeTrustAuthorized":False}
         return result,validate_self_child(raw,parent,claim["token"])
     except L["ProbeFailure"] as problem:raise CompositeLocaleFailure(problem.code) from None
-    except SelfFailure:raise
+    except (SelfFailure,CompositeLocaleBoundaryFailure):raise
     except Exception:
         raise SelfFailure(stage,diagnostic if stage=="child-own-pre-read" else None) from None
 
@@ -517,14 +544,18 @@ def validate_layout_report(row,scope):
             validate_claim_diagnostic(d)
             need(j["assigned"] is True and j["processCreated"] is True and (not d["readyToResume"] or j["firstFailure"] is not None) and (not d["postDrainRechecked"] or j["resumed"] is True))
             if d["firstFailure"] is not None and d["firstFailure"]["phase"] in SELF_EXIT:
-                phase=d["firstFailure"]["phase"];need(j["resumed"] is True and j["activeProcesses"]==0 and d["readyToResume"] is True and (j["rootExit"]==SELF_EXIT[phase] if d["schema"]!=3 or phase!="child-own-pre-read" else (decode_exit_projection(j["rootExit"]) is not None or j["rootExit"]==154 and d["childReadExitFallback"] is None and d["childReadCapture"] is None)))
-            if d["schema"] in (2,3) and d["childReadCapture"] is not None:
+                phase=d["firstFailure"]["phase"];need(j["resumed"] is True and j["activeProcesses"]==0 and d["readyToResume"] is True and ((j["rootExit"]==SELF_EXIT[phase] or d["schema"]==4 and phase=="child-own-locale" and locale_boundary_code(j["rootExit"]) is not None) if d["schema"] not in (3,4) or phase!="child-own-pre-read" else (decode_exit_projection(j["rootExit"]) is not None or j["rootExit"]==154 and d["childReadExitFallback"] is None and d["childReadCapture"] is None)))
+            if d["schema"] in (2,3,4) and d["childReadCapture"] is not None:
                 binding=d["childReadBinding"];root_exit=154 if d["schema"]==2 else j["rootExit"];need(binding["nonce"]==scope["nonce"] and j["rootExit"]==root_exit and j["totalProcesses"]==2 and j["activeProcesses"]==0 and j["rootSignaled"] is True)
                 M=runpy.run_path(str(HERE/"windows-0111-standard-user-cpwl-diagnostic.py"));M["exact_two_drained"](j["memberDiagnostic"],root_exit)
                 root=next(r for r in j["memberDiagnostic"]["members"] if r["role"]=="ROOT");need(root["identitySha256"]==binding["rootIdentitySha256"])
-            if d["schema"]==3 and d["childReadExitFallback"] is not None:
+            if d["schema"] in (3,4) and d["childReadExitFallback"] is not None:
                 fb=d["childReadExitFallback"];binding=d["childReadBinding"];need(binding["nonce"]==scope["nonce"] and fb["rootExit"]==j["rootExit"] and j["cleanupDrainVerified"] is True and j["totalProcesses"]==2 and j["activeProcesses"]==0 and j["rootSignaled"] is True and j["resumed"] is True)
                 M=runpy.run_path(str(HERE/"windows-0111-standard-user-cpwl-diagnostic.py"));M["exact_two_drained"](j["memberDiagnostic"],j["rootExit"]);root=next(r for r in j["memberDiagnostic"]["members"] if r["role"]=="ROOT");need(root["identitySha256"]==binding["rootIdentitySha256"])
+            if d["schema"]==4 and d["localeBoundaryCapture"] is not None:
+                q=d["localeBoundaryCapture"];binding=d["childReadBinding"];need(binding["nonce"]==scope["nonce"] and j["cleanupDrainVerified"] is True)
+                B=locale_boundary_module();N=locale_boundary_native();M=runpy.run_path(str(HERE/"windows-0111-standard-user-cpwl-diagnostic.py"))
+                B["validate_parent_projection"](q,binding,j,j["memberDiagnostic"],M,N,N["layout_pins"]())
             if d["firstFailure"] is not None and d["firstFailure"]["phase"] not in SELF_EXIT and d["firstFailure"]["round"]=="pre":need(j["resumed"] is False and j["firstFailure"]["phase"]=="claim-bind")
         if row["localeCaptureDiagnostic"] is not None:runpy.run_path(str(HERE/"windows-0111-source-locale-loader-probe.py"))["validate_capture_diagnostic"](row["localeCaptureDiagnostic"])
     return row

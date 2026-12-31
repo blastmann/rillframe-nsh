@@ -37,6 +37,9 @@ def main():
                     else:probe=L["actual_child"](api,child_env["claim"],harmless)
                 except L["ProbeFailure"] as problem:raise SystemExit(problem.code) from None
                 except Exception as problem:
+                    if composite and isinstance(problem,F["CompositeLocaleBoundaryFailure"]):
+                        code=F["emit_locale_boundary"](problem,lambda:F["read_binding"](child_env["claim"],env["claim"]["directClaim"]),lambda raw:C["write_owned_result"](api,result,raw,env))
+                        raise SystemExit(code) from None
                     if composite and isinstance(problem,(F["SelfFailure"],F["CompositeLocaleFailure"])):
                         if isinstance(problem,F["SelfFailure"]) and problem.code==154:
                             code=F["emit_read_failure"](problem,lambda:F["read_binding"](child_env["claim"],env["claim"]["directClaim"]),lambda raw:C["write_owned_result"](api,result,raw,env))

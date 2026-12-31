@@ -369,6 +369,15 @@ def _run_cpwl(ledger,api,stage,credential,name,identity,old,privileges,desktop,p
                                 trace.childDiagnostic={"proof":diag,"size":len(first),"sha256":sha(first)};trace.childCapture={"status":"VALID","size":size}
                         except Exception:pass
                     capture_mark("root-qualified");M["exact_two_drained"](trace.memberDiagnostic,int(ec.value),actual["sessionId"])
+                    if composite and F["locale_boundary_code"](int(ec.value)) is not None:
+                        F["mark_claim"](trace.directClaim,"child-own-locale",round="pre");F["fail_claim"](trace.directClaim,ValueError("EXACT_LOCALE_BOUNDARY_NONPASS"))
+                        try:
+                            again=cap.read("claim",cap.claim)
+                            trace.directClaim["localeBoundaryCapture"]=F["read_locale_boundary"](int(ec.value),None,again,claim_raw,trace.directClaim["childReadBinding"],trace.row,trace.memberDiagnostic)
+                            if 0<cap.poll_size()<=CAP:
+                                failure_raw,again=cap.finish()
+                                trace.directClaim["localeBoundaryCapture"]=F["read_locale_boundary"](int(ec.value),failure_raw,again,claim_raw,trace.directClaim["childReadBinding"],trace.row,trace.memberDiagnostic)
+                        except Exception:pass # root code remains NONPASS; invalid optional result never accepted
                     if composite and (ec.value in F["SELF_EXIT"].values() or F["decode_exit_projection"](int(ec.value)) is not None):
                         phase="child-own-pre-read" if F["decode_exit_projection"](int(ec.value)) is not None else next(k for k,v in F["SELF_EXIT"].items() if v==ec.value)
                         F["mark_claim"](trace.directClaim,phase,round="post" if phase in ("child-own-post-read","child-own-close") else "pre");F["fail_claim"](trace.directClaim,ValueError("EXACT_CHILD_SELF_ACCESS_NONPASS"))

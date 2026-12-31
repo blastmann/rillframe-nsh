@@ -32,7 +32,49 @@ class Fixture(unittest.TestCase):
         self.assertEqual(row,{"status":"NONPASS"});self.assertEqual(seen,["NONPASS"])
         F["finalize_success"](row,lambda:seen.append(row["status"]));self.assertEqual(seen,["NONPASS","NONPASS"]);self.assertEqual(row["status"],"ACTUAL_FORMAT_OBSERVED_REVIEW_REQUIRED")
         import inspect
-        source=inspect.getsource(F["main"]);self.assertLess(source.index('finalize_success(result,O["attest_source_paths"])'),source.index('format_evidence_ready=true'))
+        source=inspect.getsource(F["main"]);self.assertLess(source.index('finalize_success(result,O["attest_source_paths"])'),source.index('mark_evidence_ready(runner,identity["runId"])'))
+        pending=inspect.getsource(F["finalize_fullpath_evidence"]);self.assertLess(pending.index('pending_raw=evidence_raw(pending)'),pending.index('mark_evidence_ready(runner,run_id)'));self.assertLess(pending.index('finalize_success(result,O["attest_source_paths"])'),pending.index('os.replace(tmp,dest)'))
+    def test_fullpath_pending_is_nonpass_and_only_final_attestation_replaces(self):
+        import contextlib,json,tempfile
+        identity={"runId":123};base={"scope":"TINY_HOSTED_MSVC_LINK_FORMAT_ONLY","runId":123,"status":"NONPASS","failedStage":None,"candidateLoaded":False,"cargoInvoked":False,"fixtureExecuted":False,"releaseAuthorized":False,"linkedClosureVerified":False,"observations":{"fullpathProbe":{"status":"synthetic"}}}
+        real=runpy.run_path;events=[]
+        @contextlib.contextmanager
+        def held(api,path,directory=False,limit=None):
+            initial=None if directory else path.read_bytes()
+            yield {"meta":None if directory else {"bytes":len(initial),"sha256":F["sha"](initial)}}
+            if initial is not None:self.assertEqual(path.read_bytes(),initial)
+        for outcome in ("FAIL","INTERRUPT","SUCCESS","TAMPER_AFTER_HOLD"):
+            with tempfile.TemporaryDirectory(prefix="rf-tiny-pending-pure-") as td:
+                runner=Path(td).resolve();work=runner/"nsh-0111-link-format-123";work.mkdir();dest=work/"format-evidence.json"
+                row={**base,"observations":dict(base["observations"])};readiness={"published":False};events=[]
+                def mark(r,run_id):
+                    self.assertEqual((r,run_id),(runner,123));pending=json.loads(dest.read_bytes())
+                    self.assertEqual(pending["status"],"NONPASS");self.assertEqual(pending["failedStage"],"post-source");self.assertFalse(pending["fixtureExecuted"])
+                    self.assertEqual(pending["observations"]["postSourcePending"],{"status":"POST_SOURCE_PENDING","finalAttestationVerified":False,"authority":False});events.append("pending")
+                def attest():
+                    self.assertEqual(events,["pending"]);self.assertEqual(json.loads(dest.read_bytes())["status"],"NONPASS");events.append("attest")
+                    if outcome=="FAIL":raise ValueError("late source refusal")
+                    if outcome=="INTERRUPT":raise KeyboardInterrupt()
+                def mocked(path):
+                    if Path(path).name=="observe-windows-0111-producer.py":return {"run":lambda args:"a"*40,"hosted_identity":lambda *a:identity,"attest_source_paths":attest}
+                    return real(path)
+                @contextlib.contextmanager
+                def malicious_hold(api,path,directory=False,limit=None):
+                    with held(api,path,directory,limit) as r:yield r
+                    if path==dest:dest.write_bytes(b"changed")
+                with patch.dict(os.environ,{"RUNNER_TEMP":str(runner)}),patch.dict(F["finalize_fullpath_evidence"].__globals__,{"require_admission":lambda *_:None,"mark_evidence_ready":mark}),patch.dict(F["F"],{"held_identity":malicious_hold if outcome=="TAMPER_AFTER_HOLD" else held}),patch.object(runpy,"run_path",side_effect=mocked):
+                    if outcome=="SUCCESS":
+                        F["finalize_fullpath_evidence"](row,work,runner,123,object(),readiness)
+                        final=json.loads(dest.read_bytes());self.assertEqual(final["status"],"ACTUAL_FORMAT_OBSERVED_REVIEW_REQUIRED");self.assertIsNone(final["failedStage"]);self.assertNotIn("postSourcePending",final["observations"]);self.assertFalse(final["fixtureExecuted"])
+                        self.assertFalse((work/"format-evidence-final.tmp").exists())
+                    else:
+                        exc=KeyboardInterrupt if outcome=="INTERRUPT" else ValueError
+                        with self.assertRaises(exc):F["finalize_fullpath_evidence"](row,work,runner,123,object(),readiness)
+                        if outcome=="TAMPER_AFTER_HOLD":self.assertEqual(dest.read_bytes(),b"changed")
+                        else:
+                            pending=json.loads(dest.read_bytes());self.assertEqual(pending["status"],"NONPASS");self.assertEqual(pending["observations"]["postSourcePending"]["status"],"POST_SOURCE_PENDING")
+                            self.assertFalse((work/"format-evidence-final.tmp").exists())
+                    self.assertTrue(readiness["published"]);self.assertEqual(events,["pending","attest"])
     def test_tool_failure_exact_finite_and_no_raw(self):
         T=F["T"];diag={"stage":"environment","reason":"KEY_MISSING","completed":{"tools":{}}}
         e=T["PreflightFailure"]("environment","KEY_MISSING",{"tools":{}})
@@ -104,9 +146,9 @@ class Fixture(unittest.TestCase):
         self.assertIn('need(sha(canonical(sig))==native["tools"][n]["signatureSha256"])',source)
         self.assertIn('with ExitStack() as stack:',source)
         self.assertIn('stack.enter_context(api.held(p,False))',source)
-        self.assertIn('stage="post-source";finalize_success(result,O["attest_source_paths"])',source)
+        self.assertIn('stage="post-source"',source);self.assertIn('finalize_success(result,O["attest_source_paths"])',source)
         self.assertLess(source.index('result["observations"]["fh4"]'),source.index('stage="post-source"'))
-        self.assertLess(source.index('stage="post-source"'),source.index('format_evidence_ready=true'))
+        self.assertLess(source.index('stage="post-source"'),source.index('mark_evidence_ready(runner,identity["runId"])'))
     def test_fixture_only_capture_entry_and_legacy_no_fixture_argument(self):
         C=runpy.run_path(str(HERE/"windows-0111-owned-fixture-capture.py"));G=F["G"]
         env={**dict.fromkeys(F["MODES"],"false"),"RF_LINK_FORMAT_FIXTURE_0111":"true","GITHUB_ACTIONS":"true","RUNNER_ENVIRONMENT":"github-hosted","RUNNER_OS":"Windows","GITHUB_REPOSITORY":G["REPO"],"GITHUB_REF":G["REF"],"GITHUB_WORKFLOW_REF":G["WORKFLOW"],"GITHUB_EVENT_NAME":"workflow_dispatch","GITHUB_RUN_ATTEMPT":"1"}

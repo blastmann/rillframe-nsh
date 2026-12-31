@@ -225,7 +225,7 @@ jobs:
           retention-days: 7
       - name: Separate tiny MSVC link format fixture only
         if: inputs.observe_0111_link_format_fixture
-        timeout-minutes: 8
+        timeout-minutes: 20
         id: link_format_fixture
         run: python -I -S -B rillframe-dist/windows-0111-link-format-fixture.py
       - name: Upload sanitized tiny MSVC format evidence only

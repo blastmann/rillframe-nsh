@@ -19,7 +19,7 @@ RESIDUAL_IMAGE_SHA256="726bdba9ae9c4de7a1085825bed6bdb6daee5d41e117059d634cecd5d
 RESIDUAL_IMAGE_SIZE=521696
 RESIDUAL_CANDIDATE_NAMES=("vctip.exe","mspdbsrv.exe","mspdbcmf.exe","c1.exe","c1xx.exe","c2.exe","cl.exe","link.exe","lib.exe","dumpbin.exe")
 UCRT_POLICY={"sdkVersion":"10.0.26100.0","imageVersion":"20261213.340.1","runnerManifestCommit":"e0e698c0069024388ecf0f892e63270d337dc4ca","runnerManifestBlob":"f323ae11dc12da17d98245bad897ad977790cc93","archiveSha256":"7ef4eac926bf597d2f243f16cdfed7e0db22cb3ca34a1d7e088a84c994a03d66","archiveSize":285588,"freeMemberSha256":"4e2c510aa4e43c38f3512d6926c048329393e3214b9ce47e02b7554dbd5d4bea","freeMemberSize":56,"freeMemberOffset":137658,"freeImportDll":"api-ms-win-crt-heap-l1-1-0.dll","previousFailedLinkReceiptSha256":"c01886f63b955550b2d2838e32cf8ee6e37dc43b929d77b4d2aeb16f3f457c63"}
-FULLPATH_TINY_POLICY_SHA256=None
+FULLPATH_TINY_POLICY_SHA256="65b017fe822f9338de6f2469186aae9666cc9a312e9b3f2b554cf3231c89d702"
 GUARD_SHA="80ef189f8abea60b17d2bcea028ce9a49a7e23584466f26555d89061a214c666"
 ENTRY=b'extern "C" int nsh_cxx_guard(void (*body)(void*), void* context);\nextern "C" __declspec(dllexport) int rf_fixture_entry(void (*body)(void*), void* context) { return nsh_cxx_guard(body, context); }\n'
 MAX_TEXT=256<<10;MAX_LINES=128;MAX_SHAPE=512
@@ -404,11 +404,55 @@ def file_raw(p,cap):
     meta=T["public_file"](p,cap);raw=p.read_bytes();need(meta=={"sha256":sha(raw),"size":len(raw)});return raw
 
 def finalize_success(result,attest):
-    # No pending positive status or upload-ready marker can precede the
-    # final attestation; failed late attestation leaves NONPASS.
+    # Nothing positive can precede the mandatory final source attestation.
     need(result["status"]=="NONPASS")
     attest()
     result["status"]="ACTUAL_FORMAT_OBSERVED_REVIEW_REQUIRED"
+
+def evidence_raw(result):
+    for key in ("verboseShape","mapShape"):
+        if key in result["observations"]:validate_projection(result["observations"][key])
+    need(result["status"] in ("NONPASS","ACTUAL_FORMAT_OBSERVED_REVIEW_REQUIRED") and all(result[k] is False for k in ("candidateLoaded","cargoInvoked","fixtureExecuted","releaseAuthorized","linkedClosureVerified")))
+    raw=canonical(result);need(0<len(raw)<=256<<10);runpy.run_path(str(HERE/"windows-desktop-source-paths.py"))["require_no_private_paths"](raw)
+    return raw
+
+def mark_evidence_ready(runner,run_id):
+    out=F["canonical"](Path(os.environ["GITHUB_OUTPUT"]));need(out.is_relative_to(runner) and out.parent.name=="_runner_file_commands")
+    with out.open("a",encoding="ascii",newline="\n") as f:f.write("format_evidence_ready=true\nrun_id="+str(run_id)+"\n")
+
+def exclusive_evidence(path,raw):
+    path=F["exact_new_path"](path);need(type(raw) is bytes and 0<len(raw)<=256<<10)
+    with path.open("xb") as f:f.write(raw);f.flush();os.fsync(f.fileno())
+    need(file_raw(path,256<<10)==raw)
+    return F["named_id"](path)
+
+def finalize_fullpath_evidence(result,work,runner,run_id,api,readiness):
+    # Only the currently admitted fullpath tiny role can leave a bounded
+    # NONPASS after completed observations but before final source proof.
+    require_admission(os.environ)
+    O=runpy.run_path(str(HERE/"observe-windows-0111-producer.py"));head=O["run"](["git","rev-parse","HEAD"]);tree=O["run"](["git","rev-parse","HEAD^{tree}"]);identity=O["hosted_identity"](os.environ,head,tree)
+    need(FULLPATH_TINY_POLICY_SHA256 is not None and all(result[k]==v and type(result[k]) is type(v) for k,v in identity.items()) and runner==F["canonical"](Path(os.environ["RUNNER_TEMP"]).resolve(strict=True)) and work==runner/("nsh-0111-link-format-"+str(run_id)) and result["scope"]=="TINY_HOSTED_MSVC_LINK_FORMAT_ONLY" and result["runId"]==run_id and result["status"]=="NONPASS" and result["failedStage"] is None and "fullpathProbe" in result["observations"] and "postSourcePending" not in result["observations"] and readiness=={"published":False})
+    pending={**result,"status":"NONPASS","failedStage":"post-source","fixtureExecuted":False,"observations":{**result["observations"],"postSourcePending":{"status":"POST_SOURCE_PENDING","finalAttestationVerified":False,"authority":False}}}
+    pending_raw=evidence_raw(pending);dest=work/"format-evidence.json";tmp=work/"format-evidence-final.tmp"
+    # Parent-owned work directory held against deletion throughout. Pending
+    # is held no-write/no-delete across the entire final lineage operation.
+    with F["held_identity"](api,work,True):
+        pending_named=exclusive_evidence(dest,pending_raw)
+        with F["held_identity"](api,dest,limit=256<<10) as held:
+            need(held["meta"]=={"bytes":len(pending_raw),"sha256":sha(pending_raw)} and F["named_id"](dest)==pending_named)
+            mark_evidence_ready(runner,run_id);readiness["published"]=True
+            finalize_success(result,O["attest_source_paths"])
+            final_raw=evidence_raw(result)
+            final_named=exclusive_evidence(tmp,final_raw)
+            with F["held_identity"](api,tmp,limit=256<<10) as final:
+                need(final["meta"]=={"bytes":len(final_raw),"sha256":sha(final_raw)} and F["named_id"](tmp)==final_named)
+        # Both no-write/no-delete holds independently rechecked on exit.
+        # Recheck the exact names and bytes before the same-directory atomic
+        # replacement; no actual compiler/fixture process remains in scope.
+        need(F["named_id"](dest)==pending_named and file_raw(dest,256<<10)==pending_raw and F["named_id"](tmp)==final_named and file_raw(tmp,256<<10)==final_raw)
+        os.replace(tmp,dest)
+        need(not tmp.exists() and F["named_id"](dest)==final_named and file_raw(dest,256<<10)==final_raw)
+
 def main():
     require_admission(os.environ);need(os.name=="nt")
     probe=None
@@ -416,6 +460,7 @@ def main():
         probe=runpy.run_path(str(HERE/"windows_0111_tiny_fullpath_probe.py"));need(probe["admitted"](FULLPATH_TINY_POLICY_SHA256,POLICY_SHA256))
     O=runpy.run_path(str(HERE/"observe-windows-0111-producer.py"));head=O["run"](["git","rev-parse","HEAD"]);tree=O["run"](["git","rev-parse","HEAD^{tree}"]);identity=O["hosted_identity"](os.environ,head,tree);O["attest_source_paths"]()
     runner=F["canonical"](Path(os.environ["RUNNER_TEMP"]).resolve(strict=True));work=runner/("nsh-0111-link-format-"+str(identity["runId"]));need(not work.exists() and not (runner/"nsh-desktop-cargo").exists());work.mkdir(exist_ok=False)
+    pending_readiness={"published":False}
     stage="tools";tool_substage="environment";result={"schema":1,"scope":"TINY_HOSTED_MSVC_LINK_FORMAT_ONLY",**identity,"status":"NONPASS","failedStage":None,"candidateLoaded":False,"cargoInvoked":False,"fixtureExecuted":False,"releaseAuthorized":False,"linkedClosureVerified":False,"policySha256":POLICY_SHA256,"observations":{}}
     try:
         env={k:v for k,v in os.environ.items() if k.casefold() not in {"cl","_cl_","link","_link_","lib","libpath","include"}};env.update(TEMP=str(work),TMP=str(work))
@@ -577,17 +622,21 @@ def main():
                 raise
         if probe is not None:
             need(probe_result is not None);result["observations"]["fullpathProbe"]=probe_result
-        stage="post-source";finalize_success(result,O["attest_source_paths"]);code=0
+        stage="post-source"
+        if probe is not None:
+            finalize_fullpath_evidence(result,work,runner,identity["runId"],api,pending_readiness)
+            return 0
+        finalize_success(result,O["attest_source_paths"]);code=0
     except Exception as problem:
         result["failedStage"]=stage;code=2
         if stage=="tools" and "toolFailure" not in result["observations"]:result["observations"]["toolFailure"]=validate_tool_failure(tool_failure(tool_substage,problem))
-    for key in ("verboseShape","mapShape"):
-        if key in result["observations"]:validate_projection(result["observations"][key])
-    need(result["status"] in ("NONPASS","ACTUAL_FORMAT_OBSERVED_REVIEW_REQUIRED") and all(result[k] is False for k in ("candidateLoaded","cargoInvoked","fixtureExecuted","releaseAuthorized","linkedClosureVerified")))
-    raw=canonical(result);need(0<len(raw)<=256<<10);runpy.run_path(str(HERE/"windows-desktop-source-paths.py"))["require_no_private_paths"](raw)
+    # A failed/interruptible finalizer cannot overwrite the already bounded
+    # NONPASS pending receipt. Legacy tiny and earlier errors retain exactly
+    # the existing single-write behavior.
+    if pending_readiness["published"]:return 2
+    raw=evidence_raw(result)
     with (work/"format-evidence.json").open("xb") as f:f.write(raw)
-    out=F["canonical"](Path(os.environ["GITHUB_OUTPUT"]));need(out.is_relative_to(runner) and out.parent.name=="_runner_file_commands")
-    with out.open("a",encoding="ascii",newline="\n") as f:f.write("format_evidence_ready=true\nrun_id="+str(identity["runId"])+"\n")
+    mark_evidence_ready(runner,identity["runId"])
     return code
 if __name__=="__main__":
     try:code=main()

@@ -7,7 +7,7 @@ def need(ok, message):
     if not ok:
         raise ValueError(message)
 
-FULLPATH_CAPTURE_POLICY_SHA256=None
+FULLPATH_CAPTURE_POLICY_SHA256="65b017fe822f9338de6f2469186aae9666cc9a312e9b3f2b554cf3231c89d702"
 FULLPATH_CAPTURE_SCOPE="TINY_LINK_FULLPATH_EXACT_V1"
 
 class FullpathPrelaunchFailure(ValueError):

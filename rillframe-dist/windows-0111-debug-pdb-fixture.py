@@ -1,0 +1,259 @@
+"""Exact two-link tiny debug fixture only. Never a product replay or rights proof."""
+import hashlib,itertools,json,os,re,struct,subprocess,time
+from contextlib import ExitStack
+from pathlib import Path
+HERE=Path(__file__).resolve().parent
+RECEIPT="windows-0111-root-linker-profile-actual-53020011732.json"
+RECEIPT_SHA="329146df495ed31a50604366f7f74ece0babac3aaf5eb0368dc47ae22af785aa"
+PROFILE_SOURCE="windows-0111-root-linker-env-probe.py"
+PROFILE_SHA="b05ec13917012a038391fd2521aee83e8cf04e558553734a0a2e537ed0d18fb2"
+IDENTITY_SOURCE="windows_0111_debug_pdb_identity.py"
+IDENTITY_SHA="428e52574671a6a95e85a17c3175798ca9c43da73043e358d4d4a6e357e7de8e"
+MANAGED_SOURCE="windows-0111-product-managed-probe.py"
+RSP_SOURCE="windows_0111_fullpath_rsp.py"
+RSP_SHA="1202f7dd20ef668da3f121c9302b5ca37669deae202cec2325c73f1370fcb2be"
+REVIEWED_RECIPE="eefd357a7514268ca9d080f64ac51b0e34bf5861"
+REVIEWED_TREE="f54da50a6e09bf17d92d75cf6ee3db9c1d34ced2"
+REVIEWED_RUN=53020011732
+MODE="RF_PRODUCT_MANAGED_LINK_PROBE_0111"
+ROLE="debug-pdb"
+BASE="nsh_platform_windows"
+DEF=b"EXPORTS\r\n    rf_fixture_entry\r\n"
+FILES={"dll":BASE+".dll","map":BASE+".map","rsp":"root-link-inputs.rsp","implib":BASE+".dll.lib","exp":BASE+".dll.exp","pdb":BASE+".pdb"}
+CAPS={"dll":16<<20,"map":256<<10,"rsp":256<<10,"implib":16<<20,"exp":16<<20,"pdb":16<<20}
+PDBALT=["/PDBALTPATH:%_PDB%","/PDBALTPATH:"+BASE+".pdb"]
+NATVIS=("intrinsic.natvis","liballoc.natvis","libcore.natvis","libstd.natvis")
+STAGES=("ADMISSION","HELD_TOOLCHAIN","HELD_INPUTS","FIRST_JOB","FIRST_OUTPUTS","REPLAY_ARGUMENTS","SECOND_JOB","SECOND_OUTPUTS","FINAL_HELD_CHECK","OWNED_CLOSE")
+
+def need(ok,why="EXACT_DEBUG_FIXTURE_PROOF"):
+    if not ok:raise ValueError(why)
+def sha(raw):return hashlib.sha256(raw).hexdigest()
+def meta(raw):return {"bytes":len(raw),"sha256":sha(raw)}
+def canonical(row):return json.dumps(row,sort_keys=True,separators=(",",":"),ensure_ascii=True,allow_nan=False).encode("ascii")+b"\n"
+
+def basis(raw,profile,current_run):
+    need(type(raw) is bytes and sha(raw)==RECEIPT_SHA,"EXACT_V2_RECEIPT")
+    row=json.loads(raw);need(raw==canonical(row),"EXACT_V2_CANONICAL")
+    need(row["recipe"]==REVIEWED_RECIPE and row["tree"]==REVIEWED_TREE and row["runId"]==REVIEWED_RUN!=current_run and row["runAttempt"]==1,"EXACT_V2_ORIGIN")
+    profile["validate_row"](row,{"RF_EXPECTED_RECIPE_SHA":REVIEWED_RECIPE,"RF_EXPECTED_RECIPE_TREE":REVIEWED_TREE,"GITHUB_RUN_ID":str(REVIEWED_RUN),"GITHUB_RUN_ATTEMPT":"1"})
+    need(row["scope"]=="EXACT_PROFILE_ROOT_LINKER_ENV_V2_ONLY" and row["locatorEvidence"]["stage"]=="COMPLETE" and row["rootSearch"]["status"]=="ACTUAL_PROFILE_ROOT_SEARCH_HELD" and row["rootSearch"]["exactLinkerBytesMatched"] is True,"EXACT_V2_ROOT_SEARCH")
+    need(row["pdbAltPathRoles"]==["RUST_DEFAULT_EXACT","PRODUCER_EXACT"] and row["optionClasses"]=={"DEBUG_BARE":1,"NATVIS_EXACT_TOOLCHAIN":4,"NATVIS_OTHER":0,"OTHER":0} and row["breproCount"]==1 and [n["role"] for n in row["natvisHeld"]]==list(NATVIS),"EXACT_V2_DEBUG_OPTIONS")
+    need(row["rootLinkIntentionallyRefused"] is True and row["probeRootLinkInvoked"] is row["productBuildAuthorized"] is row["releaseAuthorized"] is False,"V2_NOT_ACTUAL_LINK")
+    return row
+
+def require(O,M,env):
+    need(os.name=="nt" and "RF_PRODUCT_LINK_JOB_POLICY_JSON" not in env and env.get(MODE)==ROLE and all(env.get(k,"false")=="false" for k in ("RF_PRODUCT_FULLPATH_REPLAY_0111","RF_STANDARD_USER_NATIVE_0111","RF_EXACT_SOURCE_FIRST_LAYOUT_0111","RF_NATIVE_0111","RF_NATIVE_HOST_0111","RF_NATIVE_BASELINE_0111","RF_STANDARD_USER_PREFLIGHT_0111","RF_STANDARD_USER_CPWL_0111","RF_LINK_FORMAT_FIXTURE_0111","RF_COMPOSITE_LAYOUT_PROBE_0111","RF_STANDARD_USER_LOCALE_LOADER_PROBE_0111","RF_SOURCE_COMPILE_DIAGNOSTIC_0111")),"EXCLUSIVE_DEBUG_FIXTURE_ROLE")
+    need(all(env.get(k)==v for k,v in {"GITHUB_ACTIONS":"true","RUNNER_ENVIRONMENT":"github-hosted","RUNNER_OS":"Windows","GITHUB_REPOSITORY":"blastmann/rillframe-nsh","GITHUB_REF":"refs/heads/dot/windows-0111-notice-candidate-intake","GITHUB_WORKFLOW_REF":"blastmann/rillframe-nsh/.github/workflows/rillframe-windows-desktop-release-r2.yml@refs/heads/dot/windows-0111-notice-candidate-intake","GITHUB_EVENT_NAME":"workflow_dispatch","GITHUB_RUN_ATTEMPT":"1"}.items()),"EXACT_HOSTED_DEBUG_FIXTURE")
+    h,t,run=env.get("RF_EXPECTED_RECIPE_SHA"),env.get("RF_EXPECTED_RECIPE_TREE"),env.get("GITHUB_RUN_ID")
+    need(type(h) is type(t) is type(run) is str and re.fullmatch("[0-9a-f]{40}",h) and re.fullmatch("[0-9a-f]{40}",t) and env.get("GITHUB_SHA")==h and re.fullmatch("[1-9][0-9]{0,18}",run),"EXACT_DEBUG_RECIPE")
+    material=M["FIXTURE_MATERIAL"]
+    need(sha(canonical(material))==M["FIXTURE_POLICY_SHA256"] and material["scope"]=="EXACT_NATURAL_TINY_MANAGED_JOB_ONLY" and material["maxMembers"]==3 and material["maxSeconds"]==90 and material["fixtureObjectSha256"]==sha(M["fixture_object"]()) and material["imagePins"]==M["historical_image_pins"](),"EXACT_EXISTING_FIXTURE_MATERIAL")
+    O["exact_host_git_pin"](material["gitExecutable"])
+    git=O["exact_git"](HERE.parent,env,material["gitExecutable"])
+    need(git("rev-parse","HEAD")==h and git("rev-parse","HEAD^{tree}")==t,"EXACT_DEBUG_CHECKOUT")
+    O["immutable_git_object"](git,"commit",h);O["immutable_git_object"](git,"tree",t)
+    Ctl=O["load_exact"]("windows-0111-product-controlled-evidence.py",O["CONTROLLED_LEAF_SHA"])
+    tracked=("windows-0111-product-controlled-evidence.py",Ctl["RECEIPT"],Path(__file__).name,MANAGED_SOURCE,M["OWNER"],RECEIPT,PROFILE_SOURCE,IDENTITY_SOURCE,RSP_SOURCE,M["CALLER"],M["FORMAT_SOURCE"],M["TINY"],M["NATIVE_POLICY_FILE"],O["HOST_RECEIPT"],M["CONHOST_PRIOR"],M["CONHOST_MISMATCH"],M["CONHOST_SIGNED"],M["CONTROLLED_DEADLINE_RECEIPT"])
+    for name in tracked:
+        need((HERE/name).read_bytes()==O["immutable_git_object"](git,"blob",git("rev-parse",h+":rillframe-dist/"+name)),"EXACT_TRACKED_DEBUG_SOURCE")
+    P=O["load_exact"](PROFILE_SOURCE,PROFILE_SHA)
+    row=basis((HERE/RECEIPT).read_bytes(),P,int(run))
+    need(row["locatorEvidence"]["linker"]=={k:material["linker"][k] for k in ("bytes","sha256")} and row["locatorEvidence"]["configSha256"]==M["tiny_reference"]()["toolsetConfigSha256"],"EXACT_CURRENT_TOOLCHAIN_BASIS")
+    M["signed_console_evidence"](O,material);M["require_controlled_deadline"](material,int(run))
+    expected_images={**material["imagePins"],"conhost.exe":{k:material["systemConsole"][k] for k in ("bytes","sha256","signatureSha256")}}
+    need(Ctl["actual_basis"](int(run))==expected_images,"EXACT_ACTUAL_CONTROLLED_TINY_BASIS")
+    return material,P,row,{"recipeHead":h,"recipeTree":t,"runId":int(run),"runAttempt":1}
+
+def args_for(directory,obj,definition,natvis):
+    need(directory.name in ("first","second") and obj.name=="fixture_entry.obj" and definition.name=="fixture.def" and len(natvis)==4 and tuple(p.name for p in natvis)==NATVIS,"EXACT_FIXTURE_PATH_ROLES")
+    names={k:directory/n for k,n in FILES.items()}
+    need(all(p.is_absolute() and len(str(p))<260 for p in [*names.values(),obj,definition,*natvis]),"EXACT_BOUNDED_FIXTURE_PATHS")
+    return ["/DLL","/NOENTRY","/NODEFAULTLIB","/MACHINE:X64","/INCREMENTAL:NO","/OPT:REF,ICF","/VERBOSE:LIB","/DEBUG",PDBALT[0],*("/NATVIS:"+str(p) for p in natvis),PDBALT[1],"/Brepro","/OUT:"+str(names["dll"]),"/MAP:"+str(names["map"]),"/IMPLIB:"+str(names["implib"]),"/DEF:"+str(definition),str(obj),"/LINKREPROFULLPATHRSP:"+str(names["rsp"])]
+
+def response_bytes(args):
+    need(type(args) is list and 0<len(args)<=64 and all(type(a) is str and a and not any(c in a for c in ('"',"\r","\n","\0")) and not a.startswith("@") for a in args),"EXACT_FIXTURE_ARGS")
+    return b"\xff\xfe"+("\r\n".join('"'+a+'"' for a in args)+"\r\n").encode("utf-16-le")
+
+def recovered_order(raw,parse,obj,definition,diagnostic=None):
+    rows=parse(raw)
+    # The explicit /DEF is always retained and held; the observed fullpath
+    # operand set may include that exact control file in its original position.
+    known={str(obj):"OBJECT",str(definition):"DEF"}
+    roles=[known.get(n,"OTHER") for n in rows]
+    if diagnostic is not None:diagnostic.update(responseInputCount=len(rows),responseRoles=roles[:16],responseRolesTruncated=len(roles)>16)
+    need(roles in (["OBJECT"],["DEF","OBJECT"]),"EXACT_FIXTURE_RECOVERED_INPUTS")
+    return roles
+
+def replay_arguments(first,second_dir,raw,parse,obj,definition,natvis):
+    roles=recovered_order(raw,parse,obj,definition);names=parse(raw)
+    recovered_object=names[roles.index("OBJECT")]
+    second=args_for(second_dir,obj,definition,natvis)
+    need(first[19]==str(obj)==recovered_object and second[19]==str(obj),"EXACT_RECOVERED_OBJECT_BINDING")
+    second[19]=recovered_object
+    need(len(first)==len(second) and [i for i,(a,b) in enumerate(zip(first,second)) if a!=b]==[15,16,17,20],"EXACT_RELOCATED_OUTPUTS_ONLY")
+    return second
+
+def output_names(path,diagnostic=None):
+    rows=list(itertools.islice(path.iterdir(),33))
+    need(len(rows)<=32,"EXACT_OUTPUT_CLOSURE_BOUND")
+    names={p.name for p in rows}
+    if diagnostic is not None:diagnostic.update(presentOutputRoles=sorted(k for k,n in FILES.items() if n in names),unknownOutputCount=len(names-set(FILES.values())))
+    need(names==set(FILES.values()),"EXACT_OUTPUT_CLOSURE")
+    return names
+
+def verify_dll_map(dll,mapped,Fmt):
+    # A control decision requires an actual nonempty no-entry AMD64 PE with
+    # backed sections and an MSVC MAP for its exact exported fixture symbol.
+    Fmt["verify_fixture_dll"](dll)
+    pe=struct.unpack_from("<I",dll,0x3c)[0];o=pe+24
+    sections=struct.unpack_from("<H",dll,pe+6)[0];opts=struct.unpack_from("<H",dll,pe+20)[0]
+    base=struct.unpack_from("<Q",dll,o+24)[0];image=struct.unpack_from("<I",dll,o+56)[0]
+    need(base>0 and image>0 and opts>=120 and struct.unpack_from("<I",dll,o+108)[0]>=1)
+    export_rva,export_size=struct.unpack_from("<II",dll,o+112);need(0<export_rva<image and 40<=export_size<=image-export_rva)
+    backed=[]
+    for i in range(sections):
+        h=o+opts+i*40;vsize,rva,size,ptr=struct.unpack_from("<IIII",dll,h+8);flags=struct.unpack_from("<I",dll,h+36)[0]
+        need(rva<image and vsize<=image-rva and (not size or 0<ptr<=len(dll) and size<=len(dll)-ptr and size<=image-rva))
+        if size:backed.append((rva,rva+size,ptr,flags))
+    def locate(rva,count,executable=False):
+        hits=[ptr+rva-a for a,b,ptr,flags in backed if a<=rva and 0<count<=b-rva and (not executable or flags&0x20000000)]
+        need(len(hits)==1);return hits[0]
+    ep=locate(export_rva,export_size)
+    _,_,_,_,name,ordinal_base,nfunc,nname,funcs,names,ords=struct.unpack_from("<IIHHIIIIIII",dll,ep)
+    need(name>0 and ordinal_base>0 and nfunc==nname==1 and funcs>0 and names>0 and ords>0)
+    name_ptr=locate(name,len(b"nsh_platform_windows.dll\0"));need(dll[name_ptr:name_ptr+len(b"nsh_platform_windows.dll\0")].lower()==b"nsh_platform_windows.dll\0")
+    func_rva=struct.unpack_from("<I",dll,locate(funcs,4))[0];symbol_rva=struct.unpack_from("<I",dll,locate(names,4))[0];ordinal=struct.unpack_from("<H",dll,locate(ords,2))[0]
+    need(ordinal==0 and 0<func_rva<image and not export_rva<=func_rva<export_rva+export_size and symbol_rva>0)
+    symbol=locate(symbol_rva,len(b"rf_fixture_entry\0"));need(dll[symbol:symbol+len(b"rf_fixture_entry\0")]==b"rf_fixture_entry\0")
+    locate(func_rva,1,True)
+    need(type(mapped) is bytes and 0<len(mapped)<=CAPS["map"] and b"\0" not in mapped)
+    summary=Fmt["F"]["project_map"](mapped);need(summary["publicSectionObserved"] and summary["addressRows"]>0)
+    bases=re.findall(rb"(?mi)^\s*Preferred load address is ([0-9a-f]+)\s*$",mapped)
+    rows=re.findall(rb"(?mi)^\s*[0-9a-f]{4}:[0-9a-f]{8}\s+rf_fixture_entry\s+([0-9a-f]+)[ \t]+f[ \t]+(?:i[ \t]+)?fixture_entry\.obj[ \t]*\r?$",mapped)
+    need(len(bases)==len(rows)==1 and int(bases[0],16)==base and int(rows[0],16)==base+func_rva)
+    return {"sha256":sha(dll),"size":len(dll),"map":{"sha256":sha(mapped),"size":len(mapped)}}
+def controlled_scope(O,M,result,members,material,console):
+    # Same exact controlled lifetime rule, all six physical sidecars.
+    need(result["naturalDrain"] is False and result["forcedTermination"] is result["controlledAuxiliaryDrain"] is result["allLifetimeMembersObserved"] is True and result["jobTotal"]==3 and result["jobActive"]==0 and result["assignedBeforeResume"] is True,"EXACT_DEBUG_CONTROLLED_LIFETIME")
+    aux=[r for r in members if r["role"]=="TOOLSET_SIBLING"]
+    need(len(aux)==1 and aux[0]["exitCode"]==O["CONTROLLED_EXIT"],"EXACT_DEBUG_AUXILIARY")
+    proof=result["controlledAuxiliaryProof"]
+    need(M["exact"](proof,"identitySha256 signalExitCode preJobTotal preJobActive postJobTotal postJobActive terminationHandleRebound exitEventObserved zeroObserved preOutput postOutput") and proof["identitySha256"]==aux[0]["identitySha256"] and proof["signalExitCode"]==O["CONTROLLED_EXIT"] and (proof["preJobTotal"],proof["preJobActive"],proof["postJobTotal"],proof["postJobActive"])==(3,1,3,0) and all(proof[k] is True for k in ("terminationHandleRebound","exitEventObserved","zeroObserved")),"EXACT_DEBUG_CONTROLLED_PROOF")
+    need(proof["preOutput"]==proof["postOutput"] and set(proof["preOutput"])==set(FILES),"EXACT_DEBUG_CONTROLLED_CLOSURE")
+    for k,x in proof["preOutput"].items():
+        need(M["exact"](x,"bytes sha256") and type(x["bytes"]) is int and 0<x["bytes"]<=CAPS[k] and M["digest"](x["sha256"]),"EXACT_DEBUG_CONTROLLED_BYTES")
+    return M["member_scope"](result,members,material["imagePins"],console,auxiliary_exit=O["CONTROLLED_EXIT"])
+
+def run_fixture(O,env,*,capture_owned):
+    M=O["load_exact"](MANAGED_SOURCE,O["MANAGED_PROBE_SOURCE_SHA"])
+    material,P,prior,ident=require(O,M,env)
+    need(callable(capture_owned),"EXACT_INTERNAL_FIXTURE_CAPTURE")
+    F,T,W,H=M["source_deps"](O);api=F["api_scope"]();D=O["load_exact"](IDENTITY_SOURCE,IDENTITY_SHA);R=O["load_exact"](RSP_SOURCE,RSP_SHA)
+    work=M["create_work"](F,env,ident);run_env=dict(env);Fmt=O["load_exact"](M["FORMAT_SOURCE"],M["FORMAT_SHA256"])
+    need(all(k.upper() not in ("LINK","_LINK_","CL","_CL_") for k in run_env),"NO_AMBIENT_LINK_OPTIONS")
+    first=work/"first";second=work/"second";first.mkdir();second.mkdir()
+    obj=work/"fixture_entry.obj";definition=work/"fixture.def";argument=work/"second-link-arguments.rsp"
+    for path,raw in ((obj,M["fixture_object"]()),(definition,DEF)):
+        with path.open("xb") as out:out.write(raw)
+    row={"schema":1,"scope":"EXACT_TINY_DEBUG_PDB_TWO_LINK_OBSERVATION_ONLY",**ident,"status":"NONPASS","stage":"HELD_TOOLCHAIN","profileReceiptSha256":RECEIPT_SHA,**dict.fromkeys(M["NEGATIVE"],False),"productReplayQualified":False,"publicationAllowed":False,"actualFixtureComplete":False}
+    mismatch={};phase="FIRST_JOB";diagnostic={}
+    try:
+        with ExitStack() as stack:
+            # Hold both distinct relocation roots against rename/delete.
+            stack.enter_context(F["held_identity"](api,first,True));stack.enter_context(F["held_identity"](api,second,True))
+            # Exact VS18 + config/locator, all held through both link lifetimes.
+            trace=P["empty_locator_evidence"]();root=P["selected_msvc_root"](F,run_env,work,stack,api,trace)
+            linker=F["canonical"](root/"bin"/"Hostx64"/"x64"/"link.exe")
+            stack.enter_context(F["held_parents"](api,[linker]))
+            current_images,helds=M["hold_images"](F,W,H,api,stack,linker,material)
+            row["currentToolchain"]={"vsRole":trace["vsRole"],"locatorSha256":trace["locatorSha256"],"configSha256":trace["configSha256"],"toolsetVersion":material["toolsetVersion"],"images":current_images}
+            console=material["systemConsole"]
+            cp,ci,cs=stack.enter_context(M["held_system_console"](F,W,H,api,console))
+            need(ci==console["heldIdentitySha256"] and cs["subjectMode"]=="catalog" and sha(canonical(cs))==console["signatureSha256"],"EXACT_SIGNED_CONSOLE")
+            helds["conhost.exe"]=(cp,ci,{k:console[k] for k in ("bytes","sha256","signatureSha256")})
+            rustc=F["canonical"](Path(run_env["RUSTC"]))
+            need(rustc.name=="rustc.exe","EXACT_RUSTC_ROLE")
+            stack.enter_context(F["held_parents"](api,[rustc]))
+            stack.enter_context(F["held_identity"](api,rustc,limit=64<<20))
+            version=subprocess.check_output([str(rustc),"-vV"],timeout=20,stderr=subprocess.DEVNULL)
+            need(b"commit-hash: 58cf8f9c35b355199727627d07ae34a4e2846d67" in version.splitlines(),"EXACT_RUSTC_VERSION")
+            root_out=subprocess.check_output([str(rustc),"--print","sysroot"],timeout=20,stderr=subprocess.DEVNULL).decode("utf-8").strip()
+            sysroot=F["canonical"](rustc.parent.parent);need(root_out==str(sysroot),"EXACT_RUST_SYSROOT")
+            natvis=[F["canonical"](sysroot/"lib"/"rustlib"/"etc"/name) for name in NATVIS]
+            stack.enter_context(F["held_parents"](api,[obj,definition,*natvis]))
+            # Keep physical input files and exact debugger files separate.
+            inputs={};debuggers={}
+            def hold(path,expected,cap):
+                h=stack.enter_context(F["held_identity"](api,path,limit=cap))
+                need(h["meta"]==expected and h["meta"]==meta(b"".join(h["chunks"]())),"EXACT_HELD_INPUT")
+                return h
+            for key,path,raw in (("object",obj,M["fixture_object"]()),("def",definition,DEF)):
+                inputs[key]=hold(path,meta(raw),256<<10)
+            for path,expected in zip(natvis,prior["natvisHeld"]):
+                debuggers[path.name]=hold(path,{k:expected[k] for k in ("bytes","sha256")},256<<10)
+            def check_inputs():
+                for h in [*inputs.values(),*debuggers.values()]:
+                    need(h["meta"]==meta(b"".join(h["chunks"]())),"HELD_INPUT_CHANGED")
+            def signature():
+                with ExitStack() as stk:
+                    _,fresh=M["hold_images"](F,W,H,api,stk,linker,material)
+                    need(fresh["vctip.exe"]==helds["vctip.exe"],"EXACT_AUXILIARY_RECHECK")
+                    return fresh["vctip.exe"]
+            outputs={};jobs={};raws={}
+            def verify(directory,key):
+                check_inputs();output_names(directory,diagnostic)
+                if key not in outputs:
+                    outputs[key]={}
+                    for role,name in FILES.items():
+                        path=F["canonical"](directory/name)
+                        outputs[key][role]=stack.enter_context(F["held_identity"](api,path,limit=CAPS[role]))
+                files={role:b"".join(h["chunks"]()) for role,h in outputs[key].items()}
+                need(all(files[k] and outputs[key][k]["meta"]==meta(files[k]) for k in FILES),"EXACT_HELD_OUTPUT")
+                need(files["implib"].startswith(b"!<arch>\n") and len(files["exp"])>=20 and files["exp"][:2]==b"d\x86","EXACT_SIDECAR_FORMAT")
+                D["observe_pair"](files["dll"],files["pdb"]);verify_dll_map(files["dll"],files["map"],Fmt)
+                recovered_order(files["rsp"],R["parse_rsp"],obj,definition,diagnostic)
+                if key in raws:need(raws[key]==files,"EXACT_HELD_OUTPUT_CHANGED")
+                raws[key]=files
+                return {role:meta(data) for role,data in files.items()}
+            def launch(key,directory,argv):
+                nonlocal mismatch,phase,diagnostic
+                need(not list(directory.iterdir()),"EXACT_FRESH_OUTPUT_DIRECTORY")
+                mismatch={};diagnostic={};phase=key.upper()+"_JOB";row["stage"]=phase
+                deadline=time.monotonic()+material["maxSeconds"]
+                result,out,err,members=capture_owned(material,run_env,argv,work,helds,api,T,linker,deadline,mismatch=mismatch,fixture_output=lambda:verify(directory,key),fixture_signature=signature)
+                codes=sorted(set(re.findall(rb"(?<![A-Z0-9])LNK[0-9]{4}(?![0-9])",out+err)))
+                diagnostic["linkerCodes"]=[c.decode("ascii") for c in codes[:16]];diagnostic["linkerCodesTruncated"]=len(codes)>16
+                need(result["rootExitCode"]==0 and result["allLifetimeMembersObserved"] is result["stdoutEof"] is result["stderrEof"] is True and not err,"EXACT_FIXTURE_LIFETIME")
+                if result["controlledAuxiliaryDrain"]:scope=controlled_scope(O,M,result,members,material,console)
+                else:
+                    need(result["naturalDrain"] is True and result["forcedTermination"] is result["controlledAuxiliaryDrain"] is False and result["jobActive"]==0 and result["assignedBeforeResume"] is True,"EXACT_DEBUG_NATURAL_LIFETIME")
+                    scope=M["natural_member_scope"](result,members,material["imagePins"],console)
+                row["stage"]=key.upper()+"_OUTPUTS";final=verify(directory,key)
+                if result["controlledAuxiliaryDrain"]:need(final==result["controlledAuxiliaryProof"]["postOutput"],"CONTROLLED_OUTPUTS_CHANGED")
+                jobs[key]={"memberScope":scope,"job":result,"members":members,"outputs":final}
+            argv1=args_for(first,obj,definition,natvis)
+            launch("first",first,argv1)
+            row["stage"]="REPLAY_ARGUMENTS"
+            argv2=replay_arguments(argv1,second,raws["first"]["rsp"],R["parse_rsp"],obj,definition,natvis)
+            replay=response_bytes(argv2)
+            with argument.open("xb") as out:out.write(replay)
+            arg=hold(argument,meta(replay),256<<10)
+            S=O["load_exact"]("windows-0111-product-fullpath-seam.py",O["SEAM_SHA"])
+            need(S["response_parser"]()(replay)==argv2,"EXACT_UTF16_RESPONSE_ROUNDTRIP")
+            launch("second",second,["@"+str(argument)])
+            row["stage"]="FINAL_HELD_CHECK"
+            need(arg["meta"]==meta(b"".join(arg["chunks"]())) and recovered_order(raws["first"]["rsp"],R["parse_rsp"],obj,definition)==recovered_order(raws["second"]["rsp"],R["parse_rsp"],obj,definition),"EXACT_REPLAY_RECOVERED_ORDER")
+            need(verify(first,"first")==jobs["first"]["outputs"] and verify(second,"second")==jobs["second"]["outputs"],"EXACT_FINAL_HELD_OUTPUTS")
+            observation=D["compare_pairs"](raws["first"]["dll"],raws["first"]["pdb"],raws["second"]["dll"],raws["second"]["pdb"])
+            row.update(stage="OWNED_CLOSE",jobs=jobs,observation=observation,argumentResponse=arg["meta"],recoveredRoles=recovered_order(raws["first"]["rsp"],R["parse_rsp"],obj,definition),debuggerInputs={k:{**v["meta"],"heldIdentitySha256":sha(canonical(list(v["identity"])))} for k,v in debuggers.items()},fixtureInputs={k:{**v["meta"],"heldIdentitySha256":sha(canonical(list(v["identity"])))} for k,v in inputs.items()})
+    except (OSError,ValueError,RuntimeError,KeyError,TypeError,subprocess.SubprocessError) as error:
+        for k in ("jobs","observation","argumentResponse","recoveredRoles","debuggerInputs","fixtureInputs"):row.pop(k,None)
+        row.update(status="NONPASS",actualFixtureComplete=False,failureClass=M["failure_class"](error) if str(error) not in ("EXACT_OUTPUT_CLOSURE","EXACT_FIXTURE_RECOVERED_INPUTS","PDB_CODEVIEW_MISMATCH","EXACT_DEBUG_CONTROLLED_CLOSURE","EXACT_HELD_OUTPUT_CHANGED") else str(error))
+        if diagnostic:row["diagnostic"]=diagnostic
+        if mismatch and "member" in mismatch:
+            try:row["heldMemberMismatch"]=M["mismatch_receipt"](O,mismatch,error)
+            except (ValueError,KeyError,TypeError):pass
+        M["publish"](O,work,row,env);raise ValueError("tiny debug PDB fixture NONPASS") from None
+    row.update(stage=None,status="ACTUAL_TINY_DEBUG_PDB_OBSERVATION_REVIEW_REQUIRED",actualFixtureComplete=True)
+    M["publish"](O,work,row,env)
+    return row

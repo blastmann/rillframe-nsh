@@ -7,6 +7,7 @@ from contextlib import ExitStack
 from pathlib import Path
 HERE=Path(__file__).resolve().parent
 APPROVED_PRODUCT_JOB_SHA256="4d2c7c8ad2c1e5b7664903150eddea2c6467d765cc3e71658cf545c02cc7aec5"
+DEBUG_PDB_FIXTURE_SOURCE_SHA="426368d7415b5d547771e971177ce7b148e9ff7d313d819a64706b07f8a524af"
 MANAGED_PROBE_SOURCE_SHA="561736e78ae46d7c229227175f4ccee19d2554f229c14836f67ce3d500d53f7a"
 CONTROLLED_LEAF_SHA="198ae61c25ac626eb68186ccf3f2e5f967d542560b710d9894343c1e54917a99"
 SEAM_SHA="b42f5bd1adf553978cdda2817464c648bc94480ed75ceac164c944764ad0c1b8"
@@ -336,6 +337,9 @@ def capture_product_link(policy,env,linker_path,role,original_argv,original_resp
     return _managed_entry("product",(policy,env,linker_path,role,original_argv,original_responses,first_binding,scratch,work,target,actual_out,map_path,cwd,roots,held_directories,first_context_sha,direct_held,recovered_held,second_argument,deadline))
 def capture_probe_fixture(env):
     return _managed_entry("probe",(env,))
+def capture_debug_pdb_fixture(env):
+    return _managed_entry("debug-pdb",(env,))
+
 def _managed_entry(kind,args):
     def capture_owned(policy,run_env,argv,cwd,images,api,T,linker,deadline,*,mismatch=None,fixture_output=None,fixture_signature=None):
         product_control=policy["scope"]=="EXACT_DORMANT_PRODUCT_LINK_JOB" and policy.get("controlledAuxiliaryAllowed") is True
@@ -489,6 +493,9 @@ def _managed_entry(kind,args):
     if kind=="product":return _capture_product_link(*args,capture_owned=capture_owned)
     if kind=="probe":
         P=load_exact("windows-0111-product-managed-probe.py",MANAGED_PROBE_SOURCE_SHA)
+        return P["run_fixture"](globals(),*args,capture_owned=capture_owned)
+    if kind=="debug-pdb":
+        P=load_exact("windows-0111-debug-pdb-fixture.py",DEBUG_PDB_FIXTURE_SOURCE_SHA)
         return P["run_fixture"](globals(),*args,capture_owned=capture_owned)
     raise ValueError("unknown exact managed Job route")
 

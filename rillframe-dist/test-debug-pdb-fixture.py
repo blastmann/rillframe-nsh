@@ -1,0 +1,185 @@
+import struct, unittest
+import windows_0111_debug_pdb_identity as D
+G=bytes(range(1,17))
+def dll(g=G,age=1,basename=D.PDB_BASENAME):
+    raw=bytearray(2048)
+    raw[:2]=b"MZ"; struct.pack_into("<I",raw,0x3c,0x80); raw[0x80:0x84]=b"PE\0\0"
+    struct.pack_into("<HHIIIHH",raw,0x84,0x8664,1,0,0,0,240,0x2000)
+    opt=0x98; struct.pack_into("<H",raw,opt,0x20b); struct.pack_into("<I",raw,opt+60,512); struct.pack_into("<I",raw,opt+108,16)
+    struct.pack_into("<II",raw,opt+112+6*8,0x1000,56)
+    struct.pack_into("<IIII",raw,opt+240+8,1024,0x1000,1024,512)
+    cv=b"RSDS"+g+struct.pack("<I",age)+basename+b"\0"
+    struct.pack_into("<IIHHIIII",raw,512,0,0,0,0,2,len(cv),0x1080,640)
+    struct.pack_into("<IIHHIIII",raw,540,0,0,0,0,16,0,0,0)
+    raw[640:640+len(cv)]=cv
+    return bytes(raw)
+def pdb(g=G,age=1):
+    bs=4096; raw=bytearray(bs*6); raw[:32]=D.MAGIC
+    struct.pack_into("<6I",raw,32,bs,1,6,16,0,3)
+    struct.pack_into("<I",raw,bs*3,4)
+    struct.pack_into("<4I",raw,bs*4,2,0,28,5)
+    struct.pack_into("<III",raw,bs*5,20000404,0,age); raw[bs*5+12:bs*5+28]=g
+    return bytes(raw)
+def replace(raw,offset,fmt,*values):
+    raw=bytearray(raw); struct.pack_into(fmt,raw,offset,*values); return bytes(raw)
+class Cases(unittest.TestCase):
+    def test_equal(self):
+        r=D.compare_pairs(dll(),pdb(),dll(),pdb())
+        self.assertTrue(r["dllBytesEqual"] and r["pdbBytesEqual"] and r["identityEqual"] and r["reproEqual"])
+        self.assertFalse(r["publicationAllowed"] or r["productReplayQualified"])
+    def test_equal_identity_different_pdb(self):
+        r=D.compare_pairs(dll(),pdb(),dll(),replace(pdb(),4096*5+4,"<I",4))
+        self.assertTrue(r["dllBytesEqual"] and r["identityEqual"])
+        self.assertFalse(r["pdbBytesEqual"] or r["productReplayQualified"])
+    def test_equal_identity_different_dll(self):
+        r=D.compare_pairs(dll(),pdb(),replace(dll(),2032,"<I",7),pdb())
+        self.assertTrue(r["pdbBytesEqual"] and r["identityEqual"])
+        self.assertFalse(r["dllBytesEqual"] or r["productReplayQualified"])
+    def test_guid_or_age_disagree(self):
+        for p in (pdb(bytes(reversed(G))),pdb(age=2)):
+            with self.assertRaisesRegex(ValueError,"PDB_CODEVIEW_MISMATCH"):D.observe_pair(dll(),p)
+    def test_codeview_path(self):
+        with self.assertRaisesRegex(ValueError,"CODEVIEW_EXACT_BASENAME"):D.pe_identity(dll(basename=b"C:\\private\\nsh_platform_windows.pdb"))
+    def test_bad_debug_pointer(self):
+        with self.assertRaisesRegex(ValueError,"DEBUG_POINTER"):D.pe_identity(replace(dll(),512+24,"<I",641))
+    def test_duplicate_pdb_block(self):
+        with self.assertRaisesRegex(ValueError,"MSF_STREAM_BLOCKS"):D.pdb_identity(replace(pdb(),4096*4+12,"<I",4))
+    def test_outside_pdb_block(self):
+        with self.assertRaisesRegex(ValueError,"MSF_STREAM_BLOCKS"):D.pdb_identity(replace(pdb(),4096*4+12,"<I",6))
+    def test_duplicate_codeview(self):
+        v=bytearray(dll()); v[540:568]=v[512:540]
+        with self.assertRaisesRegex(ValueError,"DEBUG_DUPLICATE"):D.pe_identity(bytes(v))
+    def test_directory_declared_beyond_optional_header(self):
+        with self.assertRaisesRegex(ValueError,"PE_DIRECTORY_EXTENT"):D.pe_identity(replace(dll(),0x98+108,"<I",17))
+    def test_header_alias(self):
+        with self.assertRaisesRegex(ValueError,"PE_SECTION_HEADER_OVERLAP"):D.pe_identity(replace(dll(),0x98+240+20,"<I",256))
+    def test_physical_section_alias(self):
+        v=bytearray(dll()); struct.pack_into("<H",v,0x86,2); struct.pack_into("<IIII",v,0x98+240+40+8,256,0x2000,256,512)
+        with self.assertRaisesRegex(ValueError,"PE_SECTION_PHYSICAL_OVERLAP"):D.pe_identity(bytes(v))
+    def test_rva_section_alias(self):
+        v=bytearray(dll()); struct.pack_into("<H",v,0x86,2); struct.pack_into("<IIII",v,0x98+240+40+8,256,0x1000,256,1536)
+        with self.assertRaisesRegex(ValueError,"PE_SECTION_RVA_OVERLAP"):D.pe_identity(bytes(v))
+    def test_section_table_header_extent(self):
+        with self.assertRaisesRegex(ValueError,"PE_HEADER_EXTENT"):D.pe_identity(replace(dll(),0x98+60,"<I",400))
+    def test_repro_payload(self):
+        v=bytearray(dll()); struct.pack_into("<IIHHIIII",v,540,0,0,0,0,16,8,0x1100,768); struct.pack_into("<I4s",v,768,4,b"hash")
+        self.assertEqual(D.pe_identity(bytes(v))[1][0]["kind"],"LENGTH_PREFIXED_BYTES")
+        struct.pack_into("<I",v,768,3)
+        with self.assertRaisesRegex(ValueError,"REPRO_PAYLOAD_LENGTH"):D.pe_identity(bytes(v))
+    def test_missing_repro_observation_only(self):
+        v=bytearray(dll()); struct.pack_into("<I",v,0x98+112+6*8+4,28)
+        self.assertEqual(D.pe_identity(bytes(v))[1],[])
+        self.assertFalse(D.compare_pairs(bytes(v),pdb(),bytes(v),pdb())["productReplayQualified"])
+    def test_truncated(self):
+        for f,v in ((D.pe_identity,dll()[:640]),(D.pdb_identity,pdb()[:-1])):
+            with self.assertRaises(ValueError):f(v)
+import pathlib,runpy,unittest.mock,copy,tempfile,json,hashlib,os
+HERE=pathlib.Path(__file__).resolve().parent
+X=runpy.run_path(str(HERE/"windows-0111-debug-pdb-fixture.py"))
+M=runpy.run_path(str(HERE/"windows-0111-product-managed-probe.py"))
+O=runpy.run_path(str(HERE/"windows-0111-product-owned-link.py"))
+P=runpy.run_path(str(HERE/"windows-0111-root-linker-env-probe.py"))
+class Fixture(unittest.TestCase):
+    def test_basis_actual_and_fail_closed(self):
+        raw=(HERE/X["RECEIPT"]).read_bytes()
+        row=X["basis"](raw,P,42)
+        self.assertEqual(row["pdbAltPathRoles"],["RUST_DEFAULT_EXACT","PRODUCER_EXACT"])
+        with self.assertRaises(ValueError):X["basis"](raw+b"\n",P,42)
+        with self.assertRaises(ValueError):X["basis"](raw,P,53020011732)
+    def test_exact_path_order_and_response(self):
+        w=pathlib.Path("C:/owned/work") if os.name=="nt" else pathlib.Path("/owned/work")
+        obj=w/"fixture_entry.obj";d=w/"fixture.def";n=[w/"sysroot"/p for p in X["NATVIS"]]
+        args=X["args_for"](w/"first",obj,d,n);second=X["args_for"](w/"second",obj,d,n)
+        self.assertEqual([i for i,(a,b) in enumerate(zip(args,second)) if a!=b],[15,16,17,20])
+        self.assertEqual([a for a in args if a.startswith("/PDBALTPATH:")],X["PDBALT"])
+        self.assertEqual([a[8:] for a in args if a.startswith("/NATVIS:")],[str(p) for p in n])
+        self.assertEqual(args.count("/DEBUG"),1);self.assertEqual(args.count("/Brepro"),1)
+        s=O["load_exact"]("windows-0111-product-fullpath-seam.py",O["SEAM_SHA"])
+        self.assertEqual(s["response_parser"]()(X["response_bytes"](second)),second)
+        self.assertEqual(X["replay_arguments"](args,w/"second",b"rsp",lambda _:[str(d),str(obj)],obj,d,n),second)
+        with self.assertRaises(ValueError):X["replay_arguments"](args,w/"second",b"rsp",lambda _:[str(obj),str(d)],obj,d,n)
+        for bad in ('@x','a"b','a\n','a\0'):
+            with self.assertRaises(ValueError):X["response_bytes"]([bad])
+        with self.assertRaises(ValueError):X["args_for"](w/"invalid",obj,d,n)
+        with self.assertRaises(ValueError):X["args_for"](w/"first",obj,d,list(reversed(n)))
+    def test_exact_recovered_roles_and_reject_unknown(self):
+        obj=pathlib.PureWindowsPath("C:/owned/fixture_entry.obj");d=pathlib.PureWindowsPath("C:/owned/fixture.def")
+        for names,roles in (([str(obj)],["OBJECT"]),([str(d),str(obj)],["DEF","OBJECT"])):
+            self.assertEqual(X["recovered_order"](b"x",lambda _:names,obj,d),roles)
+        for names in ([str(obj),str(d)],[str(obj),str(obj)],["C:\\private\\outside.lib"],[]):
+            with self.assertRaises(ValueError):X["recovered_order"](b"x",lambda _:names,obj,d)
+    def test_exact_output_closure(self):
+        with tempfile.TemporaryDirectory() as t:
+            p=pathlib.Path(t)
+            for name in X["FILES"].values():(p/name).touch()
+            self.assertEqual(X["output_names"](p),set(X["FILES"].values()))
+            (p/"unexpected.dll").touch()
+            with self.assertRaises(ValueError):X["output_names"](p)
+    def test_role_admission_before_native_and_no_product(self):
+        with unittest.mock.patch.object(O["C"],"WinDLL") as native:
+            with self.assertRaisesRegex(ValueError,"EXCLUSIVE_DEBUG_FIXTURE_ROLE"):O["capture_debug_pdb_fixture"]({})
+            for key in ("RF_PRODUCT_FULLPATH_REPLAY_0111","RF_STANDARD_USER_NATIVE_0111","RF_EXACT_SOURCE_FIRST_LAYOUT_0111","RF_NATIVE_0111","RF_NATIVE_HOST_0111","RF_NATIVE_BASELINE_0111","RF_STANDARD_USER_PREFLIGHT_0111","RF_STANDARD_USER_CPWL_0111","RF_LINK_FORMAT_FIXTURE_0111","RF_COMPOSITE_LAYOUT_PROBE_0111","RF_STANDARD_USER_LOCALE_LOADER_PROBE_0111","RF_SOURCE_COMPILE_DIAGNOSTIC_0111","RF_PRODUCT_LINK_JOB_POLICY_JSON"):
+                with self.subTest(key=key),self.assertRaisesRegex(ValueError,"EXCLUSIVE_DEBUG_FIXTURE_ROLE"):X["require"](O,M,{X["MODE"]:X["ROLE"],key:"true"})
+            native.assert_not_called()
+    @unittest.skipUnless(os.name=="nt","source guard Windows host identity")
+    def test_positive_admission_synthetic_git_only(self):
+        h,t="a"*40,"b"*40;env={X["MODE"]:X["ROLE"],"GITHUB_ACTIONS":"true","RUNNER_ENVIRONMENT":"github-hosted","RUNNER_OS":"Windows","GITHUB_REPOSITORY":"blastmann/rillframe-nsh","GITHUB_REF":"refs/heads/dot/windows-0111-notice-candidate-intake","GITHUB_WORKFLOW_REF":"blastmann/rillframe-nsh/.github/workflows/rillframe-windows-desktop-release-r2.yml@refs/heads/dot/windows-0111-notice-candidate-intake","GITHUB_EVENT_NAME":"workflow_dispatch","GITHUB_RUN_ATTEMPT":"1","GITHUB_RUN_ID":"42","GITHUB_SHA":h,"RF_EXPECTED_RECIPE_SHA":h,"RF_EXPECTED_RECIPE_TREE":t}
+        def git(*args):
+            if args==("rev-parse","HEAD"):return h
+            if args==("rev-parse","HEAD^{tree}"):return t
+            return args[1].split(":rillframe-dist/",1)[1]
+        def immutable(_git,kind,oid):return (HERE/oid).read_bytes() if kind=="blob" else b"synthetic"
+        owner={**O,"exact_git":lambda *x:git,"immutable_git_object":immutable}
+        material,_,row,ident=X["require"](owner,M,env)
+        self.assertEqual(material,M["FIXTURE_MATERIAL"])
+        self.assertEqual(row["runId"],53020011732)
+        self.assertEqual(ident,{"recipeHead":h,"recipeTree":t,"runId":42,"runAttempt":1})
+        self.assertIsNotNone(O["APPROVED_PRODUCT_JOB_SHA256"])
+    def test_controlled_exact_six_sidecars(self):
+        m=M["FIXTURE_MATERIAL"];c=m["systemConsole"]
+        def member(role,pin,ident,code):
+            return {"role":role,"identitySha256":ident*64,"imageSha256":pin["sha256"],"size":pin["bytes"],"signatureSha256":pin["signatureSha256"],"exitCode":code,"newObserved":True}
+        members=[member("ROOT",m["imagePins"]["link.exe"],"a",0),member("SYSTEM32_CONHOST",c,"b",0),member("TOOLSET_SIBLING",m["imagePins"]["vctip.exe"],"c",O["CONTROLLED_EXIT"])]
+        outputs={k:{"bytes":1,"sha256":"d"*64} for k in X["FILES"]}
+        result={"naturalDrain":False,"forcedTermination":True,"controlledAuxiliaryDrain":True,"allLifetimeMembersObserved":True,"jobTotal":3,"jobActive":0,"assignedBeforeResume":True,"rootIdentitySha256":"a"*64,"controlledAuxiliaryProof":{"identitySha256":"c"*64,"signalExitCode":O["CONTROLLED_EXIT"],"preJobTotal":3,"preJobActive":1,"postJobTotal":3,"postJobActive":0,"terminationHandleRebound":True,"exitEventObserved":True,"zeroObserved":True,"preOutput":outputs,"postOutput":copy.deepcopy(outputs)}}
+        self.assertFalse(X["controlled_scope"](O,M,result,members,m,c)["actualProductLifecycleVerified"])
+        for key in X["FILES"]:
+            bad=copy.deepcopy(result);bad["controlledAuxiliaryProof"]["postOutput"][key]["bytes"]=2
+            with self.assertRaises(ValueError):X["controlled_scope"](O,M,bad,members,m,c)
+            bad=copy.deepcopy(result)
+            for name in ("preOutput","postOutput"):del bad["controlledAuxiliaryProof"][name][key]
+            with self.assertRaises(ValueError):X["controlled_scope"](O,M,bad,members,m,c)
+        for key,val in (("jobActive",1),("naturalDrain",True),("allLifetimeMembersObserved",False),("assignedBeforeResume",False)):
+            with self.assertRaises(ValueError):X["controlled_scope"](O,M,{**result,key:val},members,m,c)
+        wrong=copy.deepcopy(members);wrong[-1]["role"]="OTHER_OWNED_IMAGE"
+        with self.assertRaises(ValueError):X["controlled_scope"](O,M,result,wrong,m,c)
+    def test_debug_export_and_map_actual_name(self):
+        dll=bytearray(1536);dll[:2]=b"MZ";struct.pack_into("<I",dll,60,64);dll[64:68]=b"PE\0\0"
+        struct.pack_into("<HHIIIHH",dll,68,0x8664,2,0,0,0,240,0x2000);struct.pack_into("<H",dll,88,0x20b)
+        struct.pack_into("<Q",dll,112,0x180000000);struct.pack_into("<I",dll,144,0x3000);struct.pack_into("<III",dll,196,16,0x2000,128)
+        struct.pack_into("<IIII",dll,336,0x100,0x1000,512,512);struct.pack_into("<I",dll,364,0x60000020)
+        struct.pack_into("<IIII",dll,376,0x100,0x2000,512,1024);struct.pack_into("<I",dll,404,0x40000040)
+        struct.pack_into("<IIHHIIIIIII",dll,1024,0,0,0,0,0x2050,1,1,1,0x2028,0x202c,0x2030)
+        struct.pack_into("<IIH",dll,1064,0x1010,0x2070,0)
+        name=b"nsh_platform_windows.dll\0";dll[1104:1104+len(name)]=name;dll[1136:1153]=b"rf_fixture_entry\0";dll[528]=0xc3
+        mapped=b" nsh_platform_windows\r\n Preferred load address is 0000000180000000\r\n Address Publics by Value Rva+Base Lib:Object\r\n 0001:00000010 rf_fixture_entry 0000000180001010 f fixture_entry.obj\r\n"
+        fmt=O["load_exact"](M["FORMAT_SOURCE"],M["FORMAT_SHA256"])
+        self.assertEqual(X["verify_dll_map"](bytes(dll),mapped,fmt)["sha256"],hashlib.sha256(dll).hexdigest())
+        wrong=bytearray(dll);wrong[1104]=ord("x")
+        with self.assertRaises(ValueError):X["verify_dll_map"](bytes(wrong),mapped,fmt)
+        with self.assertRaises(ValueError):X["verify_dll_map"](bytes(dll),mapped.replace(b"180001010",b"180001011"),fmt)
+    def test_workflow_only_diagnostic_and_sanitized_upload(self):
+        w=(HERE.parent/".github/workflows/rillframe-windows-desktop-release-r2.yml").read_text()
+        step=w.split("- name: Exact tiny two-link debug PDB fixture only",1)[1].split("- name: Upload only sanitized tiny debug PDB fixture",1)[0]
+        self.assertIn("if: inputs.observe_0111_managed_probe == 'debug-pdb'",step)
+        self.assertIn("capture_debug_pdb_fixture",step)
+        artifact=w.split("- name: Upload only sanitized tiny debug PDB fixture",1)[1].split("- name: Separate exact source-test compile diagnostic only",1)[0]
+        self.assertIn("/probe.json",artifact)
+        for suffix in ("*.dll","*.pdb","*.map","*.rsp","*.exp","*.lib"):self.assertNotIn(suffix,artifact)
+    def test_legacy_capture_body_unchanged(self):
+        import ast
+        source=(HERE/"windows-0111-product-owned-link.py").read_text()
+        outer=next(n for n in ast.parse(source).body if isinstance(n,ast.FunctionDef) and n.name=="_managed_entry")
+        inner=next(n for n in outer.body if isinstance(n,ast.FunctionDef) and n.name=="capture_owned")
+        self.assertEqual(hashlib.sha256(ast.get_source_segment(source,inner).encode()).hexdigest(),"45087616f9ede31d398eec9668b54dcb93e23b4d42c105b3f372c66e442985db")
+if __name__=="__main__":unittest.main()

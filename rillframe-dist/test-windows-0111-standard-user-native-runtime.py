@@ -178,7 +178,7 @@ class Tests(unittest.TestCase):
                 self.assertEqual(N["require_admission"](base),N["native_policy"]())
                 with self.assertRaises(ValueError):N["require_admission"]({**base,"RF_EXACT_SOURCE_FIRST_LAYOUT_0111":"true"})
             with patch.dict(os.environ,base,clear=True):
-                current=G["require_native_admission"](base);self.assertEqual(current["sourcePins"]["windows-0111-standard-user-cpwl.py"],F["SHARED_PINS"]["windows-0111-standard-user-cpwl.py"]);self.assertFalse(current["nativeLoadAuthorized"])
+                with self.assertRaises(ValueError):G["require_native_admission"](base)
             api.assert_not_called();spawn.assert_not_called()
         for k in ("RF_NATIVE_0111","RF_NATIVE_BASELINE_0111","RF_NATIVE_HOST_0111","RF_STANDARD_USER_CPWL_0111","RF_STANDARD_USER_PREFLIGHT_0111"):
             with self.assertRaises(ValueError):G["require_context"]({**base,k:"true"})
@@ -195,7 +195,8 @@ class Tests(unittest.TestCase):
         with patch.object(ctypes,"WinDLL",side_effect=AssertionError("no actual API"),create=True) as api,patch.object(subprocess,"Popen",side_effect=AssertionError("no actual spawn")) as spawn:
             # Only current explicit composite may reuse its exact new shared
             # source projection; old historical CPWL remains closed.
-            with patch.dict(os.environ,base,clear=True):self.assertFalse(G["require_cpwl_compatible_admission"](base)["nativeLoadAuthorized"])
+            with patch.dict(os.environ,base,clear=True):
+                with self.assertRaises(ValueError):G["require_cpwl_compatible_admission"](base)
             with patch.dict(os.environ,old,clear=True):
                 with self.assertRaises(ValueError):G["require_cpwl_compatible_admission"](old)
             for env in (retired,default,{**base,"RF_STANDARD_USER_CPWL_0111":"true"}):

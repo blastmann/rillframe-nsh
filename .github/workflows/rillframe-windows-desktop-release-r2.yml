@@ -52,6 +52,11 @@ on:
         type: boolean
         default: false
         required: true
+      observe_0111_composite_layout_probe:
+        description: Separate exact composite layout claim diagnostic only (no Rust, Cargo, candidate or release)
+        type: boolean
+        default: false
+        required: true
       expected_recipe_sha:
         description: Exact independently reviewed producer recipe commit
         type: string
@@ -86,6 +91,7 @@ jobs:
       RF_STANDARD_USER_NATIVE_0111: ${{ inputs.observe_0111_standard_user_native }}
       RF_STANDARD_USER_PREFLIGHT_0111: ${{ inputs.observe_0111_standard_user_preflight }}
       RF_STANDARD_USER_LOCALE_LOADER_PROBE_0111: ${{ inputs.observe_0111_locale_loader_probe }}
+      RF_COMPOSITE_LAYOUT_PROBE_0111: ${{ inputs.observe_0111_composite_layout_probe }}
       RF_EXPECTED_RECIPE_SHA: ${{ inputs.expected_recipe_sha }}
       RF_EXPECTED_RECIPE_TREE: ${{ inputs.expected_recipe_tree }}
     steps:
@@ -115,6 +121,8 @@ jobs:
           if ($env:RF_SOURCE_COMPILE_DIAGNOSTIC_0111 -eq 'true' -and ($env:RF_STANDARD_USER_NATIVE_0111 -ne 'false' -or $env:RF_STANDARD_USER_CPWL_0111 -ne 'false' -or $env:RF_NATIVE_0111 -ne 'false' -or $env:RF_NATIVE_HOST_0111 -ne 'false' -or $env:RF_NATIVE_BASELINE_0111 -ne 'false' -or $env:RF_LINK_FORMAT_FIXTURE_0111 -ne 'false')) { throw 'Separate source compile diagnostic only' }
           if ($env:RF_STANDARD_USER_LOCALE_LOADER_PROBE_0111 -notin @("true","false")) { throw "Invalid locale loader mode" }
           if ($env:RF_STANDARD_USER_LOCALE_LOADER_PROBE_0111 -eq "true" -and ($env:RF_STANDARD_USER_NATIVE_0111 -ne "false" -or $env:RF_STANDARD_USER_CPWL_0111 -ne "false" -or $env:RF_STANDARD_USER_PREFLIGHT_0111 -ne "false" -or $env:RF_NATIVE_0111 -ne "false" -or $env:RF_NATIVE_HOST_0111 -ne "false" -or $env:RF_NATIVE_BASELINE_0111 -ne "false" -or $env:RF_LINK_FORMAT_FIXTURE_0111 -ne "false" -or $env:RF_SOURCE_COMPILE_DIAGNOSTIC_0111 -ne "false")) { throw "Separate locale loader only" }
+          if ($env:RF_COMPOSITE_LAYOUT_PROBE_0111 -notin @("true","false")) { throw "Invalid composite layout probe mode" }
+          if ($env:RF_COMPOSITE_LAYOUT_PROBE_0111 -eq "true" -and ($env:RF_STANDARD_USER_NATIVE_0111 -ne "false" -or $env:RF_STANDARD_USER_LOCALE_LOADER_PROBE_0111 -ne "false" -or $env:RF_STANDARD_USER_CPWL_0111 -ne "false" -or $env:RF_STANDARD_USER_PREFLIGHT_0111 -ne "false" -or $env:RF_NATIVE_0111 -ne "false" -or $env:RF_NATIVE_HOST_0111 -ne "false" -or $env:RF_NATIVE_BASELINE_0111 -ne "false" -or $env:RF_LINK_FORMAT_FIXTURE_0111 -ne "false" -or $env:RF_SOURCE_COMPILE_DIAGNOSTIC_0111 -ne "false")) { throw "Separate composite layout probe only" }
           $head = git rev-parse HEAD
           if ($LASTEXITCODE -ne 0 -or $head -cne $env:GITHUB_SHA -or $head -cne $env:RF_EXPECTED_RECIPE_SHA) { throw 'Recipe head differs' }
           $tree = git rev-parse 'HEAD^{tree}'
@@ -171,7 +179,7 @@ jobs:
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           python -B rillframe-dist/test-windows-0111-link-format-fixture.py
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          python -B -c "import runpy,os; o=runpy.run_path('rillframe-dist/observe-windows-0111-producer.py'); o['attest_source_paths'](); None if any(os.environ.get(k)=='true' for k in ('RF_LINK_FORMAT_FIXTURE_0111','RF_SOURCE_COMPILE_DIAGNOSTIC_0111','RF_STANDARD_USER_LOCALE_LOADER_PROBE_0111')) else (o['standard_preflight']() if os.environ.get('RF_STANDARD_USER_CPWL_0111')=='true' else (o['native_preflight'](),o['baseline_only_preflight']()))"
+          python -B -c "import runpy,os; o=runpy.run_path('rillframe-dist/observe-windows-0111-producer.py'); o['attest_source_paths'](); None if any(os.environ.get(k)=='true' for k in ('RF_LINK_FORMAT_FIXTURE_0111','RF_SOURCE_COMPILE_DIAGNOSTIC_0111','RF_STANDARD_USER_LOCALE_LOADER_PROBE_0111','RF_COMPOSITE_LAYOUT_PROBE_0111')) else (o['standard_preflight']() if os.environ.get('RF_STANDARD_USER_CPWL_0111')=='true' else (o['native_preflight'](),o['baseline_only_preflight']()))"
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           if ($env:RF_SOURCE_COMPILE_DIAGNOSTIC_0111 -eq 'true') {
             python -I -S -B -c "import os,runpy; runpy.run_path('rillframe-dist/windows-0111-source-compile-diagnostic.py')['require_admission'](os.environ)"
@@ -181,6 +189,23 @@ jobs:
             python -I -S -B -c "import os,runpy; runpy.run_path('rillframe-dist/windows-0111-source-locale-loader-probe.py')['require_admission'](os.environ)"
             if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           }
+          if ($env:RF_COMPOSITE_LAYOUT_PROBE_0111 -eq "true") {
+            python -I -S -B -c "import os,runpy; runpy.run_path('rillframe-dist/windows-0111-source-first-composite.py')['require_probe_external'](os.environ)"
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          }
+      - name: Separate exact composite layout claim diagnostic only
+        if: inputs.observe_0111_composite_layout_probe
+        timeout-minutes: 8
+        id: composite_layout_probe
+        run: python -I -S -B rillframe-dist/windows-0111-standard-user-native-caller.py composite-probe
+      - name: Upload sanitized composite layout claim diagnostic only
+        if: always() && inputs.observe_0111_composite_layout_probe && steps.composite_layout_probe.outputs.layout_evidence_ready == 'true' && steps.composite_layout_probe.outputs.run_id == github.run_id
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+        with:
+          name: nsh-windows-0111-composite-layout-probe-only
+          path: ${{ runner.temp }}/nsh-0111-composite-layout-probe-${{ github.run_id }}/layout-probe.json
+          if-no-files-found: error
+          retention-days: 7
       - name: Separate exact CPWL system locale loader only
         if: inputs.observe_0111_locale_loader_probe
         id: locale_loader
@@ -234,14 +259,14 @@ jobs:
           if-no-files-found: error
           retention-days: 7
       - uses: actions-rust-lang/setup-rust-toolchain@a188e68d0fd2bd36ad51dccb2b07ba6e75105f30
-        if: '!inputs.observe_0111_standard_user_preflight && !inputs.observe_0111_standard_user_cpwl && !inputs.observe_0111_link_format_fixture && !inputs.observe_0111_locale_loader_probe'
+        if: '!inputs.observe_0111_standard_user_preflight && !inputs.observe_0111_standard_user_cpwl && !inputs.observe_0111_link_format_fixture && !inputs.observe_0111_locale_loader_probe && !inputs.observe_0111_composite_layout_probe'
         with:
           toolchain: 1.99.1-x86_64-pc-windows-msvc
           cache: false
           override: false
           build-warnings: ''
       - name: Use exact compiler
-        if: '!inputs.observe_0111_standard_user_preflight && !inputs.observe_0111_standard_user_cpwl && !inputs.observe_0111_link_format_fixture && !inputs.observe_0111_locale_loader_probe'
+        if: '!inputs.observe_0111_standard_user_preflight && !inputs.observe_0111_standard_user_cpwl && !inputs.observe_0111_link_format_fixture && !inputs.observe_0111_locale_loader_probe && !inputs.observe_0111_composite_layout_probe'
         shell: pwsh
         run: |
           $rustc = rustup which rustc
@@ -274,7 +299,7 @@ jobs:
           if-no-files-found: error
           retention-days: 7
       - name: Observe locked graph, same-source CLI and Windows DLL/ABI evidence
-        if: '!inputs.observe_0111_native_host && !inputs.observe_0111_standard_user_preflight && !inputs.observe_0111_standard_user_cpwl && !inputs.observe_0111_link_format_fixture && !inputs.observe_0111_source_compile_diagnostic && !inputs.observe_0111_locale_loader_probe'
+        if: '!inputs.observe_0111_native_host && !inputs.observe_0111_standard_user_preflight && !inputs.observe_0111_standard_user_cpwl && !inputs.observe_0111_link_format_fixture && !inputs.observe_0111_source_compile_diagnostic && !inputs.observe_0111_locale_loader_probe && !inputs.observe_0111_composite_layout_probe'
         id: observe
         env:
           RF_STANDARD_LAYOUT_OUTCOME: ${{ steps.native_layout.outcome }}

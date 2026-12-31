@@ -48,7 +48,7 @@ def layout_pins():
 def layout_extra_source_names():
     locale=os.environ.get("RF_STANDARD_USER_LOCALE_LOADER_PROBE_0111")=="true"
     composite=os.environ.get("RF_STANDARD_USER_NATIVE_0111")=="true" and (not locale or os.environ.get("RF_EXACT_SOURCE_FIRST_LAYOUT_0111")=="true")
-    return EXTRA_SOURCE_NAMES+(("windows-0111-source-locale-loader-probe.py",) if locale or composite else ())+(("windows-0111-source-first-composite.py","windows-0111-locale-loader-actual-pass-52885954049.json","windows-0111-locale-loader-official-witness-52885954049.json") if composite else ())
+    return EXTRA_SOURCE_NAMES+(("windows-0111-source-locale-loader-probe.py",) if locale or composite else ())+(("windows-0111-source-first-composite.py","windows-0111-locale-loader-actual-pass-52885954049.json","windows-0111-locale-loader-official-witness-52885954049.json","windows-0111-composite-layout-actual-nonpass-52892490624.json") if composite else ())
 def layout_source_names():
     old=runtime()["source_inventory_names"]();extra=layout_extra_source_names()
     need(not set(old)&set(extra))
@@ -96,7 +96,7 @@ def preload_fixture_source():
     import argparse
     parser=argparse.ArgumentParser(add_help=False);parser.add_argument("fixture");need(parser.parse_args(["generic"]).fixture=="generic")
 def execute_foreign_fixture(case,candidate,bundle,module,expected_handle,claim):
-    need(os.environ.get("RF_STANDARD_USER_LOCALE_LOADER_PROBE_0111","false")=="false")
+    need(os.environ.get("RF_STANDARD_USER_LOCALE_LOADER_PROBE_0111","false")=="false" and os.environ.get("RF_COMPOSITE_LAYOUT_PROBE_0111","false")=="false")
     require_admission()
     need(case==claim["case"] and case in CASES and type(expected_handle) is int and expected_handle>0 and module._handle==expected_handle and Path(module._name)==candidate)
     output=U["BoundedFixtureText"]();err=U["BoundedFixtureText"]()
@@ -165,7 +165,7 @@ def validate_ordinary_stage_proof(row):
     return row
 
 def actual_ordinary_stage_access(api,token,work,expected_files,stack):
-    need(os.environ.get("RF_STANDARD_USER_LOCALE_LOADER_PROBE_0111","false")=="false")
+    need(os.environ.get("RF_STANDARD_USER_LOCALE_LOADER_PROBE_0111","false")=="false" and os.environ.get("RF_COMPOSITE_LAYOUT_PROBE_0111","false")=="false")
     require_admission();rt=runtime();R=runpy.run_path(str(HERE/"windows-0111-restricted-access-observation.py"));probe=U["StartupAPIs"](api,R)
     paths=stage_file_paths(U["canonical"](work));need(set(expected_files)==OWNED_FILES and 0<len(work.parents)<=16)
     paths.update({"external-parent-"+str(i):p for i,p in enumerate(work.parents)})
@@ -201,7 +201,7 @@ def actual_ordinary_stage_access(api,token,work,expected_files,stack):
     return before,observation
 
 def foreign_intent(plan,expected,case,work,source_observation_sha):
-    need(os.environ.get("RF_STANDARD_USER_LOCALE_LOADER_PROBE_0111","false")=="false")
+    need(os.environ.get("RF_STANDARD_USER_LOCALE_LOADER_PROBE_0111","false")=="false" and os.environ.get("RF_COMPOSITE_LAYOUT_PROBE_0111","false")=="false")
     need(G["exact"](expected,"recipeHead recipeTree runId nonce policySha256") and case in CASES and plan["status"]=="NOT_ADMITTED" and G["digest"](source_observation_sha))
     current=plan["currentSameRun"];candidate=current["candidatePlan"]
     require_current_map(candidate)
@@ -215,7 +215,7 @@ def bind_foreign_claim(intent,expected,harmless,manifest,root_identity,module_sh
     return {"harmlessClaim":harmless,"nativeClaim":body}
 @contextmanager
 def held_foreign_stage(api,probe,resources,work,parent,user,token,intent,manifest):
-    need(os.environ.get("RF_STANDARD_USER_LOCALE_LOADER_PROBE_0111","false")=="false")
+    need(os.environ.get("RF_STANDARD_USER_LOCALE_LOADER_PROBE_0111","false")=="false" and os.environ.get("RF_COMPOSITE_LAYOUT_PROBE_0111","false")=="false")
     require_admission()
     # Exact independent new stage, no mutation of toolcache, source build or
     # standard harmless runtime. Every byte comes from a held source file.
@@ -250,7 +250,7 @@ def held_foreign_stage(api,probe,resources,work,parent,user,token,intent,manifes
             resources.no_launch_if_fresh();resources.child_closed()
             sources.close();destination.close();stage.clean()
 def actual_foreign_case(claim,expected,plan,work,baseline_proof,manifest,api):
-    need(os.environ.get("RF_STANDARD_USER_LOCALE_LOADER_PROBE_0111","false")=="false")
+    need(os.environ.get("RF_STANDARD_USER_LOCALE_LOADER_PROBE_0111","false")=="false" and os.environ.get("RF_COMPOSITE_LAYOUT_PROBE_0111","false")=="false")
     """Future exact standard-user child. Admission hardfalse before APIs.
     No restricted-generation policy or caller-supplied module handle.
     """

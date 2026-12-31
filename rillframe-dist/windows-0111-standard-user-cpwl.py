@@ -174,7 +174,7 @@ FLAGS=("ledgerStarted","jobCreated","processCreated","processHandlePresent","thr
 class Trace:
     def __init__(self):
         self.row={**dict.fromkeys(FLAGS,False),**dict.fromkeys(("rootExit","totalProcesses","activeProcesses"),None)}
-        self.phase="admission";self.errorCode=None;self.first=None;self.rollback=None;self.childDiagnostic=None;self.childCapture=None;self.memberDiagnostic=None;self.entryDiagnostic=None;self.localeCapture=None
+        self.phase="admission";self.errorCode=None;self.first=None;self.rollback=None;self.childDiagnostic=None;self.childCapture=None;self.memberDiagnostic=None;self.entryDiagnostic=None;self.localeCapture=None;self.directClaim=None
     def begin(self,phase):need(phase in PHASES);self.phase=phase;self.errorCode=None
     def error(self,error):
         if type(error) is int and 0<error<=0xffffffff:self.errorCode=error
@@ -222,6 +222,7 @@ def validate_trace(row):
 
 def run_cpwl(ledger,api,stage,credential,name,identity,old,privileges,desktop,profile,temp,work,claim,policy,parent,trace,userenv_observation=None,*,native_layout=False,native_intent=None):
     need(type(native_layout) is bool and (native_intent is None or native_layout))
+    if os.environ.get("RF_COMPOSITE_LAYOUT_PROBE_0111","false")=="true":need(native_layout and native_intent is None)
     if native_layout:runpy.run_path(str(HERE/"windows-0111-standard-user-native-runtime.py"))["require_admission"]()
     require_admission()
     runpy.run_path(str(HERE/"windows-0111-standard-user-cpwl-userenv.py"))["require_reviewed"](userenv_observation)
@@ -247,6 +248,7 @@ def _run_cpwl(ledger,api,stage,credential,name,identity,old,privileges,desktop,p
     env=J["child_environment"](os.environ,U["canonical"](a.system_root()).parent,U["canonical"](profile),U["canonical"](temp))
     if locale:env["RF_STANDARD_USER_LOCALE_LOADER_PROBE_0111"]="true"
     if composite:env["RF_EXACT_SOURCE_FIRST_LAYOUT_0111"]="true"
+    if os.environ.get("RF_COMPOSITE_LAYOUT_PROBE_0111","false")=="true":need(composite);env["RF_COMPOSITE_LAYOUT_PROBE_0111"]="true"
     cmd=C.create_unicode_buffer(subprocess.list2cmdline([str(exe),"-I","-S","-B",str(entry),*(["locale" if locale else "foreign" if native_intent else "baseline"] if native_layout else []),claim["nonce"]]))
     envbuf=C.create_unicode_buffer("\0".join(f"{k}={v}" for k,v in sorted(env.items(),key=lambda r:r[0].casefold()))+"\0\0")
     k=C.WinDLL("kernel32.dll",winmode=0x800,use_last_error=True);adv=C.WinDLL("advapi32.dll",winmode=0x800,use_last_error=True);bind=A["bind"]
@@ -309,10 +311,12 @@ def _run_cpwl(ledger,api,stage,credential,name,identity,old,privileges,desktop,p
         direct_recheck=None
         if composite:
             F=runpy.run_path(str(HERE/"windows-0111-source-first-composite.py"))
-            F["require"](os.environ,internal=True)
-            direct_primary=H();need(api.open_token(proc,0x8|0x2,C.byref(direct_primary)) and direct_primary.value);stack.callback(lambda:need(close(direct_primary)))
-            need(api.token_row(direct_primary,identity,privileges,old["sessionId"])==actual)
-            direct_recheck=F["held_direct"](a,direct_primary,actual,stack)
+            trace.directClaim=F["claim_diagnostic"]();F["mark_claim"](trace.directClaim,"direct-admission");F["require"](os.environ,internal=True)
+            F["mark_claim"](trace.directClaim,"primary-open");direct_primary=H();C.set_last_error(0);ok=api.open_token(proc,0x8|0x2,C.byref(direct_primary))
+            if not ok:F["note_claim_error"](trace.directClaim,C.get_last_error()&0xffffffff)
+            need(ok and direct_primary.value);stack.callback(lambda:need(close(direct_primary)))
+            F["mark_claim"](trace.directClaim,"primary-token-recheck");need(api.token_row(direct_primary,identity,privileges,old["sessionId"])==actual)
+            direct_recheck=F["held_direct"](a,direct_primary,actual,stack,trace.directClaim)
         if native_intent is not None:
             N=runpy.run_path(str(HERE/"windows-0111-standard-user-native-runtime.py"));intent,expected,module_sha=native_intent
             # Only the actual still-suspended CPWL process token, never the
@@ -322,8 +326,11 @@ def _run_cpwl(ledger,api,stage,credential,name,identity,old,privileges,desktop,p
             cp=intent["plan"]["currentSameRun"]["candidatePlan"];files={"candidate-file":cp["dll"]["sha256"],"bundle-file":cp["fixtures"]["generic"]["sha256"],"plan-file":sha(G["canonical"](intent["plan"])),"source-observation-file":intent["sourceObservationSha256"]}
             access_proof,access_recheck=N["actual_ordinary_stage_access"](a,primary,work,files,stack)
             bound=N["bind_foreign_claim"](intent,expected,bound,manifest,sha(G["canonical"]([int(pi.pid),str(pb)])),module_sha,sha(G["canonical"](access_proof)))
+        if composite:F["mark_claim"](trace.directClaim,"claim-write")
         claim_raw=cap.bind_claim(bound)
+        if composite:F["mark_claim"](trace.directClaim,"root-recheck")
         verify_identity(pi,pb,tb,actual)
+        if composite:F["mark_claim"](trace.directClaim,"ready-to-resume");trace.directClaim["readyToResume"]=True
         trace.begin("resume");need(resume(thread)==1);trace.row["resumed"]=True
         trace.begin("capture");capture_started=time.monotonic();deadline=capture_started+DEADLINE
         if locale:trace.localeCapture=L["capture_start"](sha(G["canonical"]([int(pi.pid),str(pb)])))
@@ -373,9 +380,12 @@ def _run_cpwl(ledger,api,stage,credential,name,identity,old,privileges,desktop,p
         result={"actualChildToken":actual,"childProof":proof,"fileCapture":receipt,"memberDiagnostic":trace.memberDiagnostic,"job":{"rootIdentitySha256":sha(G["canonical"]([int(pi.pid),str(pb)])),"executableSha256":eh[2],"assignedBeforeResume":True,"rootExit":0,"totalProcesses":2,"activeProcesses":0,"naturalDrain":True,"timeout":False,"forcedTermination":False}}
         if locale:result["localeLoader"]=locale_row["localeLoader"]
         if composite:
+            F["mark_claim"](trace.directClaim,"post-drain-token",round="post")
             need(api.token_row(direct_primary,identity,privileges,old["sessionId"])==actual and direct_recheck is not None);result["sourceDirectSystemProof"]=direct_recheck()
+            F["mark_claim"](trace.directClaim,"complete",round="post");trace.directClaim["postDrainRechecked"]=True
         if foreign is not None:result["typedForeign"]={"claim":bound["nativeClaim"],"result":foreign,"ordinaryStageAccess":access_proof,"ordinaryStagePostDrainVerified":True}
     except Exception as problem:
+        if trace.directClaim is not None and (trace.phase=="claim-bind" or trace.phase=="result" and trace.directClaim["round"]=="post"):F["fail_claim"](trace.directClaim,problem)
         trace.capture(problem)
         if trace.localeCapture is not None:L["capture_failure"](trace.localeCapture,problem,time.monotonic()-capture_started,trace.errorCode)
         raise
@@ -480,6 +490,7 @@ def failure_detail(details,problem):
     return validate_detail(row)
 def run_preflight(policy,expected,*,native_layout=False,native_intent=None):
     need(type(native_layout) is bool and (native_intent is None or native_layout))
+    if os.environ.get("RF_COMPOSITE_LAYOUT_PROBE_0111","false")=="true":need(native_layout and native_intent is None)
     if native_layout:runpy.run_path(str(HERE/"windows-0111-standard-user-native-runtime.py"))["require_admission"]()
     reviewed=require_admission()
     if native_layout:
@@ -496,10 +507,12 @@ def run_preflight(policy,expected,*,native_layout=False,native_intent=None):
         diagnostic=cpwl_trace.localeCapture
         if diagnostic is not None and diagnostic["firstFailure"] is not None:diagnostic=runpy.run_path(str(HERE/"windows-0111-source-locale-loader-probe.py"))["finish_capture_diagnostic"](diagnostic)
         else:diagnostic=None
-        raise PreflightFailure(cpwl_trace.report(),failure_detail(details,problem),diagnostic) from None
+        direct=cpwl_trace.directClaim
+        if direct is not None:direct=runpy.run_path(str(HERE/"windows-0111-source-first-composite.py"))["validate_claim_diagnostic"](direct)
+        raise PreflightFailure(cpwl_trace.report(),failure_detail(details,problem),diagnostic,direct) from None
 class PreflightFailure(Exception):
-    def __init__(self,diagnostic,detail=None,locale_capture=None):
-        self.diagnostic=validate_trace(diagnostic);self.localeCapture=locale_capture
+    def __init__(self,diagnostic,detail=None,locale_capture=None,direct_claim=None):
+        self.diagnostic=validate_trace(diagnostic);self.localeCapture=locale_capture;self.directClaim=direct_claim
         self.detail=validate_detail(detail if detail is not None else dict.fromkeys(("ownerDiagnostic","materialDiagnostic","profileDiagnostic","uiDiagnostic","membershipProvisioning","userenvObservation"),None))
         super().__init__("STANDARD_USER_CPWL_NONPASS")
 def defer_exact_failed_root(problem,cpwl_trace,resources,owner_trace,credential):

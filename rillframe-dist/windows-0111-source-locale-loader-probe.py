@@ -26,6 +26,9 @@ def policy():
 def require_admission(env,*,internal=False):
     need(POLICY_SHA256 is not None and sha(canonical(policy()))==POLICY_SHA256)
     need(type(internal) is bool and env.get(MODE)=="true" and env.get("RF_STANDARD_USER_NATIVE_0111","false")==("true" if internal else "false") and all(env.get(k,"false")=="false" for k in ("RF_NATIVE_0111","RF_NATIVE_HOST_0111","RF_NATIVE_BASELINE_0111","RF_STANDARD_USER_PREFLIGHT_0111","RF_STANDARD_USER_CPWL_0111","RF_LINK_FORMAT_FIXTURE_0111","RF_SOURCE_COMPILE_DIAGNOSTIC_0111")))
+    if env.get("RF_COMPOSITE_LAYOUT_PROBE_0111","false")=="true":
+        need(internal and env.get("RF_EXACT_SOURCE_FIRST_LAYOUT_0111")=="true")
+        runpy.run_path(str(HERE/"windows-0111-source-first-composite.py"))["require"](env,internal=True)
     G["require_context"]({**env,"RF_STANDARD_USER_NATIVE_0111":"true"})
 def material(raw,current,env):
     require_admission(env,internal=True)

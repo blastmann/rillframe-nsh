@@ -33,21 +33,34 @@ def workflow_output(runner,values):
     out=C["ordinary"](Path(os.environ["GITHUB_OUTPUT"]),False);need(out.is_relative_to(runner) and out.parent.name=="_runner_file_commands")
     with out.open("a",encoding="ascii",newline="\n") as f:
         for k,v in values.items():f.write(k+"="+str(v)+"\n")
-def baseline():
-    need(os.environ.get("RF_STANDARD_USER_LOCALE_LOADER_PROBE_0111","false")=="false")
+def baseline(*,probe=False):
+    need(type(probe) is bool and probe is (os.environ.get("RF_COMPOSITE_LAYOUT_PROBE_0111","false")=="true") and os.environ.get("RF_STANDARD_USER_LOCALE_LOADER_PROBE_0111","false")=="false")
     observer,base,runner=identity();policy=G["require_native_admission"](os.environ);scope=expected(base,policy)
-    dest=runner/f"nsh-0111-standard-native-layout-{base['runId']}";need(not dest.exists() and not (runner/"nsh-desktop-cargo").exists() and not (runner/f"nsh-0111-producer-{base['runId']}").exists());dest.mkdir(exist_ok=False)
+    dest=runner/(f"nsh-0111-composite-layout-probe-{base['runId']}" if probe else f"nsh-0111-standard-native-layout-{base['runId']}");need(not dest.exists() and not (runner/"nsh-desktop-cargo").exists() and not (runner/f"nsh-0111-producer-{base['runId']}").exists());dest.mkdir(exist_ok=False)
+    F=runpy.run_path(str(HERE/"windows-0111-source-first-composite.py"));direct_diagnostic=locale_diagnostic=None
     try:
-        F=runpy.run_path(str(HERE/"windows-0111-source-first-composite.py"))
         with F["locale_context"]():row=P["run_preflight"](effective_policy(policy,base["recipeHead"]),scope,native_layout=True)
         F["validate_layout"](row,scope)
         N["validate_collision_free_baseline"](row["runtimeManifest"]["modules"],row["childProof"]["moduleSubset"])
         observer["attest_source_paths"]();need(not (runner/"nsh-desktop-cargo").exists() and not (runner/("rf-standard-preflight-"+scope["nonce"])).exists());status=0
     except Exception as problem:
         row=P["failure"](scope,problem);status=2
-    digest=save(dest/"native-layout.json",row);workflow_output(runner,{"layout_evidence_ready":"true","run_id":base["runId"],"layout_receipt_sha":digest})
+        if type(problem) is P["PreflightFailure"]:
+            if problem.directClaim is not None:direct_diagnostic=F["validate_claim_diagnostic"](problem.directClaim)
+            if problem.localeCapture is not None:locale_diagnostic=runpy.run_path(str(HERE/"windows-0111-source-locale-loader-probe.py"))["validate_capture_diagnostic"](problem.localeCapture)
+    if probe or status!=0:
+        report={"schema":1,"scope":"EXACT_COMPOSITE_LAYOUT_PROBE_ONLY" if probe else "EXACT_COMPOSITE_LAYOUT_NONPASS_ONLY","status":"PENDING_EXTERNAL_CALLER" if status==0 else "NONPASS","recipe":base,"probePolicySha256":F["PROBE_POLICY_SHA256"] if probe else None,"owned":row,"directClaimDiagnostic":direct_diagnostic,"localeCaptureDiagnostic":locale_diagnostic,"externalCallerVerified":False,"cargoInvoked":False,"candidateLoaded":False,"nativeProductAuthorized":False,"releaseAuthorized":False,"retentionAuthorized":False}
+        F["validate_layout_report"](report,scope)
+        row=report
+    digest=save(dest/("layout-probe.json" if probe else "native-layout.json"),row);workflow_output(runner,{"layout_evidence_ready":"true","run_id":base["runId"],"layout_receipt_sha":digest})
     return status
+def composite_probe_only():
+    F=runpy.run_path(str(HERE/"windows-0111-source-first-composite.py"));F["require_probe_external"](os.environ)
+    os.environ["RF_STANDARD_USER_NATIVE_0111"]="true"
+    try:return baseline(probe=True)
+    finally:os.environ["RF_STANDARD_USER_NATIVE_0111"]="false"
 def locale_only():
+    need(os.environ.get("RF_COMPOSITE_LAYOUT_PROBE_0111","false")=="false")
     L=runpy.run_path(str(HERE/"windows-0111-source-locale-loader-probe.py"));L["require_admission"](os.environ)
     # Internal native-layout context only in this process and exact child.
     # The workflow's full-native input remains false, no product fallthrough.
@@ -79,7 +92,7 @@ def layout_step(base,runner,env):
     step={**base,"runAttempt":1,"jobName":"observe-windows-0111-producer","stepName":"Separate current CPWL native-layout preflight","outcome":"success","receiptSha256":sha(raw)}
     return raw,step
 def foreign_series():
-    need(os.environ.get("RF_STANDARD_USER_LOCALE_LOADER_PROBE_0111","false")=="false")
+    need(os.environ.get("RF_STANDARD_USER_LOCALE_LOADER_PROBE_0111","false")=="false" and os.environ.get("RF_COMPOSITE_LAYOUT_PROBE_0111","false")=="false")
     observer,base,runner=identity();policy=G["require_native_admission"](os.environ);raw,step=layout_step(base,runner,os.environ)
     # Only the one same-job producer work root and canonical plan; no arbitrary
     # path or untrusted user argument is accepted. The caller later requires
@@ -114,9 +127,10 @@ def foreign_series():
     return 0 if pending["status"]=="PENDING_EXTERNAL_CALLER" else 2
 if __name__=="__main__":
     try:
-        need(len(sys.argv)==2 and sys.argv[1] in ("baseline","foreign","locale"))
+        need(len(sys.argv)==2 and sys.argv[1] in ("baseline","foreign","locale","composite-probe"))
         if sys.argv[1]=="locale":code=locale_only()
+        elif sys.argv[1]=="composite-probe":code=composite_probe_only()
         else:
-            need(os.environ.get("RF_STANDARD_USER_LOCALE_LOADER_PROBE_0111","false")=="false");N["require_admission"]();code=baseline() if sys.argv[1]=="baseline" else foreign_series()
+            need(os.environ.get("RF_STANDARD_USER_LOCALE_LOADER_PROBE_0111","false")=="false" and os.environ.get("RF_COMPOSITE_LAYOUT_PROBE_0111","false")=="false");N["require_admission"]();code=baseline() if sys.argv[1]=="baseline" else foreign_series()
     except Exception:code=2;print("STANDARD_USER_NATIVE_NOT_ADMITTED_OR_NONPASS")
     raise SystemExit(code)

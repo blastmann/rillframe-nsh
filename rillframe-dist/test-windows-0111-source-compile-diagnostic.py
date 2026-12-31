@@ -19,8 +19,8 @@ class Tests(unittest.TestCase):
         with self.assertRaises(ValueError):O["dispatch_options"]({D["MODE"]:"true"})
     def test_descriptor_activation_exact_isolated_only(self):
         self.assertEqual(D["POLICY_SHA256"],D["sha"](D["canonical"](D["policy"]())))
-        self.assertEqual(D["SOURCE_FIRST_POLICY_SHA256"],D["sha"](D["canonical"](D["source_first_policy"]())))
-        D["require_source_first_pins"](D["source_first_policy"]())
+        self.assertIsNone(D["SOURCE_FIRST_POLICY_SHA256"])
+        with self.assertRaises(ValueError):D["require_source_first_pins"](D["source_first_policy"]())
         with self.assertRaises(ValueError):D["require_source_first_admission"]({"RF_STANDARD_USER_NATIVE_0111":"true"})
     def test_command_scope(self):
         p=D["policy"]()
@@ -303,7 +303,7 @@ class Tests(unittest.TestCase):
         for key in ("tablesDisjoint","namesDisjointFromTables"):
             altered=copy.deepcopy(proof);altered[key]=False
             with self.assertRaises(ValueError):A["projection"](diag,altered)
-        self.assertEqual(A["POLICY_SHA256"],A["sha"](A["canonical"](A["policy"]())))
+        self.assertIsNone(A["POLICY_SHA256"])
         with self.assertRaises(ValueError):A["current_proof"](b"",[],"0"*64)
     def test_dormant_locale_loader_exact_reference_only(self):
         L=runpy.run_path(str(H/"windows-0111-source-locale-loader-probe.py"))
@@ -404,7 +404,7 @@ class Tests(unittest.TestCase):
 
     def test_composite_retains_exact_prior_and_exclusive_dormant_gate(self):
         F=runpy.run_path(str(H/"windows-0111-source-first-composite.py"));G=runpy.run_path(str(H/"windows-0111-standard-user-contract.py"))
-        self.assertEqual(F["POLICY_SHA256"],F["sha"](F["canonical"](F["policy"]())))
+        self.assertIsNone(F["POLICY_SHA256"]);self.assertIsNone(F["PROBE_POLICY_SHA256"])
         self.assertEqual(F["policy"]()["historicalLocaleRawSha256"],F["LOCALE_PRIOR_SHA"])
         env={"GITHUB_ACTIONS":"true","RUNNER_ENVIRONMENT":"github-hosted","RUNNER_OS":"Windows","GITHUB_REPOSITORY":O["REPO"],"GITHUB_REF":O["COMBINED_REF"],"GITHUB_WORKFLOW_REF":O["REPO"]+"/"+O["WORKFLOW"]+"@"+O["COMBINED_REF"],"GITHUB_EVENT_NAME":"workflow_dispatch","GITHUB_RUN_ATTEMPT":"1","GITHUB_SHA":"a"*40,"RF_EXPECTED_RECIPE_SHA":"a"*40,"RF_EXPECTED_RECIPE_TREE":"b"*40,"GITHUB_RUN_ID":"123",F["MODE"]:"true",**{k:"false" for k in F["OTHERS"]}}
         with patch.dict(F["require"].__globals__,{"POLICY_SHA256":None}):
@@ -530,6 +530,50 @@ class Tests(unittest.TestCase):
         with patch.dict(V["capture_source_runtime_proof"].__globals__,{"source_route":lambda *a:events.append("route") or exe}),patch.object(runpy,"run_path",side_effect=scoped),patch.object(ctypes,"WinDLL",side_effect=mocked_api,create=True):
             with self.assertRaisesRegex(AssertionError,"intentional API boundary"):V["capture_source_runtime_proof"]([str(exe)],exe.parent,{},timeout=180,root_observer=lambda *_:None,source_meta=meta)
         self.assertEqual(events,["route","held","first API","released"])
+
+    def test_claim_diagnostic_exact_prior_and_first_subphase(self):
+        F=runpy.run_path(str(H/"windows-0111-source-first-composite.py"));raw=(H/F["CLAIM_NONPASS"]).read_bytes();self.assertEqual(F["sha"](raw),F["CLAIM_NONPASS_SHA"])
+        prior=json.loads(raw);P=runpy.run_path(str(H/"windows-0111-standard-user-cpwl.py"));scope={k:prior[k] for k in ("recipeHead","recipeTree","runId","nonce","policySha256")};self.assertEqual(P["validate_failure"](prior,scope),prior)
+        self.assertFalse(prior["jobDiagnostic"]["resumed"]);self.assertFalse(prior["accountCleanupVerified"]);self.assertTrue(prior["jobDiagnostic"]["cleanupDrainVerified"])
+        d=F["claim_diagnostic"]();F["mark_claim"](d,"primary-open");F["note_claim_error"](d,5);F["fail_claim"](d,ValueError("secret path ignored"))
+        first={"phase":"primary-open","role":None,"round":"pre","kind":"VALIDATION","apiStage":None,"win32Error":5}
+        self.assertEqual(d["firstFailure"],first)
+        F["mark_claim"](d,"file-close","oleacc.dll");F["fail_claim"](d,RuntimeError("cleanup detail ignored"));self.assertEqual(d["firstFailure"],first);self.assertNotIn(b"secret",F["canonical"](d));self.assertEqual(F["validate_claim_diagnostic"](d),d)
+        e=F["claim_diagnostic"]();F["mark_claim"](e,"effective-access","propsys.dll");e["rows"]["propsys.dll"].update(accessCheckApiSuccess=True,accessStatus=True,maximumAllowedMappedAccess=0x1301bf);F["fail_claim"](e,ValueError("not readonly"))
+        self.assertEqual(F["validate_claim_diagnostic"](e)["firstFailure"]["role"],"propsys.dll")
+        for bad in ({**e,"authority":True},{**e,"phase":"private path"},{**e,"firstFailure":{**e["firstFailure"],"role":"arbitrary.dll"}},{**e,"rows":{**e["rows"],"propsys.dll":{**e["rows"]["propsys.dll"],"observedSha256":"arbitrary path"}}}):
+            with self.assertRaises(ValueError):F["validate_claim_diagnostic"](bad)
+    def test_composite_probe_only_dormant_and_exclusive(self):
+        F=runpy.run_path(str(H/"windows-0111-source-first-composite.py"));G=runpy.run_path(str(H/"windows-0111-standard-user-contract.py"))
+        env={"GITHUB_ACTIONS":"true","RUNNER_ENVIRONMENT":"github-hosted","RUNNER_OS":"Windows","GITHUB_REPOSITORY":O["REPO"],"GITHUB_REF":O["COMBINED_REF"],"GITHUB_WORKFLOW_REF":O["REPO"]+"/"+O["WORKFLOW"]+"@"+O["COMBINED_REF"],"GITHUB_EVENT_NAME":"workflow_dispatch","GITHUB_RUN_ATTEMPT":"1","GITHUB_SHA":"a"*40,"RF_EXPECTED_RECIPE_SHA":"a"*40,"RF_EXPECTED_RECIPE_TREE":"b"*40,"GITHUB_RUN_ID":"123",F["MODE"]:"false",F["PROBE_MODE"]:"true",**{k:"false" for k in F["OTHERS"]}}
+        self.assertIsNone(F["PROBE_POLICY_SHA256"]);self.assertIsNone(F["POLICY_SHA256"])
+        with self.assertRaises(ValueError):F["require_probe_external"](env)
+        with patch.dict(F["require_probe_external"].__globals__,{"PROBE_POLICY_SHA256":F["sha"](F["canonical"](F["probe_policy"]()))}):
+            self.assertEqual(F["require_probe_external"](env),F["probe_policy"]())
+            for k in (*F["OTHERS"],F["MODE"],F["LOCALE"],F["INTERNAL"]):
+                with self.assertRaises(ValueError):F["require_probe_external"]({**env,k:"true"})
+            internal={**env,F["MODE"]:"true"}
+            F["require"](internal);F["require"]({**internal,F["LOCALE"]:"true",F["INTERNAL"]:"true"},internal=True)
+            with self.assertRaises(ValueError):F["require"]({**internal,F["PROBE_MODE"]:"false"})
+        with self.assertRaises(ValueError):O["dispatch_options"](env)
+        self.assertFalse(F["probe_policy"]()["cargoAuthorized"])
+        workflow=(H.parent/".github/workflows/rillframe-windows-desktop-release-r2.yml").read_text()
+        self.assertIn("observe_0111_composite_layout_probe:",workflow);self.assertIn("windows-0111-standard-user-native-caller.py composite-probe",workflow)
+        self.assertEqual(workflow.count("!inputs.observe_0111_composite_layout_probe"),3)
+        self.assertIn("nsh-0111-composite-layout-probe-",workflow)
+
+    def test_claim_probe_failure_report_never_relabels_cleanup(self):
+        F=runpy.run_path(str(H/"windows-0111-source-first-composite.py"));prior=json.loads((H/F["CLAIM_NONPASS"]).read_bytes());scope={k:prior[k] for k in ("recipeHead","recipeTree","runId","nonce","policySha256")}
+        # Synthetic finer diagnostic layered onto the historical broad failure
+        # only for pure validator test; never a claim of historical cause.
+        diag=F["claim_diagnostic"]();F["mark_claim"](diag,"primary-open");F["note_claim_error"](diag,5);F["fail_claim"](diag,ValueError("synthetic"))
+        pin=F["sha"](F["canonical"](F["probe_policy"]()))
+        row={"schema":1,"scope":"EXACT_COMPOSITE_LAYOUT_PROBE_ONLY","status":"NONPASS","recipe":{k:scope[k] for k in ("recipeHead","recipeTree","runId")},"probePolicySha256":pin,"owned":prior,"directClaimDiagnostic":diag,"localeCaptureDiagnostic":None,"externalCallerVerified":False,"cargoInvoked":False,"candidateLoaded":False,"nativeProductAuthorized":False,"releaseAuthorized":False,"retentionAuthorized":False}
+        with patch.dict(F["validate_layout_report"].__globals__,{"PROBE_POLICY_SHA256":pin}):
+            self.assertEqual(F["validate_layout_report"](row,scope),row);self.assertFalse(row["owned"]["accountCleanupVerified"])
+            for bad in ({**row,"candidateLoaded":True},{**row,"externalCallerVerified":True},{**row,"status":"PENDING_EXTERNAL_CALLER"},{**row,"directClaimDiagnostic":{**diag,"authority":True}}):
+                with self.assertRaises(ValueError):F["validate_layout_report"](bad,scope)
+        self.assertNotIn(b"synthetic",F["canonical"](row))
 
     def test_workflow(self):
         w=(H.parent/".github/workflows/rillframe-windows-desktop-release-r2.yml").read_text()

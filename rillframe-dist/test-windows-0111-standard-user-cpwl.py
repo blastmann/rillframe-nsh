@@ -95,17 +95,17 @@ class Tests(unittest.TestCase):
     def test_composite_staged_source_closure_no_actual_api(self):
         import subprocess,tempfile,sys
         F=runpy.run_path(str(HERE/"windows-0111-source-first-composite.py"));N=runpy.run_path(str(HERE/"windows-0111-standard-user-native-runtime.py"))
-        host={"RF_STANDARD_USER_PREFLIGHT_0111":"false","RF_STANDARD_USER_CPWL_0111":"false","RF_STANDARD_USER_NATIVE_0111":"true","RF_STANDARD_USER_LOCALE_LOADER_PROBE_0111":"true","RF_EXACT_SOURCE_FIRST_LAYOUT_0111":"true","RF_NATIVE_HOST_0111":"false","RF_NATIVE_0111":"false","RF_NATIVE_BASELINE_0111":"false","GITHUB_ACTIONS":"true","RUNNER_ENVIRONMENT":"github-hosted","RUNNER_OS":"Windows","GITHUB_REPOSITORY":G["REPO"],"GITHUB_EVENT_NAME":"workflow_dispatch","GITHUB_RUN_ATTEMPT":"1","GITHUB_REF":G["REF"],"GITHUB_WORKFLOW_REF":G["WORKFLOW"],"RF_EXPECTED_RECIPE_SHA":"d"*40,"GITHUB_SHA":"d"*40,"RF_EXPECTED_RECIPE_TREE":"e"*40,"GITHUB_RUN_ID":"123"}
+        host={"RF_STANDARD_USER_PREFLIGHT_0111":"false","RF_STANDARD_USER_CPWL_0111":"false","RF_STANDARD_USER_NATIVE_0111":"true","RF_STANDARD_USER_LOCALE_LOADER_PROBE_0111":"true","RF_EXACT_SOURCE_FIRST_LAYOUT_0111":"true","RF_COMPOSITE_LAYOUT_PROBE_0111":"true","RF_NATIVE_HOST_0111":"false","RF_NATIVE_0111":"false","RF_NATIVE_BASELINE_0111":"false","GITHUB_ACTIONS":"true","RUNNER_ENVIRONMENT":"github-hosted","RUNNER_OS":"Windows","GITHUB_REPOSITORY":G["REPO"],"GITHUB_EVENT_NAME":"workflow_dispatch","GITHUB_RUN_ATTEMPT":"1","GITHUB_REF":G["REF"],"GITHUB_WORKFLOW_REF":G["WORKFLOW"],"RF_EXPECTED_RECIPE_SHA":"d"*40,"GITHUB_SHA":"d"*40,"RF_EXPECTED_RECIPE_TREE":"e"*40,"GITHUB_RUN_ID":"123"}
         with patch.dict(os.environ,host,clear=False):names=N["layout_source_names"]()
         self.assertTrue({"windows-0111-source-first-composite.py",F["LOCALE_PRIOR"],F["OFFICIAL_WITNESS"]}<=set(names))
-        hypothetical=F["sha"](F["canonical"](F["policy"]()))
+        hypothetical=F["sha"](F["canonical"](F["probe_policy"]()))
         probe='import ctypes as C,runpy,sys,subprocess; from unittest.mock import patch; from contextlib import ExitStack; stack=ExitStack(); w=stack.enter_context(patch.object(C,"WinDLL",side_effect=AssertionError("no Win32"),create=True)); s=stack.enter_context(patch.object(subprocess,"Popen",side_effect=AssertionError("no subprocess"))); p=runpy.run_path(sys.argv[1]); out=p["require_admission"](); assert len(out["modulePins"])==79 and not out["cargoAuthorized"] and not out["nativeLoadAuthorized"] and not out["releaseAuthorized"]; w.assert_not_called(); s.assert_not_called(); stack.close()'
         with tempfile.TemporaryDirectory(prefix="rf-composite-source-only-test-") as tmp:
             root=Path(tmp).resolve(strict=True);source=root/"runtime"/"source";source.mkdir(parents=True)
             for n in names:
                 p=source/n;p.parent.mkdir(parents=True,exist_ok=True);raw=(HERE/n).read_bytes()
                 if n=="windows-0111-source-first-composite.py":
-                    self.assertEqual(F["POLICY_SHA256"],hypothetical);self.assertIn(("POLICY_SHA256=\""+hypothetical+"\"").encode("ascii"),raw)
+                    self.assertIsNone(F["POLICY_SHA256"]);self.assertIsNone(F["PROBE_POLICY_SHA256"]);self.assertEqual(raw.count(b"PROBE_POLICY_SHA256=None"),1);raw=raw.replace(b"PROBE_POLICY_SHA256=None",("PROBE_POLICY_SHA256=\""+hypothetical+"\"").encode("ascii"),1)
                 p.write_bytes(raw)
             env={**host,"SystemRoot":os.environ["SystemRoot"],"WINDIR":os.environ["SystemRoot"],"PATH":"","USERPROFILE":str(root/"profile"),"TEMP":str(root/"temp"),"TMP":str(root/"temp")}
             cmd=[sys.executable,"-I","-S","-B","-c",probe,str(source/"windows-0111-standard-user-cpwl.py")]

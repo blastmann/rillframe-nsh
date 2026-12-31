@@ -6,7 +6,7 @@ M=runpy.run_path(str(HERE/"windows-0111-same-run-native.py"))
 S=runpy.run_path(str(HERE/"windows-0111-source-pe-structural-proof.py"))
 PRIOR="windows-0111-source-pe-structural-actual-nonpass-52870602348.json"
 PRIOR_SHA256="8cb3058d5e4c377a5df7ba97c093b5e3726b36a6f2ea23bf73276224c148bb10"
-POLICY_SHA256="6c59a614b6eafb1090556c4985a0a129517ab1c1324c53bc2fd1d4c941e5aead" # exact static structure only; no runtime or release trust
+POLICY_SHA256=None # parked after current composite claim-bind NONPASS
 def need(ok):
     if not ok:raise ValueError("SOURCE_EXACT_IMPORT_STRUCTURE_NONPASS")
 def sha(raw):return hashlib.sha256(raw).hexdigest()

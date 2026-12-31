@@ -75,6 +75,7 @@ class Tests(unittest.TestCase):
         self.assertEqual(N["foreign_result"](G["canonical"](result),claim),result)
         for key,value in (("marker","fake"),("runtimeVcSha256",N["LOCAL_VC"]["sha256"]),("foreignAbiPass",False),("actualHiddenD3dReadback",False),("actualProductUiAcceptance",True),("baselineProof",{**bp,"nonce":"f"*32})):
             with self.assertRaises(ValueError):N["foreign_result"](G["canonical"]({**result,key:value}),claim)
+    @patch.dict(os.environ,{"RF_COMPOSITE_LAYOUT_PROBE_0111":"false","RF_STANDARD_USER_LOCALE_LOADER_PROBE_0111":"false"})
     def test_exact_parent_claim_and_result_capture(self):
         candidate={"recipeHead":"a"*40,"recipeTree":"b"*40,"runId":1,"nativeAdmissionBlockers":[],"dll":{"sha256":digest("dll"),"bytes":100},"fixtures":{"generic":{"sha256":digest("bundle"),"bytes":100}}}
         plan={"status":"NOT_ADMITTED","currentSameRun":{"preflightReceiptVerified":True,"currentLayoutReceiptSha256":digest("layout"),"originalProducerReceiptSha256":digest("producer"),"candidatePlan":candidate}}
@@ -122,6 +123,7 @@ class Tests(unittest.TestCase):
         gate=N["ordinary_stage_gate"](old);self.assertEqual(gate["historicalRestrictedPlanBlockers"],["SAME_RUN_READONLY_STAGE"]);self.assertTrue(gate["historicalRestrictedStageNonpass"]);self.assertFalse(gate["currentOrdinaryStageVerified"]);self.assertEqual(gate["remainingNonstageBlockers"],[])
         old["currentSameRun"]["ordinaryStageGate"]["currentOrdinaryStageVerified"]=True
         with self.assertRaises(ValueError):N["ordinary_stage_gate"](old)
+    @patch.dict(os.environ,{"RF_COMPOSITE_LAYOUT_PROBE_0111":"false","RF_STANDARD_USER_LOCALE_LOADER_PROBE_0111":"false"})
     def test_actual_stage_probe_identity_and_masks_same_suspended_token(self):
         # Exact real owner function, mocked OS only. No local actual Win32.
         RNS=runpy.run_path(str(HERE/"windows-0111-restricted-access-observation.py"));ST=runpy.run_path(str(HERE/"windows-0111-standard-user-stage.py"));work=HERE
@@ -216,6 +218,7 @@ class Tests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError,"NOT_ADMITTED"):
                 with N["held_foreign_stage"](*([None]*9)):self.fail()
             api.assert_not_called();spawn.assert_not_called()
+    @patch.dict(os.environ,{"RF_COMPOSITE_LAYOUT_PROBE_0111":"false","RF_STANDARD_USER_LOCALE_LOADER_PROBE_0111":"false"})
     def test_all_new_actual_entries_hardfalse(self):
         with patch.dict(N["require_admission"].__globals__,{"POLICY_SHA256":None}),patch.object(runpy,"run_path",side_effect=unadmitted_run_path),patch.object(ctypes,"WinDLL",side_effect=AssertionError("no actual API"),create=True) as api,patch.object(subprocess,"Popen",side_effect=AssertionError("no process")) as spawn:
             for fn,args,kw in ((N["actual_ordinary_stage_access"],(None,)*5,{}),(N["actual_foreign_case"],(None,)*7,{}),(N["execute_foreign_fixture"],(None,)*6,{}),(R["held_runtime"],(None,)*5,{"cpwl":True,"native_layout":True}),(R["module_subset"],(None,)*4,{"native_layout":True}),(P["run_preflight"],(None,None),{"native_layout":True}),(P["run_cpwl"],(None,)*16,{"native_layout":True})):

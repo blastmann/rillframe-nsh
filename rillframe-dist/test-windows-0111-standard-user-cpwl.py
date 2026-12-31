@@ -13,7 +13,7 @@ class Tests(unittest.TestCase):
         self.claim={"nonce":"a"*32,"token":self.actual,"privilegeNames":list(P["A"]["PRIVILEGE_NAMES"]),"profileIdentitySha256":H("profile"),"stationIdentitySha256":H("st"),"desktopIdentitySha256":H("de"),"stationDescriptorSha256":H("std"),"desktopDescriptorSha256":H("ded"),"runtimeManifestSha256":H("manifest")}
         self.proof={k:v for k,v in self.claim.items() if k!="privilegeNames"};self.proof.update(marker="STANDARD_USER_PREFLIGHT_CHILD",sourceMaterialSha256=H("sources"),profileEnvironmentMatched=True,stdlibSubset={"indexes":[0],"count":1,"sha256":H("stdlib")},moduleSubset={"indexes":[0],"count":1,"sha256":H("module")})
     def test_hardfalse_before_any_api_or_account(self):
-        with patch.dict(os.environ,{"RF_STANDARD_USER_CPWL_0111":"false","RF_STANDARD_USER_PREFLIGHT_0111":"false","RF_STANDARD_USER_NATIVE_0111":"false"}),patch.object(C,"WinDLL",side_effect=AssertionError("no actual APIs"),create=True) as w:
+        with patch.dict(os.environ,{"RF_STANDARD_USER_CPWL_0111":"false","RF_STANDARD_USER_PREFLIGHT_0111":"false","RF_STANDARD_USER_NATIVE_0111":"false","RF_COMPOSITE_LAYOUT_PROBE_0111":"false"}),patch.object(C,"WinDLL",side_effect=AssertionError("no actual APIs"),create=True) as w:
             for f,args in ((P["run_preflight"],(None,None)),(P["run_cpwl"],(None,)*16)):
                 with self.assertRaisesRegex(ValueError,"NOT_ADMITTED"):f(*args)
             with self.assertRaisesRegex(ValueError,"NOT_ADMITTED"):

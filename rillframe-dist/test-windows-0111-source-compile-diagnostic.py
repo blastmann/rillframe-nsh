@@ -575,6 +575,27 @@ class Tests(unittest.TestCase):
                 with self.assertRaises(ValueError):F["validate_layout_report"](bad,scope)
         self.assertNotIn(b"synthetic",F["canonical"](row))
 
+    def test_claim_impersonation_primary_survives_restore_failure(self):
+        F=runpy.run_path(str(H/"windows-0111-source-first-composite.py"));U=runpy.run_path(str(H/"windows-0111-restricted-native-candidate.py"))
+        trace={"stage":"actual-thread-token","assigned":True,"verified":False,"errorCode":5,"restoreStage":"revert","restoreErrorCode":87}
+        row=F["claim_diagnostic"]();F["mark_claim"](row,"impersonation");F["fail_impersonation"](row,U["StartupProbeFailure"](87),trace)
+        self.assertEqual(row["firstFailure"],{"phase":"impersonation","role":None,"round":"pre","kind":"STARTUP_PROBE","apiStage":None,"win32Error":5})
+        self.assertEqual(row["restoreFailure"],{"round":"pre","stage":"revert","win32Error":87});self.assertEqual(row["impersonationTrace"],trace);self.assertEqual(F["validate_claim_diagnostic"](row),row)
+        bad=copy.deepcopy(row);bad["firstFailure"]["win32Error"]=87
+        with self.assertRaises(ValueError):F["validate_claim_diagnostic"](bad)
+        # Previously captured body failure may not be overwritten either.
+        body=F["claim_diagnostic"]();F["mark_claim"](body,"file-open","oleacc.dll");F["fail_claim"](body,U["StartupProbeFailure"](5));first=body["firstFailure"].copy()
+        F["fail_impersonation"](body,U["StartupProbeFailure"](87),{**trace,"stage":"verified","verified":True})
+        self.assertEqual(body["firstFailure"],first);self.assertEqual(body["restoreFailure"]["win32Error"],87);F["validate_claim_diagnostic"](body)
+
+    def test_probe_direct_source_foreign_blocks_before_api(self):
+        import os,ctypes,subprocess
+        N=runpy.run_path(str(H/"windows-0111-standard-user-native-runtime.py"));C=runpy.run_path(str(H/"windows-0111-standard-user-native-caller.py"))
+        with patch.dict(os.environ,{"RF_COMPOSITE_LAYOUT_PROBE_0111":"true","RF_STANDARD_USER_NATIVE_0111":"true","RF_STANDARD_USER_LOCALE_LOADER_PROBE_0111":"false"}),patch.object(ctypes,"WinDLL",side_effect=AssertionError("no actual API"),create=True) as api,patch.object(subprocess,"Popen",side_effect=AssertionError("no actual spawn")) as spawn:
+            for fn,args in ((N["execute_foreign_fixture"],(None,)*6),(N["actual_ordinary_stage_access"],(None,)*5),(N["foreign_intent"],(None,)*5),(M["require_standard_source_policy"],(None,None)),(C["foreign_series"],())):
+                with self.assertRaises(ValueError):fn(*args)
+            api.assert_not_called();spawn.assert_not_called()
+
     def test_workflow(self):
         w=(H.parent/".github/workflows/rillframe-windows-desktop-release-r2.yml").read_text()
         self.assertIn("observe_0111_source_compile_diagnostic:",w);self.assertIn("!inputs.observe_0111_source_compile_diagnostic",w)

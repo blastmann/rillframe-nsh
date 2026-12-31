@@ -91,7 +91,7 @@ ROLES=tuple(DIRECT_PINS)
 ROLE_PHASES=frozenset(("ancestor-hold","file-hold","file-meta","signature","effective-access","file-open","file-read","file-identity","normalized","file-close"))
 API_STAGES=frozenset(("held-open","held-path","held-canonical","held-changed","file-identity","file-read","handle-close","system-dir","token-info-size","token-info","known-sid","sid-free","sid-state","privilege-query","access-security","access-check","security-descriptor","group-count","group-size","privilege-count","privilege-identity","privilege-lookup","sid-size","descriptor-free","held-hash","identity","catalog-admin","catalog-changed","catalog-close","catalog-identity","catalog-info","catalog-member-hash","catalog-not-found","catalog-open","catalog-path","catalog-read","catalog-release-admin","catalog-release-context","cert-chain","cert-der","cert-eku","cert-name","counter-signer-count","multiple-signers","provider-state","signer","simple-chain","simple-chain-der","state-close"))
 def claim_diagnostic():
-    return {"schema":1,"scope":"EXACT_COMPOSITE_CLAIM_DIAGNOSTIC_ONLY","phase":"claim-start","role":None,"round":"pre","firstFailure":None,"immediateWin32Error":None,"rows":{n:{"observedSize":None,"observedSha256":None,"signatureStatus":None,"signatureSha256":None,"accessCheckApiSuccess":None,"accessStatus":None,"maximumAllowedMappedAccess":None} for n in ROLES},"readyToResume":False,"postDrainRechecked":False,"authority":False}
+    return {"schema":1,"scope":"EXACT_COMPOSITE_CLAIM_DIAGNOSTIC_ONLY","phase":"claim-start","role":None,"round":"pre","firstFailure":None,"restoreFailure":None,"impersonationTrace":None,"immediateWin32Error":None,"rows":{n:{"observedSize":None,"observedSha256":None,"signatureStatus":None,"signatureSha256":None,"accessCheckApiSuccess":None,"accessStatus":None,"maximumAllowedMappedAccess":None} for n in ROLES},"readyToResume":False,"postDrainRechecked":False,"authority":False}
 def mark_claim(d,phase,role=None,*,round=None):
     need(phase in DIRECT_PHASES and role in (None,*ROLES) and (role is not None)==(phase in ROLE_PHASES) and (round is None or round in ("pre","post")))
     d["phase"]=phase;d["role"]=role;d["immediateWin32Error"]=None
@@ -104,14 +104,39 @@ def fail_claim(d,problem):
     if kind=="STARTUP_PROBE":note_claim_error(d,getattr(problem,"error",None))
     if kind=="OS_ERROR":note_claim_error(d,getattr(problem,"winerror",None))
     d["firstFailure"]={"phase":d["phase"],"role":d["role"],"round":d["round"],"kind":kind,"apiStage":getattr(problem,"stage",None) if kind=="API_VALIDATION" else None,"win32Error":None if kind=="CTYPES_ARGUMENT" else d["immediateWin32Error"]}
+def fail_impersonation(d,problem,trace):
+    U=runpy.run_path(str(HERE/"windows-0111-restricted-native-candidate.py"));U["validate_token_trace"](trace)
+    d["impersonationTrace"]=dict(trace)
+    restore_failed=trace["assigned"] is True and trace["restoreStage"]!="restored"
+    if d["firstFailure"] is None:
+        if restore_failed and not trace["verified"]:
+            # A restoration exception can replace the original Python
+            # exception from the context manager. Exact native trace retains
+            # the first observed pre-yield stage/error; do not relabel it.
+            mark_claim(d,"impersonation");first=trace["errorCode"]
+            d["firstFailure"]={"phase":"impersonation","role":None,"round":d["round"],"kind":"STARTUP_PROBE" if first is not None else "UNCLASSIFIED","apiStage":None,"win32Error":first}
+        else:
+            if restore_failed:mark_claim(d,"restore");note_claim_error(d,trace["restoreErrorCode"])
+            fail_claim(d,problem)
+    if restore_failed:d["restoreFailure"]={"round":d["round"],"stage":trace["restoreStage"],"win32Error":trace["restoreErrorCode"]}
+
 def validate_claim_diagnostic(d):
     G=runpy.run_path(str(HERE/"windows-0111-standard-user-contract.py"))
-    need(G["exact"](d,"schema scope phase role round firstFailure immediateWin32Error rows readyToResume postDrainRechecked authority") and type(d["schema"]) is int and d["schema"]==1 and d["scope"]=="EXACT_COMPOSITE_CLAIM_DIAGNOSTIC_ONLY")
+    need(G["exact"](d,"schema scope phase role round firstFailure restoreFailure impersonationTrace immediateWin32Error rows readyToResume postDrainRechecked authority") and type(d["schema"]) is int and d["schema"]==1 and d["scope"]=="EXACT_COMPOSITE_CLAIM_DIAGNOSTIC_ONLY")
     need(d["phase"] in DIRECT_PHASES and d["role"] in (None,*ROLES) and (d["role"] is not None)==(d["phase"] in ROLE_PHASES) and d["round"] in ("pre","post") and d["authority"] is False and all(type(d[k]) is bool for k in ("readyToResume","postDrainRechecked")) and (not d["postDrainRechecked"] or d["readyToResume"]))
     need(d["immediateWin32Error"] is None or type(d["immediateWin32Error"]) is int and 0<d["immediateWin32Error"]<=0xffffffff)
     first=d["firstFailure"]
     if first is not None:
         need(G["exact"](first,"phase role round kind apiStage win32Error") and first["phase"] in DIRECT_PHASES and first["role"] in (None,*ROLES) and (first["role"] is not None)==(first["phase"] in ROLE_PHASES) and first["round"] in ("pre","post") and first["kind"] in ("CTYPES_ARGUMENT","OS_ERROR","STARTUP_PROBE","API_VALIDATION","VALIDATION","UNCLASSIFIED") and (first["apiStage"] in API_STAGES if first["kind"]=="API_VALIDATION" else first["apiStage"] is None) and (first["win32Error"] is None or type(first["win32Error"]) is int and 0<first["win32Error"]<=0xffffffff) and (first["kind"]!="CTYPES_ARGUMENT" or first["win32Error"] is None))
+    token_trace=d["impersonationTrace"];restore=d["restoreFailure"]
+    if token_trace is not None:
+        U=runpy.run_path(str(HERE/"windows-0111-restricted-native-candidate.py"));U["validate_token_trace"](token_trace)
+        failed=token_trace["assigned"] is True and token_trace["restoreStage"]!="restored"
+        need((restore is not None)==failed and first is not None)
+        if failed:
+            need(restore=={"round":first["round"],"stage":token_trace["restoreStage"],"win32Error":token_trace["restoreErrorCode"]})
+            if not token_trace["verified"]:need(first["phase"]=="impersonation" and first["role"] is None and first["win32Error"]==token_trace["errorCode"])
+    else:need(restore is None)
     need(type(d["rows"]) is dict and set(d["rows"])==set(ROLES))
     for r in d["rows"].values():
         need(G["exact"](r,"observedSize observedSha256 signatureStatus signatureSha256 accessCheckApiSuccess accessStatus maximumAllowedMappedAccess"))
@@ -167,8 +192,7 @@ def held_direct(api,primary,actual,stack,diagnostic):
                     except Exception as e:fail_claim(diagnostic,e);raise
                     mark_claim(diagnostic,"restore")
             except Exception as e:
-                if thread_trace.get("restoreErrorCode") is not None and diagnostic["firstFailure"] is None:mark_claim(diagnostic,"restore");note_claim_error(diagnostic,thread_trace["restoreErrorCode"])
-                fail_claim(diagnostic,e);raise
+                fail_impersonation(diagnostic,e,thread_trace);raise
             need(thread_trace["verified"] is True and thread_trace["restoreStage"]=="restored")
             for name,p,h,opened_h in opened:mark_claim(diagnostic,"normalized",name);probe.normalized_file_after_restore(opened_h,p,h,False)
         except Exception as e:fail_claim(diagnostic,e);raise

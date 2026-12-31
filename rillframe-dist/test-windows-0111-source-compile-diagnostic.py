@@ -487,7 +487,7 @@ class Tests(unittest.TestCase):
 
     def test_observed_source_supervisor_exact_route_and_closed_direct_entry(self):
         import os,ctypes,subprocess
-        V=runpy.run_path(str(H/"windows-0111-owned-source-runtime.py"))
+        V=runpy.run_path(str(H/"windows-0111-owned-source-runtime.py"));self.assertNotIn("_capture_source_runtime_proof",V);self.assertNotIn("capture_held",V)
         with patch.object(ctypes,"WinDLL",side_effect=AssertionError("no actual API"),create=True) as api,patch.object(subprocess,"Popen",side_effect=AssertionError("no actual spawn")) as spawn:
             with self.assertRaises(ValueError):V["capture_source_runtime_proof"]([],None,{},timeout=180,root_observer=lambda *_:None,source_meta={})
             api.assert_not_called();spawn.assert_not_called()
@@ -510,6 +510,24 @@ class Tests(unittest.TestCase):
                 V["source_route"](source,cwd,env,180,observer,meta);V["source_route"](warp,cwd,denv,120,observer,meta)
                 for a,c,e,t,o,m in (([str(exe),"--list"],cwd,env,180,observer,meta),(source,cwd,{**env,"PATH":"ambient"},180,observer,meta),(source,cwd,env,120,observer,meta),(source,cwd,env,180,None,meta),(source,cwd,env,180,observer,{"sha256":"0"*64,"bytes":meta["bytes"]}),(warp,cwd,env,120,observer,meta)):
                     with self.assertRaises(ValueError):V["source_route"](a,c,e,t,o,m)
+
+    def test_source_supervisor_enters_hold_before_nested_capture_api(self):
+        import ctypes
+        V=runpy.run_path(str(H/"windows-0111-owned-source-runtime.py"));events=[];exe=Path("C:/scratch/source-test.exe");meta={"sha256":"a"*64,"bytes":16}
+        class FakeAPI:
+            @contextlib.contextmanager
+            def held(self,path,directory):
+                self_test.assertEqual((path,directory),(exe,False));events.append("held")
+                try:yield (1,"identity",meta["sha256"])
+                finally:events.append("released")
+            def file_identity(self,*_):return (0,0,0,16)
+        self_test=self
+        def mocked_api(*_,**_kw):events.append("first API");raise AssertionError("intentional API boundary")
+        real=runpy.run_path
+        def scoped(path):return {"APIs":FakeAPI} if Path(path).name=="windows-0111-restricted-access-observation.py" else real(path)
+        with patch.dict(V["capture_source_runtime_proof"].__globals__,{"source_route":lambda *a:events.append("route") or exe}),patch.object(runpy,"run_path",side_effect=scoped),patch.object(ctypes,"WinDLL",side_effect=mocked_api,create=True):
+            with self.assertRaisesRegex(AssertionError,"intentional API boundary"):V["capture_source_runtime_proof"]([str(exe)],exe.parent,{},timeout=180,root_observer=lambda *_:None,source_meta=meta)
+        self.assertEqual(events,["route","held","first API","released"])
 
     def test_workflow(self):
         w=(H.parent/".github/workflows/rillframe-windows-desktop-release-r2.yml").read_text()

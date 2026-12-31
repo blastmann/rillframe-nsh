@@ -11,7 +11,7 @@ from pathlib import Path
 HERE=Path(__file__).resolve().parent
 N=runpy.run_path(str(HERE/"windows-0111-standard-user-native-runtime.py"))
 G=N["G"]
-POLICY_SHA256=None
+POLICY_SHA256="64f28717fb6bcc4dd9f50bba5b04c62ce6a82282d032ec26074ea8acde2bc8fe" # exact isolated locale-only admission
 MODE="RF_STANDARD_USER_LOCALE_LOADER_PROBE_0111"
 SHARED_PINS={"windows-0111-standard-user-cpwl.py":"30f56cb71d1c985c12906ed8df8a386281713d2ca2925023d992460af4576795"}
 CONTRACT="api-ms-win-crt-locale-l1-1-0.dll"

@@ -314,7 +314,7 @@ class Tests(unittest.TestCase):
             def release(self,h):calls.append(("release",h));return self.released
         def run(fake=Fake(),inv=lambda:{"exact":1},token=lambda:True,clock=lambda:0):
             return L["observe_exact"](fake,Path("C:/Windows/System32/ucrtbase.dll"),{},42,inv,token,clock,{})
-        self.assertIsNone(L["POLICY_SHA256"])
+        self.assertEqual(L["POLICY_SHA256"],L["sha"](L["canonical"](L["policy"]())))
         with self.assertRaises(ValueError):run()
         self.assertEqual(calls,[])
         with patch.dict(L["observe_exact"].__globals__,{"require_admission":lambda env,**kw:None}):

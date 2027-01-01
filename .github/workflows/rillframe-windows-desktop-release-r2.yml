@@ -445,7 +445,13 @@ jobs:
           RF_STANDARD_LAYOUT_OUTCOME: ${{ steps.native_layout.outcome }}
           RF_STANDARD_LAYOUT_RUN_ID: ${{ steps.native_layout.outputs.run_id }}
           RF_STANDARD_LAYOUT_RECEIPT_SHA: ${{ steps.native_layout.outputs.layout_receipt_sha }}
-        run: python -B rillframe-dist/observe-windows-0111-producer.py
+        run: |
+          if ($env:RF_SOURCE_ORDINARY_MAPPING_ONLY_0111 -eq 'true') {
+            python -I -S -B rillframe-dist/observe-windows-0111-producer.py
+          } else {
+            python -B rillframe-dist/observe-windows-0111-producer.py
+          }
+          exit $LASTEXITCODE
       - name: Upload only sanitized current-layout host Git identity metadata
         if: always() && inputs.observe_0111_standard_user_native && steps.observe.outcome == 'failure' && steps.observe.outputs.host_git_core_observation_ready == 'true' && steps.observe.outputs.run_id == github.run_id
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a

@@ -62,6 +62,40 @@ class Tests(unittest.TestCase):
             self.assertEqual(json.loads(raw),roles);self.assertEqual(env,original)
         self.assertIn('RF_SOURCE_ORDINARY_MAPPING_ONLY_0111: ${{ inputs.observe_0111_source_ordinary_mapping_only }}',w)
 
+    def test_ordinary_producer_invocation_satisfies_existing_isolated_policy(self):
+        workflow=HERE/'rillframe-windows-desktop-release-r2.yml'
+        if not workflow.is_file():workflow=HERE.parent/'.github/workflows/rillframe-windows-desktop-release-r2.yml'
+        w=workflow.read_text()
+        block=w.split('      - name: Observe locked graph, same-source CLI and Windows DLL/ABI evidence',1)[1].split('      - name: Upload only sanitized current-layout',1)[0]
+        run=block.split('        run: |',1)[1]
+        self.assertEqual([line.strip() for line in run.splitlines() if line.strip()],[
+            "if ($env:RF_SOURCE_ORDINARY_MAPPING_ONLY_0111 -eq 'true') {",
+            'python -I -S -B rillframe-dist/observe-windows-0111-producer.py',
+            '} else {','python -B rillframe-dist/observe-windows-0111-producer.py','}','exit $LASTEXITCODE'])
+        # Extract the existing exact interpreter flag predicate, and exercise
+        # the real Python flags with both workflow commands. Never invoke
+        # the owner, hosted account, Cargo, or production entry point.
+        p=BASE/'windows-0111-standard-user-caller.py'
+        func=next(n for n in ast.parse(p.read_text()).body if isinstance(n,ast.FunctionDef) and n.name=='runtime_policy')
+        flags=[n.value.args[0] for n in func.body if isinstance(n,ast.Expr) and isinstance(n.value,ast.Call) and isinstance(n.value.func,ast.Name) and n.value.func.id=='need' and 'sys.flags.' in ast.unparse(n.value)]
+        self.assertEqual(len(flags),1)
+        predicate=ast.unparse(flags[0]);self.assertEqual(ast.dump(flags[0]),ast.dump(ast.parse('sys.flags.isolated==1 and sys.flags.no_site==1 and sys.flags.dont_write_bytecode==1',mode='eval').body))
+        import_commands={
+            'observe-windows-0111-producer.py':'main',
+            'windows-0111-source-compile-diagnostic.py':'require_source_first_admission',
+            'windows-0111-product-root-route.py':'held_source_first',
+            'windows-0111-standard-user-native-caller.py':'effective_policy',
+            'windows-0111-standard-user-caller.py':'runtime_policy',
+            'windows-0111-ordinary-source-listing-owner.py':'run_provisioned_listing',
+            'windows-0111-ordinary-source-listing-caller.py':'observe'}
+        # No module is invoked as __main__. Check the real source-load boundary
+        # under isolated no-site mode without executing any test body or native code.
+        for line,expected in ((run.splitlines()[2],True),(run.splitlines()[4],False)):
+            options=line.strip().split()[1:-1]
+            probe='import sys,json,pathlib,runpy; print(json.dumps([bool('+predicate+'), [callable(runpy.run_path(str(pathlib.Path('+repr(str(BASE))+')/n))[f]) for n,f in '+repr(import_commands)+'.items()]]))'
+            actual=json.loads(subprocess.check_output([sys.executable,*options,'-c',probe],timeout=60))
+            self.assertEqual(actual,[expected,[True]*len(import_commands)])
+
     def test_finite_nonpass_claim_no_authority(self):
         identity={'runId':1,'recipeHeadSha':'a'*40,'recipeTree':'b'*40,'runAttempt':1};false=('externalCallerVerified','runtimeTrustAuthorized','testBodiesExecuted','testExecutionAuthorized','nativeProductAuthorized','candidateDllLoaded','foreignExecuted','releaseAuthorized')
         row={'schema':1,'scope':C['SCOPE'],**identity,'status':'NONPASS','failedStage':'ordinary-owner',**dict.fromkeys(false,False)}

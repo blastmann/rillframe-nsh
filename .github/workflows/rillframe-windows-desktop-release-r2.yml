@@ -147,11 +147,9 @@ jobs:
           if ('${{ inputs.observe_0111_source_mapping_only }}' -eq 'true' -and '${{ inputs.observe_0111_source_listing_only }}' -ne 'true') { throw 'Mapping requires listing only' }
           if ('${{ inputs.observe_0111_source_ordinary_mapping_only }}' -eq 'true') {
             if ('${{ inputs.observe_0111_source_mapping_only }}' -ne 'false' -or '${{ inputs.observe_0111_source_listing_only }}' -ne 'true' -or '${{ inputs.observe_0111_standard_user_native }}' -ne 'false') { throw 'Exclusive ordinary listing observation only' }
-            $env:RF_SOURCE_ORDINARY_MAPPING_ONLY_0111 = 'true'
-            $env:RF_SOURCE_LISTING_ONLY_0111 = 'true'
-            $env:RF_SOURCE_MAPPING_ONLY_0111 = 'false'
-            $env:RF_FULL_NATIVE_REQUEST_0111 = 'false'
-            python -B -c "import os, runpy; runpy.run_path('rillframe-dist/windows-0111-ordinary-source-listing-caller.py')['require'](os.environ)"
+            # Scope the role flags to this one Python process. The legacy pure
+            # recipe tests below must keep the original job environment.
+            python -B -c "import os, runpy; os.environ.update({'RF_SOURCE_ORDINARY_MAPPING_ONLY_0111':'true','RF_SOURCE_LISTING_ONLY_0111':'true','RF_SOURCE_MAPPING_ONLY_0111':'false','RF_FULL_NATIVE_REQUEST_0111':'false'}); runpy.run_path('rillframe-dist/windows-0111-ordinary-source-listing-caller.py')['require'](os.environ)"
             if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           }
           if ('${{ inputs.observe_0111_source_listing_only }}' -eq 'true' -and ('${{ inputs.observe_0111_standard_user_native }}' -ne 'false' -or $env:RF_PRODUCT_FULLPATH_REPLAY_0111 -ne 'false')) { throw 'Listing only excludes full native and product replay' }

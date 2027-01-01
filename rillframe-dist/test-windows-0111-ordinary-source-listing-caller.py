@@ -1,6 +1,10 @@
 """Pure role gates and finite NONPASS envelope; no owner or fixture launch."""
 from pathlib import Path
 import os
+import ast
+import json
+import subprocess
+import sys
 import runpy
 import unittest
 from unittest.mock import patch
@@ -34,6 +38,29 @@ class Tests(unittest.TestCase):
         self.assertLess(source.index('return ordinary_caller["observe"]'),source.index('No listing-only product fallback'))
         self.assertIn('if ordinary_mapping_only=="true":',source)
         self.assertIn('if os.environ.get("RF_SOURCE_ORDINARY_MAPPING_ONLY_0111","false")=="true":',source)
+
+    def test_preflight_role_environment_is_process_local(self):
+        workflow=HERE/'rillframe-windows-desktop-release-r2.yml'
+        if not workflow.is_file():workflow=HERE.parent/'.github/workflows/rillframe-windows-desktop-release-r2.yml'
+        w=workflow.read_text()
+        block=w.split("          if ('${{ inputs.observe_0111_source_ordinary_mapping_only }}' -eq 'true') {",1)[1].split("          if ('${{ inputs.observe_0111_source_listing_only }}'",1)[0]
+        roles={'RF_SOURCE_ORDINARY_MAPPING_ONLY_0111':'true','RF_SOURCE_LISTING_ONLY_0111':'true','RF_SOURCE_MAPPING_ONLY_0111':'false','RF_FULL_NATIVE_REQUEST_0111':'false'}
+        self.assertTrue(all('$env:'+k not in block for k in roles))
+        lines=[line.strip() for line in block.splitlines() if line.strip().startswith('python -B -c "')]
+        self.assertEqual(len(lines),1);code=lines[0][len('python -B -c "'):-1]
+        statements=ast.parse(code).body
+        self.assertEqual(len(statements),3);update=statements[1].value
+        self.assertEqual(ast.unparse(update.func),'os.environ.update');self.assertEqual(ast.literal_eval(update.args[0]),roles)
+        self.assertEqual(ast.unparse(statements[2]),"runpy.run_path('rillframe-dist/windows-0111-ordinary-source-listing-caller.py')['require'](os.environ)")
+        # Execute the literal environment update in a real subprocess. Replace
+        # only the final live admission call with a pure observation so no
+        # fabricated hosted run, account, build or target executes in testing.
+        probe='; '.join(ast.unparse(node) for node in statements[:2])+'; import json; print(json.dumps({k:os.environ[k] for k in '+repr(roles)+'}))'
+        for before in ({},{k:'prior' for k in roles}):
+            env={k:v for k,v in os.environ.items() if k not in roles};env.update(before);original=dict(env)
+            raw=subprocess.check_output([sys.executable,'-I','-B','-c',probe],env=env,timeout=30)
+            self.assertEqual(json.loads(raw),roles);self.assertEqual(env,original)
+        self.assertIn('RF_SOURCE_ORDINARY_MAPPING_ONLY_0111: ${{ inputs.observe_0111_source_ordinary_mapping_only }}',w)
 
     def test_finite_nonpass_claim_no_authority(self):
         identity={'runId':1,'recipeHeadSha':'a'*40,'recipeTree':'b'*40,'runAttempt':1};false=('externalCallerVerified','runtimeTrustAuthorized','testBodiesExecuted','testExecutionAuthorized','nativeProductAuthorized','candidateDllLoaded','foreignExecuted','releaseAuthorized')

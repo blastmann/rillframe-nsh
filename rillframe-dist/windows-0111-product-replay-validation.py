@@ -4,10 +4,10 @@ Sanitized receipt equality is not independent process, source, relink or rights 
 import hashlib,json,re,runpy
 from pathlib import Path
 HERE=Path(__file__).resolve().parent
-PRODUCT_REVIEW_POLICY_SHA256="5a1edc944468cfa96b0f4181fba6024cb1667d4a98ea5eaa47848edd59530f00"
+PRODUCT_REVIEW_POLICY_SHA256="ae58a9b9ae45601ee8f4466b6f35339025dd1357288e6811275076dd82a5f5b8"
 CONTROLLED_LEAF_SHA="957e73ffbced5789acea845100939a972ab735f66348d59580542a8d20bd6ccc"
-DEBUG_PLAN_SHA="c4a8fd78911e497bc95034348dc6c54feb2e9e8c45521d9fe9d5fdf4ef4abf56"
-DEBUG_VALIDATION_SHA="3e6ca97e1b9fe8192056c04ed873a6a28c491aa91004b7b555854717390735b8"
+DEBUG_PLAN_SHA="82983f80d4765eb8f2e74822a49c50007549b3f169ea043c41f2f95b72096e55"
+DEBUG_VALIDATION_SHA="6a2c243d62acaa60198ced41bc22c1e33fd1bc63079ba1482a41ba0f895db820"
 PINS={
     "windows-0111-product-debug-plan.py":DEBUG_PLAN_SHA,
     "windows-0111-product-debug-validation.py":DEBUG_VALIDATION_SHA,
@@ -15,7 +15,7 @@ PINS={
     "windows-0111-v6-validation.py":"83b6d99ca985da2f2ca56c4cc60ccedc30a91a1710ab792b21c6e9aa25abeba5",
     "windows-0111-product-fullpath-seam.py":"2f1b8042f9068257385e354925cca6487d0fc256a14e4a8edf85fb4da40226c6",
     "windows-0111-source-compile-diagnostic.py":"668a6a724f37b0aca97f901abd88a07516898c76c592df206b7625ca07399693",
-    "windows-0111-product-root-route.py":"76a6fbd771e123a604348a3ddac44deb24050fef48e836aaeb9c7c794b257713",
+    "windows-0111-product-root-route.py":"ce3129f4836ea517dfed9d218c65ce04bea4c073953d5744d6cddbd936991cec",
 }
 CAP=4<<20;MAX_FILES=1056;MAX_ROWS=16384
 NEGATIVE=("actualProcessProofVerified","nativeOwnerAdmissionVerified","firstImplicitPreheld","rawNamesIncluded","completeLinkedClosureVerified","sourceCorrespondenceVerified","cleanRelinkVerified","rightsApproved","retentionAuthorized","releaseAuthorized")

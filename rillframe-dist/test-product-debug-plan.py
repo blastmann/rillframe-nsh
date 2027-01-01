@@ -161,6 +161,8 @@ class DebugPlan(unittest.TestCase):
  def test_pure_recovered_hold_scope_and_exact_identity_rechecks(self):
     p=plan();raw=rsp(TOKENS);allnames=[DEF,ENTRY,ARCH,SDK,ATL]
     allheld={n:handle(n,n.encode(),i+1) for i,n in enumerate(allnames)}
+    # The implicit SDK RSP spelling differs only in case from its held path.
+    allheld[SDK]["path"]=SDK.upper()
     direct={n:allheld[n] for n in DIRECT};debug={n:handle(n,n.encode(),i+20) for i,n in enumerate(NAMES)}
     synthetic_basis={"debuggerInputs":{leaf:debug[n]["meta"] for leaf,n in zip(D["NATVIS"],NAMES)}}
     # Unit stand-in replaces only historical byte basis; actual pin rejection
@@ -181,11 +183,33 @@ class DebugPlan(unittest.TestCase):
         with D["held_typed_recovered"](p,raw,ROOTS,direct,debug,RUST,{},parents,held,deadline=time.monotonic()+30) as state:
             self.assertFalse(state["closed"]);self.assertEqual(len(state["linkedRows"]),6);self.assertEqual(len(state["handles"]),5);self.assertEqual(len(state["debuggerRows"]),4)
             self.assertFalse(set(state["handles"])&set(debug));self.assertEqual(len(opened),6)
+            self.assertEqual(next(r for r in state["linkedRows"] if r["role"]=="sdk-ucrt")["pathSha256"],D["sha"](SDK.encode()))
+            self.assertEqual(state["handles"][SDK]["path"],SDK.upper())
         self.assertTrue(state["closed"]);self.assertEqual(state["handles"],{});self.assertEqual(opened,[])
         with self.assertRaises(ValueError):
             with D["held_typed_recovered"](p,raw,ROOTS,direct,debug,RUST,{},parents,held,deadline=time.monotonic()+30) as state:
                 state["handles"][ARCH]["identity"]=(1,0,99,len(ARCH.encode()),0,1)
         self.assertEqual(opened,[])
+        allheld[ARCH]["identity"]=(1,0,3,len(ARCH.encode()),0,1)
+        with self.assertRaisesRegex(ValueError,"EXACT_RECOVERED_CANONICAL_NAME_CHANGED"):
+            with D["held_typed_recovered"](p,raw,ROOTS,direct,debug,RUST,{},parents,held,deadline=time.monotonic()+30) as state:
+                state["handles"][SDK]["path"]=SDK
+        self.assertEqual(opened,[])
+ def test_implicit_recovered_case_only_preserves_raw_path_hash(self):
+    raw=b"exact held library fixture";deadline=time.monotonic()+30
+    original=r"C:\sdk\ucrt\UCRT.LIB";canonical=r"C:\SDK\UCRT\ucrt.lib"
+    h=handle(canonical,raw,42)
+    with self.assertRaisesRegex(ValueError,"exact held file"):P["observed_row"](original,"sdk-ucrt",h,None,deadline)
+    row=D["observed_recovered_row"](original,"sdk-ucrt",h,None,deadline,direct_preheld=False)
+    self.assertEqual(row["pathSha256"],D["sha"](original.encode("utf-8")))
+    self.assertEqual(row["physicalIdentitySha256"],D["sha"](D["body"](list(h["identity"]))))
+    self.assertEqual({k:row[k] for k in ("bytes","sha256")},h["meta"])
+    self.assertEqual(h["path"],canonical)
+    with self.assertRaises(ValueError):D["observed_recovered_row"](original,"sdk-ucrt",h,None,deadline,direct_preheld=True)
+    for bad in (r"C:\sdk\ucrt\other.lib",r"C:\sdk\UCRT~1\ucrt.lib",r"C:\sdk\ucrt\..\ucrt.lib",r"\\?\C:\sdk\ucrt\ucrt.lib",r"C:\sdk\ucrt\ucrt.lib.",r"C:\sdk\ucrt\ucrt.lib "):
+        with self.assertRaises(ValueError):D["observed_recovered_row"](original,"sdk-ucrt",handle(bad,raw,42),None,deadline,direct_preheld=False)
+    with self.assertRaises(ValueError):D["observed_recovered_row"](r"C:\sdk\ucrt\K.lib","sdk-ucrt",handle(r"C:\sdk\ucrt\K.lib",raw,42),None,deadline,direct_preheld=False)
+    with self.assertRaises(ValueError):D["observed_recovered_row"](original,"sdk-ucrt",{**h,"identity":(1,0,42,len(raw)+1,0,1)},None,deadline,direct_preheld=False)
  def test_historical_package_role_policy_is_not_admission(self):
     q=D["output_policy"]()
     self.assertEqual(q["historicalRuntimePackage"]["memberCount"],859)

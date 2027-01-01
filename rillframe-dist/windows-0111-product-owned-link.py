@@ -7,8 +7,8 @@ from contextlib import ExitStack
 from pathlib import Path
 HERE=Path(__file__).resolve().parent
 APPROVED_PRODUCT_JOB_SHA256="4d2c7c8ad2c1e5b7664903150eddea2c6467d765cc3e71658cf545c02cc7aec5"
-APPROVED_DEBUG_PRODUCT_JOB_SHA256="0f17c097840b24c92c5c1a63cdfdd66d2427a7c242efc382661b657cc74ae9cc"
-DEBUG_PRODUCT_PLAN_SHA="c4a8fd78911e497bc95034348dc6c54feb2e9e8c45521d9fe9d5fdf4ef4abf56"
+APPROVED_DEBUG_PRODUCT_JOB_SHA256="f06969e4f6a10d67e804f26c2a29a875a2c7d60fb8036ab008143fa94cf48b54"
+DEBUG_PRODUCT_PLAN_SHA="82983f80d4765eb8f2e74822a49c50007549b3f169ea043c41f2f95b72096e55"
 DEBUG_PDB_FIXTURE_SOURCE_SHA="c2d274f0cbaaa7a142be589284b7cacae111ea3df674e4b74122eedd80360757"
 MANAGED_PROBE_SOURCE_SHA="561736e78ae46d7c229227175f4ccee19d2554f229c14836f67ce3d500d53f7a"
 CONTROLLED_LEAF_SHA="957e73ffbced5789acea845100939a972ab735f66348d59580542a8d20bd6ccc"
@@ -553,6 +553,33 @@ def debug_output_directory_check(names,before):
     expected={parent:{Path(n).name.casefold() for n in names.values() if Path(n).parent==parent} for parent in before}
     need(set(before)==set(after) and all(not (before[p]&expected[p]) and after[p]==before[p]|expected[p] for p in before),"exact six newly created debug output roles, no extra directory entries")
     return True
+def live_held_input(F,api,name,item,deadline,directory=False,*,implicit_case=None):
+    path=F["canonical"](Path(name));canonical=str(path)
+    need(str(item["path"])==canonical,"exact native held canonical name")
+    if implicit_case is None:need(canonical==name,"exact native held name")
+    else:
+        need(not directory,"recovered case never directory")
+        implicit_case(name,canonical)
+        # The canonical resolver has already excluded reparse and aliases;
+        # independently compare the current named identities at this live gate.
+        named=F["named_id"](path);need(F["named_id"](Path(name))==named,"exact native recovered named identity")
+    h=item["handle"];buf=C.create_unicode_buffer(32768)
+    observed=api.file_identity(h,directory);expected=item["identity"]
+    need(0<api.final(h,buf,len(buf),0)<len(buf) and buf.value.casefold()==("\\\\?\\"+canonical).casefold() and (observed[:3]==expected[:3] if directory else observed==expected),"actual native live held identity")
+    if implicit_case is not None:implicit_case(canonical,buf.value[4:])
+    if not directory:
+        from ctypes import wintypes as wt
+        size=expected[3];need(type(size) is int and 0<size<=512<<20 and size==item["meta"]["bytes"] and api.seek(h,0,None,0),"actual native file size")
+        digest_state=hashlib.sha256();remaining=size
+        while remaining:
+            need(time.monotonic()<deadline,"actual native held hash deadline")
+            n=min(remaining,1<<20);chunk=C.create_string_buffer(n);got=wt.DWORD()
+            need(api.read(h,chunk,n,C.byref(got),None) and got.value==n,"actual native held stream")
+            digest_state.update(chunk.raw);remaining-=n
+        need(digest_state.hexdigest()==item["meta"]["sha256"] and api.file_identity(h,False)==expected,"actual native held bytes")
+    if implicit_case is not None:
+        need(str(F["canonical"](Path(name)))==canonical and F["named_id"](Path(name))==F["named_id"](path)==named,"exact native recovered name changed")
+
 def _capture_product_link(policy,env,linker_path,role,original_argv,original_responses,first_binding,scratch,work,target,actual_out,map_path,cwd,roots,held_directories,first_context_sha,direct_held,recovered_held,second_argument,deadline,debug_context=None,*,capture_owned):
     # No APIs, native imports, file reads or callbacks before dormant gate.
     policy_gate(policy,env);current_product_entry(policy,env);run_env=dict(env);policy_fixed=body(policy)
@@ -599,21 +626,9 @@ def _capture_product_link(policy,env,linker_path,role,original_argv,original_res
     else:need(base_roots==roots,"exact actual canonical LIB roles")
     source_sha=route["exact_env"](env,route["SOURCE_SHA_ENV"]);need(digest(source_sha),"exact product source-first digest")
     api=F["api_scope"]();trust=W["APIs"]()
-    def live_hold(name,item,directory=False):
-        path=F["canonical"](Path(name));need(str(path)==name and str(item["path"])==name,"exact native held name")
-        h=item["handle"];buf=C.create_unicode_buffer(32768)
-        observed=api.file_identity(h,directory);expected=item["identity"]
-        need(0<api.final(h,buf,len(buf),0)<len(buf) and buf.value.casefold()==("\\\\?\\"+name).casefold() and (observed[:3]==expected[:3] if directory else observed==expected),"actual native live held identity")
-        if not directory:
-            from ctypes import wintypes as wt
-            size=expected[3];need(type(size) is int and 0<size<=512<<20 and size==item["meta"]["bytes"] and api.seek(h,0,None,0),"actual native file size")
-            digest_state=hashlib.sha256();remaining=size
-            while remaining:
-                need(time.monotonic()<deadline,"actual native held hash deadline")
-                n=min(remaining,1<<20);chunk=C.create_string_buffer(n);got=wt.DWORD()
-                need(api.read(h,chunk,n,C.byref(got),None) and got.value==n,"actual native held stream")
-                digest_state.update(chunk.raw);remaining-=n
-            need(digest_state.hexdigest()==item["meta"]["sha256"] and api.file_identity(h,False)==expected,"actual native held bytes")
+    def live_hold(name,item,directory=False,*,implicit_recovered=False):
+        need(not implicit_recovered or (debug and role=="second" and name not in direct_held),"only V2 implicit recovered file spelling")
+        live_held_input(F,api,name,item,deadline,directory,implicit_case=D["implicit_recovered_case"] if implicit_recovered else None)
     need(type(direct_held) is dict and set(plan["explicitInputs"])<=set(direct_held),"explicit inputs must be already held")
     if debug:
         default_name=D["default_library_path"](plan,roots)
@@ -652,7 +667,7 @@ def _capture_product_link(policy,env,linker_path,role,original_argv,original_res
             for n,item in direct_held.items():live_hold(n,item)
             if role=="second":
                 live_hold(plan["secondResponsePath"],second_argument)
-                for n,item in recovered_held.items():live_hold(n,item)
+                for n,item in recovered_held.items():live_hold(n,item,implicit_recovered=debug and n not in direct_held)
                 for n,item in direct_held.items():need(item["meta"]==recovered_held[n]["meta"] and item["identity"]==recovered_held[n]["identity"],"original/recovered actual identity changed")
             now,b=S["expand_held"](original_argv,original_responses,scratch);need(now==expanded and b==binding and S["execution_binding"](cwd,env,roots,held_directories)==context,"product live argument/context changed")
             need(route["input_roots"](F,env,linker,Path(target),Path(scratch))==base_roots,"actual canonical LIB roles changed")

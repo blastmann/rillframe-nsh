@@ -549,6 +549,31 @@ def _typed_rsp(raw,plan,roots,direct):
         candidates=[n for n in names if path(n).name.casefold() in ("msvcrt","msvcrt.lib")]
         need(default_seen==1 and candidates==[wanted_default] and direct.get(wanted_default)==DEFAULT_CRT_META,"EXACT_RECOVERED_DEFAULT_CRT")
     return rows
+def implicit_recovered_case(name,canonical):
+    path(name);path(canonical)
+    ascii_fold=str.maketrans("ABCDEFGHIJKLMNOPQRSTUVWXYZ","abcdefghijklmnopqrstuvwxyz")
+    need(name.translate(ascii_fold)==canonical.translate(ascii_fold),"EXACT_IMPLICIT_RECOVERED_ASCII_CASE")
+
+def observed_recovered_row(name,role,h,source_id,deadline,*,direct_preheld):
+    """V2 only: raw first-RSP spelling and the physically held name differ
+    at most by ASCII case for an implicit recovered file. The actual adapter
+    F.held_identity has already checked the named chain, ordinary canonical
+    file and final handle identity, and holds it no-write/no-delete.
+    Historical run 53122587655 reached P.observed_row's exact-held predicate;
+    the original individual failed conjunct was not retained. A local real
+    ordinary Windows file reproduced the raw/canonical case-only refusal."""
+    need(type(direct_preheld) is bool,"EXACT_RECOVERED_DIRECT_MARKER")
+    canonical=str(h["path"])
+    if canonical==name:return P["observed_row"](name,role,h,source_id,deadline)
+    # Do not broaden direct input admission, Unicode folding or path aliases.
+    # The raw lexical operand stays the row key, replay order and path digest.
+    need(not direct_preheld,"EXACT_DIRECT_RECOVERED_SPELLING")
+    implicit_recovered_case(name,canonical)
+    row=P["observed_row"](canonical,role,h,source_id,deadline)
+    # P validates full held stream/physical identity against the canonical
+    # name. Preserve that identity hash, never rewrite the held handle path.
+    return {**row,"pathSha256":sha(name.encode("utf-8"))}
+
 @contextmanager
 def held_typed_recovered(plan,raw,roots,direct_held,debugger_held,rust_sysroot,source_evidence,held_parents,held_file,*,deadline):
     """Caller supplies exact currently live held direct inputs and separately
@@ -562,22 +587,23 @@ def held_typed_recovered(plan,raw,roots,direct_held,debugger_held,rust_sysroot,s
     need(set(source_evidence)<=set(unique),"EXACT_SOURCE_EVIDENCE_SCOPE")
     first_direct={n:held_meta(h,n,F["MAX_FILE"],deadline) for n,h in direct_held.items()}
     with held_parents(tuple(unique)),ExitStack() as stack:
-        handles={};byname={};total=0
+        handles={};byname={};held_names={};total=0
         for n,role in unique.items():
             need(time.monotonic()<deadline,"EXACT_RECOVERED_HOLD_DEADLINE")
             h=stack.enter_context(held_file(n,roots[role],F["MAX_FILE"]))
-            p=P["observed_row"](n,role,h,source_evidence.get(n),deadline)
+            p=observed_recovered_row(n,role,h,source_evidence.get(n),deadline,direct_preheld=n in first_direct)
             if n in first_direct:
                 need(held_meta(h,n,F["MAX_FILE"],deadline)==first_direct[n],"EXACT_DIRECT_RECOVERED_IDENTITY")
             total+=p["bytes"];need(total<=F["MAX_TOTAL"],"EXACT_RECOVERED_AGGREGATE")
-            handles[n]=h;byname[n]=p
+            handles[n]=h;byname[n]=p;held_names[n]=str(h["path"])
         physical_roles_disjoint(handles,debugger_held)
         metadata=[{"ordinal":i,**byname[n]} for i,(_,n) in enumerate(linked)]
         frozen=body(metadata);state={"closed":False,"handles":dict(handles),"linkedRows":metadata,"debuggerRows":debug,"typedRows":list(rows),"firstRsp":F["meta"](raw),"firstImplicitPreheld":False}
         yield state
         need(state["closed"] is False and state["typedRows"]==rows and body(state["linkedRows"])==frozen and state["debuggerRows"]==debug and state["firstRsp"]==F["meta"](raw) and set(state["handles"])==set(handles) and all(state["handles"][n] is h for n,h in handles.items()),"EXACT_RECOVERED_STATE_CHANGED")
         for n,role in unique.items():
-            need(P["observed_row"](n,role,handles[n],source_evidence.get(n),deadline)==byname[n],"EXACT_RECOVERED_CLOSE_CHANGED")
+            need(str(handles[n]["path"])==held_names[n],"EXACT_RECOVERED_CANONICAL_NAME_CHANGED")
+            need(observed_recovered_row(n,role,handles[n],source_evidence.get(n),deadline,direct_preheld=n in first_direct)==byname[n],"EXACT_RECOVERED_CLOSE_CHANGED")
         need(all(held_meta(h,n,F["MAX_FILE"],deadline)==first_direct[n] for n,h in direct_held.items()),"EXACT_DIRECT_CLOSE_CHANGED")
         need(debugger_holds(rust_sysroot,debugger_held,deadline=deadline,product_paths=plan["debuggerRoles"])==debug,"EXACT_DEBUGGER_CLOSE_CHANGED")
         physical_roles_disjoint(handles,debugger_held)

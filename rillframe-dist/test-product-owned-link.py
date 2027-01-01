@@ -123,6 +123,34 @@ class Owner(unittest.TestCase):
     self.assertIn("assigned and not complete",src);self.assertIn("term(job,1)",src);self.assertIn("accounting()[1]==0",src)
     owner=inspect.getsource(M["_capture_product_link"]);self.assertIn("live_hold",owner);self.assertIn("signature_projection",owner);self.assertIn("coherent_signature",owner);self.assertIn("held_argument_response",owner)
     tree=ast.parse((HERE/"windows-0111-product-owned-link.py").read_bytes());compile(tree,"source-only","exec")
+ def test_v2_second_implicit_case_live_owner_gate(self):
+    import ctypes,time
+    D=runpy.run_path(str(HERE/"windows-0111-product-debug-plan.py"))
+    name=r"C:\sdk\UCRT.LIB";canonical=r"C:\sdk\ucrt.lib";blob=b"same held input"
+    meta=D["F"]["meta"](blob);identity=(1,2,3,len(blob),4,5)
+    h={"path":canonical,"handle":7,"identity":identity,"meta":meta,"chunks":lambda:iter((blob,))}
+    F={"canonical":lambda p:pathlib.PureWindowsPath(canonical),"named_id":lambda p:(1,2,3,0)}
+    class API:
+        def file_identity(self,*_):return identity
+        def final(self,handle,buf,*_):buf.value="\\\\?\\"+canonical;return len(buf.value)
+        def seek(self,*_):return True
+        def read(self,handle,buf,count,got,*_):
+            ctypes.memmove(buf,blob,count);got._obj.value=count;return True
+    api=API();deadline=time.monotonic()+30
+    with self.assertRaisesRegex(ValueError,"exact native held name"):M["live_held_input"](F,api,name,h,deadline)
+    M["live_held_input"](F,api,name,h,deadline,implicit_case=D["implicit_recovered_case"])
+    row=D["observed_recovered_row"](name,"sdk-ucrt",h,None,deadline,direct_preheld=False)
+    self.assertEqual(row["pathSha256"],D["sha"](name.encode("utf-8")));self.assertEqual(h["path"],canonical)
+    for bad in (r"C:\sdk\OTHER.LIB",r"C:\SDK~1\UCRT.LIB",r"C:\sdk\..\sdk\UCRT.LIB"):
+        with self.assertRaises(ValueError):M["live_held_input"](F,api,bad,h,deadline,implicit_case=D["implicit_recovered_case"])
+    with self.assertRaises(ValueError):M["live_held_input"](F,api,name,h,deadline,True,implicit_case=D["implicit_recovered_case"])
+    with self.assertRaises(ValueError):M["live_held_input"](F,api,name,{**h,"identity":(1,2,99,len(blob),4,5)},deadline,implicit_case=D["implicit_recovered_case"])
+    with self.assertRaises(ValueError):M["live_held_input"](F,api,name,{**h,"meta":D["F"]["meta"](b"fake held input")},deadline,implicit_case=D["implicit_recovered_case"])
+    bad_api=API();bad_api.final=lambda handle,buf,*_:1
+    with self.assertRaises(ValueError):M["live_held_input"](F,bad_api,name,h,deadline,implicit_case=D["implicit_recovered_case"])
+    owner=inspect.getsource(M["_capture_product_link"])
+    self.assertIn("implicit_recovered=debug and n not in direct_held",owner)
+    self.assertIn('before_after()',owner)
  def test_exact_ordered_search_binding(self):
     f=M["search_binding"];p=pathlib.PureWindowsPath
     cwd=r"C:\work";one=r"C:\SDK\lib";two=r"C:\MSVC\lib";roots={"sdk":one,"msvc":two};holds={n:{"path":n} for n in (cwd,one,two)}

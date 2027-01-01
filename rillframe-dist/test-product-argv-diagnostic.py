@@ -8,6 +8,24 @@ A=runpy.run_path(str(H/"windows-0111-product-argv-diagnostic.py"))
 D=runpy.run_path(str(H/"windows-0111-product-debug-plan.py"))
 F=runpy.run_path(str(H/"windows-0111-final-link-proof.py"))
 S=runpy.run_path(str(H/"windows-0111-product-fullpath-seam.py"))
+B=A["search_module"]();O=runpy.run_path(str(H/"windows-0111-product-owned-link.py"));P=D["P"]
+ROOTS={"target":r"C:\owned\target","owned-root-scratch":r"C:\owned\scratch","rust-target-lib":r"C:\rust\lib","msvc-lib":r"C:\msvc\lib","sdk-um":r"C:\sdk\um","sdk-ucrt":r"C:\sdk\ucrt"}
+CWD=r"C:\repo";HOME=r"C:\owned\cargo-home"
+GRAPH={"cargoLockSha256":B["LOCK"],"packages":[{"name":v[1],"version":v[2],"scope":"normal","sourceArchiveVerified":True,"sourceArchiveSha256":v[4],"source":"registry+https://github.com/rust-lang/crates.io-index"} for v in B["REGISTRY"]]}
+MATERIAL=B["expected_registry"](HOME,GRAPH);CRT=str(P["path"](ROOTS["msvc-lib"])/"msvcrt.lib")
+def search_profile(args,*,hold_refused=(),wrong_files=(),compete=(),probe_error=(),graph=GRAPH,opened=None):
+    opened=[] if opened is None else opened
+    @contextmanager
+    def dirs(names):
+        opened.extend(names);yield {n:{"status":"HELD_EXACT","canonical":n} for n in names if n not in hold_refused}
+    metas={CRT:D["DEFAULT_CRT_META"],**{v["archive"]:v["archiveMeta"] for v in MATERIAL.values()},**{v["library"]:v["libraryMeta"] for v in MATERIAL.values()}}
+    @contextmanager
+    def file(n,limit):
+        assert n in metas;opened.append(n);m=metas[n] if n not in wrong_files else {"bytes":1,"sha256":"0"*64};yield {"meta":m,"identity":(1,0,int(D["sha"](n.encode())[:8],16),m["bytes"],0,1)}
+    def present(n):
+        opened.append(n);return None if n in probe_error else n==CRT or n in compete
+    return B["observe"](args,ROOTS,CWD,HOME,graph,P["path"],O["search_names"],{},dirs,file,present,D["DEFAULT_CRT_META"],P["LEAF"])
+
 def env(root):
     e=dict.fromkeys(A["FALSE_ROLES"],"false")
     e.update(GITHUB_ACTIONS="true",RUNNER_ENVIRONMENT="github-hosted",RUNNER_OS="Windows",GITHUB_REPOSITORY=A["REPO"],GITHUB_REF=A["REF"],GITHUB_WORKFLOW_REF=f'{A["REPO"]}/{A["WORKFLOW"]}@{A["REF"]}',GITHUB_EVENT_NAME="workflow_dispatch",GITHUB_RUN_ATTEMPT="1",GITHUB_RUN_ID="42",GITHUB_SHA="a"*40,RF_EXPECTED_RECIPE_SHA="a"*40,RF_EXPECTED_RECIPE_TREE="b"*40,RUNNER_TEMP=str(root),**{A["MODE"]:"product-argv"})
@@ -68,6 +86,59 @@ class Cases(unittest.TestCase):
         for mutate in (lambda r:r.update(cargoExit=0),lambda r:r.update(rootOutputAbsent=False),lambda r:r["child"].update(productRootLinkInvoked=True),lambda r:r["child"].update(graphSha256="9"*64),lambda r:r["child"].update(rawArgumentRetention=True),lambda r:r["child"].update(argumentCount=2),lambda r:r["child"].update(rawOperand="secret"),lambda r:r["graphScope"].update(normal=1)):
             b=copy.deepcopy(row);mutate(b)
             with self.assertRaises(ValueError):A["validate_result"](b,e,F)
+ def test_search_v2_both_registry_roles_no_generic_admission(self):
+    args=["/DLL",*("/LIBPATH:"+v["root"] for v in MATERIAL.values()),"/LiBpAtH:"+ROOTS["target"]+r"\build\out","/DEFAULTLIB:msvcrt",ROOTS["target"]+r"\root.rlib",next(iter(MATERIAL.values()))["library"]]
+    opened=[];r=search_profile(args,opened=opened)
+    self.assertFalse(r["currentSearchPassed"]);self.assertTrue(r["hypotheticalKnownRegistrySearchPassed"]);self.assertTrue(r["physicalCoverageComplete"])
+    self.assertEqual([x["role"] for x in r["rows"]],[v[0] for v in B["REGISTRY"]]+["target"])
+    self.assertTrue(all(x["sourceArchiveMatched"] and x["extractedLibraryMatched"] for x in r["registryMaterials"]))
+    self.assertTrue(r["crt"]["expectedBytesMatched"]);self.assertEqual(r["crt"]["competingObjects"],0)
+    self.assertEqual(r["directScope"]["directPathCount"],2);self.assertEqual(r["directScope"]["byRole"]["registry-windows-msvc-052"],1)
+    self.assertFalse(r["actualProductAdmission"]);self.assertFalse(r["productRootLinkInvoked"]);self.assertNotIn(HOME,repr(r));self.assertNotIn(CRT,repr(r))
+    self.assertTrue(B["validate"](r))
+    for mutate in (lambda x:x.update(actualProductAdmission=True),lambda x:x["rows"][0].update(currentAccepted=True),lambda x:x["rows"][0].update(rawPath=HOME),lambda x:x["registryMaterials"][0].update(sourceArchiveMatched=False),lambda x:x["crt"].update(leafChecks=0),lambda x:x["directScope"].update(directPathCount=3)):
+        bad=copy.deepcopy(r);mutate(bad)
+        with self.assertRaises(ValueError):B["validate"](bad)
+ def test_search_unknown_alias_wrong_archive_and_crt_conflicts(self):
+    first=next(iter(MATERIAL.values()));unknown=HOME+r"\registry\src\unknown\alien\lib";alias=first["root"]+r"\..\lib";foreign=r"C:\foreign\lib"
+    args=["/LIBPATH:"+first["root"],"/LIBPATH:"+unknown,"/LIBPATH:"+alias,"/LIBPATH:"+foreign,"/DEFAULTLIB:msvcrt"]
+    opened=[];r=search_profile(args,opened=opened,wrong_files=[first["library"]],compete=[CWD+r"\msvcrt.lib"],probe_error=[CWD+r"\msvcrt"])
+    self.assertEqual([x["role"] for x in r["rows"]],["registry-windows-msvc-052","REGISTRY_OTHER","MALFORMED","OTHER"])
+    self.assertFalse(r["physicalCoverageComplete"]);self.assertFalse(r["hypotheticalKnownRegistrySearchPassed"])
+    self.assertFalse(any(n in opened for n in (unknown,alias,foreign)));self.assertFalse(r["registryMaterials"][0]["extractedLibraryMatched"])
+    self.assertEqual(r["crt"]["competingObjects"],1);self.assertEqual(r["crt"]["probeErrors"],1);self.assertFalse(r["crt"]["coverageComplete"])
+    r=search_profile(["/LIBPATH:"+first["root"]],hold_refused=[first["root"]]);self.assertFalse(r["physicalCoverageComplete"]);self.assertFalse(r["registryMaterials"][0]["sourceArchiveMatched"])
+    bad=copy.deepcopy(GRAPH);bad["packages"][0]["sourceArchiveSha256"]="0"*64
+    with self.assertRaises(ValueError):search_profile(args,graph=bad)
+    with self.assertRaises(ValueError):search_profile(["/LIBPATH:"+first["root"]]*33)
+    historical=(H/"windows-0111-product-argv-actual-53073242749.json").read_bytes();row=json.loads(historical);c=row["child"]
+    e={"RF_EXPECTED_RECIPE_SHA":c["recipeHead"],"RF_EXPECTED_RECIPE_TREE":c["recipeTree"],"GITHUB_RUN_ID":str(c["runId"]),A["GRAPH_SHA"]:c["graphSha256"],A["COMPILER_SHA"]:c["compilerSha256"],"NSH_PRELINK_LINKER_SHA":c["linkerSha256"]}
+    self.assertEqual(A["validate_result"](row,e,F),row);self.assertEqual(row["schema"],1)
+ def test_ambient_lib_preanchor_before_native_path_reads(self):
+    link=r"C:\VS\VC\Tools\MSVC\14.52\bin\Hostx64\x64\link.exe";vc=r"C:\VS\VC\Tools\MSVC\14.52";sdk=r"C:\Program Files (x86)\Windows Kits\10"
+    e={"ProgramFiles(x86)":r"C:\Program Files (x86)","LIB":";".join((vc+r"\lib\x64",vc+r"\atlmfc\lib\x64",sdk+r"\lib\10.0.26100.0\ucrt\x64",sdk+r"\Lib\10.0.26100.0\um\x64",""))}
+    self.assertTrue(A["diagnostic_lib_shape"](e,link,P))
+    for b in ({**e,"LIB":e["LIB"]+r"C:\unknown\lib"},{**e,"LIB":r"C:\unknown\lib"},{**e,"WindowsSdkDir":r"C:\foreign","WindowsSDKVersion":"10.0.26100.0"}):
+        with self.assertRaises(ValueError):A["diagnostic_lib_shape"](b,link,P)
+ def test_native_search_adapter_never_opens_unknown_and_fixed_leaves(self):
+    first=next(iter(MATERIAL.values()));unknown=r"C:\foreign\lib";opened=[];files={CRT:D["DEFAULT_CRT_META"],**{v["archive"]:v["archiveMeta"] for v in MATERIAL.values()},**{v["library"]:v["libraryMeta"] for v in MATERIAL.values()}}
+    @contextmanager
+    def parents(api,paths):
+        for p in paths:opened.append(str(p))
+        yield
+    @contextmanager
+    def held(api,p,directory=False,limit=1):
+        n=str(p);opened.append(n)
+        if directory:yield {"identity":(1,0,int(D["sha"](n.casefold().encode())[:8],16))}
+        else:yield {"meta":files[n],"identity":(1,0,int(D["sha"](n.encode())[:8],16),files[n]["bytes"],0,1)}
+    def held_path(root,p):
+        self.assertTrue(p==root or p.is_relative_to(root));opened.append(str(p));return p
+    fake={**F,"canonical":lambda p:pathlib.Path(HOME if str(p)==HOME else CWD),"W":{"held_path":held_path},"held_identity":held,"held_parents":parents}
+    fake_o={**O,"default_leaf_present":lambda n:(opened.append(n) or n==CRT)}
+    mods={"windows-0111-product-root-route.py":{"input_roots":lambda *a:ROOTS},"windows-0111-product-owned-link.py":fake_o}
+    with patch.dict(A["native_search"].__globals__,{"runpy":SimpleNamespace(run_path=lambda p:mods[pathlib.Path(p).name]),"search_module":lambda:B,"diagnostic_lib_shape":lambda *a:True}):
+        row=A["native_search"]({"CARGO_HOME":HOME},["/LIBPATH:"+first["root"],"/LIBPATH:"+unknown,"/DEFAULTLIB:msvcrt"],GRAPH,None,fake,D,None,None,None)
+    self.assertNotIn(unknown,opened);self.assertTrue(row["registryMaterials"][0]["extractedLibraryMatched"]);self.assertFalse(row["physicalCoverageComplete"]);self.assertFalse(row["productRootLinkInvoked"])
  def test_exact_root_output_alternative_import_export_absence(self):
     with tempfile.TemporaryDirectory() as temp:
         work=pathlib.Path(temp).resolve();target=work/"cargo"
@@ -100,7 +171,7 @@ class Cases(unittest.TestCase):
         fake={**F,"api_scope":lambda:None,"held_identity":hold,"held_parents":parents}
         mods={"windows-0111-final-link-proof.py":fake,"windows-0111-product-fullpath-seam.py":S,"windows-0111-product-debug-plan.py":D}
         args=["/DLL","/OUT:"+str(out),"/MAP:"+str(work/"desktop-link.map"),"/VERBOSE:LIB","/NODEFAULTLIB:libcmt"]
-        with patch.dict(A["child"].__globals__,{"runpy":SimpleNamespace(run_path=lambda p:mods[pathlib.Path(p).name])}):
+        with patch.dict(A["child"].__globals__,{"runpy":SimpleNamespace(run_path=lambda p:mods[pathlib.Path(p).name]),"native_search":lambda env,args,*rest:search_profile(args),"search_module":lambda:B}):
             self.assertEqual(A["child"](e,args),91)
             row=json.loads((runner/"argv-diagnostic-child.json").read_bytes())
             self.assertTrue(A["validate_child"](row,e,F));self.assertFalse(out.exists())

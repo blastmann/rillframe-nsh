@@ -6,7 +6,7 @@ bootstrap linking are distinct from the selected product root.
 """
 import hashlib,json,os,re,runpy,subprocess,sys,time,tomllib
 from pathlib import Path
-from contextlib import ExitStack
+from contextlib import ExitStack,contextmanager
 HERE=Path(__file__).resolve().parent
 ROOT=HERE.parent
 MODE="RF_PRODUCT_MANAGED_LINK_PROBE_0111"
@@ -23,7 +23,8 @@ FEATURES="desktop-d3d11,net,websocket,media,webp,svg,shader,crypto,zlib"
 RUST_COMMIT="58cf8f9c35b355199727627d07ae34a4e2846d67"
 CARGO_COMMIT="5f94df4789f005f9a352888e8355ffc645b7ed0e"
 SCOPE="EXACT_LOCKED_PRODUCT_ROOT_ARGV_DIAGNOSTIC_ONLY"
-MAX_RECEIPT=8192
+MAX_RECEIPT=32768
+SEARCH_SHA="a04c636d09f55282f396aa4cda450ba96872be1ff330816bc3c277554a173097"
 FALSE_PROOFS=("productRootLinkInvoked","actualProductProofVerified","cliBuilt","sourceFirstCompiled","nativeRun","replayRun","foreignRun","rawArgumentRetention","rightsApproved","releaseAuthorized","productReplayQualified")
 def need(ok):
     if not ok:raise ValueError("product-argv diagnostic refused")
@@ -49,9 +50,11 @@ def classify(D,expanded):
     except D["DebugInputOptionFailure"] as problem:return {"status":"KNOWN_OPTION_SHAPE_REFUSED","inputOptionProfile":problem.input_option_profile,"inputOperandProfile":None}
     except D["DebugInputOperandFailure"] as problem:return {"status":"KNOWN_OPERAND_GRAMMAR_REFUSED","inputOptionProfile":None,"inputOperandProfile":problem.input_operand_profile}
     return {"status":"KNOWN_CURRENT_OPERAND_GRAMMAR_ACCEPTED","inputOptionProfile":None,"inputOperandProfile":None}
+def search_module():
+    p=HERE/"windows-0111-product-search-diagnostic.py";need(sha(p.read_bytes())==SEARCH_SHA);return runpy.run_path(str(p))
 def validate_child(row,env,F):
     keys={"schema","scope","recipeHead","recipeTree","runId","runAttempt","graphSha256","compilerSha256","linkerSha256","argvSha256","expandedArgumentSha256","argumentCount","responseFileCount","status","inputOptionProfile","inputOperandProfile",*FALSE_PROOFS}
-    need(type(row) is dict and set(row)==keys and type(row["schema"]) is int and row["schema"]==1 and row["scope"]==SCOPE and all(row[k]==v for k,v in identity(env).items()) and type(row["runId"]) is type(row["runAttempt"]) is int)
+    need(type(row) is dict and type(row.get("schema")) is int and row["schema"] in (1,2) and set(row)==keys|({"searchProfile","currentV2KnownInputOptionsPassed"} if row["schema"]==2 else set()) and row["scope"]==SCOPE and all(row[k]==v for k,v in identity(env).items()) and type(row["runId"]) is type(row["runAttempt"]) is int)
     need(all(row[k] is False for k in FALSE_PROOFS) and all(digest(row[k]) for k in ("graphSha256","compilerSha256","linkerSha256","argvSha256","expandedArgumentSha256")))
     need(row["graphSha256"]==env[GRAPH_SHA] and row["compilerSha256"]==env[COMPILER_SHA] and row["linkerSha256"]==env["NSH_PRELINK_LINKER_SHA"])
     need(type(row["argumentCount"]) is int and 0<row["argumentCount"]<=16000 and type(row["responseFileCount"]) is int and 0<=row["responseFileCount"]<=32)
@@ -61,7 +64,68 @@ def validate_child(row,env,F):
     elif status=="KNOWN_OPERAND_GRAMMAR_REFUSED":
         need(row["inputOptionProfile"] is None and F["valid_input_operand_profile"](row["inputOperandProfile"]) and row["inputOperandProfile"]["argumentCount"]==row["argumentCount"])
     else:need(status=="KNOWN_CURRENT_OPERAND_GRAMMAR_ACCEPTED" and row["inputOptionProfile"] is None and row["inputOperandProfile"] is None)
+    if row["schema"]==2:need(type(row["currentV2KnownInputOptionsPassed"]) is bool and search_module()["validate"](row["searchProfile"]) and row["searchProfile"]["argumentCount"]==row["argumentCount"])
     return row
+
+def diagnostic_lib_shape(env,linker,P):
+    # Pre-anchor actual environment search literals before R would inspect
+    # their physical paths. This is read-only, never a new input role.
+    def value(name,optional=False):
+        found=[v for k,v in env.items() if k.casefold()==name.casefold()]
+        need((optional and not found) or (len(found)==1 and type(found[0]) is str and bool(found[0])))
+        return found[0] if found else None
+    sdk=P["path"](value("ProgramFiles(x86)"))/"Windows Kits"/"10";link=P["path"](str(linker));need(link.name.casefold()=="link.exe" and tuple(x.casefold() for x in link.parts[-4:-1])==("bin","hostx64","x64"));vc=link.parents[3]
+    raw=value("LIB").split(";");need(0<len(raw)<=32 and all(raw[:-1]))
+    for n in raw:
+        if not n:continue
+        q=P["path"](n)
+        if q in (vc/"lib"/"x64",vc/"atlmfc"/"lib"/"x64"):continue
+        need(q.is_relative_to(sdk));p=q.relative_to(sdk).parts
+        need(len(p)==4 and p[0].casefold()=="lib" and re.fullmatch(r"10\.0\.[0-9]{1,6}\.0",p[1]) is not None and p[2].casefold() in ("um","ucrt") and p[3].casefold()=="x64")
+    supplied,version=value("WindowsSdkDir",True),value("WindowsSDKVersion",True)
+    need((supplied is None)==(version is None))
+    if supplied is not None:need(P["path"](supplied[:-1] if supplied.endswith("\\") else supplied)==sdk)
+    return True
+
+def native_search(env,args,graph,api,F,D,linker,target,scratch):
+    # Only the existing graph-bound diagnostic role reaches here. Use current
+    # canonical toolchain roots without admitting or launching any product.
+    B=search_module();R=runpy.run_path(str(HERE/"windows-0111-product-root-route.py"));O=runpy.run_path(str(HERE/"windows-0111-product-owned-link.py"));P=D["P"]
+    cwd=str(F["canonical"](Path.cwd()));home=str(F["canonical"](Path(env["CARGO_HOME"])))
+    diagnostic_lib_shape(env,linker,P)
+    roots=R["input_roots"](F,env,linker,target,scratch);materials=B["expected_registry"](home,graph)
+    D["default_basis"]();anchors={**roots,"cwd":cwd,**{r:v["root"] for r,v in materials.items()}}
+    @contextmanager
+    def hold_dirs(names):
+        seen={};data={}
+        with ExitStack() as live:
+            for n in sorted(names):
+                q=P["path"](n)
+                choices=[v for r,v in anchors.items() if q==P["path"](v) or (r in roots and q.is_relative_to(P["path"](v)))]
+                need(len(choices)==1)
+                try:
+                    c=F["W"]["held_path"](Path(choices[0]),Path(n));actual=str(c);need(actual.casefold()==n.casefold())
+                    live.enter_context(F["held_parents"](api,[c]));h=live.enter_context(F["held_identity"](api,c,True))
+                    identity=h["identity"][:3];need(identity not in seen or seen[identity]==actual);seen[identity]=actual
+                    data[n]={"canonical":actual,"status":"HELD_EXACT" if actual==n else "HELD_CASE_ONLY"}
+                except (OSError,ValueError):pass # finite HOLD_REFUSED, no raw error
+            yield data
+    wanted=str(P["path"](roots["msvc-lib"])/"msvcrt.lib")
+    file_anchors={wanted:roots["msvc-lib"],**{v["archive"]:home for v in materials.values()},**{v["library"]:v["root"] for v in materials.values()}}
+    @contextmanager
+    def hold_file(n,limit):
+        need(n in file_anchors)
+        with ExitStack() as live:
+            try:
+                c=F["W"]["held_path"](Path(file_anchors[n]),Path(n));need(str(c)==n)
+                live.enter_context(F["held_parents"](api,[c]));h=live.enter_context(F["held_identity"](api,c,limit=limit))
+            except (OSError,ValueError):h=None # bounded absence/hold refusal
+            yield h
+    def present(n):
+        try:return O["default_leaf_present"](n)
+        except OSError:return None
+    return B["observe"](args,roots,cwd,home,graph,P["path"],O["search_names"],env,hold_dirs,hold_file,present,D["DEFAULT_CRT_META"],P["LEAF"])
+
 def expected_absent(work,target):
     names=("nsh_platform_windows.dll","nsh_platform_windows.dll.lib","nsh_platform_windows.dll.exp","nsh_platform_windows.lib","nsh_platform_windows.exp","nsh_platform_windows.pdb")
     roots=(target/TARGET/"release",target/TARGET/"release"/"deps")
@@ -102,7 +166,10 @@ def child(env,args):
         expanded,binding=S["expand_held"](args,held,str(scratch))
         need(binding["expandedSha256"]==expanded_sha and len(expanded)<=16000 and root_outputs_absent(work,target))
         projection=classify(D,expanded)
-        row={"schema":1,"scope":SCOPE,**identity(env),"graphSha256":gh["meta"]["sha256"],"compilerSha256":ch["meta"]["sha256"],"linkerSha256":lh["meta"]["sha256"],"argvSha256":binding["argvSha256"],"expandedArgumentSha256":expanded_sha,"argumentCount":len(expanded),"responseFileCount":len(responses),**projection,**dict.fromkeys(FALSE_PROOFS,False)}
+        try:D["input_options"](expanded,product_default=True);current_options=True
+        except ValueError:current_options=False
+        search=native_search(env,expanded,g,api,F,D,linker,target,scratch)
+        row={"schema":2,"scope":SCOPE,**identity(env),"graphSha256":gh["meta"]["sha256"],"compilerSha256":ch["meta"]["sha256"],"linkerSha256":lh["meta"]["sha256"],"argvSha256":binding["argvSha256"],"expandedArgumentSha256":expanded_sha,"argumentCount":len(expanded),"responseFileCount":len(responses),**projection,"searchProfile":search,"currentV2KnownInputOptionsPassed":current_options,**dict.fromkeys(FALSE_PROOFS,False)}
         validate_child(row,env,F)
         again,other=S["expand_held"](args,held,str(scratch));need(again==expanded and other==binding)
     body=canonical(row);need(len(body)<=MAX_RECEIPT)
@@ -122,8 +189,8 @@ def bounded_cargo(argv,env,seconds):
             subprocess.run([str(task),"/PID",str(proc.pid),"/T","/F"],stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL,timeout=15,check=False)
             proc.wait(timeout=15)
 def validate_result(row,env,F):
-    need(type(row) is dict and set(row)=={"schema","scope","child","cargoExit","cargoSeconds","bootstrapProxyLinked","dependencyToolLinksPossible","rootOutputAbsent","proxyScopeRechecked","graphScope","toolchainSha256"} and type(row["schema"]) is int and row["schema"]==1 and row["scope"]==SCOPE)
-    validate_child(row["child"],env,F)
+    need(type(row) is dict and set(row)=={"schema","scope","child","cargoExit","cargoSeconds","bootstrapProxyLinked","dependencyToolLinksPossible","rootOutputAbsent","proxyScopeRechecked","graphScope","toolchainSha256"} and type(row["schema"]) is int and row["schema"] in (1,2) and row["scope"]==SCOPE)
+    validate_child(row["child"],env,F);need(row["child"]["schema"]==row["schema"])
     need(type(row["cargoExit"]) is int and row["cargoExit"]==101 and type(row["cargoSeconds"]) is int and 0<=row["cargoSeconds"]<=3000 and all(row[k] is True for k in ("bootstrapProxyLinked","dependencyToolLinksPossible","rootOutputAbsent","proxyScopeRechecked")))
     need(row["graphScope"]=={"normal":418,"normalAndBuild":441,"registry":431,"workspace":10} and digest(row["toolchainSha256"]))
     return row
@@ -167,9 +234,9 @@ def main(env):
         code,elapsed=bounded_cargo(command(cargo,proxy,work/"desktop-link.map"),link_env,3000)
         scope.verify(work,proxy_meta)
     d=work/"final-link-proxy";child_raw=P["ordinary"](d/"argv-diagnostic-child.json",MAX_RECEIPT);child_row=validate_child(P["exact_json"](child_raw),link_env,F)
-    need(child_raw==canonical(child_row) and (d/"argv-diagnostic.intent").is_file() and not (d/"argv-diagnostic.duplicate").exists() and root_outputs_absent(work,target))
+    need(child_row["schema"]==2 and child_raw==canonical(child_row) and (d/"argv-diagnostic.intent").is_file() and not (d/"argv-diagnostic.duplicate").exists() and root_outputs_absent(work,target))
     need(P["ordinary"](audit,4<<20)==raw and P["run"](["git","rev-parse","HEAD"])==head and P["run"](["git","rev-parse","HEAD^{tree}"])==tree)
-    result={"schema":1,"scope":SCOPE,"child":child_row,"cargoExit":code,"cargoSeconds":elapsed,"bootstrapProxyLinked":True,"dependencyToolLinksPossible":True,"rootOutputAbsent":True,"proxyScopeRechecked":True,"graphScope":{"normal":418,"normalAndBuild":441,"registry":431,"workspace":10},"toolchainSha256":sha(canonical(stable))}
+    result={"schema":2,"scope":SCOPE,"child":child_row,"cargoExit":code,"cargoSeconds":elapsed,"bootstrapProxyLinked":True,"dependencyToolLinksPossible":True,"rootOutputAbsent":True,"proxyScopeRechecked":True,"graphScope":{"normal":418,"normalAndBuild":441,"registry":431,"workspace":10},"toolchainSha256":sha(canonical(stable))}
     validate_result(result,link_env,F);body=canonical(result);need(len(body)<=MAX_RECEIPT);paths["require_no_private_paths"](body,e)
     with (work/"probe.json").open("xb") as out:out.write(body)
     print(body.decode("ascii").strip())

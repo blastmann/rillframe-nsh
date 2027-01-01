@@ -7,6 +7,65 @@ V6=runpy.run_path(str(HERE/"test-windows-0111-v6-validation.py"))
 HIST=HERE/"producer-evidence-history/52686722349"
 GRAPH=(HIST/"cargo-review.json").read_bytes()
 
+class SourceFixturePlanTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.P=runpy.run_path(str(HERE/"windows-0111-source-fixture-plan.py"))
+
+    def test_plan_is_not_a_grant(self):
+        p=self.P["plan"]()
+        self.assertEqual(p["status"],"NOT_ADMITTED")
+        self.assertTrue(all(p[k] is False for k in ("testExecutionAuthorized","externalCallerVerified",
+                        "productBuildAuthorized","nativeLoadAuthorized","foreignAuthorized","releaseAuthorized")))
+        self.assertEqual([r["arguments"] for r in p["commands"]],[a[1:] for a in M["commands_for"]("x")])
+        raw=("".join(n+": test\n" for n in sorted([*M["CASES"],M["D3D"]]))+"\n28 tests, 0 benchmarks\n").encode()
+        self.assertEqual((len(raw),M["sha"](raw)),(2177,p["historicalListing"]["stdoutSha256"]))
+        for key,n in (("check_bundle",481),("check_history",14054)):
+            for size in (0,n,n+1):
+                with self.assertRaises(ValueError):self.P[key](bytes(size))
+
+    def test_case_outcomes_never_export_unreviewed_text(self):
+        project=self.P["case_diagnostic"]
+        a,b,c=M["CASES"][:3]
+        raw=f"test {a} ... FAILED\ntest {b} ... ignored\nsensitive\n".encode()
+        row=project("source27",raw)
+        self.assertNotIn("sensitive",json.dumps(row))
+        self.assertEqual([row["cases"][k] for k in (a,b,c)],["FAILED_ROW","IGNORED_ROW","NOT_OBSERVED"])
+        for bad in (raw+raw,b"test other ... ok",b"x"*65537,b"test malformed",b"test a ... ok\r"):
+            with self.assertRaises(ValueError):project("source27",bad)
+        with self.assertRaises(ValueError):project("d3d",raw)
+        with self.assertRaises(ValueError):project("foreign",raw)
+
+    def test_pending_roots_require_exact_runtime_job_and_results(self):
+        F=runpy.run_path(str(HERE/"windows-0111-source-first-composite.py"))
+        L=runpy.run_path(str(HERE/"windows-0111-source-locale-loader-probe.py"))
+        expected={**F["DIRECT_PINS"],"ucrtbase.dll":L["policy"]()["expectedExistingSystemHost"]}
+        pins={n:dict(size=p["size"],sha256=p["sha256"],identitySha256="a"*64) for n,p in expected.items()}
+        runtime=dict(schema=1,scope="OWNED_SOURCE_ROOT_RELEVANT_SYSTEM_MODULES_ONLY",
+                     rootIdentitySha256=M["sha"](M["canonical"]([123,"123456"])),
+                     rows=[dict(relative=n,**pins[n]) for n in sorted(pins)],completeRelevantSubsetObserved=True,
+                     completeModuleInventoryClaimed=False,candidateLoaded=False,runtimeTrustAuthorized=False)
+        check=self.P["check_observed_root"]
+        for role,names in self.P["BODIES"].items():
+            text="".join(f"test {n} ... ok\n" for n in names)
+            text+=f"test result: ok. {len(names)} passed; 0 failed; 0 ignored; 0 measured; 1 filtered out; finished in 0.1s\n"
+            obs=dict(stdout=text,stdoutSha256=M["sha"](text.encode()),stdoutBytes=len(text.encode()),
+                     stderrSha256=M["sha"](b""),stderrBytes=0,rootPid=123,rootCreation="123456",rootExitCode=0,
+                     jobTotalProcesses=1,jobActiveProcesses=0,stdoutEof=True,stderrEof=True,
+                     naturalDrain=True,forcedTermination=False)
+            row=check(role,obs,runtime,pins)
+            self.assertIs(row["externalCallerVerified"],False)
+            self.assertEqual(row["diagnostic"]["cases"],dict.fromkeys(names,"OK_ROW"))
+            for key,value in dict(rootExitCode=False,jobTotalProcesses=2,jobActiveProcesses=1,stdoutEof=False,
+                                  stderrEof=False,naturalDrain=False,forcedTermination=True,stderrBytes=1,
+                                  stdoutSha256="b"*64,rootPid=124).items():
+                with self.assertRaises(ValueError):check(role,{**obs,key:value},runtime,pins)
+            for bad in (text.replace(" ... ok"," ... FAILED",1),text.split("\n",1)[1],text.replace("\n","\r")):
+                with self.assertRaises(ValueError):
+                    check(role,dict(obs,stdout=bad,stdoutBytes=len(bad),stdoutSha256=M["sha"](bad.encode())),runtime,pins)
+            with self.assertRaises(ValueError):check(role,obs,runtime,{})
+            with self.assertRaises(ValueError):check(role,obs,dict(runtime,candidateLoaded=True),pins)
+
 class ListingOnlyTests(unittest.TestCase):
     def setUp(self):
         self.L=runpy.run_path(str(HERE/"windows-0111-listing-only.py"))

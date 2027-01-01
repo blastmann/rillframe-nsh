@@ -48,6 +48,21 @@ class Transport(unittest.TestCase):
         with self.assertRaises(ValueError):call(True,x)
     with self.assertRaises(ValueError):call(False,inputs)
     with self.assertRaises(ValueError):call(False,None)
+ def test_live_pin_checkout_exact_committed_bytes(self):
+    import subprocess
+    # Hosted checkout explicitly sets core.autocrlf=false. Source digests
+    # must never authenticate an alternative Windows worktree spelling.
+    names=("windows-0111-product-debug-plan.py","windows-0111-product-owned-link.py",
+           "windows-0111-product-debug-route.py","windows-0111-product-root-route.py",
+           "windows-0111-product-debug-validation.py","windows-0111-product-debug-job-material.json",
+           "windows-0111-product-evidence-transport.py","windows-0111-product-replay-validation.py",
+           "windows-0111-source-first-git-core.py","windows-0111-host-git-core-observation.py",
+           "observe-windows-0111-producer.py","test-product-evidence-transport.py")
+    for name in names:
+        raw=(HERE/name).read_bytes()
+        committed=subprocess.check_output(["git","cat-file","blob","HEAD:rillframe-dist/"+name],cwd=HERE.parent,timeout=15)
+        self.assertEqual(raw,committed,"reviewed source bytes must match hosted committed LF blob: "+name)
+        self.assertNotIn(b"\r\n",committed)
  def test_current_exact_source_loaders_and_no_historical_source_pin_rewrites(self):
     observer=runpy.run_path(str(HERE/"observe-windows-0111-producer.py"))
     h=observer["host_git_core_observation"]();g=observer["source_first_git_core"]()

@@ -5,7 +5,7 @@ HERE=Path(__file__).resolve().parent
 MODE="RF_PRODUCT_FULLPATH_REPLAY_0111"
 POLICY="RF_PRODUCT_LINK_JOB_POLICY_JSON"
 MATERIAL_FILE="windows-0111-product-debug-job-material.json"
-DEBUG_PLAN_SHA="82983f80d4765eb8f2e74822a49c50007549b3f169ea043c41f2f95b72096e55"
+DEBUG_PLAN_SHA="f1283808deb778463d1bf68819cf59597c18f57db9b0bbdb96ddff517f1aec6c"
 MAX=4<<20
 def need(ok,why):
     if not ok:raise ValueError(why)

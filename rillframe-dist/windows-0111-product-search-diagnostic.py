@@ -56,24 +56,28 @@ def lexical_rows(args,roots,cwd,cargo_home,material,path):
     return rows,known
 
 def direct_profile(args,roots,materials,path,leaf):
+    # Lexical operand categories only: no file selection/consumption claims.
     counts=dict.fromkeys(tuple(r for r in ROOT_ROLES if r!="cwd")+tuple(v[0] for v in REGISTRY)+("OTHER",),0)
-    searched=0
+    default_bare=other_bare=suppression=0
     for a in args:
         prefix,colon,value=a.partition(":")
         if prefix.startswith("/"):
-            if not prefix.isascii() or prefix.upper() not in ("/DEF","/DEFAULTLIB","/NODEFAULTLIB","/WHOLEARCHIVE") or not colon:continue
-            if prefix.upper()=="/DEFAULTLIB" and value=="msvcrt":searched+=1;continue
+            if not prefix.isascii():continue
+            option=prefix.upper()
+            if option=="/NODEFAULTLIB":suppression+=1;continue
+            if option not in ("/DEF","/DEFAULTLIB","/WHOLEARCHIVE") or not colon:continue
+            if option=="/DEFAULTLIB" and (value=="msvcrt" or leaf.fullmatch(value)):default_bare+=1;continue
             n=value
         elif a.startswith("-"):continue
         else:n=a
-        if leaf.fullmatch(n):searched+=1;continue
+        if leaf.fullmatch(n):other_bare+=1;continue
         try:q=path(n)
         except ValueError:counts["OTHER"]+=1;continue
         roles=[r for r,v in roots.items() if q!=path(v) and q.is_relative_to(path(v))]
         exact=[r for r,v in materials.items() if str(q)==n==v["library"]]
         role=roles[0] if len(roles)==1 and str(q)==n else exact[0] if len(exact)==1 else "OTHER"
         counts[role]+=1
-    return {"byRole":counts,"directPathCount":sum(counts.values()),"searchedBareCount":searched}
+    return {"byRole":counts,"directPathCount":sum(counts.values()),"defaultlibBareOperandCount":default_bare,"otherBareOperandCount":other_bare,"nodefaultlibSuppressionCount":suppression}
 
 def held_meta(h):
     if h is None:return None
@@ -152,5 +156,6 @@ def validate(row):
     c=row["crt"];need(type(c) is dict and set(c)=={"exactObservedTokenCount","candidateDirectoryCount","leafChecks","competingObjects","expectedPresent","expectedBytesMatched","expectedObserved","coverageComplete","probeErrors"} and all(type(c[k]) is int for k in ("exactObservedTokenCount","candidateDirectoryCount","leafChecks","competingObjects","probeErrors")) and 0<=c["exactObservedTokenCount"]<=n and all(type(c[k]) is bool for k in ("expectedPresent","expectedBytesMatched","coverageComplete")) and 0<=c["candidateDirectoryCount"]<=MAX_ROWS+len(ROOT_ROLES) and c["leafChecks"]==2*c["candidateDirectoryCount"] and 0<=c["competingObjects"]+c["probeErrors"]+int(c["expectedPresent"])<=c["leafChecks"] and c["competingObjects"]>=0 and c["probeErrors"]>=0 and all(type(c[k]) is bool for k in ("expectedPresent","expectedBytesMatched","coverageComplete")) and (not c["expectedBytesMatched"] or c["expectedPresent"]) and c["coverageComplete"] is (row["physicalCoverageComplete"] and c["probeErrors"]==0))
     need(valid_observed(c["expectedObserved"],8163522) and (c["expectedPresent"] or c["expectedObserved"] is None) and c["expectedBytesMatched"] is matches(c["expectedObserved"],{"bytes":8163522,"sha256":"e61d5927b64d5448675b403b3cb43c33ae737237408cc18a8944da3d27b8acdb"}))
     d=row["directScope"];allowed=set(ROOT_ROLES)-{"cwd"}|{v[0] for v in REGISTRY}|{"OTHER"}
-    need(type(d) is dict and set(d)=={"byRole","directPathCount","searchedBareCount"} and type(d["byRole"]) is dict and set(d["byRole"])==allowed and all(type(v) is int and 0<=v<=n for v in d["byRole"].values()) and type(d["directPathCount"]) is type(d["searchedBareCount"]) is int and sum(d["byRole"].values())==d["directPathCount"] and 0<=d["searchedBareCount"]<=n and d["directPathCount"]+d["searchedBareCount"]<=n)
+    operands=("directPathCount","defaultlibBareOperandCount","otherBareOperandCount","nodefaultlibSuppressionCount")
+    need(type(d) is dict and set(d)=={"byRole",*operands} and type(d["byRole"]) is dict and set(d["byRole"])==allowed and all(type(v) is int and 0<=v<=n for v in d["byRole"].values()) and all(type(d[k]) is int and 0<=d[k]<=n for k in operands) and sum(d["byRole"].values())==d["directPathCount"] and sum(d[k] for k in operands)<=n)
     return True

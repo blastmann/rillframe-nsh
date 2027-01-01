@@ -87,13 +87,14 @@ class Cases(unittest.TestCase):
             b=copy.deepcopy(row);mutate(b)
             with self.assertRaises(ValueError):A["validate_result"](b,e,F)
  def test_search_v2_both_registry_roles_no_generic_admission(self):
-    args=["/DLL",*("/LIBPATH:"+v["root"] for v in MATERIAL.values()),"/LiBpAtH:"+ROOTS["target"]+r"\build\out","/DEFAULTLIB:msvcrt",ROOTS["target"]+r"\root.rlib",next(iter(MATERIAL.values()))["library"]]
+    args=["/DLL",*("/LIBPATH:"+v["root"] for v in MATERIAL.values()),"/LiBpAtH:"+ROOTS["target"]+r"\build\out","/DEFAULTLIB:msvcrt","/DEFAULTLIB:another.lib","/NODEFAULTLIB","/NODEFAULTLIB:libcmt","/NODEFAULTLIB:"+ROOTS["target"]+r"\suppressed.lib","ordinary.lib",ROOTS["target"]+r"\root.rlib",next(iter(MATERIAL.values()))["library"]]
     opened=[];r=search_profile(args,opened=opened)
     self.assertFalse(r["currentSearchPassed"]);self.assertTrue(r["hypotheticalKnownRegistrySearchPassed"]);self.assertTrue(r["physicalCoverageComplete"])
     self.assertEqual([x["role"] for x in r["rows"]],[v[0] for v in B["REGISTRY"]]+["target"])
     self.assertTrue(all(x["sourceArchiveMatched"] and x["extractedLibraryMatched"] for x in r["registryMaterials"]))
     self.assertTrue(r["crt"]["expectedBytesMatched"]);self.assertEqual(r["crt"]["competingObjects"],0)
     self.assertEqual(r["directScope"]["directPathCount"],2);self.assertEqual(r["directScope"]["byRole"]["registry-windows-msvc-052"],1)
+    self.assertEqual({k:r["directScope"][k] for k in ("defaultlibBareOperandCount","otherBareOperandCount","nodefaultlibSuppressionCount")},{"defaultlibBareOperandCount":2,"otherBareOperandCount":1,"nodefaultlibSuppressionCount":3})
     self.assertFalse(r["actualProductAdmission"]);self.assertFalse(r["productRootLinkInvoked"]);self.assertNotIn(HOME,repr(r));self.assertNotIn(CRT,repr(r))
     self.assertTrue(B["validate"](r))
     for mutate in (lambda x:x.update(actualProductAdmission=True),lambda x:x["rows"][0].update(currentAccepted=True),lambda x:x["rows"][0].update(rawPath=HOME),lambda x:x["registryMaterials"][0].update(sourceArchiveMatched=False),lambda x:x["crt"].update(leafChecks=0),lambda x:x["directScope"].update(directPathCount=3)):

@@ -24,7 +24,7 @@ RUST_COMMIT="58cf8f9c35b355199727627d07ae34a4e2846d67"
 CARGO_COMMIT="5f94df4789f005f9a352888e8355ffc645b7ed0e"
 SCOPE="EXACT_LOCKED_PRODUCT_ROOT_ARGV_DIAGNOSTIC_ONLY"
 MAX_RECEIPT=32768
-SEARCH_SHA="a04c636d09f55282f396aa4cda450ba96872be1ff330816bc3c277554a173097"
+SEARCH_SHA="1bcd85f525b82b76ed7e1b002bf095d5a573e443a2b939783cbe976df3271b62"
 FALSE_PROOFS=("productRootLinkInvoked","actualProductProofVerified","cliBuilt","sourceFirstCompiled","nativeRun","replayRun","foreignRun","rawArgumentRetention","rightsApproved","releaseAuthorized","productReplayQualified")
 def need(ok):
     if not ok:raise ValueError("product-argv diagnostic refused")

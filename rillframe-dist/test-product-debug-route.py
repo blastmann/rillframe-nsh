@@ -65,10 +65,10 @@ class Cases(unittest.TestCase):
         env={"RUSTC":str(compiler),R["SOURCE_SHA_ENV"]:"a"*64}
         policy={"schema":2,"debugPlanSha256":J["DEBUG_PLAN_SHA"],"controlledAuxiliaryAllowed":True,"maxSeconds":120,"linker":D["F"]["LINKER"]}
         args=["/DLL","/VERBOSE:LIB","/DEBUG",D["PDBALT"][0],*("/NATVIS:"+str(n) for n in dbg),"/OUT:"+str(actual),"/MAP:"+str(mapped),"/IMPLIB:"+str(actual)+".lib","/DEF:"+str(definition),str(obj),str(archive),"ucrt.lib","/defaultlib:msvcrt",*("/LIBPATH:"+m["root"] for m in mats.values()),*registry_libs,D["PDBALT"][1],"/Brepro"]
-        typed=[*("/NATVIS:"+str(n) for n in dbg),"/DEF:"+str(definition),str(obj),str(archive),str(syslib),str(crt),str(archive),*registry_libs]
+        typed=[*("/NATVIS:"+str(n) for n in dbg),"/DEF:"+str(definition),str(obj),str(archive),str(syslib),"/DEFAULTLIB:"+str(crt),str(archive),*registry_libs]
         if bad=="registry-not-recovered":typed.remove(registry_libs[0])
         if bad=="default-absent":args.remove("/defaultlib:msvcrt")
-        if bad=="default-not-recovered":typed.remove(str(crt))
+        if bad=="default-not-recovered":typed.remove("/DEFAULTLIB:"+str(crt))
         if bad=="generated-exp":typed.append(str(actual)+".exp")
         records={};closed=[];active=set();counter=0
         @contextmanager

@@ -63,6 +63,24 @@ DEFAULT_FILE="windows-0111-product-argv-actual-53073242749.json"
 DEFAULT_WITNESS_SHA="21b13f2eff41944402cbf24165f012c0e272ee9b1f3ab74b5682a4788899db7b"
 DEFAULT_CRT_META={"bytes":8163522,"sha256":"e61d5927b64d5448675b403b3cb43c33ae737237408cc18a8944da3d27b8acdb"}
 DEFAULT_CRT_ROLE="MSVC_MSVCRT_SEARCHED_DEFAULT"
+# Exact actual first returned product response 53111474564: one malformed
+# DEFAULTLIB row, already direct-held ordinary drive absolute .lib. The
+# selected operand must still resolve to this plan's exact held CRT role;
+# the finite historical observation does not name or identify its bytes.
+DEFAULT_RSP_WITNESS="windows-0111-product-rsp-defaultlib-actual-53111474564.json"
+DEFAULT_RSP_SHA256="4dd8e37242e33fe863c87deba58d5d9126334a7c6584514adc5fe0ce74f0992c"
+def default_rsp_basis():
+    raw=(HERE/DEFAULT_RSP_WITNESS).read_bytes()
+    need(len(raw)==2134 and sha(raw)==DEFAULT_RSP_SHA256,"EXACT_RECOVERED_DEFAULT_CRT")
+    r=json.loads(raw);p=r["proxy"];g=p["failure"]["rspFailureProfile"]
+    need(raw==body(r)+b"\n" and r["runId"]==p["runId"]==53111474564 and r["runAttempt"]==p["runAttempt"]==1 and
+         r["recipe"]==p["recipe"]=="3b0566addaff338807430f84155cf6b440ff9441" and r["tree"]==p["tree"]=="dac0cf74f7cba7aa3c72cd7dbe4d674b9ad4e55c" and
+         r["releaseAuthorized"] is p["releaseAuthorized"] is False and g["status"]=="LEXICAL_CENSUS" and g["rowCount"]==46 and g["invalidCount"]==1 and
+         g["optionCounts"]["DEFAULTLIB"]==g["malformedOptionCounts"]["DEFAULTLIB"]==g["checkCounts"]["OPTION"]==1 and
+         g["firstMalformed"]==[{"ordinal":1,"option":"DEFAULTLIB","shape":"DRIVE_ABSOLUTE","suffix":".lib","match":"DIRECT_EXACT","checks":["OPTION"],"characterCount":99}],
+         "EXACT_RECOVERED_DEFAULT_CRT")
+    return DEFAULT_CRT_ROLE
+
 # Exact actual ordered direct registry import dependencies, not Cargo registry
 # directory admission or a general source/linked/rights claim.
 REGISTRY_BASIS_SHA="2a0f7ee76bb760e0ed5b88db1db1cb752aef4aa9c101d0e0382c2e6bb60dfce9"
@@ -401,7 +419,7 @@ RSP_CHECKS=("QUOTE","OPTION","LENGTH","DRIVE_FORM","CONTROL","FORBIDDEN_CHAR","E
 RSP_MATCHES=("DIRECT_EXACT","DEBUGGER_EXACT","OUTPUT_EXACT","DIRECT_CASE_ONLY","DEBUGGER_CASE_ONLY","OUTPUT_CASE_ONLY","OTHER")
 RSP_SUFFIXES=(".obj",".o",".lib",".rlib",".def",".exp",".natvis",".res",".pdb",".dll",".map",".rsp")
 RSP_REASONS=frozenset(("EXACT_TYPED_RSP_ENCODING","EXACT_TYPED_RSP_CONTROL","EXACT_TYPED_RSP_ROW_COUNT","EXACT_BOTH_REGISTRY_INPUT_ROLES","EXACT_SELECTED_INPUT_ROLES","EXACT_NONOVERLAPPING_INPUT_ROOTS","EXACT_DIRECT_PREHELD_SCOPE","EXACT_TYPED_RSP_QUOTE","EXACT_TYPED_NATVIS","EXACT_TYPED_DEF","EXACT_TYPED_BARE_INPUT","NO_OUTPUT_OR_ALIASED_INPUT","EXACT_RECOVERED_SELECTED_ROLE","EXACT_RECOVERED_REGISTRY_IMPORT","EXACT_TYPED_COMPLETE_INPUT_SCOPE","EXACT_BOTH_RECOVERED_REGISTRY_IMPORTS","EXACT_RECOVERED_DEFAULT_CRT","EXACT_DEBUG_CANONICAL_LEXICAL","noncanonical linker path","linker path segment alias","linker device alias"))
-def rsp_failure_profile(raw,plan,direct,error):
+def rsp_failure_profile(raw,plan,direct,error,roots=None):
     import unicodedata
     reason=str(error) if str(error) in RSP_REASONS else "OTHER_VALIDATION"
     result={"reason":reason,"status":"DECODE_REFUSED","rowCount":0,"invalidCount":0,
@@ -417,6 +435,10 @@ def rsp_failure_profile(raw,plan,direct,error):
     known={"DIRECT":set(direct),"DEBUGGER":set(plan["debuggerInputs"]),
            "OUTPUT":set(plan["firstOutputs"].values())|set(plan["secondOutputs"].values())|{plan["secondResponsePath"]}}
     folded={k:{v.casefold() for v in names} for k,names in known.items()}
+    known_default=None
+    if roots is not None and plan.get("searchedDefaultLibrary")==DEFAULT_CRT_ROLE:
+        try:known_default=default_library_path(plan,roots)
+        except ValueError:pass
     for ordinal,line in enumerate(lines):
         quoted=len(line)>=6 and line[0]==line[-1]=='"' and '"' not in line[1:-1]
         token=line[1:-1] if len(line)>=2 and line[0]==line[-1]=='"' else line
@@ -427,7 +449,8 @@ def rsp_failure_profile(raw,plan,direct,error):
             if colon:operand=value
         checks=[]
         if not quoted:checks.append("QUOTE")
-        if option not in ("NATVIS","DEF","BARE") or (option in ("NATVIS","DEF") and not token.startswith("/")):checks.append("OPTION")
+        exact_default=option=="DEFAULTLIB" and token.startswith("/") and known_default is not None and operand==known_default and direct.get(operand)==DEFAULT_CRT_META
+        if (option not in ("NATVIS","DEF","BARE") and not exact_default) or (option in ("NATVIS","DEF") and not token.startswith("/")):checks.append("OPTION")
         if not 4<=len(operand)<=32760:checks.append("LENGTH")
         if re.fullmatch(r"[A-Za-z]:\\[^\\]+(?:\\[^\\]+)*",operand) is None:checks.append("DRIVE_FORM")
         if any(ord(c)<32 or ord(c)==127 or unicodedata.category(c).startswith("C") for c in operand):checks.append("CONTROL")
@@ -464,7 +487,7 @@ def typed_rsp(raw,plan,roots,direct):
     try:return _typed_rsp(raw,plan,roots,direct)
     except ValueError as error:
         # Diagnostics may never replace the actual strict rejection.
-        try:error.rsp_failure_profile=rsp_failure_profile(raw,plan,direct,error)
+        try:error.rsp_failure_profile=rsp_failure_profile(raw,plan,direct,error,roots)
         except (ValueError,TypeError,KeyError,AttributeError):pass
         raise
 
@@ -489,6 +512,11 @@ def _typed_rsp(raw,plan,roots,direct):
     expected=plan["explicitInputs"]
     need(type(direct) is dict and set(expected)<=set(direct) and bool(direct) and len(direct)<=P["MAX_FILES"] and all(F["valid_meta"](m,F["MAX_FILE"]) for m in direct.values()),"EXACT_DIRECT_PREHELD_SCOPE")
     blocked={path(n) for n in (*plan["firstOutputs"].values(),*plan["secondOutputs"].values(),plan["secondResponsePath"],*debugger)}
+    wanted_default=None;default_seen=0
+    if plan.get("searchedDefaultLibrary") is not None:
+        need(default_rsp_basis()==DEFAULT_CRT_ROLE,"EXACT_RECOVERED_DEFAULT_CRT")
+        wanted_default=default_library_path(plan,roots)
+        need(direct.get(wanted_default)==DEFAULT_CRT_META,"EXACT_RECOVERED_DEFAULT_CRT")
     debugseen=[];defs=0;rows=[];names=[];spellings={}
     for line in lines:
         need(len(line)>=6 and line[0]==line[-1]=='"' and '"' not in line[1:-1],"EXACT_TYPED_RSP_QUOTE")
@@ -496,14 +524,19 @@ def _typed_rsp(raw,plan,roots,direct):
         if t[:8].isascii() and t[:8].upper()=="/NATVIS:":
             n=t[8:];path(n);need(n in debugger and n not in debugseen,"EXACT_TYPED_NATVIS")
             debugseen.append(n);rows.append(("debugger",plan["debuggerRoles"][n],n));continue
+        is_default=wanted_default is not None and t[:12].isascii() and t[:12].upper()=="/DEFAULTLIB:"
         if t[:5].isascii() and t[:5].upper()=="/DEF:":
             n=t[5:];need(n==definition and defs==0,"EXACT_TYPED_DEF");defs+=1
+        elif is_default:
+            n=t[12:];need(n==wanted_default and default_seen==0,"EXACT_RECOVERED_DEFAULT_CRT");default_seen+=1
         else:
             n=t;need(path(n).suffix.lower() in BARE_SUFFIXES or (path(n).suffix.lower()==".exp" and n in expected and n in direct),"EXACT_TYPED_BARE_INPUT")
+            need(wanted_default is None or n!=wanted_default,"EXACT_RECOVERED_DEFAULT_CRT")
         q=path(n);need(q not in blocked and (q not in spellings or spellings[q]==n and q.suffix.lower() in (".lib",".rlib")),"NO_OUTPUT_OR_ALIASED_INPUT")
         spellings[q]=n
         roles=[k for k,r in placed.items() if q!=r and q.is_relative_to(r)]
         need(len(roles)==1,"EXACT_RECOVERED_SELECTED_ROLE")
+        if is_default:need(roles[0]=="msvc-lib" and direct.get(n)==DEFAULT_CRT_META,"EXACT_RECOVERED_DEFAULT_CRT")
         if roles[0] in extra:
             spec=registry_specs()[roles[0]];wanted=str(path(roots[roles[0]])/spec["leaf"])
             need(n==wanted and n in expected and direct.get(n)==spec["libraryMeta"],"EXACT_RECOVERED_REGISTRY_IMPORT")
@@ -512,10 +545,9 @@ def _typed_rsp(raw,plan,roots,direct):
     for role in extra:
         wanted=str(path(roots[role])/registry_specs()[role]["leaf"])
         need(wanted in names and direct.get(wanted)==registry_specs()[role]["libraryMeta"],"EXACT_BOTH_RECOVERED_REGISTRY_IMPORTS")
-    if plan.get("searchedDefaultLibrary") is not None:
-        wanted=default_library_path(plan,roots)
-        candidates={n for n in names if path(n).name.casefold() in ("msvcrt","msvcrt.lib")}
-        need(candidates=={wanted} and direct.get(wanted)==DEFAULT_CRT_META,"EXACT_RECOVERED_DEFAULT_CRT")
+    if wanted_default is not None:
+        candidates=[n for n in names if path(n).name.casefold() in ("msvcrt","msvcrt.lib")]
+        need(default_seen==1 and candidates==[wanted_default] and direct.get(wanted_default)==DEFAULT_CRT_META,"EXACT_RECOVERED_DEFAULT_CRT")
     return rows
 @contextmanager
 def held_typed_recovered(plan,raw,roots,direct_held,debugger_held,rust_sysroot,source_evidence,held_parents,held_file,*,deadline):

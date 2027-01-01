@@ -273,11 +273,22 @@ class ProductVisualizers(unittest.TestCase):
         self.assertEqual(p["explicitInputs"],[definition,ENTRY,ARCH])
         roots={**ROOTS,"msvc-lib":r"C:\vs\lib\x64"};wanted=D["default_library_path"](p,roots)
         direct={n:F["meta"](n.encode()) for n in (ENTRY,ARCH,definition)};direct[wanted]=D["DEFAULT_CRT_META"].copy()
-        rows=[*("/NATVIS:"+n for n in projection),"/DEF:"+definition,ENTRY,ARCH,SDK,wanted]
+        self.assertEqual(D["default_rsp_basis"](),D["DEFAULT_CRT_ROLE"])
+        default="/DEFAULTLIB:"+wanted
+        rows=[*("/NATVIS:"+n for n in projection),"/DEF:"+definition,ENTRY,ARCH,SDK,default]
+        witness_shape=[rows[0],default,*rows[1:-1],*([ARCH]*34)]
+        self.assertEqual(len(witness_shape),46)
+        self.assertEqual(D["typed_rsp"](rsp(witness_shape),p,roots,direct)[1],("linked","msvc-lib",wanted))
         self.assertEqual(D["typed_rsp"](rsp(rows),p,roots,direct)[-1],("linked","msvc-lib",wanted))
         self.assertEqual(D["replay_arguments"](p,rsp(rows),roots,direct)[0],p["secondArgs"])
-        for bad in (rows[:-1],rows[:-1]+[TARGET+r"\msvcrt.lib"],rows+[TARGET+r"\msvcrt.lib"],rows[:-1]+[wanted.upper()]):
+        self.assertEqual(D["compare_returned_rsp"](p,rsp(rows),rsp(rows),roots,direct)[-1],("linked","msvc-lib",wanted))
+        lower=rows[:-1]+["/defaultlib:"+wanted]
+        self.assertEqual(D["typed_rsp"](rsp(lower),p,roots,direct)[-1],("linked","msvc-lib",wanted))
+        with self.assertRaises(ValueError):D["compare_returned_rsp"](p,rsp(rows),rsp(lower),roots,direct)
+        for bad in (rows[:-1],rows[:-1]+[wanted],rows+[wanted],rows+[default],rows[:-1]+[TARGET+r"\msvcrt.lib"],rows+[TARGET+r"\msvcrt.lib"],rows[:-1]+[default.upper()],rows[:-1]+["/DEFAULTLIB:"+SDK],rows[:-1]+["/DEFAULTLIB:"+ARCH],rows[:-1]+["-DEFAULTLIB:"+wanted],rows[:-1]+["/DEFAULTLIB:"+wanted.replace("\\","/")],rows[:-1]+["/WHOLEARCHIVE:"+wanted],rows[:-1]+["/NODEFAULTLIB:"+wanted]):
             with self.assertRaises(ValueError):D["typed_rsp"](rsp(bad),p,roots,direct)
+        with self.assertRaises(ValueError):D["typed_rsp"](rsp(rows),{**p,"searchedDefaultLibrary":None},roots,direct)
+        with self.assertRaises(ValueError):D["typed_rsp"](rsp(rows),p,roots,{n:m for n,m in direct.items() if n!=wanted})
         with self.assertRaises(ValueError):D["typed_rsp"](rsp(rows),p,roots,{**direct,wanted:F["meta"](b"bad")})
         for wrong in ("/DEFAULTLIB:MSVCRT","/DEFAULTLIB:other","/NODEFAULTLIB:msvcrt","/WHOLEARCHIVE:msvcrt","msvcrt","/DEFAULTLIB:msvcrt "):
             with self.assertRaises(ValueError):D["debug_plan"]([a if a!=token else wrong for a in args],WORK,TARGET,OUT,MAP,{},RUST,projection,product=True)

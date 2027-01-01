@@ -7,7 +7,7 @@ attribution, retention, publication or release authority.
 import hashlib,json,time
 from contextlib import ExitStack,contextmanager
 from pathlib import Path
-DEBUG_PLAN_SHA="18af4f7fceafd9ad56dcdcbfbdf387fce3d481504fa8d5fc15081695da16d21c"
+DEBUG_PLAN_SHA="c4a8fd78911e497bc95034348dc6c54feb2e9e8c45521d9fe9d5fdf4ef4abf56"
 def need(ok,code):
     if not ok:raise ValueError(code)
 def sha(raw):return hashlib.sha256(raw).hexdigest()

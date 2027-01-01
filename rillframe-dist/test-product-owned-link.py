@@ -30,7 +30,47 @@ def synthetic_core(role,exe,pin):
     g=M["exact_git"].__globals__
     with unittest.mock.patch.dict(g,{"exact_host_git_pin":lambda x:x,"load_exact":load}):
         yield env,pin
+def synthetic_export_dll(names):
+    import struct
+    raw=bytearray(8192)
+    def put(fmt,off,*vals):struct.pack_into(fmt,raw,off,*vals)
+    raw[:2]=b"MZ";put("<I",0x3c,0x80);raw[0x80:0x84]=b"PE\0\0"
+    put("<HHIIIHH",0x84,0x8664,1,0,0,0,240,0x2000)
+    opt=0x98;put("<H",opt,0x20b);put("<I",opt+108,16)
+    put("<II",opt+112,0x1000,0x400)
+    put("<IIII",opt+240+8,0x1000,0x1000,0x1000,0x400)
+    count=len(names);put("<IIHHIIIIIII",0x400,0,0,0,0,0,1,count,count,0x1040,0x1080,0x10c0)
+    offset=0x500
+    for i,name in enumerate(names):
+        value=name.encode("ascii")+b"\0"
+        put("<I",0x440+4*i,0x1800+16*i);put("<I",0x480+4*i,0x1000+offset-0x400);put("<H",0x4c0+2*i,i)
+        raw[offset:offset+len(value)]=value;offset+=len(value)
+    return bytes(raw)
 class Owner(unittest.TestCase):
+ def test_current_debug_pe_contract_and_finite_inner_role(self):
+    import json
+    PE=runpy.run_path(str(HERE/"windows-0111-pe-review.py"));F=runpy.run_path(str(HERE/"windows_0111_fullpath_rsp.py"));proof=runpy.run_path(str(HERE/"windows-0111-final-link-proof.py"))
+    names=M["DEBUG_PRODUCT_NATIVE_EXPORTS"]
+    for filename,key in (("observe-windows-0111-producer.py","EXPORTS"),("windows-0111-restricted-native-candidate.py","EXPECTED_EXPORTS")):
+        node=next(n for n in ast.parse((HERE/filename).read_bytes()).body if isinstance(n,ast.Assign) and any(isinstance(t,ast.Name) and t.id==key for t in n.targets))
+        self.assertEqual(names,tuple(sorted(ast.literal_eval(node.value.args[0].args[0]))))
+    valid=synthetic_export_dll(names);raw_map=b" Address Publics by Value Rva+Base Lib:Object\n 0001:00000001 Export 00001001 Archive.lib:code.obj\n"
+    old=PE["EXPORTS"];self.assertEqual(len(old),3);self.assertEqual(len(names),6)
+    with self.assertRaisesRegex(ValueError,"Unexpected native export count"):PE["inspect"](valid,observe_imports=True)
+    self.assertEqual(PE["inspect"](synthetic_export_dll(old),observe_imports=True)["exports"],list(old))
+    M["inspect_debug_product_pe_map"](PE,F,valid,raw_map)
+    for bad,mp,role in ((synthetic_export_dll(old),raw_map,"PRODUCT_PE_REVIEW"),(synthetic_export_dll((*names[:-1],"not_a_current_export")),raw_map,"PRODUCT_PE_REVIEW"),(valid,b"arbitrary secret C:\\private\\file","PRODUCT_MAP_REVIEW")):
+        with self.subTest(role=role):
+            try:M["inspect_debug_product_pe_map"](PE,F,bad,mp)
+            except ValueError as e:row=proof["failure_projection"](e)
+            else:self.fail("invalid PE/MAP passed")
+            self.assertTrue(proof["valid_failure_projection"](row));self.assertEqual(row["frames"][-1]["role"],role);self.assertNotIn("private",json.dumps(row));self.assertNotIn("secret",json.dumps(row))
+    try:F["parse_rsp"](b"arbitrary private")
+    except ValueError as e:row=proof["failure_projection"](e)
+    else:self.fail("malformed response passed")
+    self.assertNotIn("PRODUCT_MAP_REVIEW",[x["role"] for x in row["frames"]])
+    self.assertFalse(proof["valid_failure_projection"]({"kind":"VALIDATION","frames":[{"role":"ARBITRARY_PRIVATE","line":1}]}))
+    owner=inspect.getsource(M["_capture_product_link"]);self.assertIn('inspect_debug_product_pe_map(pe,P["F"],raw["dll"],raw["map"])',owner)
  def test_gate_first_even_direct_entry(self):
     with unittest.mock.patch.dict(M["policy_gate"].__globals__,{"APPROVED_PRODUCT_JOB_SHA256":None}):
         with self.assertRaisesRegex(ValueError,"DORMANT"):M["policy_gate"](None,{})

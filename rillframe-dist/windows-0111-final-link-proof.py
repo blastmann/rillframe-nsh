@@ -34,6 +34,8 @@ FAILURE_ROLES = {
     "windows-0111-product-debug-plan.py":"DEBUG_PRODUCT_PLAN",
     "windows_0111_product_debug_identity.py":"DEBUG_PRODUCT_IDENTITY",
     "windows-0111-product-owned-link.py":"OWNED_LINK",
+    "windows-0111-pe-review.py":"PRODUCT_PE_REVIEW",
+    "windows_0111_fullpath_rsp.py":"PRODUCT_MAP_REVIEW",
     "windows-0111-product-fullpath-seam.py":"SEAM",
     "windows-0111-product-fullpath-replay-plan.py":"PLAN",
     "windows-0111-product-controlled-evidence.py":"CONTROLLED",
@@ -44,6 +46,10 @@ FAILURE_ROLES = {
     "windows-0111-map-member-proof.py":"MAP",
     "windows-0111-restricted-access-observation.py":"HELD",
 }
+# These two additional source roles are limited to the fixed structural
+# observer functions, not other response/metadata processing in their modules.
+FAILURE_FUNCTIONS={"windows-0111-pe-review.py":frozenset(("inspect","read","mapping","symbol","directory","libraries","import_review")),
+                   "windows_0111_fullpath_rsp.py":frozenset(("map_origins",))}
 FAILURE_KINDS=frozenset(("VALIDATION","MISSING_KEY","OS","COMMAND","TIMEOUT","RUNTIME","OTHER"))
 FAILURE_MARKER="product-root-failure.json"
 DEBUG_PROFILE_COUNTS=("debugCount","breproCount","altDefaultCount","altProducerCount","altOtherCount","natvisCount","unknownNatvisCount","duplicateNatvisCount")
@@ -102,7 +108,8 @@ def failure_projection(error):
     while tb is not None:
         source=Path(tb.tb_frame.f_code.co_filename)
         role=FAILURE_ROLES.get(source.name)
-        if role and source==HERE/source.name and 0<tb.tb_lineno<=10000:
+        selected=FAILURE_FUNCTIONS.get(source.name)
+        if role and (selected is None or tb.tb_frame.f_code.co_name in selected) and source==HERE/source.name and 0<tb.tb_lineno<=10000:
             frames.append({"role":role,"line":tb.tb_lineno})
         tb=tb.tb_next
     result={"kind":kind,"frames":frames[-6:]}

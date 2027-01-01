@@ -13,7 +13,7 @@ DEBUG_PDB_FIXTURE_SOURCE_SHA="c2d274f0cbaaa7a142be589284b7cacae111ea3df674e4b741
 MANAGED_PROBE_SOURCE_SHA="561736e78ae46d7c229227175f4ccee19d2554f229c14836f67ce3d500d53f7a"
 CONTROLLED_LEAF_SHA="957e73ffbced5789acea845100939a972ab735f66348d59580542a8d20bd6ccc"
 SEAM_SHA="2f1b8042f9068257385e354925cca6487d0fc256a14e4a8edf85fb4da40226c6"
-DEPENDENCIES={"windows-0111-owned-fixture-capture.py":"a697b8bc58c6e8804973498b27cbc11f24252b411cb522d3a31f810a3a8a8356","windows-0111-held-signature-observation.py":"db38285d102bb59c5666a70d1e92602c8613dc28decd170c034dd76cb6de812b","windows-0111-native-host-preflight.py":"1ed5197811d1447d0adc8b43df1b0d2acefa520fb9dff84ee4fc05cbdef56615","windows-0111-final-link-proof.py":"7a0f281b4523b5d0669b4c31e2e0fd1687cd460259d047b3d62070eb1759a830"}
+DEPENDENCIES={"windows-0111-owned-fixture-capture.py":"a697b8bc58c6e8804973498b27cbc11f24252b411cb522d3a31f810a3a8a8356","windows-0111-held-signature-observation.py":"db38285d102bb59c5666a70d1e92602c8613dc28decd170c034dd76cb6de812b","windows-0111-native-host-preflight.py":"1ed5197811d1447d0adc8b43df1b0d2acefa520fb9dff84ee4fc05cbdef56615","windows-0111-final-link-proof.py":"0fd291ee1a8dd1b5fedb7d9d1ee3959df542fe851d463891f5770bcc27916bbb"}
 HOST_RECEIPT="windows-0111-host-git-core-actual-52971651576.json"
 HOST_RECEIPT_SHA256="b231985e45a0ad70e855e077c60361db5f03be48479ae6064c0917490b827f94"
 HOST_SOURCE_SHA256="0db5eaa02fc3155af9e4fcc3122c3139a9a361f714d645edb8ff41305e14da59"
@@ -149,6 +149,15 @@ def fixture_deadline_snapshot(life,member_rows,members,wait_state,accounting,eof
             "stdout":{"eof":eof[0],"bytes":stream_sizes[0]},"stderr":{"eof":eof[1],"bytes":stream_sizes[1]},
             "outputs":outputs,"elapsedMs":elapsed_ms if type(elapsed_ms) is int and 0<=elapsed_ms<=600000 else None,"deadlineMs":90000}
 CONTROLLED_EXIT=0xe0000111
+# Exact current V2 product ABI, not the historical r4 PE default. The
+# producer and restricted native verifier require these same six exports.
+DEBUG_PRODUCT_NATIVE_EXPORTS=("nsh_desktop_embed_query_v1","nsh_desktop_embed_query_v2","nsh_desktop_embed_query_v3",
+                              "nsh_windows_d3d11_target_query_v1","nsh_windows_d3d11_target_query_v2","nsh_windows_desktop_host_query_v1")
+def inspect_debug_product_pe_map(pe,fullpath,dll,raw_map):
+    # Separate source-line checkpoints; neither admits raw paths or relaxes the
+    # existing import or MAP grammar. Keep historical non-debug helper intact.
+    pe["inspect"](dll,expected_exports=DEBUG_PRODUCT_NATIVE_EXPORTS,observe_imports=True)
+    fullpath["map_origins"](raw_map)
 def verify_product_outputs(raws,metadata,P,pe,roots,direct,explicit,recovered):
     # This checks only bounded structural data and the exact held-input
     # projection. No complete link closure, rights or source attribution.
@@ -688,7 +697,7 @@ def _capture_product_link(policy,env,linker_path,role,original_argv,original_res
                 raw={k:b"".join(output_handles[k]["chunks"]()) for k in ("dll","map","rsp")}
                 need(all(D["F"]["meta"](v)==snapshot[k]["meta"] for k,v in raw.items()),"exact held debug product output bytes")
                 pe=load_exact("windows-0111-pe-review.py","9c1c0795a1e379d85e1f75caed0e8ffb32f83ae73c68677fb5121e6b391cff46")
-                pe["inspect"](raw["dll"],observe_imports=True);P["F"]["map_origins"](raw["map"])
+                inspect_debug_product_pe_map(pe,P["F"],raw["dll"],raw["map"])
                 rows=D["typed_rsp"](raw["rsp"],plan,roots,{n:h["meta"] for n,h in direct_held.items()})
                 if role=="second":need({n for kind,_,n in rows if kind=="linked"}==set(recovered_held),"exact debug recovered linked hold set")
                 need(next(output_handles["implib"]["chunks"]()).startswith(b"!<arch>\n") and output_handles["exp"]["meta"]["bytes"]>=20 and next(output_handles["exp"]["chunks"]())[:2]==b"d\x86","exact debug import/EXP format")

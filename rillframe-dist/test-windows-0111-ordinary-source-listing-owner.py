@@ -1,0 +1,110 @@
+"""Source-only owner/COMCTL tests; no fixture, account, or product launch."""
+import ctypes as C
+from ctypes import wintypes as W
+from contextlib import ExitStack
+import hashlib
+import os
+from pathlib import Path
+import runpy
+import struct
+import unittest
+from unittest.mock import patch
+import zipfile
+
+HERE=Path(__file__).resolve().parent
+BASE=Path(os.environ.get('RF_SOURCE_MAPPING_REVIEW_BASE',str(HERE)))
+O=runpy.run_path(str(HERE/'windows-0111-ordinary-source-listing-owner.py'))
+F=runpy.run_path(str(HERE/'windows-0111-source-comctl-provenance.py'))
+
+def load(name):
+    file='windows-0111-'+name+'.py';p=HERE/file
+    return runpy.run_path(str(p if p.is_file() else BASE/file))
+O['exact_source_receipt'].__globals__['load']=load
+
+class Tests(unittest.TestCase):
+    def test_direct_owner_requires_exact_context(self):
+        self.assertEqual(O['sha'](O['canon'](O['policy']())),O['APPROVED_POLICY_SHA'])
+        for env in ({},{O['MODE']:'true'}):
+            with self.assertRaises(ValueError):O['require_admission'](env)
+        with self.assertRaises(ValueError):O['bind_listing_claim']({}, {}, {}, {})
+        with self.assertRaises(ValueError):O['capture_class']()
+        with self.assertRaises(ValueError):O['capture_inner']([],HERE,{},None,None,{})
+
+    def test_exact_policy_positive_and_negative_without_process(self):
+        l=load('listing-only');g=load('standard-user-contract');env={k:'false' for k in l['OTHERS']}
+        env.update(RF_SOURCE_LISTING_ONLY_0111='true',RF_STANDARD_USER_NATIVE_0111='true',RF_PRODUCT_MANAGED_LINK_PROBE_0111='off',RF_SOURCE_MAPPING_ONLY_0111='false',RF_SOURCE_ORDINARY_MAPPING_ONLY_0111='true',GITHUB_ACTIONS='true',RUNNER_ENVIRONMENT='github-hosted',RUNNER_OS='Windows',GITHUB_REPOSITORY=g['REPO'],GITHUB_EVENT_NAME='workflow_dispatch',GITHUB_RUN_ATTEMPT='1',GITHUB_REF=g['REF'],GITHUB_WORKFLOW_REF=g['WORKFLOW'],RF_EXPECTED_RECIPE_SHA='a'*40,GITHUB_SHA='a'*40,RF_EXPECTED_RECIPE_TREE='b'*40,GITHUB_RUN_ID='1')
+        self.assertEqual(O['require_admission'](env),O['policy']())
+        self.assertEqual(O['policy']()['outerActiveLimit'],3)
+        self.assertEqual(O['policy']()['outerExpectedTotal'],3)
+        for change in ({'GITHUB_RUN_ATTEMPT':'2'},{'GITHUB_REPOSITORY':'other/repo'},{'GITHUB_SHA':'c'*40},{'GITHUB_REF':'refs/heads/main'},{'RF_FULL_NATIVE_REQUEST_0111':'true'},{'RF_SOURCE_MAPPING_ONLY_0111':'true'},{'RUNNER_ENVIRONMENT':'self-hosted'},{'RF_SOURCE_ORDINARY_MAPPING_ONLY_0111':'false'}):
+            with self.subTest(change=change),self.assertRaises(ValueError):O['require_admission']({**env,**change})
+        with patch.dict(O['require_admission'].__globals__,APPROVED_POLICY_SHA='0'*64):
+            with self.assertRaises(ValueError):O['require_admission'](env)
+
+    def test_held_source_bytes_exact_actual_git(self):
+        f='windows-0111-same-run-native.py';raw=(BASE/f).read_bytes();head='48732203d8abcae4b3d4bd0ed725ad5781e2b0ec';ns=O['source_git_raw'].__globals__
+        with patch.dict(ns,HERE=BASE):
+            self.assertEqual(O['source_git_raw'](f,head,raw),O['sha'](raw))
+            with self.assertRaises(ValueError):O['source_git_raw'](f,head,raw+b' ')
+            with self.assertRaises(ValueError):O['source_git_raw']('../'+f,head,raw)
+
+    @unittest.skipUnless(os.environ.get('RF_SOURCE_MAPPING_REVIEW_ARCHIVE'),'actual retained archive required')
+    def test_exact_current_source_receipt(self):
+        with zipfile.ZipFile(os.environ['RF_SOURCE_MAPPING_REVIEW_ARCHIVE']) as z:raw=z.read('standard-source-first.json')
+        n=load('same-run-native');q=n['strict_json'](raw);expected={k:q[k] for k in ('recipeHeadSha','recipeTree','runId','runAttempt')};meta=q['compile']['actualTestExe']
+        result,imports=O['exact_source_receipt'](raw,expected,meta);self.assertEqual(result,q);self.assertEqual(len(imports),47);self.assertIn('comctl32.dll',imports)
+        slots=F['comctl_slots'].__globals__ # Actual fixture bytes unavailable; no IAT claim.
+        self.assertIn('pe_layout',slots)
+        for bad in ({**expected,'runAttempt':2},{**expected,'runId':q['runId']+1}):
+            with self.assertRaises(ValueError):O['exact_source_receipt'](raw,bad,meta)
+        with self.assertRaises(ValueError):O['exact_source_receipt'](raw,expected,{**meta,'sha256':'0'*64})
+
+    def test_exact_outer_three_rejects_unknown_and_mismatch(self):
+        M=load('standard-user-cpwl-diagnostic');root={'pid':1,'creation':'10'};childroot={'pid':2,'creation':'20'};claim={'supervisorRoot':root,'pins':{'exe':{'sha256':'a'*64,'bytes':100}},'harmlessClaim':{'token':{'sessionId':4}}}
+        def row(role,pin,identity):return {'identitySha256':identity,'role':role,**pin,'ownerTokenMatched':True,'tokenSession':4,'tokenType':1,'tokenStateSha256':'b'*64,'adminEnabled':False,'restricted':False,'exitCode':0,'newObserved':True}
+        roots=[row('ROOT',M['ROOT_PIN'],O['sha'](O['canon']([1,'10']))),row('SYSTEM32_CONHOST',M['CONHOST_PIN'],'c'*64),row('LISTING_ROOT',{'executableSha256':'a'*64,'size':100},O['sha'](O['canon']([2,'20'])))]
+        obs={'schema':1,'total':3,'active':0,'members':roots,'reasons':[],'coverageComplete':True,'authority':False};child={'mapping':{'rootIdentitySha256':roots[2]['identitySha256']},'listing':{'rootPid':2,'rootCreation':'20'}}
+        self.assertEqual(O['validate_outer_members'](obs,claim,child),obs)
+        for change in ({'role':'UNKNOWN'},{'identitySha256':'d'*64},{'executableSha256':'e'*64},{'size':101},{'tokenStateSha256':'f'*64},{'tokenSession':5},{'adminEnabled':True},{'newObserved':False},{'exitCode':1}):
+            with self.subTest(change=change),self.assertRaises(ValueError):O['validate_outer_members']({**obs,'members':[*roots[:2],{**roots[2],**change}]},claim,child)
+        for bad in ({'total':2},{'active':1},{'reasons':['UNRESOLVED_MEMBER']},{'authority':True}):
+            with self.assertRaises(ValueError):O['validate_outer_members']({**obs,**bad},claim,child)
+
+    def test_manifest_xml_negative(self):
+        raw=b'<?xml version="1.0" encoding="UTF-8"?><assembly xmlns="urn:schemas-microsoft-com:asm.v1"><dependency><dependentAssembly><assemblyIdentity type="win32" name="Microsoft.Windows.Common-Controls" version="6.0.0.0" processorArchitecture="amd64" publicKeyToken="6595b64144ccf1df" language="*"/></dependentAssembly></dependency></assembly>'
+        self.assertEqual(F['common_controls_manifest'](raw)['manifestSha256'],hashlib.sha256(raw).hexdigest())
+        for bad in (raw.replace(b'6.0.0.0',b'5.0.0.0'),raw.replace(b'Microsoft.Windows.Common-Controls',b'other'),raw.replace(b'amd64',b'x86'),raw.replace(b'6595b64144ccf1df',b'0000000000000000'),raw.replace(b'<?xml',b'<!DOCTYPE foo [<!ENTITY a "test">]><?xml'),raw.replace(b'<dependency>',b'<?other thing?><dependency>'),raw.replace(b'language="*"',b'language="en-US"')):
+            with self.assertRaises(ValueError):F['common_controls_manifest'](bad)
+        self.assertEqual(F['common_controls_manifest'](raw.replace(b'<dependency>',b'<!-- harmless comment --><dependency>'))['identitySha256'],F['common_controls_manifest'](raw)['identitySha256'])
+
+    def test_application_config_and_root_mismatch(self):
+        p=(Path(os.environ['SystemRoot'])/'System32'/'charmap.exe') if os.name=='nt' else Path('/tmp/sample.exe')
+        args=(p,str(p),'',str(p.parent),2,1,2)
+        self.assertEqual(len(F['application_context'](*args)),64)
+        for i,value in ((1,str(p.parent/'other.exe')),(2,str(p)+'.config'),(3,str(p.parent/'other')),(4,1),(5,2),(6,1)):
+            wrong=list(args);wrong[i]=value
+            with self.assertRaises(ValueError):F['application_context'](*wrong)
+        from tempfile import TemporaryDirectory
+        with TemporaryDirectory(prefix='rf-context-sidecar-') as d:
+            synthetic=Path(d).resolve()/'fixture.exe';self.assertTrue(F['sidecars_absent'](synthetic));(Path(str(synthetic)+'.config')).write_bytes(b'<configuration/>');self.assertFalse(F['sidecars_absent'](synthetic))
+
+    @unittest.skipUnless(os.name=='nt' and (Path(os.environ['SystemRoot'])/'System32'/'charmap.exe').is_file(),'local Windows image for resource query only')
+    def test_local_held_resource_and_context(self):
+        p=Path(os.environ['SystemRoot'])/'System32'/'charmap.exe';raw=p.read_bytes();manifest,lang=F['embedded_manifest'](raw);self.assertEqual(lang,1033);self.assertEqual(F['common_controls_manifest'](manifest)['manifestSha256'],hashlib.sha256(manifest).hexdigest())
+        R=load('restricted-access-observation');api=R['APIs']()
+        with ExitStack() as stack:
+            r,nt,recheck=F['held_context'](api,stack,p,hashlib.sha256(raw).hexdigest());recheck();self.assertFalse(r['signatureTrustVerified']);self.assertFalse(r['runtimeTrustAuthorized']);self.assertTrue(r['applicationConfigAbsent']);self.assertTrue(r['applicationContextBound']);self.assertTrue(nt.endswith('comctl32.dll'))
+        for b in (raw[:100],b'ZZ'+raw[2:]):
+            with self.assertRaises(ValueError):F['embedded_manifest'](b)
+
+    @unittest.skipUnless(os.name=='nt','Windows kernel API only')
+    def test_actual_current_process_slot_backing_not_comctl(self):
+        # Known synthetic slot in current Python process, points to already
+        # loaded kernel32 GetCurrentProcess. Do not run target or load COMCTL32.
+        k=C.WinDLL('kernel32.dll',winmode=0x800,use_last_error=True);get=k.GetCurrentProcess;get.restype=W.HANDLE;addr=C.cast(get,C.c_void_p).value;slot=C.c_uint64(addr);image_base=C.addressof(slot)-8
+        mapped=F['bind'](k,'K32GetMappedFileNameW',W.DWORD,[W.HANDLE,C.c_void_p,W.LPWSTR,W.DWORD]);buf=C.create_unicode_buffer(32768);self.assertGreater(mapped(get(),C.c_void_p(addr),buf,len(buf)),0)
+        r=F['read_comctl_iat'](get(),image_base,(8,),mapped,buf.value);self.assertTrue(r['allSlotsSameHeldBacking']);self.assertFalse(r['runtimeTrustAuthorized'])
+        with self.assertRaises(ValueError):F['read_comctl_iat'](get(),image_base,(8,),mapped,'unknown')
+        with self.assertRaises(ValueError):F['read_comctl_iat'](get(),image_base,(8,8),mapped,buf.value)
+
+if __name__=='__main__':unittest.main()

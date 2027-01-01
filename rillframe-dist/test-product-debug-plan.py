@@ -194,6 +194,40 @@ class ProductVisualizers(unittest.TestCase):
         projection={n:DEBUG[n] for n in sysnames}
         projection.update({n:{"meta":{"bytes":x[4],"sha256":x[5]},"identitySha256":D["sha"](n.encode())} for n,x in zip(names[4:],D["DEPENDENCY_VISUALIZERS"])})
         return args,projection,definition
+    def test_exact_observed_default_crt_only_preserves_raw_and_recovered(self):
+        args,projection,definition=self.profile();token="/defaultlib:msvcrt"
+        args.insert(args.index(ENTRY),token)
+        with self.assertRaises(ValueError):P["allowed_input_operand"]("msvcrt")
+        with self.assertRaises(D["DebugInputOperandFailure"]):D["input_options"](args)
+        self.assertEqual(D["default_basis"](),D["DEFAULT_CRT_ROLE"])
+        p=D["debug_plan"](args,WORK,TARGET,OUT,MAP,{},RUST,projection,product=True)
+        self.assertEqual(p["firstExpandedProjection"],args+[p["firstExtraOption"]])
+        self.assertEqual(p["secondArgs"].index(token),args.index(token));self.assertEqual(p["secondArgs"].count(token),1)
+        self.assertEqual(p["searchedDefaultLibrary"],D["DEFAULT_CRT_ROLE"])
+        self.assertEqual(p["explicitInputs"],[definition,ENTRY,ARCH])
+        roots={**ROOTS,"msvc-lib":r"C:\vs\lib\x64"};wanted=D["default_library_path"](p,roots)
+        direct={n:F["meta"](n.encode()) for n in (ENTRY,ARCH,definition)};direct[wanted]=D["DEFAULT_CRT_META"].copy()
+        rows=[*("/NATVIS:"+n for n in projection),"/DEF:"+definition,ENTRY,ARCH,SDK,wanted]
+        self.assertEqual(D["typed_rsp"](rsp(rows),p,roots,direct)[-1],("linked","msvc-lib",wanted))
+        self.assertEqual(D["replay_arguments"](p,rsp(rows),roots,direct)[0],p["secondArgs"])
+        for bad in (rows[:-1],rows[:-1]+[TARGET+r"\msvcrt.lib"],rows+[TARGET+r"\msvcrt.lib"],rows[:-1]+[wanted.upper()]):
+            with self.assertRaises(ValueError):D["typed_rsp"](rsp(bad),p,roots,direct)
+        with self.assertRaises(ValueError):D["typed_rsp"](rsp(rows),p,roots,{**direct,wanted:F["meta"](b"bad")})
+        for wrong in ("/DEFAULTLIB:MSVCRT","/DEFAULTLIB:other","/NODEFAULTLIB:msvcrt","/WHOLEARCHIVE:msvcrt","msvcrt","/DEFAULTLIB:msvcrt "):
+            with self.assertRaises(ValueError):D["debug_plan"]([a if a!=token else wrong for a in args],WORK,TARGET,OUT,MAP,{},RUST,projection,product=True)
+        with self.assertRaises(ValueError):D["debug_plan"](args+[token],WORK,TARGET,OUT,MAP,{},RUST,projection,product=True)
+        names=set(roots.values())|{WORK}
+        checked=[]
+        def probe(n):checked.append(n);return n==wanted
+        self.assertEqual(D["default_search_scope"](p,roots,names,probe),wanted);self.assertEqual(len(checked),2*len(names))
+        for bad in (WORK+r"\msvcrt",WORK+r"\msvcrt.lib",roots["msvc-lib"]+r"\msvcrt"):
+            with self.assertRaises(ValueError):D["default_search_scope"](p,roots,names,lambda n:n in (wanted,bad))
+        with self.assertRaises(ValueError):D["default_search_scope"](p,roots,names,lambda n:False)
+        held={wanted:{"path":wanted}};identity="a"*64;g=D["default_library_metadata"].__globals__
+        with patch.dict(g,{"held_meta":lambda *a:{"meta":D["DEFAULT_CRT_META"].copy(),"identitySha256":identity}}):
+            self.assertEqual(D["default_library_metadata"](p,roots,held,1)["identitySha256"],identity)
+        with patch.dict(g,{"held_meta":lambda *a:{"meta":F["meta"](b"bad"),"identitySha256":identity}}):
+            with self.assertRaises(ValueError):D["default_library_metadata"](p,roots,held,1)
     def test_all_24_actual_sysroot_orders_preserved(self):
         import itertools
         for names in itertools.permutations(NAMES):

@@ -56,6 +56,44 @@ class DebugInputOptionFailure(ValueError):
 OPERAND_ROLES=("DEFAULTLIB","NODEFAULTLIB","WHOLEARCHIVE")
 OPERAND_SHAPES=("BARE_SIMPLE_NO_SUFFIX","BARE_SIMPLE_OTHER_SUFFIX","BARE_RESERVED_DEVICE","DRIVE_FORWARD_SLASH","DRIVE_RELATIVE","DRIVE_DOT_OR_TRAILING_ALIAS","DRIVE_LEXICAL_REJECTED","DRIVE_CANONICAL_OTHER_SUFFIX","UNC_OR_DEVICE","RELATIVE_PATH","QUOTED_CONTROL_OR_NONASCII","OTHER_LEAF")
 CRT_ROLES=("LIBCMT","MSVCRT","LIBCMTD","MSVCRTD")
+# Exact observed lower-case value (ordinal39) only; not a generic extension rule.
+# Microsoft /DEFAULTLIB searches a library; no claim that arbitrary suffixless
+# library names work. Actual argv is never rewritten, even in replay.
+DEFAULT_FILE="windows-0111-product-argv-actual-53073242749.json"
+DEFAULT_WITNESS_SHA="21b13f2eff41944402cbf24165f012c0e272ee9b1f3ab74b5682a4788899db7b"
+DEFAULT_CRT_META={"bytes":8163522,"sha256":"e61d5927b64d5448675b403b3cb43c33ae737237408cc18a8944da3d27b8acdb"}
+DEFAULT_CRT_ROLE="MSVC_MSVCRT_SEARCHED_DEFAULT"
+def exact_default_token(a):
+    role,colon,value=input_option(a)
+    return role=="DEFAULTLIB" and colon==":" and value=="msvcrt"
+def default_basis():
+    raw=(HERE/DEFAULT_FILE).read_bytes();need(len(raw)==1724 and sha(raw)==DEFAULT_WITNESS_SHA,"EXACT_DEFAULT_CRT_WITNESS")
+    row=json.loads(raw);c=row["child"]
+    need(raw==body(row)+b"\n" and c["runId"]==53073242749 and c["runAttempt"]==1 and c["recipeHead"]=="d6d9502ad59c3adc60b39bf2f3da0c1c6d1156f6" and c["recipeTree"]=="bd9ca414b21feb8cbea26ffd9fa2137aad9bccb2" and c["linkerSha256"]==F["LINKER"]["sha256"] and c["status"]=="KNOWN_OPERAND_GRAMMAR_REFUSED" and c["inputOperandProfile"]=={"argumentCount":65,"invalidCount":1,"byRole":{"DEFAULTLIB":1,"NODEFAULTLIB":0,"WHOLEARCHIVE":0},"invalidRows":[{"ordinal":39,"role":"DEFAULTLIB","shape":"BARE_SIMPLE_NO_SUFFIX","utf8Length":6,"sha256":sha(b"msvcrt"),"crtRole":"MSVCRT"}]} and c["productRootLinkInvoked"] is False and row["rootOutputAbsent"] is True,"EXACT_DEFAULT_CRT_DIAGNOSTIC_ONLY")
+    tiny=(HERE/"windows-0111-tiny-fullpath-actual-pass-52907964478.json").read_bytes()
+    need(sha(tiny)==P["APPROVED_TINY_ACTUAL_SHA256"],"EXACT_DEFAULT_CRT_PRIOR_TINY")
+    t=json.loads(tiny);need(t["runId"]==52907964478 and t["observations"]["msvcrt.lib"]=={"size":DEFAULT_CRT_META["bytes"],"sha256":DEFAULT_CRT_META["sha256"]},"EXACT_DEFAULT_CRT_PRIOR_BYTES")
+    return DEFAULT_CRT_ROLE
+
+def default_library_path(plan,roots):
+    need(plan.get("searchedDefaultLibrary")==DEFAULT_CRT_ROLE and "msvc-lib" in roots,"EXACT_DEFAULT_CRT_ROLE")
+    return str(path(roots["msvc-lib"])/"msvcrt.lib")
+def default_library_metadata(plan,roots,held,deadline):
+    n=default_library_path(plan,roots);need(n in held,"EXACT_PREHELD_DEFAULT_CRT")
+    row=held_meta(held[n],n,F["MAX_FILE"],deadline)
+    need(row["meta"]==DEFAULT_CRT_META,"EXACT_CURRENT_DEFAULT_CRT_BYTES")
+    return {"role":DEFAULT_CRT_ROLE,"pathSha256":sha(n.encode("utf-8")),**row}
+
+def default_search_scope(plan,roots,names,probe):
+    # Probe only two fixed safe leaf names in the actual held search directories;
+    # caller performs ordinary lstat (no foreign opens). No extension inference.
+    wanted=default_library_path(plan,roots)
+    need(type(names) in (dict,set) and 0<len(names)<=256 and wanted==str(path(wanted)) and roots["msvc-lib"] in names,"EXACT_DEFAULT_CRT_SEARCH_ROOT")
+    for root in names:
+        p=path(root)
+        for leaf in ("msvcrt","msvcrt.lib"):
+            n=str(p/leaf);need(probe(n) is (n==wanted),"EXACT_DEFAULT_CRT_SEARCH_COLLISION")
+    return wanted
 class DebugInputOperandFailure(ValueError):
     def __init__(self,projection):
         super().__init__("EXACT_PRODUCT_INPUT_OPERAND_GRAMMAR")
@@ -78,11 +116,11 @@ def operand_shape(value):
         if stem in {"CON","PRN","AUX","NUL","CLOCK$","CONIN$","CONOUT$"} or re.fullmatch(r"(?:COM|LPT)[1-9]",stem):return "BARE_RESERVED_DEVICE"
         return "BARE_SIMPLE_OTHER_SUFFIX" if "." in value else "BARE_SIMPLE_NO_SUFFIX"
     return "OTHER_LEAF"
-def operand_diagnostics(expanded):
+def operand_diagnostics(expanded,*,product_default=False):
     counts=dict.fromkeys(OPERAND_ROLES,0);rows=[]
     for i,arg in enumerate(expanded):
         role,colon,value=input_option(arg)
-        if role not in OPERAND_ROLES or not colon or not value:continue
+        if role not in OPERAND_ROLES or not colon or not value or (product_default and exact_default_token(arg)):continue
         try:P["allowed_input_operand"](value)
         except ValueError:
             counts[role]+=1
@@ -95,7 +133,7 @@ def input_option(a):
     prefix,colon,operand=a.partition(":")
     role=prefix[1:].upper() if prefix.startswith("/") and prefix.isascii() else ""
     return (role,colon,operand) if role in INPUT_OPTION_ROLES else (None,"","")
-def input_options(expanded):
+def input_options(expanded,*,product_default=False):
     """Validate known fixed prefixes; no operand is opened, logged or changed.
     The validation copy only changes ASCII option-name case. The original
     ordered token is restored exactly in both output argument projections."""
@@ -117,7 +155,11 @@ def input_options(expanded):
             replacements[i]=(canonical[i],a)
     if bad:
         raise DebugInputOptionFailure({"argumentCount":len(expanded),"roles":counts,"firstMalformed":bad[0]})
-    operand_diagnostics(expanded) # same old grammar, only bounded failure evidence
+    if product_default:
+        count=sum(exact_default_token(a) for a in expanded)
+        need(count<=1,"EXACT_SINGLE_DEFAULT_CRT_TOKEN")
+        if count:default_basis()
+    operand_diagnostics(expanded,product_default=product_default) # historical default unchanged
     return canonical,replacements
 class DebugProfileFailure(ValueError):
     def __init__(self,code,projection):
@@ -127,7 +169,7 @@ def debugger_candidates(expanded,rust_sysroot,out):
     # Lexical only. No path from an unrecognized operand is opened.
     root=path(rust_sysroot)/"lib"/"rustlib"/"etc";output=path(out)
     sysnames={str(root/n):role for n,role in zip(NATVIS,DEBUG_ROLES)}
-    input_options(expanded) # finite known-option shape check before any candidate open
+    input_options(expanded,product_default=True) # exact V2 witness only
     definition=[value for a in expanded for role,colon,value in (input_option(a),) if role=="DEF" and colon]
     generated={}
     if len(definition)==1:
@@ -239,11 +281,14 @@ def debug_plan(expanded,work,target,out,mapfile,env,rust_sysroot,debugger,*,prod
     witness=basis((HERE/TINY_FILE).read_bytes())["debuggerInputs"]
     meta_by_role={role:{k:witness[leaf][k] for k in ("bytes","sha256")} for role,leaf in zip(DEBUG_ROLES,NATVIS)} | {x[3]:{"bytes":x[4],"sha256":x[5]} for x in DEPENDENCY_VISUALIZERS}
     need(all(type(debugger[n]) is dict and set(debugger[n])=={"meta","identitySha256"} and debugger[n]["meta"]==meta_by_role[roles[n]] and F["HEX"].fullmatch(debugger[n]["identitySha256"]) for n in expected) and len({r["identitySha256"] for r in debugger.values()})==len(expected),"EXACT_DEBUGGER_BOUND_PROJECTION")
-    values=[];alts=[];plain=[];insert=[];debug_count=0;debug_sequence=[]
+    values=[];alts=[];plain=[];insert=[];debug_count=0;debug_sequence=[];searched_default=None
     for a in expanded:
         upper=a.upper()
         if upper=="/DEBUG":
             debug_count+=1;debug_sequence.append("/DEBUG");insert.append((len(plain),a))
+        elif product and exact_default_token(a):
+            need(searched_default is None,"EXACT_SINGLE_DEFAULT_CRT_TOKEN")
+            searched_default=default_basis();insert.append((len(plain),a))
         elif upper.startswith("/NATVIS:"):
             n=a.split(":",1)[1];path(n);values.append(n);debug_sequence.append("/NATVIS:"+n);insert.append((len(plain),a))
         elif upper.startswith("/PDBALTPATH:"):
@@ -287,7 +332,7 @@ def debug_plan(expanded,work,target,out,mapfile,env,rust_sysroot,debugger,*,prod
     need(len({path(n) for n in all_output})==13 and all(len(n)<260 for n in all_output),"EXACT_SIX_DISJOINT_OUTPUTS")
     need(not set(map(path,all_output))&set(map(path,[*base["explicitInputs"],*expected])),"NO_GENERATED_INPUT_COLLISION")
     need(set(base["firstOutputs"])==set(one.values())-set((one["exp"],one["pdb"])) and set(base["secondOutputs"])==set(two.values())-set((two["exp"],two["pdb"]))|{base["secondResponsePath"]},"EXACT_COMMON_OUTPUT_PLAN")
-    return {"schema":2,"scope":"DORMANT_PRODUCT_DEBUG_OBSERVATION_PLAN","actualTinySha256":TINY_SHA,"firstExpandedProjection":first,"secondArgs":second,"secondResponse":P["response_bytes"](second),"firstExtraOption":base["firstExtraOption"],"secondResponsePath":base["secondResponsePath"],"debuggerInputs":expected,"debuggerRoles":roles,"explicitInputs":base["explicitInputs"],"definition":definition,"firstOutputs":one,"secondOutputs":two,"actualProductAuthorized":False,"releaseAuthorized":False}
+    return {"schema":2,"scope":"DORMANT_PRODUCT_DEBUG_OBSERVATION_PLAN","actualTinySha256":TINY_SHA,"firstExpandedProjection":first,"secondArgs":second,"secondResponse":P["response_bytes"](second),"firstExtraOption":base["firstExtraOption"],"secondResponsePath":base["secondResponsePath"],"debuggerInputs":expected,"debuggerRoles":roles,"explicitInputs":base["explicitInputs"],"searchedDefaultLibrary":searched_default,"definition":definition,"firstOutputs":one,"secondOutputs":two,"actualProductAuthorized":False,"releaseAuthorized":False}
 def typed_rsp(raw,plan,roots,direct):
     """Finite typed RSP projection; bare archives/objects keep exact ordered
     entries, including repeated exact archive occurrences; casefold aliases
@@ -324,6 +369,10 @@ def typed_rsp(raw,plan,roots,direct):
         need(len(roles)==1,"EXACT_RECOVERED_SELECTED_ROLE")
         names.append(n);rows.append(("linked",roles[0],n))
     need(debugseen==debugger and defs==1 and set(direct)<=set(names) and len(set(names))<=P["MAX_FILES"],"EXACT_TYPED_COMPLETE_INPUT_SCOPE")
+    if plan.get("searchedDefaultLibrary") is not None:
+        wanted=default_library_path(plan,roots)
+        candidates={n for n in names if path(n).name.casefold() in ("msvcrt","msvcrt.lib")}
+        need(candidates=={wanted} and direct.get(wanted)==DEFAULT_CRT_META,"EXACT_RECOVERED_DEFAULT_CRT")
     return rows
 @contextmanager
 def held_typed_recovered(plan,raw,roots,direct_held,debugger_held,rust_sysroot,source_evidence,held_parents,held_file,*,deadline):

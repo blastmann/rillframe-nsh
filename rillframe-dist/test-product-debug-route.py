@@ -35,19 +35,23 @@ class Cases(unittest.TestCase):
         # Normalize actual temp root only in test; production requires canonical.
         work=pathlib.Path(temp).resolve();target=work/"cargo";scratch=work/"final-link-scratch";proxy=work/"final-link-proxy"
         actual=target/"x86_64-pc-windows-msvc"/"release"/"deps"/"nsh_platform_windows.dll";mapped=work/"desktop-link.map";receipt=proxy/"receipt.json";rust=work/"rust";compiler=rust/"bin"/"rustc.exe"
-        sdk=work/"sdk";linker=work/"msvc"/"link.exe"
-        for p in (actual.parent,scratch,proxy,compiler.parent,rust/"lib"/"rustlib"/"etc",sdk,linker.parent):p.mkdir(parents=True,exist_ok=True)
+        sdk=work/"sdk";linker=work/"msvc"/"link.exe";vclib=work/"vclib"
+        for p in (actual.parent,scratch,proxy,compiler.parent,rust/"lib"/"rustlib"/"etc",sdk,linker.parent,vclib):p.mkdir(parents=True,exist_ok=True)
         def write(p,v):p.write_bytes(v);return p
         write(compiler,b"synthetic compiler");write(linker,b"synthetic linker")
         dbg=[write(rust/"lib"/"rustlib"/"etc"/n,n.encode()) for n in D["NATVIS"]]
         generated=actual.parent/"rustcABC123";generated.mkdir()
         dbg += [write(generated/f"nsh_platform_windows-{i}.natvis",f"dependency-{i}".encode()) for i in range(3)]
         definition=write(generated/"lib.def",b"definition");obj=write(generated/"symbols.o",b"object");archive=write(target/"root.rlib",b"archive");syslib=write(sdk/"ucrt.lib",b"system")
-        roots={"target":str(target),"owned-root-scratch":str(scratch),"sdk-ucrt":str(sdk)}
+        crt=write(vclib/"msvcrt.lib",b"synthetic CRT");fake_crt=D["F"]["meta"](crt.read_bytes())
+        roots={"target":str(target),"owned-root-scratch":str(scratch),"sdk-ucrt":str(sdk),"msvc-lib":str(vclib)}
+        if bad=="default-collision":write(target/"msvcrt.lib",b"competing")
         env={"RUSTC":str(compiler),R["SOURCE_SHA_ENV"]:"a"*64}
         policy={"schema":2,"debugPlanSha256":J["DEBUG_PLAN_SHA"],"controlledAuxiliaryAllowed":True,"maxSeconds":120,"linker":D["F"]["LINKER"]}
-        args=["/DLL","/VERBOSE:LIB","/DEBUG",D["PDBALT"][0],*("/NATVIS:"+str(n) for n in dbg),"/OUT:"+str(actual),"/MAP:"+str(mapped),"/IMPLIB:"+str(actual)+".lib","/DEF:"+str(definition),str(obj),str(archive),"ucrt.lib",D["PDBALT"][1],"/Brepro"]
-        typed=[*("/NATVIS:"+str(n) for n in dbg),"/DEF:"+str(definition),str(obj),str(archive),str(syslib),str(archive)]
+        args=["/DLL","/VERBOSE:LIB","/DEBUG",D["PDBALT"][0],*("/NATVIS:"+str(n) for n in dbg),"/OUT:"+str(actual),"/MAP:"+str(mapped),"/IMPLIB:"+str(actual)+".lib","/DEF:"+str(definition),str(obj),str(archive),"ucrt.lib","/defaultlib:msvcrt",D["PDBALT"][1],"/Brepro"]
+        typed=[*("/NATVIS:"+str(n) for n in dbg),"/DEF:"+str(definition),str(obj),str(archive),str(syslib),str(crt),str(archive)]
+        if bad=="default-absent":args.remove("/defaultlib:msvcrt")
+        if bad=="default-not-recovered":typed.remove(str(crt))
         if bad=="generated-exp":typed.append(str(actual)+".exp")
         records={};closed=[];active=set();counter=0
         @contextmanager
@@ -72,7 +76,7 @@ class Cases(unittest.TestCase):
         Rfake={**R,"exact_product_paths":lambda *a:None,"held_source_first":source,"input_roots":lambda *a:roots}
         calls=[]
         def capture(policy,e,link,tag,original,responses,binding,scratch_arg,work_arg,target_arg,out,map_arg,cwd,roots_arg,dirs,context,direct,recovered,argument,deadline,debug):
-            calls.append(tag);self.assertEqual(original,args);self.assertEqual(roots_arg,roots)
+            calls.append(tag);self.assertEqual(original,args);self.assertEqual(roots_arg,roots);self.assertIn(str(crt),direct);self.assertIn(str(crt),{x[0] for x in active})
             db=debug["debuggerHeld"];roles=D["debugger_candidates"](args,str(rust),str(actual));projection=D["debugger_holds"](str(rust),db,deadline=deadline,product_paths=roles)
             plan=D["debug_plan"](args,str(work),str(target),str(actual),str(mapped),e,str(rust),projection,product=True)
             raw_rsp=S["P"]["response_bytes"](typed)
@@ -97,7 +101,7 @@ class Cases(unittest.TestCase):
         # only enables small deterministic files in this route unit.
         fake_basis={"debuggerInputs":{n.name:D["F"]["meta"](n.read_bytes()) for n in dbg}}
         fake_deps=tuple((*x[:4],len(n.read_bytes()),D["sha"](n.read_bytes())) for x,n in zip(D["DEPENDENCY_VISUALIZERS"],dbg[4:]))
-        with patch.dict(D["debugger_holds"].__globals__,{"basis":lambda raw:fake_basis,"DEPENDENCY_VISUALIZERS":fake_deps}):
+        with patch.dict(D["debugger_holds"].__globals__,{"basis":lambda raw:fake_basis,"DEPENDENCY_VISUALIZERS":fake_deps,"DEFAULT_CRT_META":fake_crt,"default_basis":lambda:D["DEFAULT_CRT_ROLE"]}):
             if bad:
                 with self.assertRaises(ValueError):J["run"](Rfake,{**O,"capture_product_link":capture},S,F,D,policy,(H/S["TINY_FILE"]).read_bytes(),env,args,linker,scratch,target,actual,mapped,receipt,None,{})
                 self.assertFalse(active)
@@ -109,7 +113,7 @@ class Cases(unittest.TestCase):
         # Reuse exact helper projection; substitute only synthetic debugger
         # byte pins for this intentionally fake unit invocation.
         with patch.dict(V["validate_debug"].__globals__,{"DEBUG_META":{role:fake_basis["debuggerInputs"][n.name] for role,n in zip(D["PRODUCT_DEBUG_ROLES"],dbg)}}):
-            self.assertTrue(V["validate_debug"](side,D))
+            self.assertTrue(V["validate_debug"](side,{**D,"DEFAULT_CRT_META":fake_crt}))
         return calls
  def test_exact_new_output_parent_closure(self):
     with tempfile.TemporaryDirectory(prefix="rf-output-closure-unit-") as temp:
@@ -127,5 +131,9 @@ class Cases(unittest.TestCase):
  def test_reject_generated_exp_and_missing_output(self):
     self.assertEqual(self.run_synthetic("generated-exp"),["first"])
     self.assertEqual(self.run_synthetic("missing-pdb"),["first"])
+ def test_refuse_default_missing_competitor_or_not_recovered(self):
+    self.assertEqual(self.run_synthetic("default-absent"),[])
+    self.assertEqual(self.run_synthetic("default-collision"),[])
+    self.assertEqual(self.run_synthetic("default-not-recovered"),["first"])
  def test_reject_second_response_order(self):self.assertEqual(self.run_synthetic("second-rsp"),["first","second"])
 if __name__=="__main__":unittest.main()

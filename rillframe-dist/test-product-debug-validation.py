@@ -24,10 +24,11 @@ def example():
     linked=[]
     for i,(n,suffix,role) in enumerate((("def",".def","owned-root-scratch"),("obj",".o","owned-root-scratch"),("lib",".rlib","target"),("atl",".lib","msvc-atlmfc-lib"),("lib",".rlib","target"))):
         linked.append({"ordinal":i,"pathSha256":sha(n+"-path"),"role":role,"suffix":suffix,**meta(n),"physicalIdentitySha256":sha(n+"-id"),"sourceEvidenceSha256":None})
+    linked.append({"ordinal":len(linked),"pathSha256":sha("msvcrt-path"),"role":"msvc-lib","suffix":".lib",**D["DEFAULT_CRT_META"],"physicalIdentitySha256":sha("msvcrt-id"),"sourceEvidenceSha256":None})
     typed=[{"kind":"debugger","role":r["role"],"pathSha256":r["pathSha256"]} for r in debug]+[{"kind":"linked","role":r["role"],"pathSha256":r["pathSha256"]} for r in linked]
     for i,r in enumerate(typed):r["ordinal"]=i
     side={"schema":2,"debugPlanSha256":V["DEBUG_PLAN_SHA256"],"debugObservation":o,"debuggerRows":debug,"typedRows":typed,
-          "inputRows":linked,"uniqueInputCount":4,"unattributedInputCount":5,
+          "inputRows":linked,"uniqueInputCount":5,"unattributedInputCount":6,"preheldDefaultLibrary":{"role":D["DEFAULT_CRT_ROLE"],"pathSha256":sha("msvcrt-path"),"meta":D["DEFAULT_CRT_META"].copy(),"identitySha256":sha("msvcrt-id")},
           "firstArgumentBinding":{"responseRows":[{"identitySha256":sha("first-argv-id")}]},
           "secondArgumentResponse":{"identitySha256":sha("second-argv-id")}}
     for tag in sides:
@@ -44,6 +45,10 @@ class Cases(unittest.TestCase):
         side=example();self.check(side)
         self.assertFalse(side["debugObservation"]["fullRawByteEqualityVerified"])
         self.assertFalse(side["debugObservation"]["productReplayQualified"])
+    def test_preheld_default_projection_must_bind_actual_recovered_row(self):
+        s=example();self.check(s)
+        for f in (lambda s:s["preheldDefaultLibrary"].update(role="OTHER"),lambda s:s["preheldDefaultLibrary"].update(identitySha256="0"*64),lambda s:s["preheldDefaultLibrary"]["meta"].update(bytes=1),lambda s:s["preheldDefaultLibrary"].update(pathSha256=s["inputRows"][3]["pathSha256"]),lambda s:s["inputRows"][-1].update(role="target")):
+            s=example();f(s);self.bad(s)
     def test_all_equal_derived_not_authority(self):
         s=example();o=s["debugObservation"]
         for k in V["FILE_ROLES"]:o["second"][k]["meta"]=o["first"][k]["meta"].copy()
@@ -100,7 +105,7 @@ class Cases(unittest.TestCase):
     def test_linked_counts_repeat_and_typed_inverse(self):
         for f in (lambda s:s["inputRows"][0].update(suffix=".obj"),
                   lambda s:s["inputRows"][4].update(bytes=999),
-                  lambda s:s.update(uniqueInputCount=5),
+                  lambda s:s.update(uniqueInputCount=4),
                   lambda s:s["typedRows"][0].update(ordinal=1),
                   lambda s:s["typedRows"][1].update(role="DEBUGGER_LIBSTD"),
                   lambda s:s["typedRows"][4].update(pathSha256="a"*64),

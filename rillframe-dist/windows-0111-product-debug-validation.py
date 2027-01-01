@@ -6,7 +6,7 @@ This subvalidator only verifies exact typed-input and six-output projections.
 """
 import hashlib,re
 
-DEBUG_PLAN_SHA256="ed059ea0795f93d785318bbdfbde7beb72c00216ad32f71c58005f73f43c88cc"
+DEBUG_PLAN_SHA256="dbab952cc452df7ba528d5858a228fbc10493866577e57d25eff428658f14540"
 TINY_SHA256="5e161f9d9eef806ae3442056d14be4aee55d17c76effdfeeec326ae5678053dd"
 FILE_ROLES=("dll","map","rsp","implib","exp","pdb")
 CAPS={"dll":128<<20,"map":64<<20,"rsp":16<<20,"implib":128<<20,"exp":128<<20,"pdb":512<<20}
@@ -108,6 +108,10 @@ def validate_debug(side,D):
         definitions+=row["suffix"]==".def"
         linked_inverse.append(("linked",row["role"],p))
     need(definitions==1 and uint(side["uniqueInputCount"],1,MAX_FILES) and side["uniqueInputCount"]==len(bypath) and uint(side["unattributedInputCount"],1,MAX_ROWS) and side["unattributedInputCount"]==len(linked) and total<=4<<30,"EXACT_DEBUG_LINKED_COUNTS")
+    default=side["preheldDefaultLibrary"]
+    need(exact(default,"role pathSha256 meta identitySha256") and default["role"]==D["DEFAULT_CRT_ROLE"] and default["meta"]==D["DEFAULT_CRT_META"] and digest(default["pathSha256"]) and digest(default["identitySha256"]),"EXACT_PREHELD_DEFAULT_CRT_PROJECTION")
+    row=bypath.get(default["pathSha256"])
+    need(row is not None and row["role"]=="msvc-lib" and row["suffix"]==".lib" and {k:row[k] for k in ("bytes","sha256")}==default["meta"] and row["physicalIdentitySha256"]==default["identitySha256"],"EXACT_RECOVERED_DEFAULT_CRT_PROJECTION")
     typed=side["typedRows"]
     need(type(typed) is list and len(typed)==len(linked)+DEBUGGER_COUNT and len(typed)<=MAX_ROWS,"EXACT_DEBUG_TYPED_ROWS")
     seen={"debugger":[],"linked":[]}

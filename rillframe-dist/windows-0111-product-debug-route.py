@@ -7,7 +7,7 @@ attribution, retention, publication or release authority.
 import hashlib,json,time
 from contextlib import ExitStack,contextmanager
 from pathlib import Path
-DEBUG_PLAN_SHA="ed059ea0795f93d785318bbdfbde7beb72c00216ad32f71c58005f73f43c88cc"
+DEBUG_PLAN_SHA="dbab952cc452df7ba528d5858a228fbc10493866577e57d25eff428658f14540"
 def need(ok,code):
     if not ok:raise ValueError(code)
 def sha(raw):return hashlib.sha256(raw).hexdigest()
@@ -56,13 +56,19 @@ def run(R,O,S,F,D,policy,tiny,effective,args,linker,scratch,target,actual,mapped
             q=D["path"](n);roles=[k for k,r in roots.items() if q!=D["path"](r) and q.is_relative_to(D["path"](r))]
             need(len(roles)==1,"DEBUG_INPUT_ROLE")
             return roots[roles[0]]
+        # The searched CRT is not an explicit direct argument: bind the
+        # exact current selected MSVC file separately, retaining the raw token.
+        default_name=D["default_search_scope"](plan,roots,dirs,O["default_leaf_present"])
+        need(default_name not in plan["explicitInputs"],"DEBUG_DEFAULT_NOT_EXPLICIT")
+        live.enter_context(F["held_parents"](api,[Path(default_name)]))
         direct={}
-        for n in plan["explicitInputs"]:
+        for n in [*plan["explicitInputs"],default_name]:
             role_of(n);q=F["canonical"](Path(n));need(str(q)==n,"DEBUG_EXPLICIT_CANONICAL")
             direct[n]=legacy_held[q] if q in legacy_held else live.enter_context(F["held_identity"](api,q,limit=D["F"]["MAX_FILE"]))
         # The outer old archive/response holds remain intact. No lost direct
         # archive from that prior parser can be silently omitted in V2.
         need(set(str(p) for p in legacy_held)<=set(direct)|set(responses),"DEBUG_LEGACY_DIRECT_HOLD_SCOPE")
+        default_fixed=D["default_library_metadata"](plan,roots,direct,deadline)
         direct_fixed={n:(h["meta"].copy(),h["identity"]) for n,h in direct.items()}
         D["physical_roles_disjoint"](direct,debugger,responses,{"compiler":compiler_held})
         context=S["execution_binding"](cwd,effective,roots,dirs)
@@ -72,6 +78,7 @@ def run(R,O,S,F,D,policy,tiny,effective,args,linker,scratch,target,actual,mapped
             need(D["debugger_holds"](str(sysroot),debugger,deadline=deadline,product_paths=debugger_roles)==debug_binding,"DEBUG_DEBUGGER_CHANGED")
             current=D["debug_plan"](now,str(work),str(target),str(actual),str(mapped),effective,str(sysroot),debug_binding,product=True)
             need(body({k:v for k,v in current.items() if k!="secondResponse"})==plan_fixed and current["secondResponse"]==response_fixed,"DEBUG_PLAN_CHANGED")
+            need(D["default_search_scope"](plan,roots,dirs,O["default_leaf_present"])==default_name and D["default_library_metadata"](plan,roots,direct,deadline)==default_fixed,"DEBUG_DEFAULT_CRT_CHANGED")
             for n,h in direct.items():S["verify_input"](h,n,*direct_fixed[n])
         rebind()
         def capture(tag,recovered,argument,out_handles,prior):
@@ -132,7 +139,7 @@ def run(R,O,S,F,D,policy,tiny,effective,args,linker,scratch,target,actual,mapped
         need(sha(body(linked))==state["linkedRowsSha256"],"DEBUG_LINKED_CLOSED_ROWS")
         debugger_rows=[{"role":role,"pathSha256":sha(n.encode("utf-8")),**debug_binding[n]} for n,role in plan["debuggerRoles"].items()]
         typed_rows=[{"ordinal":i,"kind":kind,"role":role,"pathSha256":sha(n.encode("utf-8"))} for i,(kind,role,n) in enumerate(ordered)]
-        result={"schema":2,"scope":"REVIEW_REQUIRED_SECOND_HELD_INPUT_PROJECTION_NOT_RELEASE","firstRsp":first_snapshot["rsp"]["meta"],"secondRsp":second_snapshot["rsp"]["meta"],"firstDll":first_snapshot["dll"]["meta"],"secondDll":second_snapshot["dll"]["meta"],"inputRows":linked,"uniqueInputCount":len({r["pathSha256"] for r in linked}),"unattributedInputCount":len(linked),"strictBinaryBytesEqual":True,"firstImplicitPreheld":False,"rawNamesIncluded":False,"completeLinkedClosureVerified":False,"sourceCorrespondenceVerified":False,"cleanRelinkVerified":False,"rightsApproved":False,"retentionAuthorized":False,"releaseAuthorized":False,"firstArgumentBinding":binding,"secondArgumentResponse":arg_binding,"tinyWitness":S["tiny_witness"](tiny),"firstManagedClaim":first,"secondManagedClaim":second,"actualProcessProofVerified":False,"nativeOwnerAdmissionVerified":False,"firstMap":first_snapshot["map"]["meta"],"secondMap":second_snapshot["map"]["meta"],"firstMembers":members1,"secondMembers":members2,"actualOwnerRouteObserved":True,"sourceFirst":source["proof"].copy(),"debugPlanSha256":DEBUG_PLAN_SHA,"debugObservation":observation,"debuggerRows":debugger_rows,"typedRows":typed_rows}
+        result={"schema":2,"scope":"REVIEW_REQUIRED_SECOND_HELD_INPUT_PROJECTION_NOT_RELEASE","firstRsp":first_snapshot["rsp"]["meta"],"secondRsp":second_snapshot["rsp"]["meta"],"firstDll":first_snapshot["dll"]["meta"],"secondDll":second_snapshot["dll"]["meta"],"inputRows":linked,"uniqueInputCount":len({r["pathSha256"] for r in linked}),"unattributedInputCount":len(linked),"strictBinaryBytesEqual":True,"firstImplicitPreheld":False,"rawNamesIncluded":False,"completeLinkedClosureVerified":False,"sourceCorrespondenceVerified":False,"cleanRelinkVerified":False,"rightsApproved":False,"retentionAuthorized":False,"releaseAuthorized":False,"firstArgumentBinding":binding,"secondArgumentResponse":arg_binding,"tinyWitness":S["tiny_witness"](tiny),"firstManagedClaim":first,"secondManagedClaim":second,"actualProcessProofVerified":False,"nativeOwnerAdmissionVerified":False,"firstMap":first_snapshot["map"]["meta"],"secondMap":second_snapshot["map"]["meta"],"firstMembers":members1,"secondMembers":members2,"actualOwnerRouteObserved":True,"sourceFirst":source["proof"].copy(),"debugPlanSha256":DEBUG_PLAN_SHA,"debugObservation":observation,"debuggerRows":debugger_rows,"typedRows":typed_rows,"preheldDefaultLibrary":default_fixed}
         proof=body(result)+b"\n";need(len(proof)<=4<<20,"DEBUG_BOUNDED_PRODUCT_RECEIPT")
         log=first["stdout"].copy()
         with (receipt.parent/"linker-output.txt").open("xb") as out:out.write(stdout)

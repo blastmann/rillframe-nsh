@@ -7,8 +7,8 @@ from contextlib import ExitStack
 from pathlib import Path
 HERE=Path(__file__).resolve().parent
 APPROVED_PRODUCT_JOB_SHA256="4d2c7c8ad2c1e5b7664903150eddea2c6467d765cc3e71658cf545c02cc7aec5"
-APPROVED_DEBUG_PRODUCT_JOB_SHA256="d22ad7b47f1e89dca61d7cfb370c1350f60626cf929124b7856746783c273016"
-DEBUG_PRODUCT_PLAN_SHA="ed059ea0795f93d785318bbdfbde7beb72c00216ad32f71c58005f73f43c88cc"
+APPROVED_DEBUG_PRODUCT_JOB_SHA256="902e5d0ca55bc53f47a71222106dd113feb37f2d72e91f86240e9746cf7cef0a"
+DEBUG_PRODUCT_PLAN_SHA="dbab952cc452df7ba528d5858a228fbc10493866577e57d25eff428658f14540"
 DEBUG_PDB_FIXTURE_SOURCE_SHA="c2d274f0cbaaa7a142be589284b7cacae111ea3df674e4b74122eedd80360757"
 MANAGED_PROBE_SOURCE_SHA="561736e78ae46d7c229227175f4ccee19d2554f229c14836f67ce3d500d53f7a"
 CONTROLLED_LEAF_SHA="957e73ffbced5789acea845100939a972ab735f66348d59580542a8d20bd6ccc"
@@ -298,13 +298,20 @@ def exact_recipe(policy,env):
     git("diff","--quiet","--no-ext-diff","--no-textconv","HEAD","--","rillframe-dist")
     # Do not rely on index assume-unchanged/skip-worktree bits for crucial
     # executable source; compare each local byte object to the tracked commit.
-    names=("observe-windows-0111-producer.py","windows-0111-product-owned-link.py","windows-0111-product-root-route.py","windows-0111-final-link-proof.py","windows-0111-product-fullpath-seam.py","windows-0111-product-fullpath-replay-plan.py","windows_0111_fullpath_rsp.py","windows-0111-source-compile-diagnostic.py","windows-0111-source-compile-diagnostic-capture.py","windows-0111-source-first-composite.py","windows-0111-standard-user-native-runtime.py","windows-0111-standard-user-native-caller.py","windows-0111-source-import-exact-acceptance.py","windows-0111-same-run-native.py","observe-windows-desktop-prelink.py","project-windows-desktop-link-witness.py","windows-0111-owned-fixture-capture.py","windows-0111-held-signature-observation.py","windows-0111-native-host-preflight.py","windows-0111-v6-validation.py","windows-0111-product-replay-validation.py","windows-0111-product-evidence-transport.py","windows-0111-product-job-material.json","windows-0111-product-debug-job-material.json","windows-0111-product-debug-plan.py","windows-0111-product-debug-route.py","windows-0111-product-debug-validation.py","windows_0111_product_debug_identity.py","windows-0111-product-debug-fixture-actual-53030199545.json",HOST_RECEIPT,"windows-0111-host-git-core-validation.py","windows-0111-host-git-core-observation.py")
+    names=("observe-windows-0111-producer.py","windows-0111-product-owned-link.py","windows-0111-product-root-route.py","windows-0111-final-link-proof.py","windows-0111-product-fullpath-seam.py","windows-0111-product-fullpath-replay-plan.py","windows_0111_fullpath_rsp.py","windows-0111-source-compile-diagnostic.py","windows-0111-source-compile-diagnostic-capture.py","windows-0111-source-first-composite.py","windows-0111-standard-user-native-runtime.py","windows-0111-standard-user-native-caller.py","windows-0111-source-import-exact-acceptance.py","windows-0111-same-run-native.py","observe-windows-desktop-prelink.py","project-windows-desktop-link-witness.py","windows-0111-owned-fixture-capture.py","windows-0111-held-signature-observation.py","windows-0111-native-host-preflight.py","windows-0111-v6-validation.py","windows-0111-product-replay-validation.py","windows-0111-product-evidence-transport.py","windows-0111-product-job-material.json","windows-0111-product-debug-job-material.json","windows-0111-product-debug-plan.py","windows-0111-product-debug-route.py","windows-0111-product-debug-validation.py","windows_0111_product_debug_identity.py","windows-0111-product-debug-fixture-actual-53030199545.json","windows-0111-product-argv-actual-53073242749.json",HOST_RECEIPT,"windows-0111-host-git-core-validation.py","windows-0111-host-git-core-observation.py")
     if policy.get("controlledAuxiliaryAllowed") is True:names+=("windows-0111-product-controlled-evidence.py","windows-0111-product-controlled-tiny-52988818175.json","windows-0111-product-managed-probe.py","windows-0111-system32-conhost-signed-metadata-52982183757.json","windows-0111-pe-review.py")
     for name in names:
         local=ordinary_path(HERE/name,False);oid=git("rev-parse",dist+":"+name)
         need(local.read_bytes()==immutable_git_object(git,"blob",oid),"exact tracked product source bytes")
     need(git("for-each-ref","--format=%(refname)","refs/replace")=="","Git replacement refs forbidden")
     return git
+
+def default_leaf_present(n):
+    # Only D's two fixed leaf names under already-held search directories
+    # reach this helper. Any existing object (file, symlink, directory) is a
+    # collision unless it is the separately canonical-held expected file.
+    try:Path(n).lstat();return True
+    except FileNotFoundError:return False
 
 def search_names(first_args,second_args,env,cwd,roots,canonical_path):
     base=set(roots.values())|{cwd}
@@ -586,6 +593,9 @@ def _capture_product_link(policy,env,linker_path,role,original_argv,original_res
                 digest_state.update(chunk.raw);remaining-=n
             need(digest_state.hexdigest()==item["meta"]["sha256"] and api.file_identity(h,False)==expected,"actual native held bytes")
     need(type(direct_held) is dict and set(plan["explicitInputs"])<=set(direct_held),"explicit inputs must be already held")
+    if debug:
+        default_name=D["default_library_path"](plan,roots)
+        need(set(direct_held)==set(plan["explicitInputs"])|{default_name} and default_name not in plan["explicitInputs"],"exact separately preheld searched CRT scope")
     if role=="first":need(recovered_held is None,"first implicit only post-observed")
     else:need(type(recovered_held) is dict and set(direct_held)<=set(recovered_held) and len(recovered_held)<=1056,"exact recovered held scope")
 
@@ -620,6 +630,8 @@ def _capture_product_link(policy,env,linker_path,role,original_argv,original_res
             need(search_binding(plan["firstExpandedProjection"],plan["secondArgs"],env,cwd,roots,held_directories,S["P"]["path"])==search,"product search scope changed")
             if role=="second":need(S["held_argument_response"](second_argument,plan)==replay_binding,"product second argument response changed")
             if debug:
+                need(D["default_search_scope"](plan,roots,held_directories,default_leaf_present)==default_name,"exact current searched CRT candidate")
+                D["default_library_metadata"](plan,roots,direct_held,deadline)
                 live_hold(str(compiler),compiler_held)
                 for n,h in dbg.items():live_hold(n,h)
                 need(D["debugger_holds"](sysroot,dbg,deadline=deadline,product_paths=debugger_roles)==debug_binding,"exact current debugger identity changed")

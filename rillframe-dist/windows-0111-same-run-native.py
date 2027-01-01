@@ -53,7 +53,9 @@ def receipt_meta(x):return {"sha256":x["sha256"],"bytes":x["size"]}
 def source_commands(cargo):
     return [str(cargo),"test","--locked","--offline","--release","--target",TARGET,"-p","nsh-platform-windows","--lib","--no-default-features","--features",FEATURES,"--no-run","--message-format=json"]
 def commands_for(exe):
-    return ([str(exe),"--list"],[str(exe),"--exact","--test-threads=1",*CASES],[str(exe),D3D,"--exact","--ignored","--test-threads=1"])
+    # The full crate exceeds the owned 64 KiB stdout budget. Rust libtest
+    # accepts multiple exact filters, including ignored tests in --list.
+    return ([str(exe),"--list","--exact",*CASES,D3D],[str(exe),"--exact","--test-threads=1",*CASES],[str(exe),D3D,"--exact","--ignored","--test-threads=1"])
 
 def verify_graph(raw,receipt):
     need(type(raw) is bytes and 0<len(raw)<=4<<20 and sha(raw)==receipt["cargoReviewSha256"],"same-run actual graph digest")
@@ -170,9 +172,92 @@ def verify_source_results(raw,names):
     need(len(tests)==len(expected) and set(tests)==expected and len(summaries)==1 and re.fullmatch(rf"test result: ok\. {len(names)} passed; 0 failed; 0 ignored; 0 measured; [0-9]+ filtered out; finished in [0-9]+(?:\.[0-9]+)?s",summaries[0]),"actual source native exact test results differ")
     return {"passed":len(names),"failed":0,"ignored":0,"names":list(names),"stdoutSha256":sha(raw.encode()),"scope":"SOURCE_TEST_EXECUTABLE_NOT_CANDIDATE_DLL"}
 
-def verify_listing(raw):
-    SOURCE_TESTS["verify_listing"](raw)
-    need(len(CASES)==27 and D3D not in CASES,"reviewed source test count")
+def verify_listing(raw,diagnostic=None):
+    required=(*CASES,D3D)
+    need(len(CASES)==27 and len(set(required))==28,"reviewed source test count")
+    need(type(raw) is str and 0<len(raw.encode())<=64<<10,"listing bounds")
+    # Normalize only the parser view. The owned receipt hashes the original bytes.
+    text=raw.replace("\r\n","\n")
+    endings=("bare-cr" if "\r" in text else "mixed" if "\r\n" in raw and "\n" in raw.replace("\r\n","")
+             else "crlf" if "\r\n" in raw else "lf" if "\n" in raw else "none")
+    if diagnostic is not None:diagnostic["lineEndings"]=endings
+    need(endings in ("lf","crlf"),"listing line endings")
+    rows=text.split("\n")
+    need(len(rows)>=3 and rows[-1]==rows[-3]=="" and re.fullmatch(r"[0-9]{1,5} tests?, 0 benchmarks",rows[-2]),"listing summary")
+    tests=rows[:-3]
+    need(all(re.fullmatch(r"[\w:]+: test",line,re.ASCII) for line in tests),"listing malformed")
+    names=[line[:-6] for line in tests]
+    missing=[name for name in required if name not in names]
+    if diagnostic is not None:diagnostic["missing"]=missing
+    need(len(names)==len(set(names)),"listing duplicate")
+    need(set(names)<=set(required),"listing unknown")
+    need(not missing,"listing missing")
+    need(rows[-2]=="28 tests, 0 benchmarks","listing count")
+    SOURCE_TESTS["verify_listing"](text)
+
+LISTING_FAILURES={
+    "native regression stdout oversized":"stdout-limit","native regression stderr oversized":"stderr-limit",
+    "native regression command failed":"exit","native regression stdout absent":"empty-stdout",
+    "native observed capture scope":"stderr-or-accounting","native regression deadline":"deadline",
+    "native root exited without full owned job and pipe drain":"drain-timeout",
+    "native stdout pipe failed":"stdout-pipe","native stderr pipe failed":"stderr-pipe",
+    "native stdout read failed":"stdout-read","native stderr read failed":"stderr-read",
+    "cannot create owned native job":"job-create","cannot bind owned native job limits":"job-limits",
+    "cannot assign suspended native root to owned job":"job-assign","cannot resume owned native root":"resume",
+    "actual native root/job identity":"root-identity","owned job accounting failed":"job-accounting",
+    "native executable identity":"exe","exact approved source fixture command":"argv",
+    "exact source fixture environment":"environment","exact source copy held through observed root":"copy-hold",
+    "exact observed source root scope":"scope","exact held source executable":"source-meta",
+    "bounded current source-first receipt":"receipt-size","current source-first executable binding":"receipt",
+    "bounded current product plan":"plan-size","canonical current product plan":"plan",
+    "held-open":"held-open","held-changed":"held-changed","held-canonical":"held-canonical",
+    "source owned capture/drain":"owned-drain","source stdout identity":"stdout-identity",
+    "listing single process":"process-count","reviewed source test count":"policy-count",
+    **{"listing "+name:name for name in ("bounds","summary","malformed","duplicate","unknown","missing","count")},
+    "listing line endings":"line-endings",
+}
+
+def listing_failure(detail):
+    # Fail closed on unexpected keys or values before writing public evidence.
+    need(type(detail) is dict and set(detail)<= {"checkpoint","reason","missing","lineEndings","capture"}
+         and detail["checkpoint"] in ("capture","ownership","inventory")
+         and detail["reason"] in set(LISTING_FAILURES.values())|{"utf8","os-error","route-or-contract"}
+         and detail.get("lineEndings") in (None,"lf","crlf","mixed","bare-cr","none"),"listing diagnostic")
+    missing=detail.get("missing",[])
+    need(type(missing) is list and missing==[n for n in (*CASES,D3D) if n in missing],"listing missing scope")
+    stats=detail["capture"]
+    need(type(stats) is dict,"listing capture diagnostic")
+    if stats:
+        need(set(stats)=={"rootExitCode","stdoutEof","stderrEof","naturalDrain","jobTotalProcesses","jobActiveProcesses",
+                          "stdoutBytes","stdoutSha256","stderrBytes","stderrSha256"}
+             and all(type(stats[k]) is bool for k in ("stdoutEof","stderrEof","naturalDrain"))
+             and all(stats[k] is None or type(stats[k]) is int and 0<=stats[k]<=0xffffffff
+                     for k in ("rootExitCode","jobTotalProcesses","jobActiveProcesses"))
+             and all(type(stats[k+"Bytes"]) is int and 0<=stats[k+"Bytes"]<=65537 and digest(stats[k+"Sha256"])
+                     for k in ("stdout","stderr")),"listing capture fields")
+    return detail
+
+def capture_listing(cmd,cwd,env,meta,progress):
+    detail=progress["listingDiagnostic"]={"checkpoint":"capture"}
+    stats={}
+    try:
+        supervisor=runpy.run_path(str(HERE/"windows-0111-owned-source-runtime.py"))
+        obs=supervisor["capture_source_runtime_proof"](cmd,cwd,env,timeout=90,root_observer=None,
+                                                       source_meta=meta,listing_stats=stats)
+        detail["checkpoint"]="ownership"
+        need(obs["jobTotalProcesses"]==1,"listing single process")
+        receipt=validate_owned_capture(obs,single=True)
+        detail["checkpoint"]="inventory"
+        verify_listing(obs["stdout"],detail)
+    except (OSError,ValueError,RuntimeError,KeyError,subprocess.SubprocessError) as exc:
+        # Never include exception text, arbitrary test names, paths or stream contents.
+        detail["reason"]=("utf8" if isinstance(exc,UnicodeDecodeError) else "os-error" if isinstance(exc,OSError)
+                          else LISTING_FAILURES.get(str(exc),"route-or-contract"))
+        detail["capture"]=stats
+        raise
+    del progress["listingDiagnostic"]
+    return receipt
+
 def read_canonical(path,cap=1<<20):
     p=recipe_file(path)
     with p.open("rb") as f:b=f.read(cap+1)
@@ -417,7 +502,9 @@ def source_capture_commands(policy,plan,root,target,work,env,tool_paths,*,standa
     progress={"stage":"source-compile-prepare","completed":{}}
     try:return _source_capture_commands(policy,plan,root,target,work,env,tool_paths,progress,standard=standard,precompiled=precompiled,full_plan=full_plan)
     except (OSError,ValueError,RuntimeError,KeyError,subprocess.SubprocessError) as exc:
-        raise SourceStageFailure(progress["stage"],progress["completed"],progress.get("checkpoint")) from None
+        failure=SourceStageFailure(progress["stage"],progress["completed"],progress.get("checkpoint"))
+        failure.listing=progress.get("listingDiagnostic")
+        raise failure from None
 
 def _source_capture_commands(policy,plan,root,target,work,env,tool_paths,progress,*,standard=False,precompiled=None,full_plan=None):
     # Existing reviewed owned Job helper with prospective structured receipt.
@@ -495,7 +582,11 @@ def _source_capture_commands(policy,plan,root,target,work,env,tool_paths,progres
         listcmd,testcmd,d3dcmd=commands_for(testexe)
         progress.pop("checkpoint",None)
         progress["stage"]="source-test-listing"
-        listed=capture(listcmd,testroot,testenv,timeout=90,observed=True);listing=validate_owned_capture(listed,single=True);verify_listing(listed["stdout"])
+        if standard:
+            listing=capture_listing(listcmd,testroot,testenv,result["testExe"],progress)
+        else:
+            listed=capture(listcmd,testroot,testenv,timeout=90,observed=True)
+            listing=validate_owned_capture(listed,single=True);verify_listing(listed["stdout"])
         progress["completed"]["listing"]=listing;progress["stage"]="source-native-27"
         source_runtime={}
         def run_source_root(cmd,e,timeout,role):

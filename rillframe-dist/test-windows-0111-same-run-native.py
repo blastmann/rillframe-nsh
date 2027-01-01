@@ -46,7 +46,7 @@ class SameRunTests(unittest.TestCase):
         real_run=runpy.run_path
         capture=Mock(side_effect=ValueError("stop before launch"))
         def modules(path):
-            if path.endswith("windows-0111-owned-native.py"):return {"capture_native_proof":capture}
+            if path.endswith("windows-0111-owned-source-runtime.py"):return {"capture_source_runtime_proof":capture}
             if path.endswith("windows-0111-source-import-exact-acceptance.py"):
                 return dict(A,current_details=lambda *args:(None,None,None,imports))
             if path.endswith("windows-0111-standard-user-native-runtime.py"):
@@ -77,8 +77,59 @@ class SameRunTests(unittest.TestCase):
                     self.assertEqual((caught.exception.stage,caught.exception.checkpoint),(stage,checkpoint))
             capture.assert_called_once()
             argv,cwd,child=capture.call_args.args
-            self.assertEqual(argv,[str(cwd/exe.name),"--list"])
+            self.assertEqual(argv,[str(cwd/exe.name),"--list","--exact",*M["CASES"],M["D3D"]])
             self.assertEqual(child,M["source_test_environment"](dict(os.environ),cwd))
+
+    def test_exact_filtered_listing(self):
+        names=(*M["CASES"],M["D3D"])
+        listing,source,warp=M["commands_for"]("fixture.exe")
+        self.assertEqual(listing,["fixture.exe","--list","--exact",*names])
+        self.assertEqual(source,["fixture.exe","--exact","--test-threads=1",*M["CASES"]])
+        self.assertEqual(warp,["fixture.exe",M["D3D"],"--exact","--ignored","--test-threads=1"])
+        rows=[name+": test\n" for name in names]
+        text="".join(rows)+"\n28 tests, 0 benchmarks\n"
+        for ending,style in (("\n","lf"),("\r\n","crlf")):
+            detail={}
+            M["verify_listing"](text.replace("\n",ending),detail)
+            self.assertEqual(detail,{"missing":[],"lineEndings":style})
+        for bad,reason in ((text.replace("\n","\r\n",1),"line endings"),(text.replace("\n","\r",1),"line endings"),
+                           (rows[0]+text,"duplicate"),("other: test\n"+text,"unknown"),("invalid!\n"+text,"malformed"),
+                           (text.replace("28 tests","29 tests"),"count"),(text+"noise","summary")):
+            with self.assertRaisesRegex(ValueError,"listing "+reason):M["verify_listing"](bad)
+        for name,row in zip(names,rows):
+            detail={}
+            with self.assertRaisesRegex(ValueError,"listing missing"):M["verify_listing"](text.replace(row,""),detail)
+            self.assertEqual(detail["missing"],[name])
+
+    def test_listing_failure_scope_and_raw_digest(self):
+        from unittest.mock import patch
+        text="".join(n+": test\r\n" for n in (*M["CASES"],M["D3D"]))+"\r\n28 tests, 0 benchmarks\r\n"
+        obs={"stdout":text,"stdoutSha256":M["sha"](text.encode()),"stdoutBytes":len(text.encode()),"stderrSha256":M["sha"](b""),"stderrBytes":0,"rootPid":123,"rootCreation":"123456","rootExitCode":0,"jobTotalProcesses":1,"jobActiveProcesses":0,"stdoutEof":True,"stderrEof":True,"naturalDrain":True,"forcedTermination":False}
+        def invoke(result,progress):
+            def capture(*args,**kw):
+                if isinstance(result,Exception):raise result
+                return result
+            with patch.object(runpy,"run_path",return_value={"capture_source_runtime_proof":capture}):
+                return M["capture_listing"]([],None,{},None,progress)
+        progress={}
+        receipt=invoke(obs,progress)
+        self.assertEqual(progress,{})
+        self.assertEqual(receipt["stdoutSha256"],obs["stdoutSha256"])
+        self.assertNotIn("stdout",receipt)
+        bad="private: test\r\n"+text
+        for result,checkpoint,reason in (
+            (ValueError("native regression stdout oversized"),"capture","stdout-limit"),
+            (OSError("private"),"capture","os-error"),
+            (dict(obs,jobTotalProcesses=2),"ownership","process-count"),
+            (dict(obs,stdoutSha256="0"*64),"ownership","stdout-identity"),
+            (dict(obs,stdout=bad,stdoutBytes=len(bad),stdoutSha256=M["sha"](bad.encode())),"inventory","unknown")):
+            progress={}
+            with self.assertRaises((OSError,ValueError)):invoke(result,progress)
+            d=progress["listingDiagnostic"]
+            self.assertEqual((d["checkpoint"],d["reason"]),(checkpoint,reason))
+            self.assertNotIn("private",json.dumps(M["listing_failure"](d)))
+            for change in ({"reason":"private"},{"missing":["private"]},{"capture":{"stdout":"private"}}):
+                with self.assertRaises(ValueError):M["listing_failure"]({**d,**change})
 
     def synthetic(self):
         r=V6["synthetic_v6"]();r["schema"]="nsh-windows-0111-producer-observation-v6"

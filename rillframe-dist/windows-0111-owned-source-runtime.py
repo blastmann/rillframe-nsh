@@ -1,4 +1,4 @@
-"""Exact composite source27/WARP owned source root observation variant.
+"""Owned filtered source inventory and composite source27/WARP observations.
 The legacy capture helper remains byte-exact and is never redirected.
 """
 import ctypes, hashlib, os, runpy, shutil, subprocess, time
@@ -12,34 +12,38 @@ HERE=Path(__file__).resolve().parent
 
 def source_route(argv,cwd,env,timeout,root_observer,source_meta):
     # No launch before the exact independent current composite pins and
-    # same-job pre-Cargo layout receipt. Only already-approved 27 and WARP
-    # source test commands, never listing/capability/foreign/arbitrary tools.
+    # same-job pre-Cargo layout receipt. Only the exact filtered inventory,
+    # source27 and WARP. The inventory never executes a test body.
     D=runpy.run_path(str(HERE/"windows-0111-source-compile-diagnostic.py"))
     _,identity,layout,step=D["require_source_first_admission"](os.environ)
     M=D["M"];work=Path(os.environ["RUNNER_TEMP"]).resolve(strict=True)/f"nsh-0111-producer-{identity['runId']}"
-    need(callable(root_observer) and type(argv) is list and bool(argv) and cwd==work/"source-native-tests" and cwd.resolve(strict=True)==cwd,"exact observed source root scope")
+    need(type(argv) is list and bool(argv) and cwd==work/"source-native-tests" and cwd.resolve(strict=True)==cwd,"exact observed source root scope")
     exe=M["recipe_file"](Path(argv[0]));need(exe.parent==cwd and exe.suffix.lower()==".exe" and M["file_meta"](exe)==source_meta,"exact held source executable")
     rp=M["recipe_file"](work/"standard-source-first.json");need(0<rp.stat().st_size<=256<<10,"bounded current source-first receipt");raw=rp.read_bytes();receipt=M["strict_json"](raw);need(raw==M["canonical"](receipt) and receipt["schema"]==2 and receipt["status"]=="ACTUAL_SOURCE_COMPILE_ONLY_REVIEW_REQUIRED" and receipt["compile"]["actualTestExe"]==source_meta and receipt["layoutReceiptSha256"]==D["sha"](layout) and receipt["layoutStepSha256"]==D["sha"](D["canonical"](step)) and all(receipt[k]==identity[k] for k in ("recipeHeadSha","recipeTree","runId","runAttempt")),"current source-first executable binding")
     pp=M["recipe_file"](work/"standard-user-native-plan.json");need(0<pp.stat().st_size<=128<<10,"bounded current product plan");praw=pp.read_bytes();plan=M["strict_json"](praw);need(praw==M["canonical"](plan),"canonical current product plan")
     Q=runpy.run_path(str(HERE/"windows-0111-standard-user-native-plan.py"))
     M["require_standard_source_policy"](Q["standard_source_policy"](),plan["currentSameRun"]["candidatePlan"])
     D["validate_source_first_receipt"](receipt,plan)
-    _,source,warp=M["commands_for"](exe)
-    need((argv==source and timeout==180) or (argv==warp and timeout==120),"exact approved source fixture command")
+    listing,source,warp=M["commands_for"](exe)
+    need((argv==listing and timeout==90 and root_observer is None) or
+         (callable(root_observer) and ((argv==source and timeout==180) or (argv==warp and timeout==120))),"exact approved source fixture command")
     system=Path(os.environ["SystemRoot"])
     expected={"SystemRoot":str(system),"WINDIR":str(system),"PATH":str(system/"System32"),"USERPROFILE":str(cwd/"profile"),"TEMP":str(cwd/"temp"),"TMP":str(cwd/"temp")}
     if argv==warp:expected.update(NSH_D3D11_FIXTURE_BUNDLE=str(work/"d3d11"/"bundle.nshc"),NSH_D3D11_FIXTURE_DATA=str(cwd/"d3d-data"))
     need(env==expected,"exact source fixture environment");return exe
 
-def capture_source_runtime_proof(argv,cwd,env,*,timeout,root_observer,source_meta):
+def capture_source_runtime_proof(argv,cwd,env,*,timeout,root_observer,source_meta,listing_stats=None):
     exe=source_route(argv,cwd,env,timeout,root_observer,source_meta)
+    listing=root_observer is None
+    need((listing and type(listing_stats) is dict and not listing_stats) or
+         (not listing and listing_stats is None),"exact listing diagnostics scope")
     def capture_held():
         observed=True
         # Existing reviewed owned Job, bounded pipes, absolute deadline and
-        # strict natural drain. Only the live-root callback differs.
+        # strict natural drain. No console host in the single-process Job.
         need(os.name=="nt" and type(timeout) in (int,float) and 0<timeout<=900 and type(observed) is bool,
              "Windows native capture deadline")
-        need(callable(root_observer),"exact owned root observation")
+        need(listing or callable(root_observer),"exact owned root observation")
         import _winapi
         import msvcrt
         from ctypes import wintypes as w
@@ -65,7 +69,7 @@ def capture_source_runtime_proof(argv,cwd,env,*,timeout,root_observer,source_met
 
         job=None;process=None;thread=None;reader=None;writer=None;errreader=None;errwriter=None;duplicates=[];assigned=False;complete=False
         deadline=time.monotonic()+timeout;raw=bytearray();errraw=bytearray();root_exit_deadline=None;cap=64*1024
-        root_pid=None;creation=None
+        root_pid=None;creation=None;exit_code=None;info=None;eof=False;erreof=False
         getpid=kernel.GetProcessId;getpid.argtypes=(w.HANDLE,);getpid.restype=w.DWORD
         times=kernel.GetProcessTimes;times.argtypes=(w.HANDLE,*([ctypes.POINTER(w.FILETIME)]*4));times.restype=w.BOOL
         member=kernel.IsProcessInJob;member.argtypes=(w.HANDLE,w.HANDLE,ctypes.POINTER(w.BOOL));member.restype=w.BOOL
@@ -92,7 +96,8 @@ def capture_source_runtime_proof(argv,cwd,env,*,timeout,root_observer,source_met
                 startup=subprocess.STARTUPINFO(dwFlags=_winapi.STARTF_USESTDHANDLES,hStdInput=stdin,hStdOutput=stdout,hStdError=stderr,
                                                lpAttributeList={"handle_list":[stdin,stdout,stderr]})
                 exe=shutil.which(argv[0],path=env.get("PATH"));need(exe is not None and Path(exe).is_absolute() and Path(exe).suffix.lower()==".exe","native executable identity")
-                process,thread,pid,_=_winapi.CreateProcess(exe,subprocess.list2cmdline(argv),None,None,True,0x4|0x08000000,env,str(cwd),startup)
+                # CREATE_SUSPENDED | DETACHED_PROCESS, with explicit inherited pipes.
+                process,thread,pid,_=_winapi.CreateProcess(exe,subprocess.list2cmdline(argv),None,None,True,0x4|0x8,env,str(cwd),startup)
                 # While the root is suspended, no child can escape job assignment.
                 need(bool(assign(job,process)),"cannot assign suspended native root to owned job");assigned=True
                 if observed:
@@ -130,9 +135,10 @@ def capture_source_runtime_proof(argv,cwd,env,*,timeout,root_observer,source_met
                         need(code==0 and bool(chunk),"native stderr read failed");errraw.extend(chunk)
                         need(len(errraw)<=cap,"native regression stderr oversized")
                 if _winapi.WaitForSingleObject(process,0)==_winapi.WAIT_OBJECT_0:
-                    need(_winapi.GetExitCodeProcess(process)==0,"native regression command failed")
-                    if root_exit_deadline is None:root_exit_deadline=min(deadline,now+5)
+                    exit_code=_winapi.GetExitCodeProcess(process)
                     info=active()
+                    need(exit_code==0,"native regression command failed")
+                    if root_exit_deadline is None:root_exit_deadline=min(deadline,now+5)
                     if eof and erreof and info.ActiveProcesses==0:
                         need(bool(raw),"native regression stdout absent")
                         if observed:
@@ -156,6 +162,14 @@ def capture_source_runtime_proof(argv,cwd,env,*,timeout,root_observer,source_met
             if process is not None and not complete:_winapi.WaitForSingleObject(process,5000)
             close(thread);close(process);close(reader);close(writer);close(errreader);close(errwriter)
             for h in duplicates:close(h)
+            if listing:
+                # Prefix counts and digests are final only when the pipe reached EOF.
+                listing_stats.update(rootExitCode=exit_code,stdoutEof=eof,stderrEof=erreof,
+                    naturalDrain=bool(info is not None and eof and erreof and info.ActiveProcesses==0),
+                    jobTotalProcesses=None if info is None else int(info.TotalProcesses),
+                    jobActiveProcesses=None if info is None else int(info.ActiveProcesses),
+                    stdoutBytes=len(raw),stdoutSha256=hashlib.sha256(raw).hexdigest(),
+                    stderrBytes=len(errraw),stderrSha256=hashlib.sha256(errraw).hexdigest())
     api=runpy.run_path(str(HERE/"windows-0111-restricted-access-observation.py"))["APIs"]()
     with api.held(exe,False) as h:
         need(h[2]==source_meta["sha256"] and api.file_identity(h[0],False)[3]==source_meta["bytes"],"exact source copy held through observed root")

@@ -514,6 +514,10 @@ class Tests(unittest.TestCase):
                 return real(path)
             observer=lambda *_:None
             with patch.dict(os.environ,{"RUNNER_TEMP":str(runner),"SystemRoot":str(system)}),patch.object(runpy,"run_path",side_effect=mocked):
+                listing=M["commands_for"](exe)[0]
+                V["source_route"](listing,cwd,env,90,None,meta)
+                for bad in (listing[:-1],listing+["unknown"],[str(exe),"--list"],source,warp):
+                    with self.assertRaises(ValueError):V["source_route"](bad,cwd,env,90,None,meta)
                 V["source_route"](source,cwd,env,180,observer,meta);V["source_route"](warp,cwd,denv,120,observer,meta)
                 for a,c,e,t,o,m in (([str(exe),"--list"],cwd,env,180,observer,meta),(source,cwd,{**env,"PATH":"ambient"},180,observer,meta),(source,cwd,env,120,observer,meta),(source,cwd,env,180,None,meta),(source,cwd,env,180,observer,{"sha256":"0"*64,"bytes":meta["bytes"]}),(warp,cwd,env,120,observer,meta)):
                     with self.assertRaises(ValueError):V["source_route"](a,c,e,t,o,m)

@@ -3,7 +3,7 @@ import hashlib,json,os,re,runpy
 from pathlib import Path
 HERE=Path(__file__).resolve().parent
 APPROVED_GIT_CORE_OBSERVATION_SHA256=None
-DEPS={"windows-0111-final-link-proof.py":"e288ca8870d1ff7f07e397cd4c5b5018f9dc74e3f38d649d1d0c137a4d04ba5a","windows-0111-product-root-route.py":"9810be13edbe254dfd6b62cec74f96008c43b16654b3f254213313e56a851ea1","windows-0111-source-compile-diagnostic.py":"668a6a724f37b0aca97f901abd88a07516898c76c592df206b7625ca07399693"}
+DEPS={"windows-0111-final-link-proof.py":"879f64fd9d173cb9802eadb27ea1f61e846e26ac4b1d17fcff9041ba64e2338a","windows-0111-product-root-route.py":"d205af5b481f1b05d8a5f0d9773a3655a995d4b86b64682952206c9dad98352d","windows-0111-source-compile-diagnostic.py":"668a6a724f37b0aca97f901abd88a07516898c76c592df206b7625ca07399693"}
 SCOPE="EXACT_CURRENT_SOURCE_FIRST_GIT_CORE_OBSERVATION_ONLY"
 MAX_BYTES=64<<20
 def need(ok):

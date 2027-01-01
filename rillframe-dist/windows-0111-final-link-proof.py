@@ -55,6 +55,20 @@ def valid_debug_profile(row):
             type(row["definitionAnchor"]) is bool and type(row["orderedRoles"]) is list and
             len(row["orderedRoles"])==min(24,sum(row[k] for k in DEBUG_PROFILE_COUNTS[:6])) and
             all(type(k) is str and k in DEBUG_PROFILE_ROLES for k in row["orderedRoles"]))
+INPUT_OPTION_ROLES=frozenset(("LIBPATH","DEF","DEFAULTLIB","NODEFAULTLIB","WHOLEARCHIVE"))
+INPUT_OPTION_SHAPES=frozenset(("UPPER","CASE_VARIANT","BARE_EXISTING","MISSING_COLON","EMPTY_OPERAND"))
+def valid_input_option_profile(row):
+    if not (type(row) is dict and set(row)=={"argumentCount","roles","firstMalformed"} and
+            type(row["argumentCount"]) is int and 0<row["argumentCount"]<=16000 and
+            type(row["roles"]) is dict and set(row["roles"])==INPUT_OPTION_ROLES):return False
+    counts=row["roles"]
+    if not all(type(v) is dict and set(v)==INPUT_OPTION_SHAPES and all(type(n) is int and 0<=n<=row["argumentCount"] for n in v.values()) for v in counts.values()):return False
+    if sum(sum(v.values()) for v in counts.values())>row["argumentCount"]:return False
+    if any((v["BARE_EXISTING"]!=0 if role!="NODEFAULTLIB" else v["MISSING_COLON"]!=0) for role,v in counts.items()):return False
+    bad=row["firstMalformed"]
+    return (type(bad) is dict and set(bad)=={"ordinal","role","shape"} and type(bad["ordinal"]) is int and
+            0<=bad["ordinal"]<row["argumentCount"] and type(bad["role"]) is str and bad["role"] in INPUT_OPTION_ROLES and
+            type(bad["shape"]) is str and bad["shape"] in ("MISSING_COLON","EMPTY_OPERAND") and counts[bad["role"]][bad["shape"]]>0)
 def failure_projection(error):
     kind=("TIMEOUT" if isinstance(error,subprocess.TimeoutExpired) else
           "COMMAND" if isinstance(error,subprocess.SubprocessError) else
@@ -71,16 +85,20 @@ def failure_projection(error):
         tb=tb.tb_next
     result={"kind":kind,"frames":frames[-6:]}
     profile=getattr(error,"debug_profile",None)
-    if kind=="VALIDATION" and any(x["role"]=="DEBUG_PRODUCT_PLAN" for x in result["frames"]) and valid_debug_profile(profile):result["debugProfile"]=profile
+    if kind=="VALIDATION" and any(x["role"]=="DEBUG_PRODUCT_PLAN" for x in result["frames"]):
+        if valid_debug_profile(profile):result["debugProfile"]=profile
+        input_profile=getattr(error,"input_option_profile",None)
+        if "debugProfile" not in result and valid_input_option_profile(input_profile):result["inputOptionProfile"]=input_profile
     return result
 def valid_failure_projection(row):
-    return (type(row) is dict and set(row) in ({"kind","frames"},{"kind","frames","debugProfile"}) and
+    return (type(row) is dict and set(row) in ({"kind","frames"},{"kind","frames","debugProfile"},{"kind","frames","inputOptionProfile"}) and
             type(row["kind"]) is str and row["kind"] in FAILURE_KINDS and
             type(row["frames"]) is list and len(row["frames"])<=6 and
             all(type(x) is dict and set(x)=={"role","line"} and
                 type(x["role"]) is str and x["role"] in FAILURE_ROLES.values() and
                 type(x["line"]) is int and 0<x["line"]<=10000 for x in row["frames"]) and
-("debugProfile" not in row or row["kind"]=="VALIDATION" and valid_debug_profile(row["debugProfile"]) and any(x.get("role")=="DEBUG_PRODUCT_PLAN" for x in row["frames"] if type(x) is dict)))
+("debugProfile" not in row or row["kind"]=="VALIDATION" and valid_debug_profile(row["debugProfile"]) and any(x.get("role")=="DEBUG_PRODUCT_PLAN" for x in row["frames"] if type(x) is dict)) and
+            ("inputOptionProfile" not in row or row["kind"]=="VALIDATION" and valid_input_option_profile(row["inputOptionProfile"]) and any(x["role"]=="DEBUG_PRODUCT_PLAN" for x in row["frames"])))
 PARENT_BOUNDARIES=frozenset(("ROOT_SETUP","PARENT_SOURCE_HOLD","COMPILE_PROXY","PROXY_HOLD","CARGO_ROOT","PROXY_FINISH","PARENT_SOURCE_RECHECK","PROXY_SCOPE_CLOSE"))
 def parent_failure_row(env,boundary,error,proxy):
     row={"scope":"PRODUCT_LOCKED_DLL_FAILURE_ONLY","boundary":boundary,

@@ -223,6 +223,35 @@ class ProductVisualizers(unittest.TestCase):
             self.assertNotIn("foreign",repr(row));self.assertNotIn("rustcAb",repr(row))
         bad=dict(projection);bad[names[-1]]={**bad[names[-1]],"meta":dict(bad[names[-1]]["meta"],sha256="0"*64)}
         with self.assertRaisesRegex(ValueError,"EXACT_DEBUGGER_BOUND_PROJECTION"):D["debug_plan"](args,WORK,TARGET,OUT,MAP,{},RUST,bad,product=True)
+    def test_fixed_input_prefix_case_preserved_and_old_generic_refuses(self):
+        args,projection,definition=self.profile()
+        original_def="/DEF:"+definition
+        mixed_def="/dEf:"+definition
+        old_plain=[a for a in args if a!="/DEBUG" and a!=D["PDBALT"][0] and not a.startswith("/NATVIS:")]
+        with self.assertRaisesRegex(ValueError,"malformed input option"):
+            P["plan"]([mixed_def if a==original_def else a for a in old_plain],WORK,TARGET,OUT,MAP,{})
+        args[args.index(original_def)]=mixed_def
+        fixed=["/lIBpAtH:"+ROOTS["sdk-ucrt"],"/dEfAuLtLiB:ucrt.lib","/noDefaultLib:other.lib","/wholearchive:"+ARCH,"/nOdEfAuLtLiB"]
+        args[args.index(D["PDBALT"][1]):args.index(D["PDBALT"][1])]=fixed
+        p=D["debug_plan"](args,WORK,TARGET,OUT,MAP,{},RUST,projection,product=True)
+        self.assertEqual(p["firstExpandedProjection"],args+[p["firstExtraOption"]])
+        self.assertEqual([p["secondArgs"][args.index(x)] for x in (mixed_def,*fixed)], [mixed_def,*fixed])
+        self.assertIn(definition,p["explicitInputs"])
+        self.assertEqual(P["response_bytes"](p["secondArgs"]),p["secondResponse"])
+        self.assertEqual(D["debugger_candidates"](args,RUST,OUT),p["debuggerRoles"])
+        # No non-ASCII names, unknown operators, changed operands or aliases.
+        for variant in ("/LIBPATH:"+ROOTS["sdk-ucrt"]+"\\.", "/DefaultLib:../evil.lib","/WHOLEARCHIVE:"+ARCH+"\\.", "/UNKNOWN:ucrt.lib","/DÉFAULTLIB:ucrt.lib"):
+            broken=args+[variant]
+            with self.assertRaises(ValueError):D["debug_plan"](broken,WORK,TARGET,OUT,MAP,{},RUST,projection,product=True)
+    def test_input_shape_diagnostic_no_ambiguous_or_empty_admission(self):
+        args,projection,definition=self.profile()
+        for token,role,shape in (("/WHOLEARCHIVE","WHOLEARCHIVE","MISSING_COLON"),("/lIbPaTh:","LIBPATH","EMPTY_OPERAND"),("/defaultlib","DEFAULTLIB","MISSING_COLON"),("/nodefaultlib:","NODEFAULTLIB","EMPTY_OPERAND"),("/dEf:","DEF","EMPTY_OPERAND")):
+            bad=args+[token]
+            with self.assertRaises(ValueError) as caught:D["debugger_candidates"](bad,RUST,OUT)
+            profile=caught.exception.input_option_profile
+            self.assertEqual(profile["firstMalformed"],{"ordinal":len(args),"role":role,"shape":shape})
+            self.assertEqual(profile["roles"][role][shape],1)
+            self.assertNotIn(definition,repr(profile))
     def test_exact_current_graph_basis(self):
         import copy
         graph={"cargoLockSha256":D["DEBUG_SOURCE_LOCK"],"packages":[{"name":x[0],"version":x[1],"sourceArchiveSha256":x[2],"sourceArchiveVerified":True,"scope":"normal","source":"registry+https://github.com/rust-lang/crates.io-index"} for x in D["DEPENDENCY_VISUALIZERS"]]}

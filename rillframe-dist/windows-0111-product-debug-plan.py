@@ -41,6 +41,43 @@ def source_debugger_basis(graph):
         rows=[x for x in graph["packages"] if x.get("name")==name and x.get("version")==version]
         need(len(rows)==1 and rows[0].get("scope")=="normal" and rows[0].get("source")=="registry+https://github.com/rust-lang/crates.io-index" and rows[0].get("sourceArchiveVerified") is True and rows[0].get("sourceArchiveSha256")==archive,"EXACT_DEBUGGER_GRAPH_ARCHIVE")
     return True
+# MSVC documents case-insensitive option NAMES, not operand spelling:
+# learn.microsoft.com/en-us/cpp/build/reference/linker-options
+# This exact product dialect alone accepts known ASCII name case. The old
+# generic planner bytes and its historical upper-case policy remain unchanged.
+INPUT_OPTION_ROLES=("LIBPATH","DEF","DEFAULTLIB","NODEFAULTLIB","WHOLEARCHIVE")
+INPUT_OPTION_SHAPES=("UPPER","CASE_VARIANT","BARE_EXISTING","MISSING_COLON","EMPTY_OPERAND")
+class DebugInputOptionFailure(ValueError):
+    def __init__(self,projection):
+        super().__init__("EXACT_PRODUCT_INPUT_OPTION_SHAPE")
+        self.input_option_profile=projection
+def input_option(a):
+    prefix,colon,operand=a.partition(":")
+    role=prefix[1:].upper() if prefix.startswith("/") and prefix.isascii() else ""
+    return (role,colon,operand) if role in INPUT_OPTION_ROLES else (None,"","")
+def input_options(expanded):
+    """Validate known fixed prefixes; no operand is opened, logged or changed.
+    The validation copy only changes ASCII option-name case. The original
+    ordered token is restored exactly in both output argument projections."""
+    need(type(expanded) is list and len(expanded)<=P["MAX_ARGS"],"EXACT_INPUT_OPTION_ARG_BOUND")
+    counts={r:dict.fromkeys(INPUT_OPTION_SHAPES,0) for r in INPUT_OPTION_ROLES}
+    canonical=list(expanded);replacements={};bad=[]
+    for i,a in enumerate(expanded):
+        role,colon,operand=input_option(a)
+        if role is None:continue
+        name="/"+role
+        if not colon:shape="BARE_EXISTING" if role=="NODEFAULTLIB" else "MISSING_COLON"
+        elif not operand:shape="EMPTY_OPERAND"
+        else:shape="UPPER" if a.startswith(name+":") else "CASE_VARIANT"
+        counts[role][shape]+=1
+        if shape in ("MISSING_COLON","EMPTY_OPERAND"):
+            bad.append({"ordinal":i,"role":role,"shape":shape})
+        elif shape=="CASE_VARIANT":
+            canonical[i]=name+":"+operand
+            replacements[i]=(canonical[i],a)
+    if bad:
+        raise DebugInputOptionFailure({"argumentCount":len(expanded),"roles":counts,"firstMalformed":bad[0]})
+    return canonical,replacements
 class DebugProfileFailure(ValueError):
     def __init__(self,code,projection):
         super().__init__(code)
@@ -49,7 +86,8 @@ def debugger_candidates(expanded,rust_sysroot,out):
     # Lexical only. No path from an unrecognized operand is opened.
     root=path(rust_sysroot)/"lib"/"rustlib"/"etc";output=path(out)
     sysnames={str(root/n):role for n,role in zip(NATVIS,DEBUG_ROLES)}
-    definition=[a[5:] for a in expanded if a.startswith("/DEF:")]
+    input_options(expanded) # finite known-option shape check before any candidate open
+    definition=[value for a in expanded for role,colon,value in (input_option(a),) if role=="DEF" and colon]
     generated={}
     if len(definition)==1:
         try:
@@ -177,15 +215,23 @@ def debug_plan(expanded,work,target,out,mapfile,env,rust_sysroot,debugger,*,prod
             plain.append(a)
     need(debug_count==1 and values==expected and alts==list(PDBALT) and sum(a.upper()=="/BREPRO" for a in expanded)==1,"EXACT_PROFILE_DEBUG_FLAGS")
     need(debug_sequence==["/DEBUG",PDBALT[0],*("/NATVIS:"+n for n in expected),PDBALT[1],"/BREPRO"],"EXACT_PROFILE_DEBUG_ORDER")    # Generic plan still validates all unchanged common flags/paths.
-    base=P["plan"](plain,work,target,out,mapfile,env)
-    need(sum(a.startswith("/DEF:") for a in plain)==1 and sum(a.startswith("/IMPLIB:") for a in plain)==1,"EXACT_DEF_IMPLIB_FLAGS")
-    definition=next(a.split(":",1)[1] for a in plain if a.startswith("/DEF:"))
+    validated,replacements=input_options(plain) if product else (plain,{})
+    base=P["plan"](validated,work,target,out,mapfile,env)
+    definition_args=[value for a in plain for role,colon,value in (input_option(a),) if role=="DEF" and colon] if product else [a[5:] for a in plain if a.startswith("/DEF:")]
+    need(len(definition_args)==1 and sum(a.startswith("/IMPLIB:") for a in plain)==1,"EXACT_DEF_IMPLIB_FLAGS")
+    definition=definition_args[0]
     need(path(definition).suffix.lower()==".def","EXACT_DEFINITION")
     need(all(path(n).suffix.lower() in BARE_SUFFIXES|{".def",".exp"} for n in base["explicitInputs"]) and base["explicitInputs"].count(definition)==1,"EXACT_PRODUCT_LINKED_INPUT_SUFFIX")
     for n in base["explicitInputs"]:
         if path(n).suffix.lower() in (".obj",".o",".def",".exp"):
-            need(sum(a==n or a.partition(":")[0] in ("/DEF","/DEFAULTLIB","/NODEFAULTLIB","/WHOLEARCHIVE") and a.partition(":")[2]==n for a in plain)==1,"EXACT_SINGLE_DIRECT_NONARCHIVE")
+            need(sum(a==n or (input_option(a)[0] in ("DEF","DEFAULTLIB","NODEFAULTLIB","WHOLEARCHIVE") if product else a.partition(":")[0] in ("/DEF","/DEFAULTLIB","/NODEFAULTLIB","/WHOLEARCHIVE")) and a.partition(":")[2]==n for a in plain)==1,"EXACT_SINGLE_DIRECT_NONARCHIVE")
     first=list(base["firstExpandedProjection"]);second=list(base["secondArgs"])
+    # Generic validation rewrites only three exact output flags; each known
+    # input option is positional and untouched apart from the copy above.
+    need(len(first)==len(second)==len(plain)+1,"EXACT_PRODUCT_OPTION_POSITIONAL_PLAN")
+    for i,(normalized,original) in replacements.items():
+        need(first[i]==second[i]==normalized,"EXACT_PRODUCT_OPTION_RESTORE")
+        first[i]=second[i]=original
     for index,a in reversed(insert):
         first.insert(index,a);second.insert(index,a)
     need(first==expanded+[base["firstExtraOption"]],"ORIGINAL_DEBUG_ORDER")

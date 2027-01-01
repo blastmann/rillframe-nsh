@@ -6,7 +6,7 @@ This subvalidator only verifies exact typed-input and six-output projections.
 """
 import hashlib,re
 
-DEBUG_PLAN_SHA256="dc8dede74533845283f1675347b0734e679728df9f3a973f8e6fc2451c62d3fe"
+DEBUG_PLAN_SHA256="b3f252ea2241fde29b9cf1dc0fafba911d2b0527b3f6b98297e8060626c620b8"
 TINY_SHA256="5e161f9d9eef806ae3442056d14be4aee55d17c76effdfeeec326ae5678053dd"
 FILE_ROLES=("dll","map","rsp","implib","exp","pdb")
 CAPS={"dll":128<<20,"map":64<<20,"rsp":16<<20,"implib":128<<20,"exp":128<<20,"pdb":512<<20}

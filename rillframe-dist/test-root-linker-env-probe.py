@@ -23,6 +23,29 @@ class TestProbe(unittest.TestCase):
     self.assertTrue(F["valid_failure_projection"](row))
     for mutate in (lambda r:r.update(frames=None),lambda r:r.update(frames=[]),lambda r:r["debugProfile"].update(orderedRoles=["C:\\private"]),lambda r:r["debugProfile"].update(natvisCount=0),lambda r:r["debugProfile"].update(secret="raw"),lambda r:r["debugProfile"].update(debugCount=True)):
         bad=copy.deepcopy(row);mutate(bad);self.assertFalse(F["valid_failure_projection"](bad))
+ def test_bounded_input_option_profile_only(self):
+    import copy
+    counts={r:dict.fromkeys(F["INPUT_OPTION_SHAPES"],0) for r in F["INPUT_OPTION_ROLES"]}
+    counts["LIBPATH"]["CASE_VARIANT"]=1
+    counts["DEF"]["UPPER"]=1
+    counts["WHOLEARCHIVE"]["MISSING_COLON"]=1
+    profile={"argumentCount":10,"roles":counts,"firstMalformed":{"ordinal":8,"role":"WHOLEARCHIVE","shape":"MISSING_COLON"}}
+    row={"kind":"VALIDATION","frames":[{"role":"DEBUG_PRODUCT_PLAN","line":80}],"inputOptionProfile":profile}
+    self.assertTrue(F["valid_failure_projection"](row))
+    for mutate in (lambda r:r.update(frames=None),lambda r:r.update(frames=[]),lambda r:r["inputOptionProfile"].update(argumentCount=2),lambda r:r["inputOptionProfile"]["firstMalformed"].update(role="C:\\private"),lambda r:r["inputOptionProfile"]["firstMalformed"].update(ordinal=10),lambda r:r["inputOptionProfile"]["firstMalformed"].update(shape="CASE_VARIANT"),lambda r:r["inputOptionProfile"]["roles"]["LIBPATH"].update(BARE_EXISTING=1),lambda r:r["inputOptionProfile"]["roles"]["WHOLEARCHIVE"].update(MISSING_COLON=False),lambda r:r["inputOptionProfile"].update(raw="secret")):
+        bad=copy.deepcopy(row);mutate(bad);self.assertFalse(F["valid_failure_projection"](bad))
+ def test_real_input_option_failure_bound_envelope(self):
+    import json
+    D=runpy.run_path(str(HERE/"windows-0111-product-debug-plan.py"))
+    env={"RF_EXPECTED_RECIPE_SHA":"a"*40,"RF_EXPECTED_RECIPE_TREE":"b"*40,"GITHUB_RUN_ID":"42","GITHUB_RUN_ATTEMPT":"1"}
+    try:D["input_options"](["/libpath:C:\\private\\input","/WHOLEARCHIVE"])
+    except ValueError as error:row=F["failure_envelope"](env,error)
+    else:self.fail("bare unreviewed option admitted")
+    self.assertTrue(F["valid_failure_envelope"](row,env))
+    self.assertEqual(row["failure"]["inputOptionProfile"]["firstMalformed"],{"ordinal":1,"role":"WHOLEARCHIVE","shape":"MISSING_COLON"})
+    encoded=json.dumps(row).encode("ascii")
+    self.assertLess(len(encoded),2048)
+    self.assertNotIn(b"private",encoded)
  def test_failure_projection_no_text(self):
     try:raise ValueError("secret C:\\Users\\someone\\file")
     except ValueError as exc:q=F["failure_projection"](exc)

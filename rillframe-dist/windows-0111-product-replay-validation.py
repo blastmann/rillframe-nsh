@@ -4,10 +4,10 @@ Sanitized receipt equality is not independent process, source, relink or rights 
 import hashlib,json,re,runpy
 from pathlib import Path
 HERE=Path(__file__).resolve().parent
-PRODUCT_REVIEW_POLICY_SHA256="ceb8ab42045d2e4f6a3c21928607595a6096f1c86587333b9f91bfbd013b5257"
+PRODUCT_REVIEW_POLICY_SHA256="a56a116c2a21fafd8f715318c74f008f831b176b0ee12756f576d41d3a6b4b71"
 CONTROLLED_LEAF_SHA="957e73ffbced5789acea845100939a972ab735f66348d59580542a8d20bd6ccc"
-DEBUG_PLAN_SHA="dbab952cc452df7ba528d5858a228fbc10493866577e57d25eff428658f14540"
-DEBUG_VALIDATION_SHA="221db72a0224484b3e6047af8d4d74d2e9ffd33fceb23bc129bb0c684a33a09b"
+DEBUG_PLAN_SHA="328abd9125adc76d9611c631e442a6fc21e5b34d3e11db1c7ac10d230dba50a6"
+DEBUG_VALIDATION_SHA="618dc2ca3f71627867669b7c4462ebf515d064a26a4b67d857133e0c244602f6"
 PINS={
     "windows-0111-product-debug-plan.py":DEBUG_PLAN_SHA,
     "windows-0111-product-debug-validation.py":DEBUG_VALIDATION_SHA,
@@ -15,7 +15,7 @@ PINS={
     "windows-0111-v6-validation.py":"83b6d99ca985da2f2ca56c4cc60ccedc30a91a1710ab792b21c6e9aa25abeba5",
     "windows-0111-product-fullpath-seam.py":"2f1b8042f9068257385e354925cca6487d0fc256a14e4a8edf85fb4da40226c6",
     "windows-0111-source-compile-diagnostic.py":"668a6a724f37b0aca97f901abd88a07516898c76c592df206b7625ca07399693",
-    "windows-0111-product-root-route.py":"861cec9c043802c8f7da351dd8e11e8619f34b68d1b69cebf53c1ba4909ebfd4",
+    "windows-0111-product-root-route.py":"776c2c33c28693ef5190a780b6dc131d9451358e5a3794ab8f51e9299ce2e216",
 }
 CAP=4<<20;MAX_FILES=1056;MAX_ROWS=16384
 NEGATIVE=("actualProcessProofVerified","nativeOwnerAdmissionVerified","firstImplicitPreheld","rawNamesIncluded","completeLinkedClosureVerified","sourceCorrespondenceVerified","cleanRelinkVerified","rightsApproved","retentionAuthorized","releaseAuthorized")
@@ -78,7 +78,7 @@ def project(receipt,sidecar_raw,source_raw,graph_raw,layout_raw,step_raw,V,S,D,R
     need(type(dll) is dict and direct["schema"]=="windows-0111-direct-root-link-product-v2" and direct["productReplay"]==raw_meta(sidecar_raw),"exact current product PE/direct/sidecar digest")
     V["validate_product_direct_projection"](direct,tools,dll)
     side=canonical_receipt(sidecar_raw,CAP);debug=side.get("schema")==2
-    need(exact(side,SIDECAR_KEYS+(" debugPlanSha256 debugObservation debuggerRows typedRows preheldDefaultLibrary" if debug else "")) and side["schema"]==(2 if debug else 1) and side["scope"]=="REVIEW_REQUIRED_SECOND_HELD_INPUT_PROJECTION_NOT_RELEASE" and side["strictBinaryBytesEqual"] is side["actualOwnerRouteObserved"] is True and all(side[k] is False for k in NEGATIVE),"exact product replay projection, no authority")
+    need(exact(side,SIDECAR_KEYS+(" debugPlanSha256 debugObservation debuggerRows typedRows preheldDefaultLibrary registryMaterials" if debug else "")) and side["schema"]==(2 if debug else 1) and side["scope"]=="REVIEW_REQUIRED_SECOND_HELD_INPUT_PROJECTION_NOT_RELEASE" and side["strictBinaryBytesEqual"] is side["actualOwnerRouteObserved"] is True and all(side[k] is False for k in NEGATIVE),"exact product replay projection, no authority")
     if debug:
         dp=HERE/"windows-0111-product-debug-plan.py";dv=HERE/"windows-0111-product-debug-validation.py"
         need(sha(dp.read_bytes())==DEBUG_PLAN_SHA and sha(dv.read_bytes())==DEBUG_VALIDATION_SHA,"exact debug replay validation dependencies")
@@ -98,7 +98,7 @@ def project(receipt,sidecar_raw,source_raw,graph_raw,layout_raw,step_raw,V,S,D,R
     for x,y in zip(args["responseRows"],observed["responseFiles"]):
         need(exact(x,"pathSha256 identitySha256 bytes sha256") and digest(x["pathSha256"]) and digest(x["identitySha256"]) and {k:x[k] for k in ("bytes","sha256")}=={k:y[k] for k in ("bytes","sha256")},"same ordered original response bytes")
     need(len({x["pathSha256"] for x in args["responseRows"]})==len(args["responseRows"]) and exact(side["secondArgumentResponse"],"bytes sha256 identitySha256") and meta({k:side["secondArgumentResponse"][k] for k in ("bytes","sha256")},16<<20) and digest(side["secondArgumentResponse"]["identitySha256"]),"exact second argument response projection")
-    roles=S["P"]["F"]["ROLES"]|({"msvc-atlmfc-lib"} if debug else set());suffixes=S["P"]["F"]["SUFFIXES"];rows=side["inputRows"];seen={};total=0
+    roles=S["P"]["F"]["ROLES"]|({"msvc-atlmfc-lib","registry-windows-msvc-052","registry-windows-msvc-053"} if debug else set());suffixes=S["P"]["F"]["SUFFIXES"];rows=side["inputRows"];seen={};total=0
     need(type(rows) is list and 1<=len(rows)<=MAX_ROWS,"bounded ordered recovered input rows")
     for i,x in enumerate(rows):
         need(exact(x,"ordinal pathSha256 role suffix bytes sha256 physicalIdentitySha256 sourceEvidenceSha256") and type(x["ordinal"]) is int and x["ordinal"]==i and x["role"] in roles and x["suffix"] in suffixes and digest(x["pathSha256"]) and digest(x["physicalIdentitySha256"]) and meta({k:x[k] for k in ("bytes","sha256")},512<<20) and x["sourceEvidenceSha256"] is None,"ordered recovered input evidence without source inference")
@@ -111,7 +111,8 @@ def project(receipt,sidecar_raw,source_raw,graph_raw,layout_raw,step_raw,V,S,D,R
     identity={"recipeHead":receipt["recipeHeadSha"],"recipeTree":receipt["recipeTree"],"runId":receipt["runId"],"runAttempt":receipt["runAttempt"]}
     need(type(identity["runId"]) is int and identity["runId"]>0 and type(identity["runAttempt"]) is int and identity["runAttempt"]==1 and graph["sourceRevision"]==identity["recipeHead"] and graph["sourceTree"]==identity["recipeTree"] and graph["cargoLockSha256"]==M["LOCK"] and receipt["cargoReviewSha256"]==sha(graph_raw),"same current producer graph identity")
     M["verify_graph"](graph_raw,{"cargoReviewSha256":sha(graph_raw)})
-    if debug:need(runpy.run_path(str(dp))["source_debugger_basis"](graph),"exact current debug source archive basis")
+    if debug:
+        debug_plan=runpy.run_path(str(dp));need(debug_plan["source_debugger_basis"](graph) and debug_plan["registry_graph_basis"](graph),"exact current debug and registry source archive basis")
     need(step["receiptSha256"]==sha(layout_raw),"same external layout step receipt")
     binding={"currentSameRun":{"candidatePlan":{"recipeHead":identity["recipeHead"],"recipeTree":identity["recipeTree"],"runId":identity["runId"],"source":M["SOURCE"],"tree":M["TREE"],"lockSha256":M["LOCK"]},"exactGraphSha256":sha(graph_raw),"currentLayoutReceiptSha256":sha(layout_raw),"currentLayoutExternalStepSha256":sha(step_raw)}}
     D["validate_source_first_receipt"](source,binding);need(source["schema"]==2,"same current source-first schema")

@@ -6,7 +6,7 @@ This subvalidator only verifies exact typed-input and six-output projections.
 """
 import hashlib,re
 
-DEBUG_PLAN_SHA256="dbab952cc452df7ba528d5858a228fbc10493866577e57d25eff428658f14540"
+DEBUG_PLAN_SHA256="328abd9125adc76d9611c631e442a6fc21e5b34d3e11db1c7ac10d230dba50a6"
 TINY_SHA256="5e161f9d9eef806ae3442056d14be4aee55d17c76effdfeeec326ae5678053dd"
 FILE_ROLES=("dll","map","rsp","implib","exp","pdb")
 CAPS={"dll":128<<20,"map":64<<20,"rsp":16<<20,"implib":128<<20,"exp":128<<20,"pdb":512<<20}
@@ -22,7 +22,8 @@ DEBUG_META={
 SYSROOT_ROLES=tuple(DEBUG_META)[:4]
 DEPENDENCY_ROLES=tuple(DEBUG_META)[4:]
 DEBUGGER_COUNT=len(DEBUG_META)
-LINKED_ROLES=frozenset(("target","rust-target-lib","msvc-lib","msvc-atlmfc-lib","sdk-um","sdk-ucrt","owned-root-scratch"))
+REGISTRY_ROLES=("registry-windows-msvc-052","registry-windows-msvc-053")
+LINKED_ROLES=frozenset(("target","rust-target-lib","msvc-lib","msvc-atlmfc-lib","sdk-um","sdk-ucrt","owned-root-scratch",*REGISTRY_ROLES))
 SUFFIXES=frozenset((".obj",".o",".lib",".rlib",".def",".exp"))
 OUTPUT_KEYS="schema scope rawDigestEquality allOutputDigestEqual first second fullRawByteEqualityVerified productReplayQualified rightsApproved publicationAllowed releaseAuthorized rawByteEquality identityObservation codeviewIdentityEqual reproEqual fullPairSymbolTrustVerified actualProductProofVerified"
 FALSE_OUTPUT=("productReplayQualified","rightsApproved","publicationAllowed","releaseAuthorized","fullPairSymbolTrustVerified","actualProductProofVerified")
@@ -112,6 +113,18 @@ def validate_debug(side,D):
     need(exact(default,"role pathSha256 meta identitySha256") and default["role"]==D["DEFAULT_CRT_ROLE"] and default["meta"]==D["DEFAULT_CRT_META"] and digest(default["pathSha256"]) and digest(default["identitySha256"]),"EXACT_PREHELD_DEFAULT_CRT_PROJECTION")
     row=bypath.get(default["pathSha256"])
     need(row is not None and row["role"]=="msvc-lib" and row["suffix"]==".lib" and {k:row[k] for k in ("bytes","sha256")}==default["meta"] and row["physicalIdentitySha256"]==default["identitySha256"],"EXACT_RECOVERED_DEFAULT_CRT_PROJECTION")
+    registry=side["registryMaterials"];specs=D["registry_specs"]()
+    need(tuple(specs)==REGISTRY_ROLES and type(registry) is list and len(registry)==2,"EXACT_REGISTRY_MATERIAL_ROWS")
+    for row,role in zip(registry,REGISTRY_ROLES):
+        need(exact(row,"role rootPathSha256 rootIdentitySha256 sourceArchive buildSource importLibrary") and row["role"]==role and digest(row["rootPathSha256"]) and row["rootPathSha256"] not in paths,"EXACT_REGISTRY_ROOT_PROJECTION")
+        paths.add(row["rootPathSha256"]);unique_identity(row["rootIdentitySha256"])
+        for key,pin in (("sourceArchive","archiveMeta"),("buildSource","buildMeta"),("importLibrary","libraryMeta")):
+            x=row[key];need(exact(x,"pathSha256 meta identitySha256") and x["meta"]==specs[role][pin] and digest(x["pathSha256"]) and digest(x["identitySha256"]),"EXACT_REGISTRY_MATERIAL_PROJECTION")
+            if key=="importLibrary":
+                item=bypath.get(x["pathSha256"])
+                need(item is not None and item["role"]==role and item["suffix"]==".lib" and {k:item[k] for k in ("bytes","sha256")}==x["meta"] and item["physicalIdentitySha256"]==x["identitySha256"] and {p for p,v in bypath.items() if v["role"]==role}=={x["pathSha256"]},"EXACT_RECOVERED_REGISTRY_PROJECTION")
+            else:
+                need(x["pathSha256"] not in paths,"EXACT_REGISTRY_SOURCE_PATH_DISTINCT");paths.add(x["pathSha256"]);unique_identity(x["identitySha256"])
     typed=side["typedRows"]
     need(type(typed) is list and len(typed)==len(linked)+DEBUGGER_COUNT and len(typed)<=MAX_ROWS,"EXACT_DEBUG_TYPED_ROWS")
     seen={"debugger":[],"linked":[]}

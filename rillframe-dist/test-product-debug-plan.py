@@ -228,6 +228,43 @@ class ProductVisualizers(unittest.TestCase):
             self.assertEqual(D["default_library_metadata"](p,roots,held,1)["identitySha256"],identity)
         with patch.dict(g,{"held_meta":lambda *a:{"meta":F["meta"](b"bad"),"identitySha256":identity}}):
             with self.assertRaises(ValueError):D["default_library_metadata"](p,roots,held,1)
+    def test_registry_pair_exact_actual_roles_direct_replay_and_holds(self):
+        args,projection,definition=self.profile();home=r"C:\owner\cargo-home";B=D["B"]
+        graph={"cargoLockSha256":B["LOCK"],"packages":[{"name":v[1],"version":v[2],"scope":"normal","sourceArchiveVerified":True,"sourceArchiveSha256":v[4],"source":"registry+https://github.com/rust-lang/crates.io-index"} for v in B["REGISTRY"]]}
+        initial=B["expected_registry"](home,graph);paths=[v["library"] for v in initial.values()];dirs=[v["root"] for v in initial.values()]
+        args += [*("/LIBPATH:"+d for d in dirs),*paths]
+        self.assertEqual(tuple(D["registry_basis"]()),D["REGISTRY_ROLES"])
+        p=D["debug_plan"](args,WORK,TARGET,OUT,MAP,{},RUST,projection,product=True)
+        materials=D["registry_materials"](args,p,home,graph);roots=D["registry_roots"](ROOTS,materials)
+        self.assertEqual(list(roots)[-2:],list(D["REGISTRY_ROLES"]));self.assertEqual(p["firstExpandedProjection"],args+[p["firstExtraOption"]])
+        self.assertEqual(p["secondArgs"][-5:-1],args[-4:]);direct={n:F["meta"](n.encode()) for n in (ENTRY,ARCH,definition)}
+        for m in materials.values():direct[m["library"]]=m["libraryMeta"]
+        tokens=[*("/NATVIS:"+n for n in projection),"/DEF:"+definition,ENTRY,ARCH,SDK,*paths]
+        rows=D["typed_rsp"](rsp(tokens),p,roots,direct);self.assertEqual([r[1] for r in rows[-2:]],list(D["REGISTRY_ROLES"]))
+        self.assertEqual(D["compare_returned_rsp"](p,rsp(tokens),rsp(tokens),roots,direct),rows)
+        for bad in (tokens[:-1],tokens+[dirs[0]+r"\alien.lib"],tokens[:-1]+[paths[1].upper()]):
+            with self.assertRaises(ValueError):D["typed_rsp"](rsp(bad),p,roots,direct)
+        with self.assertRaises(ValueError):D["typed_rsp"](rsp(tokens),p,roots,{**direct,paths[0]:F["meta"](b"wrong")})
+        for changed in (args[:-1],args+[paths[0]],args+["/LIBPATH:"+home+r"\registry\src\alien\lib"],[a if a!=paths[0] else "/DEFAULTLIB:"+a for a in args],args[:-4]+[args[-3],args[-4],*args[-2:]]):
+            cp=D["debug_plan"](changed,WORK,TARGET,OUT,MAP,{},RUST,projection,product=True)
+            with self.assertRaises(ValueError):D["registry_materials"](changed,cp,home,graph)
+        wrong={**graph,"packages":[{**x,"sourceArchiveVerified":False} if i==0 else x for i,x in enumerate(graph["packages"])]}
+        with self.assertRaises(ValueError):D["registry_materials"](args,p,home,wrong)
+        # Mock only full stream projection; physical disjointness and exact role
+        # bindings still exercised. Real source hashes are independently pinned.
+        allheld={};counter=1
+        def h(n,m):
+            nonlocal counter
+            counter+=1;return {"path":n,"meta":m,"identity":(1,0,counter,m["bytes"],0,1)}
+        dh={n:h(n,m) for n,m in direct.items()};extras={n:h(n,m) for v in materials.values() for n,m in ((v["archive"],v["archiveMeta"]),(v["buildSource"],v["buildMeta"]))};dr={n:h(n,{"bytes":0}) for n in dirs}
+        def projected(obj,n,cap,deadline):return {"meta":obj["meta"],"identitySha256":D["sha"](D["body"](list(obj["identity"])))}
+        def listing(n):return [pathlib.PureWindowsPath(m["library"]).name for m in materials.values() if m["root"]==n]
+        with patch.dict(D["registry_hold_projection"].__globals__,{"held_meta":projected}):
+            reg=D["registry_hold_projection"](materials,dh,extras,dr,listing,time.monotonic()+30);self.assertEqual([v["role"] for v in reg],list(D["REGISTRY_ROLES"]))
+            with self.assertRaises(ValueError):D["registry_hold_projection"](materials,dh,extras,dr,lambda n:listing(n)+["alien.lib"],time.monotonic()+30)
+            m=next(iter(materials.values()));n=m["buildSource"]
+            with self.assertRaises(ValueError):D["registry_hold_projection"](materials,dh,{**extras,n:{**extras[n],"meta":F["meta"](b"bad")}},dr,listing,time.monotonic()+30)
+            with self.assertRaises(ValueError):D["registry_hold_projection"](materials,dh,{**extras,n:{**extras[n],"identity":dh[paths[0]]["identity"]}},dr,listing,time.monotonic()+30)
     def test_all_24_actual_sysroot_orders_preserved(self):
         import itertools
         for names in itertools.permutations(NAMES):

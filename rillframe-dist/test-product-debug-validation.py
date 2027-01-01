@@ -25,10 +25,16 @@ def example():
     for i,(n,suffix,role) in enumerate((("def",".def","owned-root-scratch"),("obj",".o","owned-root-scratch"),("lib",".rlib","target"),("atl",".lib","msvc-atlmfc-lib"),("lib",".rlib","target"))):
         linked.append({"ordinal":i,"pathSha256":sha(n+"-path"),"role":role,"suffix":suffix,**meta(n),"physicalIdentitySha256":sha(n+"-id"),"sourceEvidenceSha256":None})
     linked.append({"ordinal":len(linked),"pathSha256":sha("msvcrt-path"),"role":"msvc-lib","suffix":".lib",**D["DEFAULT_CRT_META"],"physicalIdentitySha256":sha("msvcrt-id"),"sourceEvidenceSha256":None})
+    registry=[]
+    for role,spec in D["registry_specs"]().items():
+        q={"role":role,"rootPathSha256":sha(role+"-root-path"),"rootIdentitySha256":sha(role+"-root-id")}
+        for key,pin in (("sourceArchive","archiveMeta"),("buildSource","buildMeta"),("importLibrary","libraryMeta")):
+            q[key]={"pathSha256":sha(role+key+"-path"),"meta":spec[pin].copy(),"identitySha256":sha(role+key+"-id")}
+        m=q["importLibrary"];linked.append({"ordinal":len(linked),"pathSha256":m["pathSha256"],"role":role,"suffix":".lib",**m["meta"],"physicalIdentitySha256":m["identitySha256"],"sourceEvidenceSha256":None});registry.append(q)
     typed=[{"kind":"debugger","role":r["role"],"pathSha256":r["pathSha256"]} for r in debug]+[{"kind":"linked","role":r["role"],"pathSha256":r["pathSha256"]} for r in linked]
     for i,r in enumerate(typed):r["ordinal"]=i
     side={"schema":2,"debugPlanSha256":V["DEBUG_PLAN_SHA256"],"debugObservation":o,"debuggerRows":debug,"typedRows":typed,
-          "inputRows":linked,"uniqueInputCount":5,"unattributedInputCount":6,"preheldDefaultLibrary":{"role":D["DEFAULT_CRT_ROLE"],"pathSha256":sha("msvcrt-path"),"meta":D["DEFAULT_CRT_META"].copy(),"identitySha256":sha("msvcrt-id")},
+          "inputRows":linked,"uniqueInputCount":7,"unattributedInputCount":8,"registryMaterials":registry,"preheldDefaultLibrary":{"role":D["DEFAULT_CRT_ROLE"],"pathSha256":sha("msvcrt-path"),"meta":D["DEFAULT_CRT_META"].copy(),"identitySha256":sha("msvcrt-id")},
           "firstArgumentBinding":{"responseRows":[{"identitySha256":sha("first-argv-id")}]},
           "secondArgumentResponse":{"identitySha256":sha("second-argv-id")}}
     for tag in sides:
@@ -47,8 +53,12 @@ class Cases(unittest.TestCase):
         self.assertFalse(side["debugObservation"]["productReplayQualified"])
     def test_preheld_default_projection_must_bind_actual_recovered_row(self):
         s=example();self.check(s)
-        for f in (lambda s:s["preheldDefaultLibrary"].update(role="OTHER"),lambda s:s["preheldDefaultLibrary"].update(identitySha256="0"*64),lambda s:s["preheldDefaultLibrary"]["meta"].update(bytes=1),lambda s:s["preheldDefaultLibrary"].update(pathSha256=s["inputRows"][3]["pathSha256"]),lambda s:s["inputRows"][-1].update(role="target")):
+        for f in (lambda s:s["preheldDefaultLibrary"].update(role="OTHER"),lambda s:s["preheldDefaultLibrary"].update(identitySha256="0"*64),lambda s:s["preheldDefaultLibrary"]["meta"].update(bytes=1),lambda s:s["preheldDefaultLibrary"].update(pathSha256=s["inputRows"][3]["pathSha256"]),lambda s:s["inputRows"][5].update(role="target")):
             s=example();f(s);self.bad(s)
+    def test_exact_registry_source_import_projection_no_other_roles(self):
+        self.check(example())
+        for f in (lambda s:s["registryMaterials"].reverse(),lambda s:s["registryMaterials"][0]["sourceArchive"]["meta"].update(bytes=1),lambda s:s["registryMaterials"][0]["buildSource"].update(identitySha256=s["registryMaterials"][0]["importLibrary"]["identitySha256"]),lambda s:s["registryMaterials"][0]["importLibrary"].update(pathSha256=s["registryMaterials"][1]["importLibrary"]["pathSha256"]),lambda s:s["inputRows"][-1].update(role="target"),lambda s:s["registryMaterials"][0].update(rootPathSha256=s["inputRows"][0]["pathSha256"])):
+            t=example();f(t);self.bad(t)
     def test_all_equal_derived_not_authority(self):
         s=example();o=s["debugObservation"]
         for k in V["FILE_ROLES"]:o["second"][k]["meta"]=o["first"][k]["meta"].copy()

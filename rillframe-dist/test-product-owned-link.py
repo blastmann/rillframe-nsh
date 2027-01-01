@@ -51,7 +51,7 @@ class Owner(unittest.TestCase):
     old=json.loads(E["_policy_from_tracked"]((HERE/"windows-0111-product-job-material.json").read_bytes(),"a"*40,"b"*40))
     new=json.loads(E["_policy_from_tracked"]((HERE/E["MATERIAL_FILE"]).read_bytes(),"a"*40,"b"*40))
     raw=M["body"](new).decode("ascii")
-    ctx={"debuggerHeld":{},"compilerHeld":{},"outputStack":ExitStack(),"outputHandles":{},"firstOutputHandles":{}}
+    ctx={"debuggerHeld":{},"registryHeld":{},"compilerHeld":{},"outputStack":ExitStack(),"outputHandles":{},"firstOutputHandles":{}}
     variants=[(old,{**common,E["POLICY"]:M["body"](old).decode("ascii")},None),(new,common,ctx),(new,{**common,E["POLICY"]:M["body"](old).decode("ascii")},ctx),(new,{**common,E["POLICY"]:raw+" "},ctx),(new,{**common,E["POLICY"]:raw,"GITHUB_WORKFLOW_REF":"other"},ctx),(new,{**common,E["POLICY"]:raw,E["POLICY"].lower():raw},ctx)]
     guard=unittest.mock.Mock(side_effect=AssertionError("native boundary should not be reached"))
     g=M["capture_product_link"].__globals__
@@ -59,6 +59,10 @@ class Owner(unittest.TestCase):
         for p,e,c in variants:
             with self.subTest(schema=p["schema"],policy=E["POLICY"] in e),self.assertRaisesRegex(ValueError,"exact current debug product entry"):
                 M["capture_product_link"](*([p,e,None,"first"]+[None]*16+[c]))
+        guard.assert_not_called();dll.assert_not_called()
+        missing={k:v for k,v in ctx.items() if k!="registryHeld"}
+        with self.assertRaisesRegex(ValueError,"exact product debug owner context"):
+            M["capture_product_link"](*([new,{**common,E["POLICY"]:raw},None,"first"]+[None]*16+[missing]))
         guard.assert_not_called();dll.assert_not_called()
         with self.assertRaisesRegex(AssertionError,"native boundary should not be reached"):
             M["capture_product_link"](*([new,{**common,E["POLICY"]:raw},None,"first"]+[None]*16+[ctx]))

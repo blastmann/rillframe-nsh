@@ -11,12 +11,12 @@ MODE="RF_PRODUCT_FULLPATH_REPLAY_0111"
 POLICY_ENV="RF_PRODUCT_LINK_JOB_POLICY_JSON"
 TARGET="x86_64-pc-windows-msvc"
 SOURCE_SHA_ENV="RF_PRODUCT_SOURCE_FIRST_SHA256"
-OWNER_SHA="7665a25d9af8538ac5ba0347ae3425d519d8f74a256b0ff089801b0bff9389f2"
+OWNER_SHA="0409fcc940daaf9c5d65444ad93af998a66902ef899a53cc464b63729ee97844"
 SEAM_SHA="2f1b8042f9068257385e354925cca6487d0fc256a14e4a8edf85fb4da40226c6"
 FINAL_SHA="7a0f281b4523b5d0669b4c31e2e0fd1687cd460259d047b3d62070eb1759a830"
-DEBUG_PLAN_SHA="dbab952cc452df7ba528d5858a228fbc10493866577e57d25eff428658f14540"
-DEBUG_ROUTE_SHA="7dce3779448c92f5382f5d72b862df41bc29aa191943f851c7af946e99229f31"
-DEBUG_VALIDATION_SHA="221db72a0224484b3e6047af8d4d74d2e9ffd33fceb23bc129bb0c684a33a09b"
+DEBUG_PLAN_SHA="328abd9125adc76d9611c631e442a6fc21e5b34d3e11db1c7ac10d230dba50a6"
+DEBUG_ROUTE_SHA="8138a80c358e5c4a0393e48d19259b1fab7b242c7a2d3a2a7e3832c611d08c5d"
+DEBUG_VALIDATION_SHA="618dc2ca3f71627867669b7c4462ebf515d064a26a4b67d857133e0c244602f6"
 
 def need(ok,why):
     if not ok:raise ValueError(why)
@@ -95,6 +95,12 @@ def input_roots(F,env,linker,target,scratch):
         need(re.fullmatch(r"10\.0\.[0-9]{1,6}\.0",version) is not None and version==pairs["sdk-um"] and str(canonical(Path(sdk_name)))==str(sdk) and sdk_name.casefold()==str(sdk).casefold(),"SDK environment does not match paired LIB roots")
     need(all(a!=b and not a.is_relative_to(b) and not b.is_relative_to(a) for i,a in enumerate(placed.values()) for b in list(placed.values())[i+1:]),"overlapping input root roles")
     return {k:str(v) for k,v in placed.items()}
+
+def exact_registry_home(F,env):
+    runner=F["canonical"](Path(exact_env(env,"RUNNER_TEMP")))
+    wanted=F["canonical"](runner/"nsh-desktop-cargo")
+    n=exact_env(env,"CARGO_HOME");need(n==str(wanted),"exact current owned registry source home")
+    return n
 
 def exact_product_paths(F,env,work,target,scratch,receipt,mapped,cwd):
     import re

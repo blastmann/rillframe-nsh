@@ -63,6 +63,14 @@ DEFAULT_FILE="windows-0111-product-argv-actual-53073242749.json"
 DEFAULT_WITNESS_SHA="21b13f2eff41944402cbf24165f012c0e272ee9b1f3ab74b5682a4788899db7b"
 DEFAULT_CRT_META={"bytes":8163522,"sha256":"e61d5927b64d5448675b403b3cb43c33ae737237408cc18a8944da3d27b8acdb"}
 DEFAULT_CRT_ROLE="MSVC_MSVCRT_SEARCHED_DEFAULT"
+# Exact actual ordered direct registry import dependencies, not Cargo registry
+# directory admission or a general source/linked/rights claim.
+REGISTRY_BASIS_SHA="2a0f7ee76bb760e0ed5b88db1db1cb752aef4aa9c101d0e0382c2e6bb60dfce9"
+REGISTRY_BASIS_FILE="windows-0111-product-search-actual-53087050122.json"
+REGISTRY_SEARCH_SHA="1bcd85f525b82b76ed7e1b002bf095d5a573e443a2b939783cbe976df3271b62"
+REGISTRY_ROLES=("registry-windows-msvc-052","registry-windows-msvc-053")
+REGISTRY_BUILD_META={"bytes":198,"sha256":"6d40bd2c0ed4cbea5126dfcd89d72f229c7d986540cbf0dc34acc1017f1de20f"}
+
 def exact_default_token(a):
     role,colon,value=input_option(a)
     return role=="DEFAULTLIB" and colon==":" and value=="msvcrt"
@@ -226,6 +234,58 @@ def exact_source(name,pin):
 P=exact_source("windows-0111-product-fullpath-replay-plan.py",PLAN_SHA)
 F=P["F"]
 I=exact_source("windows_0111_product_debug_identity.py",IDENTITY_SHA)
+B=exact_source("windows-0111-product-search-diagnostic.py",REGISTRY_SEARCH_SHA)
+def registry_specs():
+    need(tuple(x[0] for x in B["REGISTRY"])==REGISTRY_ROLES,"EXACT_REGISTRY_ROLE_PINS")
+    return {v[0]:{"leaf":v[5],"archiveMeta":{"bytes":v[3],"sha256":v[4]},"buildMeta":REGISTRY_BUILD_META.copy(),"libraryMeta":{"bytes":v[6],"sha256":v[7]}} for v in B["REGISTRY"]}
+def registry_basis():
+    raw=(HERE/REGISTRY_BASIS_FILE).read_bytes();need(len(raw)==5461 and sha(raw)==REGISTRY_BASIS_SHA,"EXACT_ACTUAL_REGISTRY_PROBE")
+    row=json.loads(raw);c=row["child"];q=c["searchProfile"]
+    need(raw==body(row)+b"\n" and row["schema"]==c["schema"]==2 and c["runId"]==53087050122 and c["runAttempt"]==1 and c["recipeHead"]=="279ca124d8e3dbd7df8a41b170c1f87723fa23c1" and c["recipeTree"]=="7615d9dd2165bc25100beb8084461931a48c3912" and c["linkerSha256"]==F["LINKER"]["sha256"] and c["currentV2KnownInputOptionsPassed"] is True and c["productRootLinkInvoked"] is False and row["rootOutputAbsent"] is True and B["validate"](q),"EXACT_ACTUAL_REGISTRY_PROBE_BINDING")
+    need(q["currentSearchPassed"] is False and q["hypotheticalKnownRegistrySearchPassed"] is q["physicalCoverageComplete"] is True and tuple(x["role"] for x in q["rows"] if not x["currentAccepted"])==REGISTRY_ROLES and all(x["physical"]=="HELD_EXACT" for x in q["rows"]) and all(x["occurrences"]==1 and x["sourceArchiveMatched"] is x["extractedLibraryMatched"] is True for x in q["registryMaterials"]) and q["directScope"]["byRole"]["OTHER"]==0 and all(q["directScope"]["byRole"][role]==1 for role in REGISTRY_ROLES) and q["crt"]["coverageComplete"] is q["crt"]["expectedBytesMatched"] is True and q["crt"]["competingObjects"]==q["crt"]["probeErrors"]==0,"EXACT_ACTUAL_REGISTRY_ROLE_WITNESS")
+    return registry_specs()
+def registry_graph_basis(graph):
+    # Existing B builds only these two exact source identities from verified
+    # same-run normal archive/lock graph. No user or machine path is used here.
+    need(tuple(B["expected_registry"](r"C:\graph-only",graph))==REGISTRY_ROLES,"EXACT_CURRENT_REGISTRY_GRAPH")
+    return True
+
+def registry_materials(expanded,plan,home,graph):
+    registry_basis();registry_graph_basis(graph);materials=B["expected_registry"](home,graph)
+    specs=registry_specs();registry=path(home)/"registry"
+    selected=[]
+    for a in expanded:
+        role,colon,value=input_option(a)
+        if role=="LIBPATH" and colon and path(value).is_relative_to(registry):selected.append(value)
+    need(selected==[materials[role]["root"] for role in REGISTRY_ROLES],"EXACT_ORDERED_REGISTRY_LIBPATH")
+    actual=[n for n in plan["explicitInputs"] if path(n).is_relative_to(registry)]
+    need(set(actual)=={m["library"] for m in materials.values()} and len(actual)==2,"EXACT_REGISTRY_DIRECT_SCOPE")
+    for role,m in materials.items():
+        n=m["library"];need(expanded.count(n)==1 and plan["firstExpandedProjection"].count(n)==plan["secondArgs"].count(n)==1,"EXACT_SINGLE_REGISTRY_DIRECT_ARG")
+        m["buildSource"]=str(path(m["root"]).parent/"build.rs");m["buildMeta"]=specs[role]["buildMeta"]
+    return materials
+
+def registry_roots(base,materials):
+    need(set(base).isdisjoint(REGISTRY_ROLES) and tuple(materials)==REGISTRY_ROLES,"EXACT_REGISTRY_ROOT_ROLES")
+    roots={**base,**{role:m["root"] for role,m in materials.items()}};placed=list(map(path,roots.values()))
+    need(all(a!=b and not a.is_relative_to(b) and not b.is_relative_to(a) for i,a in enumerate(placed) for b in placed[i+1:]),"EXACT_DISJOINT_REGISTRY_ROOTS")
+    return roots
+
+def registry_hold_projection(materials,direct,extra,dirs,dir_names,deadline):
+    need(tuple(materials)==REGISTRY_ROLES and set(extra)=={m[k] for m in materials.values() for k in ("archive","buildSource")},"EXACT_REGISTRY_EXTRA_HOLDS")
+    rows=[];specs=registry_specs()
+    for role,m in materials.items():
+        root=m["root"];name=m["library"];h=dirs[root];need(str(h["path"])==root and type(h["identity"]) is tuple and len(h["identity"])==6,"EXACT_REGISTRY_HELD_DIRECTORY")
+        need(dir_names(root)==[specs[role]["leaf"]],"EXACT_REGISTRY_LIB_DIRECTORY_CLOSURE")
+        q={"role":role,"rootPathSha256":sha(root.encode("utf-8")),"rootIdentitySha256":sha(body(list(h["identity"])))}
+        for kind,key,meta,handles in (("sourceArchive","archive","archiveMeta",extra),("buildSource","buildSource","buildMeta",extra),("importLibrary","library","libraryMeta",direct)):
+            n=m[key];need(n in handles,"EXACT_REGISTRY_HELD_MATERIAL")
+            observed=held_meta(handles[n],n,F["MAX_FILE"],deadline);need(observed["meta"]==specs[role][meta]==m[meta],"EXACT_REGISTRY_CURRENT_MATERIAL_BYTES")
+            q[kind]={"pathSha256":sha(n.encode("utf-8")),**observed}
+        rows.append(q)
+    physical_roles_disjoint(direct,extra,{m["root"]:dirs[m["root"]] for m in materials.values()})
+    return rows
+
 def path(n):
     p=P["path"](n);need(str(p)==n,"EXACT_DEBUG_CANONICAL_LEXICAL")
     return p
@@ -344,7 +404,9 @@ def typed_rsp(raw,plan,roots,direct):
     lines=s.replace("\r\n","\n").split("\n")
     if lines[-1]=="":lines.pop()
     need(6<=len(lines)<=F["MAX_ROWS"],"EXACT_TYPED_RSP_ROW_COUNT")
-    allowed=F["ROLES"]|{"msvc-atlmfc-lib"}
+    extra=set(roots)&set(REGISTRY_ROLES)
+    need(not extra or extra==set(REGISTRY_ROLES),"EXACT_BOTH_REGISTRY_INPUT_ROLES")
+    allowed=F["ROLES"]|{"msvc-atlmfc-lib"}|extra
     need(type(roots) is dict and 0<len(roots)<=len(allowed) and set(roots)<=allowed,"EXACT_SELECTED_INPUT_ROLES")
     placed={k:path(v) for k,v in roots.items()}
     need(all(a!=b and not a.is_relative_to(b) and not b.is_relative_to(a) for i,a in enumerate(placed.values()) for b in list(placed.values())[i+1:]),"EXACT_NONOVERLAPPING_INPUT_ROOTS")
@@ -367,8 +429,14 @@ def typed_rsp(raw,plan,roots,direct):
         spellings[q]=n
         roles=[k for k,r in placed.items() if q!=r and q.is_relative_to(r)]
         need(len(roles)==1,"EXACT_RECOVERED_SELECTED_ROLE")
+        if roles[0] in extra:
+            spec=registry_specs()[roles[0]];wanted=str(path(roots[roles[0]])/spec["leaf"])
+            need(n==wanted and n in expected and direct.get(n)==spec["libraryMeta"],"EXACT_RECOVERED_REGISTRY_IMPORT")
         names.append(n);rows.append(("linked",roles[0],n))
     need(debugseen==debugger and defs==1 and set(direct)<=set(names) and len(set(names))<=P["MAX_FILES"],"EXACT_TYPED_COMPLETE_INPUT_SCOPE")
+    for role in extra:
+        wanted=str(path(roots[role])/registry_specs()[role]["leaf"])
+        need(wanted in names and direct.get(wanted)==registry_specs()[role]["libraryMeta"],"EXACT_BOTH_RECOVERED_REGISTRY_IMPORTS")
     if plan.get("searchedDefaultLibrary") is not None:
         wanted=default_library_path(plan,roots)
         candidates={n for n in names if path(n).name.casefold() in ("msvcrt","msvcrt.lib")}

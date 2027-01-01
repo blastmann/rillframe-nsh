@@ -7,7 +7,7 @@ attribution, retention, publication or release authority.
 import hashlib,json,time
 from contextlib import ExitStack,contextmanager
 from pathlib import Path
-DEBUG_PLAN_SHA="dbab952cc452df7ba528d5858a228fbc10493866577e57d25eff428658f14540"
+DEBUG_PLAN_SHA="328abd9125adc76d9611c631e442a6fc21e5b34d3e11db1c7ac10d230dba50a6"
 def need(ok,code):
     if not ok:raise ValueError(code)
 def sha(raw):return hashlib.sha256(raw).hexdigest()
@@ -28,7 +28,7 @@ def run(R,O,S,F,D,policy,tiny,effective,args,linker,scratch,target,actual,mapped
     source_sha=R["exact_env"](effective,R["SOURCE_SHA_ENV"])
     need(len(source_sha)==64 and all(c in "0123456789abcdef" for c in source_sha),"DEBUG_SOURCE_FIRST_SHA")
     with R["held_source_first"](F,effective,work,api,source_sha) as source,ExitStack() as live:
-        roots=R["input_roots"](F,effective,linker,target,scratch)
+        base_roots=R["input_roots"](F,effective,linker,target,scratch);home=R["exact_registry_home"](F,effective)
         responses={a[1:]:legacy_held[Path(a[1:])] for a in args if a.startswith("@")}
         expanded,binding=S["expand_held"](args,responses,str(scratch))
         deadline=time.monotonic()+policy["maxSeconds"]
@@ -47,11 +47,19 @@ def run(R,O,S,F,D,policy,tiny,effective,args,linker,scratch,target,actual,mapped
         debug_binding=D["debugger_holds"](str(sysroot),debugger,deadline=deadline,product_paths=debugger_roles)
         plan=D["debug_plan"](expanded,str(work),str(target),str(actual),str(mapped),effective,str(sysroot),debug_binding,product=True)
         plan_fixed=body({k:v for k,v in plan.items() if k!="secondResponse"});response_fixed=plan["secondResponse"]
+        materials=D["registry_materials"](expanded,plan,home,source["graph"]);roots=D["registry_roots"](base_roots,materials)
+        for m in materials.values():
+            q=F["W"]["held_path"](Path(home),Path(m["root"]));need(str(q)==m["root"],"DEBUG_EXACT_REGISTRY_ROOT_PHYSICAL")
         names,_=O["search_names"](plan["firstExpandedProjection"],plan["secondArgs"],effective,cwd,roots,S["P"]["path"])
         replay=work/"final-link-replay";F["exact_new_path"](replay)
         for n in plan["firstOutputs"].values():F["exact_new_path"](Path(n))
         live.enter_context(F["held_parents"](api,[Path(n) for n in (*names,*plan["explicitInputs"],*plan["firstOutputs"].values(),str(replay))]))
         dirs={n:live.enter_context(F["held_identity"](api,Path(n),True)) for n in sorted(names)}
+        registry_extra={}
+        for m in materials.values():
+            for key,meta in (("archive","archiveMeta"),("buildSource","buildMeta")):
+                n=m[key];q=F["W"]["held_path"](Path(home),Path(n));need(str(q)==n,"DEBUG_EXACT_REGISTRY_SOURCE_PHYSICAL")
+                live.enter_context(F["held_parents"](api,[q]));registry_extra[n]=live.enter_context(F["held_identity"](api,q,limit=m[meta]["bytes"]))
         def role_of(n):
             q=D["path"](n);roles=[k for k,r in roots.items() if q!=D["path"](r) and q.is_relative_to(D["path"](r))]
             need(len(roles)==1,"DEBUG_INPUT_ROLE")
@@ -63,26 +71,30 @@ def run(R,O,S,F,D,policy,tiny,effective,args,linker,scratch,target,actual,mapped
         live.enter_context(F["held_parents"](api,[Path(default_name)]))
         direct={}
         for n in [*plan["explicitInputs"],default_name]:
-            role_of(n);q=F["canonical"](Path(n));need(str(q)==n,"DEBUG_EXPLICIT_CANONICAL")
+            input_root=role_of(n);q=F["canonical"](Path(n));need(str(q)==n,"DEBUG_EXPLICIT_CANONICAL")
+            if input_root in {m["root"] for m in materials.values()}:
+                need(any(n==m["library"] and input_root==m["root"] for m in materials.values()) and str(F["W"]["held_path"](Path(input_root),q))==n,"DEBUG_EXACT_REGISTRY_IMPORT_PHYSICAL")
             direct[n]=legacy_held[q] if q in legacy_held else live.enter_context(F["held_identity"](api,q,limit=D["F"]["MAX_FILE"]))
         # The outer old archive/response holds remain intact. No lost direct
         # archive from that prior parser can be silently omitted in V2.
         need(set(str(p) for p in legacy_held)<=set(direct)|set(responses),"DEBUG_LEGACY_DIRECT_HOLD_SCOPE")
         default_fixed=D["default_library_metadata"](plan,roots,direct,deadline)
+        registry_fixed=D["registry_hold_projection"](materials,direct,registry_extra,dirs,O["registry_leaf_names"],deadline)
         direct_fixed={n:(h["meta"].copy(),h["identity"]) for n,h in direct.items()}
-        D["physical_roles_disjoint"](direct,debugger,responses,{"compiler":compiler_held})
+        D["physical_roles_disjoint"](direct,registry_extra,debugger,responses,{"compiler":compiler_held})
         context=S["execution_binding"](cwd,effective,roots,dirs)
         def rebind():
             now,b=S["expand_held"](args,responses,str(scratch))
-            need(now==expanded and b==binding and R["input_roots"](F,effective,linker,target,scratch)==roots and S["execution_binding"](cwd,effective,roots,dirs)==context,"DEBUG_EXECUTION_CONTEXT_CHANGED")
+            need(now==expanded and b==binding and R["input_roots"](F,effective,linker,target,scratch)==base_roots and R["exact_registry_home"](F,effective)==home and S["execution_binding"](cwd,effective,roots,dirs)==context,"DEBUG_EXECUTION_CONTEXT_CHANGED")
             need(D["debugger_holds"](str(sysroot),debugger,deadline=deadline,product_paths=debugger_roles)==debug_binding,"DEBUG_DEBUGGER_CHANGED")
             current=D["debug_plan"](now,str(work),str(target),str(actual),str(mapped),effective,str(sysroot),debug_binding,product=True)
             need(body({k:v for k,v in current.items() if k!="secondResponse"})==plan_fixed and current["secondResponse"]==response_fixed,"DEBUG_PLAN_CHANGED")
             need(D["default_search_scope"](plan,roots,dirs,O["default_leaf_present"])==default_name and D["default_library_metadata"](plan,roots,direct,deadline)==default_fixed,"DEBUG_DEFAULT_CRT_CHANGED")
+            need(D["registry_materials"](now,current,home,source["graph"])==materials and D["registry_hold_projection"](materials,direct,registry_extra,dirs,O["registry_leaf_names"],deadline)==registry_fixed,"DEBUG_CURRENT_REGISTRY_CHANGED")
             for n,h in direct.items():S["verify_input"](h,n,*direct_fixed[n])
         rebind()
         def capture(tag,recovered,argument,out_handles,prior):
-            return O["capture_product_link"](policy,effective,str(linker),tag,args,responses,binding,str(scratch),str(work),str(target),str(actual),str(mapped),cwd,roots,dirs,context,direct,recovered,argument,deadline,{"debuggerHeld":debugger,"compilerHeld":compiler_held,"outputStack":live,"outputHandles":out_handles,"firstOutputHandles":prior})
+            return O["capture_product_link"](policy,effective,str(linker),tag,args,responses,binding,str(scratch),str(work),str(target),str(actual),str(mapped),cwd,roots,dirs,context,direct,recovered,argument,deadline,{"debuggerHeld":debugger,"compilerHeld":compiler_held,"registryHeld":registry_extra,"outputStack":live,"outputHandles":out_handles,"firstOutputHandles":prior})
         first_handles={}
         first,stdout,stderr,members1=capture("first",None,None,first_handles,{})
         need(stderr==b"" and type(stdout) is bytes and first["stdout"]==D["F"]["meta"](stdout) and 0<len(stdout)<=16<<20,"DEBUG_FIRST_ROOT_STREAM")
@@ -91,7 +103,7 @@ def run(R,O,S,F,D,policy,tiny,effective,args,linker,scratch,target,actual,mapped
         first_snapshot=D["output_snapshot"](plan,"first",first_handles,deadline=deadline)
         check_control_output(first,first_snapshot)
         first_rsp=held_raw(first_handles["rsp"],16<<20)
-        D["physical_roles_disjoint"](direct,debugger,responses,first_handles,{"compiler":compiler_held})
+        D["physical_roles_disjoint"](direct,registry_extra,debugger,responses,first_handles,{"compiler":compiler_held})
         rebind()
         @contextmanager
         def held_parents(paths):
@@ -104,7 +116,7 @@ def run(R,O,S,F,D,policy,tiny,effective,args,linker,scratch,target,actual,mapped
             rebind()
             second_args,typed=D["replay_arguments"](plan,first_rsp,roots,{n:h["meta"] for n,h in direct.items()})
             need(second_args==plan["secondArgs"] and typed==state["typedRows"],"DEBUG_RECOVERED_REPLAY_PLAN")
-            D["physical_roles_disjoint"](state["handles"],debugger,responses,first_handles,{"compiler":compiler_held})
+            D["physical_roles_disjoint"](state["handles"],registry_extra,debugger,responses,first_handles,{"compiler":compiler_held})
             F["exact_new_path"](replay);replay.mkdir()
             live.enter_context(F["held_identity"](api,replay,True))
             for n in (*plan["secondOutputs"].values(),plan["secondResponsePath"]):F["exact_new_path"](Path(n))
@@ -112,7 +124,7 @@ def run(R,O,S,F,D,policy,tiny,effective,args,linker,scratch,target,actual,mapped
             with argument_path.open("xb") as out:out.write(response_fixed)
             argument=live.enter_context(F["held_identity"](api,argument_path,limit=16<<20))
             arg_binding=S["held_argument_response"](argument,plan)
-            D["physical_roles_disjoint"](state["handles"],debugger,responses,first_handles,{"argument":argument,"compiler":compiler_held})
+            D["physical_roles_disjoint"](state["handles"],registry_extra,debugger,responses,first_handles,{"argument":argument,"compiler":compiler_held})
             second_handles={}
             second,stdout2,stderr2,members2=capture("second",state["handles"],argument,second_handles,first_handles)
             need(stderr2==b"" and type(stdout2) is bytes and second["stdout"]==D["F"]["meta"](stdout2),"DEBUG_SECOND_ROOT_STREAM")
@@ -125,12 +137,12 @@ def run(R,O,S,F,D,policy,tiny,effective,args,linker,scratch,target,actual,mapped
             second_rsp=held_raw(second_handles["rsp"],16<<20)
             ordered=D["compare_returned_rsp"](plan,first_rsp,second_rsp,roots,{n:h["meta"] for n,h in direct.items()})
             need(ordered==typed,"DEBUG_SECOND_TYPED_ORDER")
-            D["physical_roles_disjoint"](state["handles"],debugger,responses,first_handles,second_handles,{"argument":argument,"compiler":compiler_held})
+            D["physical_roles_disjoint"](state["handles"],registry_extra,debugger,responses,first_handles,second_handles,{"argument":argument,"compiler":compiler_held})
             observation=D["observe_held_pairs"](plan,first_handles,second_handles,first_before=first_snapshot,first_after=first_snapshot,second_before=second_snapshot,second_after=second_snapshot,deadline=deadline)
             # Exact current owner and original inputs remain live at final pair.
             rebind()
             need(body(first)==frozen1 and body(second)==frozen2 and S["held_argument_response"](argument,plan)==arg_binding,"DEBUG_FINAL_JOB_ARGUMENT_RECHECK")
-            D["physical_roles_disjoint"](state["handles"],debugger,responses,first_handles,second_handles,{"argument":argument,"compiler":compiler_held})
+            D["physical_roles_disjoint"](state["handles"],registry_extra,debugger,responses,first_handles,second_handles,{"argument":argument,"compiler":compiler_held})
         need(state["closed"] is True and not state["handles"],"DEBUG_RECOVERED_CLOSE")
         rebind()
         need(D["output_snapshot"](plan,"first",first_handles,deadline=deadline)==first_snapshot and D["output_snapshot"](plan,"second",second_handles,deadline=deadline)==second_snapshot and S["held_argument_response"](argument,plan)==arg_binding,"DEBUG_FINAL_ALL_SIX_RECHECK")
@@ -139,7 +151,7 @@ def run(R,O,S,F,D,policy,tiny,effective,args,linker,scratch,target,actual,mapped
         need(sha(body(linked))==state["linkedRowsSha256"],"DEBUG_LINKED_CLOSED_ROWS")
         debugger_rows=[{"role":role,"pathSha256":sha(n.encode("utf-8")),**debug_binding[n]} for n,role in plan["debuggerRoles"].items()]
         typed_rows=[{"ordinal":i,"kind":kind,"role":role,"pathSha256":sha(n.encode("utf-8"))} for i,(kind,role,n) in enumerate(ordered)]
-        result={"schema":2,"scope":"REVIEW_REQUIRED_SECOND_HELD_INPUT_PROJECTION_NOT_RELEASE","firstRsp":first_snapshot["rsp"]["meta"],"secondRsp":second_snapshot["rsp"]["meta"],"firstDll":first_snapshot["dll"]["meta"],"secondDll":second_snapshot["dll"]["meta"],"inputRows":linked,"uniqueInputCount":len({r["pathSha256"] for r in linked}),"unattributedInputCount":len(linked),"strictBinaryBytesEqual":True,"firstImplicitPreheld":False,"rawNamesIncluded":False,"completeLinkedClosureVerified":False,"sourceCorrespondenceVerified":False,"cleanRelinkVerified":False,"rightsApproved":False,"retentionAuthorized":False,"releaseAuthorized":False,"firstArgumentBinding":binding,"secondArgumentResponse":arg_binding,"tinyWitness":S["tiny_witness"](tiny),"firstManagedClaim":first,"secondManagedClaim":second,"actualProcessProofVerified":False,"nativeOwnerAdmissionVerified":False,"firstMap":first_snapshot["map"]["meta"],"secondMap":second_snapshot["map"]["meta"],"firstMembers":members1,"secondMembers":members2,"actualOwnerRouteObserved":True,"sourceFirst":source["proof"].copy(),"debugPlanSha256":DEBUG_PLAN_SHA,"debugObservation":observation,"debuggerRows":debugger_rows,"typedRows":typed_rows,"preheldDefaultLibrary":default_fixed}
+        result={"schema":2,"scope":"REVIEW_REQUIRED_SECOND_HELD_INPUT_PROJECTION_NOT_RELEASE","firstRsp":first_snapshot["rsp"]["meta"],"secondRsp":second_snapshot["rsp"]["meta"],"firstDll":first_snapshot["dll"]["meta"],"secondDll":second_snapshot["dll"]["meta"],"inputRows":linked,"uniqueInputCount":len({r["pathSha256"] for r in linked}),"unattributedInputCount":len(linked),"strictBinaryBytesEqual":True,"firstImplicitPreheld":False,"rawNamesIncluded":False,"completeLinkedClosureVerified":False,"sourceCorrespondenceVerified":False,"cleanRelinkVerified":False,"rightsApproved":False,"retentionAuthorized":False,"releaseAuthorized":False,"firstArgumentBinding":binding,"secondArgumentResponse":arg_binding,"tinyWitness":S["tiny_witness"](tiny),"firstManagedClaim":first,"secondManagedClaim":second,"actualProcessProofVerified":False,"nativeOwnerAdmissionVerified":False,"firstMap":first_snapshot["map"]["meta"],"secondMap":second_snapshot["map"]["meta"],"firstMembers":members1,"secondMembers":members2,"actualOwnerRouteObserved":True,"sourceFirst":source["proof"].copy(),"debugPlanSha256":DEBUG_PLAN_SHA,"debugObservation":observation,"debuggerRows":debugger_rows,"typedRows":typed_rows,"preheldDefaultLibrary":default_fixed,"registryMaterials":registry_fixed}
         proof=body(result)+b"\n";need(len(proof)<=4<<20,"DEBUG_BOUNDED_PRODUCT_RECEIPT")
         log=first["stdout"].copy()
         with (receipt.parent/"linker-output.txt").open("xb") as out:out.write(stdout)

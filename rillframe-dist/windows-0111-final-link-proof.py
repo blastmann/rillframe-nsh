@@ -69,6 +69,28 @@ def valid_input_option_profile(row):
     return (type(bad) is dict and set(bad)=={"ordinal","role","shape"} and type(bad["ordinal"]) is int and
             0<=bad["ordinal"]<row["argumentCount"] and type(bad["role"]) is str and bad["role"] in INPUT_OPTION_ROLES and
             type(bad["shape"]) is str and bad["shape"] in ("MISSING_COLON","EMPTY_OPERAND") and counts[bad["role"]][bad["shape"]]>0)
+INPUT_OPERAND_ROLES=frozenset(("DEFAULTLIB","NODEFAULTLIB","WHOLEARCHIVE"))
+INPUT_OPERAND_SHAPES=frozenset(("BARE_SIMPLE_NO_SUFFIX","BARE_SIMPLE_OTHER_SUFFIX","BARE_RESERVED_DEVICE","DRIVE_FORWARD_SLASH","DRIVE_RELATIVE","DRIVE_DOT_OR_TRAILING_ALIAS","DRIVE_LEXICAL_REJECTED","DRIVE_CANONICAL_OTHER_SUFFIX","UNC_OR_DEVICE","RELATIVE_PATH","QUOTED_CONTROL_OR_NONASCII","OTHER_LEAF"))
+INPUT_OPERAND_CRT=frozenset(("NONE","LIBCMT","MSVCRT","LIBCMTD","MSVCRTD"))
+def valid_input_operand_profile(row):
+    if not (type(row) is dict and set(row)=={"argumentCount","invalidCount","byRole","invalidRows"} and
+        type(row["argumentCount"]) is int and 0<row["argumentCount"]<=16000 and type(row["invalidCount"]) is int and 0<row["invalidCount"]<=row["argumentCount"] and
+        type(row["byRole"]) is dict and set(row["byRole"])==INPUT_OPERAND_ROLES and all(type(n) is int and 0<=n<=row["invalidCount"] for n in row["byRole"].values()) and
+        sum(row["byRole"].values())==row["invalidCount"] and type(row["invalidRows"]) is list and len(row["invalidRows"])==min(4,row["invalidCount"])):return False
+    previous=-1;seen=dict.fromkeys(INPUT_OPERAND_ROLES,0)
+    for item in row["invalidRows"]:
+        if not (type(item) is dict and set(item)=={"ordinal","role","shape","utf8Length","sha256","crtRole"} and
+            type(item["ordinal"]) is int and previous<item["ordinal"]<row["argumentCount"] and type(item["role"]) is str and item["role"] in INPUT_OPERAND_ROLES and
+            type(item["shape"]) is str and item["shape"] in INPUT_OPERAND_SHAPES and type(item["utf8Length"]) is int and 0<item["utf8Length"]<=16<<20 and
+            type(item["sha256"]) is str and re.fullmatch(r"[0-9a-f]{64}",item["sha256"]) is not None and type(item["crtRole"]) is str and item["crtRole"] in INPUT_OPERAND_CRT):return False
+        if item["crtRole"]!="NONE":
+            # Exact four public CRT names, case-insensitive ASCII only. Bind
+            # the claimed enum to the digest without disclosing spelling.
+            from itertools import product
+            name=item["crtRole"]
+            if item["shape"]!="BARE_SIMPLE_NO_SUFFIX" or item["utf8Length"]!=len(name) or not any(sha("".join(chars).encode("ascii"))==item["sha256"] for chars in product(*[(c.lower(),c.upper()) for c in name])):return False
+        previous=item["ordinal"];seen[item["role"]]+=1
+    return all(n<=row["byRole"][role] for role,n in seen.items())
 def failure_projection(error):
     kind=("TIMEOUT" if isinstance(error,subprocess.TimeoutExpired) else
           "COMMAND" if isinstance(error,subprocess.SubprocessError) else
@@ -89,16 +111,19 @@ def failure_projection(error):
         if valid_debug_profile(profile):result["debugProfile"]=profile
         input_profile=getattr(error,"input_option_profile",None)
         if "debugProfile" not in result and valid_input_option_profile(input_profile):result["inputOptionProfile"]=input_profile
+        operand_profile=getattr(error,"input_operand_profile",None)
+        if "debugProfile" not in result and "inputOptionProfile" not in result and valid_input_operand_profile(operand_profile):result["inputOperandProfile"]=operand_profile
     return result
 def valid_failure_projection(row):
-    return (type(row) is dict and set(row) in ({"kind","frames"},{"kind","frames","debugProfile"},{"kind","frames","inputOptionProfile"}) and
+    return (type(row) is dict and set(row) in ({"kind","frames"},{"kind","frames","debugProfile"},{"kind","frames","inputOptionProfile"},{"kind","frames","inputOperandProfile"}) and
             type(row["kind"]) is str and row["kind"] in FAILURE_KINDS and
             type(row["frames"]) is list and len(row["frames"])<=6 and
             all(type(x) is dict and set(x)=={"role","line"} and
                 type(x["role"]) is str and x["role"] in FAILURE_ROLES.values() and
                 type(x["line"]) is int and 0<x["line"]<=10000 for x in row["frames"]) and
 ("debugProfile" not in row or row["kind"]=="VALIDATION" and valid_debug_profile(row["debugProfile"]) and any(x.get("role")=="DEBUG_PRODUCT_PLAN" for x in row["frames"] if type(x) is dict)) and
-            ("inputOptionProfile" not in row or row["kind"]=="VALIDATION" and valid_input_option_profile(row["inputOptionProfile"]) and any(x["role"]=="DEBUG_PRODUCT_PLAN" for x in row["frames"])))
+            ("inputOptionProfile" not in row or row["kind"]=="VALIDATION" and valid_input_option_profile(row["inputOptionProfile"]) and any(x["role"]=="DEBUG_PRODUCT_PLAN" for x in row["frames"])) and
+            ("inputOperandProfile" not in row or row["kind"]=="VALIDATION" and valid_input_operand_profile(row["inputOperandProfile"]) and any(x["role"]=="DEBUG_PRODUCT_PLAN" for x in row["frames"])))
 PARENT_BOUNDARIES=frozenset(("ROOT_SETUP","PARENT_SOURCE_HOLD","COMPILE_PROXY","PROXY_HOLD","CARGO_ROOT","PROXY_FINISH","PARENT_SOURCE_RECHECK","PROXY_SCOPE_CLOSE"))
 def parent_failure_row(env,boundary,error,proxy):
     row={"scope":"PRODUCT_LOCKED_DLL_FAILURE_ONLY","boundary":boundary,
@@ -357,7 +382,9 @@ def preflight_linker(linker,expected):
     need(actual=={"bytes":expected["size"],"sha256":expected["sha256"]},"linker-identity")
     return actual
 
-def prepare(work,source,target,env,linker,expected,compiler,compiler_meta,apis_factory=api_scope):
+def prepare(work,source,target,env,linker,expected,compiler,compiler_meta,apis_factory=api_scope,*,quiet_diagnostic=False):
+    need(type(quiet_diagnostic) is bool and (not quiet_diagnostic or (env.get("RF_PRODUCT_MANAGED_LINK_PROBE_0111")=="product-argv" and env.get("RF_PRODUCT_FULLPATH_REPLAY_0111")=="false")),"diagnostic stdout scope")
+    quiet={"stderr":subprocess.DEVNULL} if quiet_diagnostic else {}
     if env.get("RF_PRODUCT_FULLPATH_REPLAY_0111","false")=="true":
         runpy.run_path(str(HERE/"windows-0111-product-root-route.py"))["admit_route"](env)
     # Compiler is the exact absolute OS/pinned toolchain path from independently
@@ -370,9 +397,9 @@ def prepare(work,source,target,env,linker,expected,compiler,compiler_meta,apis_f
     shim=canonical(HERE/"windows-desktop-prelink-proxy.rs")
     with held_parents(api,[linker,compiler,shim,proxy]),held_identity(api,compiler,limit=CAP) as comp,held_identity(api,linker,limit=CAP) as real,held_identity(api,shim,limit=4096) as _source:
         need(comp["meta"]==compiler_meta and real["meta"]==observed,"compiler-or-linker-changed")
-        version=subprocess.check_output([str(compiler),"-vV"],cwd=source,env=env,timeout=30)
+        version=subprocess.check_output([str(compiler),"-vV"],cwd=source,env=env,timeout=30,**quiet)
         need(0<len(version)<=4096 and b"rustc 1.99.1 (58cf8f9c3 2026-10-13)" in version.splitlines() and b"commit-hash: 58cf8f9c35b355199727627d07ae34a4e2846d67" in version.splitlines() and b"host: x86_64-pc-windows-msvc" in version.splitlines(),"compiler-version")
-        subprocess.run([str(compiler),"--edition=2021",str(shim),"--target",TARGET,"-C","linker="+str(linker),"-o",str(proxy)],cwd=source,env=env,check=True,timeout=120)
+        subprocess.run([str(compiler),"--edition=2021",str(shim),"--target",TARGET,"-C","linker="+str(linker),"-o",str(proxy)],cwd=source,env=env,check=True,timeout=120,**({"stdout":subprocess.DEVNULL,**quiet} if quiet_diagnostic else {}))
     proxy_meta=OLD["hash_executable"](proxy)
     child_env=dict(env,TEMP=str(scratch),TMP=str(scratch),NSH_PRELINK_PYTHON=str(Path(sys.executable).resolve(strict=True)),NSH_PRELINK_HELPER=str(HERE/"windows-0111-final-link-proof.py"),NSH_PRELINK_TARGET=str(target),NSH_PRELINK_SCRATCH=str(scratch),NSH_PRELINK_LINKER=str(linker),NSH_PRELINK_LINKER_SHA=observed["sha256"],NSH_PRELINK_RECEIPT=str(runner/"receipt.json"),NSH_PRELINK_MAP=str(work/"desktop-link.map"))
     return proxy,child_env,observed,proxy_meta,compiler_meta,stage_anchor

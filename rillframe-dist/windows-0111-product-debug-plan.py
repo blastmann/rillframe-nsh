@@ -51,6 +51,46 @@ class DebugInputOptionFailure(ValueError):
     def __init__(self,projection):
         super().__init__("EXACT_PRODUCT_INPUT_OPTION_SHAPE")
         self.input_option_profile=projection
+# Failure-only projection. No path/operand/name is emitted or opened, and
+# no new operand is admitted. Existing generic grammar is still authoritative.
+OPERAND_ROLES=("DEFAULTLIB","NODEFAULTLIB","WHOLEARCHIVE")
+OPERAND_SHAPES=("BARE_SIMPLE_NO_SUFFIX","BARE_SIMPLE_OTHER_SUFFIX","BARE_RESERVED_DEVICE","DRIVE_FORWARD_SLASH","DRIVE_RELATIVE","DRIVE_DOT_OR_TRAILING_ALIAS","DRIVE_LEXICAL_REJECTED","DRIVE_CANONICAL_OTHER_SUFFIX","UNC_OR_DEVICE","RELATIVE_PATH","QUOTED_CONTROL_OR_NONASCII","OTHER_LEAF")
+CRT_ROLES=("LIBCMT","MSVCRT","LIBCMTD","MSVCRTD")
+class DebugInputOperandFailure(ValueError):
+    def __init__(self,projection):
+        super().__init__("EXACT_PRODUCT_INPUT_OPERAND_GRAMMAR")
+        self.input_operand_profile=projection
+def operand_shape(value):
+    if any(ord(c)<32 or ord(c)>126 or c=='"' for c in value):
+        return "QUOTED_CONTROL_OR_NONASCII"
+    if value.startswith(("\\\\","//")):return "UNC_OR_DEVICE"
+    if re.match(r"^[A-Za-z]:",value):
+        if "/" in value:return "DRIVE_FORWARD_SLASH"
+        if not value[2:].startswith("\\"):return "DRIVE_RELATIVE"
+        parts=value[3:].split("\\")
+        if any(not p or p in (".","..") or p[-1] in ". " for p in parts):return "DRIVE_DOT_OR_TRAILING_ALIAS"
+        try:P["path"](value)
+        except ValueError:return "DRIVE_LEXICAL_REJECTED"
+        return "DRIVE_CANONICAL_OTHER_SUFFIX"
+    if "/" in value or "\\" in value:return "RELATIVE_PATH"
+    if re.fullmatch(r"[A-Za-z0-9_+.-]{1,180}",value):
+        stem=value.split(".",1)[0].upper()
+        if stem in {"CON","PRN","AUX","NUL","CLOCK$","CONIN$","CONOUT$"} or re.fullmatch(r"(?:COM|LPT)[1-9]",stem):return "BARE_RESERVED_DEVICE"
+        return "BARE_SIMPLE_OTHER_SUFFIX" if "." in value else "BARE_SIMPLE_NO_SUFFIX"
+    return "OTHER_LEAF"
+def operand_diagnostics(expanded):
+    counts=dict.fromkeys(OPERAND_ROLES,0);rows=[]
+    for i,arg in enumerate(expanded):
+        role,colon,value=input_option(arg)
+        if role not in OPERAND_ROLES or not colon or not value:continue
+        try:P["allowed_input_operand"](value)
+        except ValueError:
+            counts[role]+=1
+            if len(rows)<4:
+                raw=value.encode("utf-8","surrogatepass");upper=value.upper() if value.isascii() else ""
+                crt=next((r for r in CRT_ROLES if upper in (r,r+".LIB")),"NONE")
+                rows.append({"ordinal":i,"role":role,"shape":operand_shape(value),"utf8Length":len(raw),"sha256":sha(raw),"crtRole":crt})
+    if rows:raise DebugInputOperandFailure({"argumentCount":len(expanded),"invalidCount":sum(counts.values()),"byRole":counts,"invalidRows":rows})
 def input_option(a):
     prefix,colon,operand=a.partition(":")
     role=prefix[1:].upper() if prefix.startswith("/") and prefix.isascii() else ""
@@ -77,6 +117,7 @@ def input_options(expanded):
             replacements[i]=(canonical[i],a)
     if bad:
         raise DebugInputOptionFailure({"argumentCount":len(expanded),"roles":counts,"firstMalformed":bad[0]})
+    operand_diagnostics(expanded) # same old grammar, only bounded failure evidence
     return canonical,replacements
 class DebugProfileFailure(ValueError):
     def __init__(self,code,projection):

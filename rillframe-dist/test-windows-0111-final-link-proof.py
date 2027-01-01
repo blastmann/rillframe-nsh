@@ -144,6 +144,20 @@ class Tests(unittest.TestCase):
         with patch.dict(M["OLD"],{"hash_executable":hash_exe}),patch.object(M["subprocess"],"check_output",output),patch.object(M["subprocess"],"run",run),patch.object(M["sys"],"executable",str(compiler)):
             result=M["prepare"](self.root,self.root,self.target,{},linker,lmeta,compiler,cmeta,lambda:self.api)
         self.assertEqual(len(calls),2);self.assertEqual(result[-2],cmeta);self.assertFalse(self.api.active)
+    def test_diagnostic_bootstrap_suppresses_raw_output(self):
+        compiler=self.root/"rustc.exe";compiler.write_bytes(b"compiler");linker=self.root/"link.exe";linker.write_bytes(b"linker")
+        cmeta={"bytes":8,"sha256":sha(b"compiler")};lmeta={"size":6,"sha256":sha(b"linker"),"version":"14.52.37032.0","bannerSha256":sha(b"banner")};calls=[]
+        def hash_exe(path):b=Path(path).read_bytes();return {"bytes":len(b),"sha256":sha(b)}
+        def output(argv,**kwargs):
+            self.assertEqual(kwargs["stderr"],M["subprocess"].DEVNULL);calls.append("version")
+            return b"rustc 1.99.1 (58cf8f9c3 2026-10-13)\ncommit-hash: 58cf8f9c35b355199727627d07ae34a4e2846d67\nhost: x86_64-pc-windows-msvc\n"
+        def run(argv,**kwargs):
+            self.assertEqual(kwargs["stdout"],M["subprocess"].DEVNULL);self.assertEqual(kwargs["stderr"],M["subprocess"].DEVNULL);calls.append("bootstrap");Path(argv[-1]).write_bytes(b"proxy")
+        with patch.dict(M["OLD"],{"hash_executable":hash_exe}),patch.object(M["subprocess"],"check_output",output),patch.object(M["subprocess"],"run",run),patch.object(M["sys"],"executable",str(compiler)):
+            with self.assertRaises(ValueError):M["prepare"](self.root,self.root,self.target,{},linker,lmeta,compiler,cmeta,lambda:self.api,quiet_diagnostic=True)
+            e={"RF_PRODUCT_MANAGED_LINK_PROBE_0111":"product-argv","RF_PRODUCT_FULLPATH_REPLAY_0111":"false"}
+            M["prepare"](self.root,self.root,self.target,e,linker,lmeta,compiler,cmeta,lambda:self.api,quiet_diagnostic=True)
+        self.assertEqual(calls,["version","bootstrap"]);self.assertFalse(self.api.active)
     def test_compiled_proxy_held_across_root_call_and_finish_scope(self):
         runner=self.root/"final-link-proxy";runner.mkdir();proxy=runner/"link.exe";proxy.write_bytes(b"exact proxy")
         meta={"bytes":11,"sha256":sha(b"exact proxy")};calls=[]

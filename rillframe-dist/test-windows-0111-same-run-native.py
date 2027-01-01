@@ -1,5 +1,5 @@
 """Source/mock tests only. Historical v5 is not a current v6 proof."""
-import copy,hashlib,json,runpy,struct,tempfile,unittest
+import os,copy,hashlib,json,runpy,struct,tempfile,unittest
 from pathlib import Path
 HERE=Path(__file__).resolve().parent
 M=runpy.run_path(str(HERE/"windows-0111-same-run-native.py"))
@@ -8,6 +8,78 @@ HIST=HERE/"producer-evidence-history/52686722349"
 GRAPH=(HIST/"cargo-review.json").read_bytes()
 
 class SameRunTests(unittest.TestCase):
+    def test_source_test_environment_uses_producer_snapshot(self):
+        from unittest.mock import patch
+        root=Path("C:/Windows");work=Path("C:/job/source-native-tests")
+        with patch.dict(os.environ,SYSTEMROOT=str(root)):
+            env=dict(os.environ,CARGO_HOME="unused")
+            self.assertEqual(M["source_test_environment"](env,work),
+                {"SystemRoot":str(root),"WINDIR":str(root),"PATH":str(root/"System32"),
+                 "USERPROFILE":str(work/"profile"),"TEMP":str(work/"temp"),"TMP":str(work/"temp")})
+            for bad in ({},{"SystemRoot":str(root)},dict(env,SystemRoot=str(root)),
+                        dict(env,SYSTEMROOT=""),dict(env,SYSTEMROOT="C:/other")):
+                with self.assertRaises(ValueError):M["source_test_environment"](bad,work)
+
+    @unittest.skipUnless(os.name=="nt" and os.getenv("NSH_REPLAY_53133961151"),"requires retained Windows ZIPs")
+    def test_retained_admission_to_listing_boundary(self):
+        # Offline replay only. The original handles and raw executable were not retained.
+        import sys,zipfile
+        from unittest.mock import Mock,patch
+        def artifact(name,digest):
+            path=Path(os.environ["NSH_REPLAY_53133961151"])/(name+".zip")
+            self.assertEqual(hashlib.sha256(path.read_bytes()).hexdigest(),digest)
+            return zipfile.ZipFile(path)
+        with artifact("18402419263","3657c3b68b3a07d172120e427bad773cb7a869fbdf2e977da7b32f663cf5fbb3") as z:
+            receipt=json.loads(z.read("standard-source-first.json"))
+        with artifact("18403158203","febe1cb549bcc5d0580ed63ff6df965aa48cac9e810dfaf664c817d4635c9539") as z:
+            plan=json.loads(z.read("standard-user-native-plan.json"))
+            failure=json.loads(z.read("standard-user-source-evidence.json"))
+        self.assertEqual(failure["failedStage"],"source-test-executable-admission")
+        self.assertEqual(failure["planSha256"],M["sha"](M["canonical"](plan)))
+        D=runpy.run_path(str(HERE/"windows-0111-source-compile-diagnostic.py"))
+        D["validate_source_first_receipt"](receipt,plan)
+        A=runpy.run_path(str(HERE/"windows-0111-source-import-exact-acceptance.py"))
+        r=receipt["postCompileProgress"]
+        imports=A["validate_current"](r["peDescriptorDiagnostic"],r["peThunkProof"],r["exactImportObservation"],receipt["compile"]["actualTestExe"]["sha256"])
+        policy=runpy.run_path(str(HERE/"windows-0111-standard-user-native-plan.py"))["standard_source_policy"]()
+        self.assertEqual((len(imports),len(policy["sourceExeAllowedImports"])),(47,81))
+        real_run=runpy.run_path
+        capture=Mock(side_effect=ValueError("stop before launch"))
+        def modules(path):
+            if path.endswith("windows-0111-owned-native.py"):return {"capture_native_proof":capture}
+            if path.endswith("windows-0111-source-import-exact-acceptance.py"):
+                return dict(A,current_details=lambda *args:(None,None,None,imports))
+            if path.endswith("windows-0111-standard-user-native-runtime.py"):
+                return dict(real_run(path),require_admission=lambda:None)
+            return real_run(path)
+        with tempfile.TemporaryDirectory() as td:
+            root=Path(td).resolve();target=root/"cargo";target.mkdir()
+            exe=target/"fixture.exe";exe.write_bytes(b"inert fixture")
+            lease=Mock();sample=copy.deepcopy(receipt)
+            sample["compile"]["actualTestExe"]=M["file_meta"](exe)
+            lease.verify.return_value=(exe,sample,imports)
+            tool=M["file_meta"](Path(sys.executable))["sha256"]
+            policy.update(cargoSha256=tool,pythonSha256=tool,linkerSha256=tool)
+            # Substitute only the synthetic receipt at the entry point after
+            # independently validating the original receipt and projection.
+            def replay(path):
+                if path.endswith("windows-0111-source-compile-diagnostic.py"):
+                    return {"validate_source_first_receipt":lambda row,p:D["validate_source_first_receipt"](receipt,p)}
+                return modules(path)
+            call=M["source_capture_commands"]
+            with patch.dict(call.__globals__,require_standard_source_policy=lambda *a:None),patch("shutil.which",return_value=sys.executable),patch("runpy.run_path",side_effect=replay):
+                for label,env,stage,checkpoint in (
+                    ("missing",{"PATH":""},"source-test-executable-admission","environment"),
+                    ("snapshot",dict(os.environ),"source-test-listing",None)):
+                    work=root/label;work.mkdir()
+                    with self.assertRaises(M["SourceStageFailure"]) as caught:
+                        call(policy,plan["currentSameRun"]["candidatePlan"],root,target,work,env,{"link.exe":sys.executable},standard=True,precompiled=lease,full_plan=plan)
+                    self.assertEqual((caught.exception.stage,caught.exception.checkpoint),(stage,checkpoint))
+            capture.assert_called_once()
+            argv,cwd,child=capture.call_args.args
+            self.assertEqual(argv,[str(cwd/exe.name),"--list"])
+            self.assertEqual(child,M["source_test_environment"](dict(os.environ),cwd))
+
     def synthetic(self):
         r=V6["synthetic_v6"]();r["schema"]="nsh-windows-0111-producer-observation-v6"
         access=r["restrictedAccessObservation"]["receipt"]

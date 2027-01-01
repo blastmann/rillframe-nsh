@@ -398,10 +398,18 @@ def hosted_d3d_capability_child(plan_path,policy_path,*,standard=False):
             return {"status":"ACTUAL_HOSTED_WARP_CAPABILITY","featureLevel":int(level.value),"windowStationObserved":True,"hardwareAcceptance":False}
         finally:release(ctx);release(device)
 
+def source_test_environment(env,testroot):
+    # The producer snapshots Windows os.environ into a case-sensitive dict.
+    need([k for k in env if k.upper()=="SYSTEMROOT"]==["SYSTEMROOT"] and
+         env["SYSTEMROOT"] and env["SYSTEMROOT"]==os.environ["SYSTEMROOT"],
+         "exact producer system root")
+    sysroot=Path(env["SYSTEMROOT"])
+    return {"SystemRoot":str(sysroot),"WINDIR":str(sysroot),"PATH":str(sysroot/"System32"),"USERPROFILE":str(testroot/"profile"),"TEMP":str(testroot/"temp"),"TMP":str(testroot/"temp")}
+
 class SourceStageFailure(ValueError):
-    def __init__(self,stage,completed):
+    def __init__(self,stage,completed,checkpoint=None):
         super().__init__("source native stage nonpass")
-        self.stage=stage;self.completed=completed
+        self.stage=stage;self.completed=completed;self.checkpoint=checkpoint
 
 def source_capture_commands(policy,plan,root,target,work,env,tool_paths,*,standard=False,precompiled=None,full_plan=None):
     if standard:require_standard_source_policy(policy,plan)
@@ -409,7 +417,7 @@ def source_capture_commands(policy,plan,root,target,work,env,tool_paths,*,standa
     progress={"stage":"source-compile-prepare","completed":{}}
     try:return _source_capture_commands(policy,plan,root,target,work,env,tool_paths,progress,standard=standard,precompiled=precompiled,full_plan=full_plan)
     except (OSError,ValueError,RuntimeError,KeyError,subprocess.SubprocessError) as exc:
-        raise SourceStageFailure(progress["stage"],progress["completed"]) from None
+        raise SourceStageFailure(progress["stage"],progress["completed"],progress.get("checkpoint")) from None
 
 def _source_capture_commands(policy,plan,root,target,work,env,tool_paths,progress,*,standard=False,precompiled=None,full_plan=None):
     # Existing reviewed owned Job helper with prospective structured receipt.
@@ -429,9 +437,13 @@ def _source_capture_commands(policy,plan,root,target,work,env,tool_paths,progres
         # Standard lane must reuse the current pre-product live held lease;
         # no fallback to a second cargo test --no-run.
         progress["stage"]="source-test-executable-admission"
+        progress["checkpoint"]="lease-plan"
         need(precompiled is not None and type(full_plan) is dict and full_plan["currentSameRun"]["candidatePlan"]==plan,"same-job source-first lease required")
+        progress["checkpoint"]="lease-verify"
         exe,compile_capture,source_first_imports=precompiled.verify(full_plan,root,target,work,env)
+        progress["checkpoint"]="receipt"
         D=runpy.run_path(str(HERE/"windows-0111-source-compile-diagnostic.py"));D["validate_source_first_receipt"](compile_capture,full_plan)
+        progress["checkpoint"]="relative-path"
         result={"relativeExe":exe.relative_to(target).as_posix(),"testExe":compile_capture["compile"]["actualTestExe"],"cargoJsonSha256":compile_capture["compile"]["cargoJson"]["sha256"],"cargoStderrSha256":compile_capture["compile"]["cargoStderr"]["sha256"],"actualSourceCompileExit":0}
         progress["completed"]["compileCapture"]=compile_capture
     else:
@@ -447,27 +459,41 @@ def _source_capture_commands(policy,plan,root,target,work,env,tool_paths,progres
         progress["completed"]["compileCapture"]=compile_capture
         result=strict_json(obs["stdout"].encode())
     progress["stage"]="source-test-executable-admission"
+    progress["checkpoint"]="compile-result"
     need(set(result)=={"relativeExe","testExe","cargoJsonSha256","cargoStderrSha256","actualSourceCompileExit"} and result["actualSourceCompileExit"]==0 and exact_meta(result["testExe"]) and digest(result["cargoJsonSha256"]) and digest(result["cargoStderrSha256"]),"actual source compile result")
+    progress["checkpoint"]="path"
     rel=PureWindowsPath(result["relativeExe"]);need(not rel.is_absolute() and ".." not in rel.parts,"source executable path")
+    progress["checkpoint"]="metadata"
     exe=recipe_file(target/Path(result["relativeExe"]));need(file_meta(exe)==result["testExe"],"actual source executable metadata")
+    progress["checkpoint"]="read"
     with exe.open("rb") as f:raw=f.read(MAX_EXE+1)
     if standard:
+        progress["checkpoint"]="pe-proof"
         A=runpy.run_path(str(HERE/"windows-0111-source-import-exact-acceptance.py"))
         _,_,_,imports=A["current_details"](raw,approved_source_vocabulary(),result["testExe"]["sha256"])
+        progress["checkpoint"]="pe-match"
         need(imports==source_first_imports,"same-job source-first PE imports changed")
     else:imports=source_exe_imports(raw)
+    progress["checkpoint"]="import-policy"
     allowed=policy["sourceExeAllowedImports"]
     need(type(allowed) is list and allowed==sorted(set(allowed)) and all(re.fullmatch(r"[a-z0-9_.-]+\.dll",x) for x in allowed) and set(imports)<=set(allowed),"source test executable unreviewed imports")
+    progress["checkpoint"]="copy"
     testroot=work/"source-native-tests";testexe=copy_exact_source_exe(exe,testroot,result["testExe"],standard=standard)
     progress["completed"]["actualTestExe"]=result["testExe"];progress["completed"]["sourceImports"]=imports
+    progress["checkpoint"]="directories"
     for name in ("profile","temp","d3d-data"):(testroot/name).mkdir()
-    sysroot=Path(env["SystemRoot"]);testenv={"SystemRoot":str(sysroot),"WINDIR":str(sysroot),"PATH":str(sysroot/"System32"),"USERPROFILE":str(testroot/"profile"),"TEMP":str(testroot/"temp"),"TMP":str(testroot/"temp")}
+    progress["checkpoint"]="environment"
+    testenv=source_test_environment(env,testroot)
     with ExitStack() as held:
         for p in (exe,testexe):
+            progress["checkpoint"]="hold-source" if p==exe else "hold-copy"
             f=held.enter_context(api.held(p,False));need(f[2]==result["testExe"]["sha256"],"held source test executable bytes")
         for p,value in ((plan_path,plan),(policy_path,policy)):
+            progress["checkpoint"]="hold-plan" if p==plan_path else "hold-policy"
             f=held.enter_context(api.held(p,False));need(f[2]==sha(canonical(value)),"held source test input")
+        progress["checkpoint"]="commands"
         listcmd,testcmd,d3dcmd=commands_for(testexe)
+        progress.pop("checkpoint",None)
         progress["stage"]="source-test-listing"
         listed=capture(listcmd,testroot,testenv,timeout=90,observed=True);listing=validate_owned_capture(listed,single=True);verify_listing(listed["stdout"])
         progress["completed"]["listing"]=listing;progress["stage"]="source-native-27"

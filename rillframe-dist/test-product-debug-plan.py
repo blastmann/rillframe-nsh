@@ -121,6 +121,21 @@ class DebugPlan(unittest.TestCase):
         D["typed_rsp"](b"\xff\xfe\x01",p,ROOTS,DIRECT)
     self.assertEqual(bad_encoding.exception.rsp_failure_profile["status"],"DECODE_REFUSED")
     self.assertTrue(final["valid_rsp_failure_profile"](bad_encoding.exception.rsp_failure_profile))
+    # Exact Unicode Windows device aliases, ASCII source escapes avoid
+    # locale-dependent source encoding. Chinese stem is not a device alias.
+    def unicode_rsp(tokens):return b"\xff\xfe"+("\r\n".join('"'+t+'"' for t in tokens)+"\r\n").encode("utf-16-le")
+    for name in ("COM\u00b9.lib","LPT\u00b2.lib","COM\u00b3.lib"):
+        token="C:\\owner\\"+name
+        with self.assertRaisesRegex(ValueError,"linker device alias") as alias:
+            D["typed_rsp"](unicode_rsp(TOKENS+[token]),p,ROOTS,DIRECT)
+        q=alias.exception.rsp_failure_profile;self.assertTrue(final["valid_rsp_failure_profile"](q))
+        self.assertEqual(q["checkCounts"]["DEVICE_STEM"],1)
+    for c in ("\u9e7f","\u864f","\u9c81"):
+        token="C:\\owner\\COM"+c+".lib"
+        q=D["rsp_failure_profile"](unicode_rsp(TOKENS+[token]),p,DIRECT,ValueError("EXACT_RECOVERED_SELECTED_ROLE"))
+        self.assertEqual(q["checkCounts"]["DEVICE_STEM"],0)
+        self.assertTrue(final["valid_rsp_failure_profile"](q))
+
  def test_typed_response_negatives(self):
     p=plan();bad=[TOKENS[1:],TOKENS[:4]+[DEF]+TOKENS[5:],TOKENS[:4]+["/DEF:"+DEF.upper()]+TOKENS[5:],TOKENS+[TOKENS[0]],TOKENS+[r"C:\unknown\alien.lib"],TOKENS+[ENTRY.upper()],TOKENS+[ENTRY.replace("\\root.obj","\\.\\root.obj")],TOKENS+[OUT+".exp"],TOKENS+[OUT.removesuffix(".dll")+".pdb"],TOKENS+["/DEFAULTLIB:"+SDK],TOKENS+[r"\\?\C:\foo.lib"],TOKENS+["../foo.lib"],TOKENS[:1]+[TOKENS[2],TOKENS[1]]+TOKENS[3:],TOKENS+[DEF]]
     for a in bad:

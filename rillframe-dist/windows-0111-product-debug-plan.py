@@ -436,7 +436,7 @@ def rsp_failure_profile(raw,plan,direct,error):
         parts=operand[3:].split("\\")
         if any(v in (".","..") for v in parts):checks.append("DOT_SEGMENT")
         if any(v.endswith(("."," ")) and v not in (".","..") for v in parts):checks.append("AMBIGUOUS_END")
-        if any(v.split(".",1)[0].upper() in {"CON","PRN","AUX","NUL","CLOCK$","CONIN$","CONOUT$"} or re.fullmatch(r"(?:COM|LPT)[1-9鹿虏鲁]",v.split(".",1)[0].upper()) for v in parts):checks.append("DEVICE_STEM")
+        if any(v.split(".",1)[0].upper() in {"CON","PRN","AUX","NUL","CLOCK$","CONIN$","CONOUT$"} or re.fullmatch(r"(?:COM|LPT)[1-9\u00b9\u00b2\u00b3]",v.split(".",1)[0].upper()) for v in parts):checks.append("DEVICE_STEM")
         if operand.startswith(("\\\\.\\","\\??\\")):shape="DEVICE"
         elif operand.startswith("\\\\?\\"):shape="EXTENDED"
         elif operand.startswith("\\\\"):shape="UNC"

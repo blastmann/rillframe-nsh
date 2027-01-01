@@ -393,7 +393,82 @@ def debug_plan(expanded,work,target,out,mapfile,env,rust_sysroot,debugger,*,prod
     need(not set(map(path,all_output))&set(map(path,[*base["explicitInputs"],*expected])),"NO_GENERATED_INPUT_COLLISION")
     need(set(base["firstOutputs"])==set(one.values())-set((one["exp"],one["pdb"])) and set(base["secondOutputs"])==set(two.values())-set((two["exp"],two["pdb"]))|{base["secondResponsePath"]},"EXACT_COMMON_OUTPUT_PLAN")
     return {"schema":2,"scope":"DORMANT_PRODUCT_DEBUG_OBSERVATION_PLAN","actualTinySha256":TINY_SHA,"firstExpandedProjection":first,"secondArgs":second,"secondResponse":P["response_bytes"](second),"firstExtraOption":base["firstExtraOption"],"secondResponsePath":base["secondResponsePath"],"debuggerInputs":expected,"debuggerRoles":roles,"explicitInputs":base["explicitInputs"],"searchedDefaultLibrary":searched_default,"definition":definition,"firstOutputs":one,"secondOutputs":two,"actualProductAuthorized":False,"releaseAuthorized":False}
+# Failure-only lexical census; no path/open/resolve, original parser still sole
+# admission. Only finite enums and counts leave this function (no names/hashes).
+RSP_OPTIONS=("NATVIS","DEF","DEFAULTLIB","NODEFAULTLIB","WHOLEARCHIVE","LIBPATH","PDB","PDBALTPATH","OUT","IMPLIB","MAP","LINKREPROFULLPATHRSP")
+RSP_SHAPES=("DRIVE_ABSOLUTE","DRIVE_FORWARD_SLASH","DRIVE_RELATIVE","EXTENDED","DEVICE","UNC","ROOT_RELATIVE","OPTION","RELATIVE")
+RSP_CHECKS=("QUOTE","OPTION","LENGTH","DRIVE_FORM","CONTROL","FORBIDDEN_CHAR","EXTRA_COLON","DOT_SEGMENT","AMBIGUOUS_END","DEVICE_STEM","SUFFIX")
+RSP_MATCHES=("DIRECT_EXACT","DEBUGGER_EXACT","OUTPUT_EXACT","DIRECT_CASE_ONLY","DEBUGGER_CASE_ONLY","OUTPUT_CASE_ONLY","OTHER")
+RSP_SUFFIXES=(".obj",".o",".lib",".rlib",".def",".exp",".natvis",".res",".pdb",".dll",".map",".rsp")
+RSP_REASONS=frozenset(("EXACT_TYPED_RSP_ENCODING","EXACT_TYPED_RSP_CONTROL","EXACT_TYPED_RSP_ROW_COUNT","EXACT_BOTH_REGISTRY_INPUT_ROLES","EXACT_SELECTED_INPUT_ROLES","EXACT_NONOVERLAPPING_INPUT_ROOTS","EXACT_DIRECT_PREHELD_SCOPE","EXACT_TYPED_RSP_QUOTE","EXACT_TYPED_NATVIS","EXACT_TYPED_DEF","EXACT_TYPED_BARE_INPUT","NO_OUTPUT_OR_ALIASED_INPUT","EXACT_RECOVERED_SELECTED_ROLE","EXACT_RECOVERED_REGISTRY_IMPORT","EXACT_TYPED_COMPLETE_INPUT_SCOPE","EXACT_BOTH_RECOVERED_REGISTRY_IMPORTS","EXACT_RECOVERED_DEFAULT_CRT","EXACT_DEBUG_CANONICAL_LEXICAL","noncanonical linker path","linker path segment alias","linker device alias"))
+def rsp_failure_profile(raw,plan,direct,error):
+    import unicodedata
+    reason=str(error) if str(error) in RSP_REASONS else "OTHER_VALIDATION"
+    result={"reason":reason,"status":"DECODE_REFUSED","rowCount":0,"invalidCount":0,
+            "optionCounts":dict.fromkeys((*RSP_OPTIONS,"BARE","OTHER"),0),
+            "shapeCounts":dict.fromkeys(RSP_SHAPES,0),"malformedOptionCounts":dict.fromkeys((*RSP_OPTIONS,"BARE","OTHER"),0),"malformedShapeCounts":dict.fromkeys(RSP_SHAPES,0),"matchCounts":dict.fromkeys(RSP_MATCHES,0),"checkCounts":dict.fromkeys(RSP_CHECKS,0),"firstMalformed":[]}
+    if type(raw) is not bytes or not 0<len(raw)<=F["MAX_RSP"] or not raw.startswith(b"\xff\xfe"):return result
+    try:lines=raw[2:].decode("utf-16-le","strict").replace("\r\n","\n").split("\n")
+    except UnicodeError:return result
+    if lines and lines[-1]=="":lines.pop()
+    if not 0<len(lines)<=F["MAX_ROWS"]:
+        result["status"]="ROW_BOUND_REFUSED";return result
+    result.update(status="LEXICAL_CENSUS",rowCount=len(lines))
+    known={"DIRECT":set(direct),"DEBUGGER":set(plan["debuggerInputs"]),
+           "OUTPUT":set(plan["firstOutputs"].values())|set(plan["secondOutputs"].values())|{plan["secondResponsePath"]}}
+    folded={k:{v.casefold() for v in names} for k,names in known.items()}
+    for ordinal,line in enumerate(lines):
+        quoted=len(line)>=6 and line[0]==line[-1]=='"' and '"' not in line[1:-1]
+        token=line[1:-1] if len(line)>=2 and line[0]==line[-1]=='"' else line
+        operand=token;option="BARE"
+        if token.startswith(("/","-")):
+            key,colon,value=token[1:].partition(":")
+            option=key.upper() if key.isascii() and key.upper() in RSP_OPTIONS else "OTHER"
+            if colon:operand=value
+        checks=[]
+        if not quoted:checks.append("QUOTE")
+        if option not in ("NATVIS","DEF","BARE") or (option in ("NATVIS","DEF") and not token.startswith("/")):checks.append("OPTION")
+        if not 4<=len(operand)<=32760:checks.append("LENGTH")
+        if re.fullmatch(r"[A-Za-z]:\\[^\\]+(?:\\[^\\]+)*",operand) is None:checks.append("DRIVE_FORM")
+        if any(ord(c)<32 or ord(c)==127 or unicodedata.category(c).startswith("C") for c in operand):checks.append("CONTROL")
+        if any(c in '/"<>|?*' for c in operand):checks.append("FORBIDDEN_CHAR")
+        if ":" in operand[2:]:checks.append("EXTRA_COLON")
+        parts=operand[3:].split("\\")
+        if any(v in (".","..") for v in parts):checks.append("DOT_SEGMENT")
+        if any(v.endswith(("."," ")) and v not in (".","..") for v in parts):checks.append("AMBIGUOUS_END")
+        if any(v.split(".",1)[0].upper() in {"CON","PRN","AUX","NUL","CLOCK$","CONIN$","CONOUT$"} or re.fullmatch(r"(?:COM|LPT)[1-9鹿虏鲁]",v.split(".",1)[0].upper()) for v in parts):checks.append("DEVICE_STEM")
+        if operand.startswith(("\\\\.\\","\\??\\")):shape="DEVICE"
+        elif operand.startswith("\\\\?\\"):shape="EXTENDED"
+        elif operand.startswith("\\\\"):shape="UNC"
+        elif re.match(r"^[A-Za-z]:\\",operand):shape="DRIVE_ABSOLUTE"
+        elif re.match(r"^[A-Za-z]:/",operand):shape="DRIVE_FORWARD_SLASH"
+        elif re.match(r"^[A-Za-z]:",operand):shape="DRIVE_RELATIVE"
+        elif operand.startswith("\\"):shape="ROOT_RELATIVE"
+        elif operand.startswith(("/","-")):shape="OPTION"
+        else:shape="RELATIVE"
+        suffix=next((v for v in RSP_SUFFIXES if operand.casefold().endswith(v)),"OTHER")
+        if ((option=="NATVIS" and suffix!=".natvis") or (option=="DEF" and suffix!=".def") or
+            (option=="BARE" and suffix not in BARE_SUFFIXES and not (suffix==".exp" and operand in plan["explicitInputs"] and operand in direct))):checks.append("SUFFIX")
+        match=next((k+"_EXACT" for k,v in known.items() if operand in v),"OTHER")
+        if match=="OTHER":match=next((k+"_CASE_ONLY" for k,v in folded.items() if operand.casefold() in v),"OTHER")
+        result["optionCounts"][option]+=1;result["shapeCounts"][shape]+=1;result["matchCounts"][match]+=1
+        for check in checks:result["checkCounts"][check]+=1
+        if checks:
+            result["invalidCount"]+=1
+            result["malformedOptionCounts"][option]+=1;result["malformedShapeCounts"][shape]+=1
+            if len(result["firstMalformed"])<12:
+                result["firstMalformed"].append({"ordinal":ordinal,"option":option,"shape":shape,"suffix":suffix,"match":match,"checks":checks,"characterCount":min(len(operand),32761)})
+    return result
+
 def typed_rsp(raw,plan,roots,direct):
+    try:return _typed_rsp(raw,plan,roots,direct)
+    except ValueError as error:
+        # Diagnostics may never replace the actual strict rejection.
+        try:error.rsp_failure_profile=rsp_failure_profile(raw,plan,direct,error)
+        except (ValueError,TypeError,KeyError,AttributeError):pass
+        raise
+
+def _typed_rsp(raw,plan,roots,direct):
     """Finite typed RSP projection; bare archives/objects keep exact ordered
     entries, including repeated exact archive occurrences; casefold aliases
     fail. No arbitrary path opening; future native owner obtains all handles."""

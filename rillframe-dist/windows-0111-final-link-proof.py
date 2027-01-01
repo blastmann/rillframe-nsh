@@ -97,6 +97,36 @@ def valid_input_operand_profile(row):
             if item["shape"]!="BARE_SIMPLE_NO_SUFFIX" or item["utf8Length"]!=len(name) or not any(sha("".join(chars).encode("ascii"))==item["sha256"] for chars in product(*[(c.lower(),c.upper()) for c in name])):return False
         previous=item["ordinal"];seen[item["role"]]+=1
     return all(n<=row["byRole"][role] for role,n in seen.items())
+RSP_PROFILE_OPTIONS=frozenset(("NATVIS","DEF","DEFAULTLIB","NODEFAULTLIB","WHOLEARCHIVE","LIBPATH","PDB","PDBALTPATH","OUT","IMPLIB","MAP","LINKREPROFULLPATHRSP","BARE","OTHER"))
+RSP_PROFILE_SHAPES=frozenset(("DRIVE_ABSOLUTE","DRIVE_FORWARD_SLASH","DRIVE_RELATIVE","EXTENDED","DEVICE","UNC","ROOT_RELATIVE","OPTION","RELATIVE"))
+RSP_PROFILE_CHECKS=frozenset(("QUOTE","OPTION","LENGTH","DRIVE_FORM","CONTROL","FORBIDDEN_CHAR","EXTRA_COLON","DOT_SEGMENT","AMBIGUOUS_END","DEVICE_STEM","SUFFIX"))
+RSP_PROFILE_MATCHES=frozenset(("DIRECT_EXACT","DEBUGGER_EXACT","OUTPUT_EXACT","DIRECT_CASE_ONLY","DEBUGGER_CASE_ONLY","OUTPUT_CASE_ONLY","OTHER"))
+RSP_PROFILE_SUFFIXES=frozenset((".obj",".o",".lib",".rlib",".def",".exp",".natvis",".res",".pdb",".dll",".map",".rsp","OTHER"))
+RSP_PROFILE_REASONS=frozenset(("EXACT_TYPED_RSP_ENCODING","EXACT_TYPED_RSP_CONTROL","EXACT_TYPED_RSP_ROW_COUNT","EXACT_BOTH_REGISTRY_INPUT_ROLES","EXACT_SELECTED_INPUT_ROLES","EXACT_NONOVERLAPPING_INPUT_ROOTS","EXACT_DIRECT_PREHELD_SCOPE","EXACT_TYPED_RSP_QUOTE","EXACT_TYPED_NATVIS","EXACT_TYPED_DEF","EXACT_TYPED_BARE_INPUT","NO_OUTPUT_OR_ALIASED_INPUT","EXACT_RECOVERED_SELECTED_ROLE","EXACT_RECOVERED_REGISTRY_IMPORT","EXACT_TYPED_COMPLETE_INPUT_SCOPE","EXACT_BOTH_RECOVERED_REGISTRY_IMPORTS","EXACT_RECOVERED_DEFAULT_CRT","EXACT_DEBUG_CANONICAL_LEXICAL","noncanonical linker path","linker path segment alias","linker device alias","OTHER_VALIDATION"))
+def valid_rsp_failure_profile(row):
+    if not (type(row) is dict and set(row)=={"reason","status","rowCount","invalidCount","optionCounts","shapeCounts","malformedOptionCounts","malformedShapeCounts","matchCounts","checkCounts","firstMalformed"} and
+        type(row["reason"]) is str and row["reason"] in RSP_PROFILE_REASONS and type(row["status"]) is str and row["status"] in ("DECODE_REFUSED","ROW_BOUND_REFUSED","LEXICAL_CENSUS") and
+        type(row["rowCount"]) is int and 0<=row["rowCount"]<=16384 and type(row["invalidCount"]) is int and 0<=row["invalidCount"]<=row["rowCount"] and
+        (row["rowCount"]>0)==(row["status"]=="LEXICAL_CENSUS")):return False
+    n=row["rowCount"];bad=row["invalidCount"]
+    for key,roles,total in (("optionCounts",RSP_PROFILE_OPTIONS,n),("shapeCounts",RSP_PROFILE_SHAPES,n),("malformedOptionCounts",RSP_PROFILE_OPTIONS,bad),("malformedShapeCounts",RSP_PROFILE_SHAPES,bad),("matchCounts",RSP_PROFILE_MATCHES,n),("checkCounts",RSP_PROFILE_CHECKS,None)):
+        c=row[key]
+        if not (type(c) is dict and set(c)==roles and all(type(v) is int and 0<=v<=(n if total is not None else bad) for v in c.values())):return False
+        if total is not None and sum(c.values())!=total:return False
+    if sum(row["checkCounts"].values())<bad:return False
+    if any(v>row[allkey][k] for badkey,allkey in (("malformedOptionCounts","optionCounts"),("malformedShapeCounts","shapeCounts")) for k,v in row[badkey].items()):return False
+    items=row["firstMalformed"]
+    if type(items) is not list or len(items)!=min(12,bad):return False
+    prior=-1;oc={k:0 for k in RSP_PROFILE_OPTIONS};sc={k:0 for k in RSP_PROFILE_SHAPES};mc={k:0 for k in RSP_PROFILE_MATCHES};cc={k:0 for k in RSP_PROFILE_CHECKS}
+    for x in items:
+        if not (type(x) is dict and set(x)=={"ordinal","option","shape","suffix","match","checks","characterCount"} and type(x["ordinal"]) is int and prior<x["ordinal"]<n and
+            type(x["option"]) is str and x["option"] in RSP_PROFILE_OPTIONS and type(x["shape"]) is str and x["shape"] in RSP_PROFILE_SHAPES and
+            type(x["suffix"]) is str and x["suffix"] in RSP_PROFILE_SUFFIXES and type(x["match"]) is str and x["match"] in RSP_PROFILE_MATCHES and
+            type(x["characterCount"]) is int and 0<=x["characterCount"]<=32761 and type(x["checks"]) is list and all(type(v) is str and v in RSP_PROFILE_CHECKS for v in x["checks"]) and
+            1<=len(x["checks"])==len(set(x["checks"]))):return False
+        prior=x["ordinal"];oc[x["option"]]+=1;sc[x["shape"]]+=1;mc[x["match"]]+=1
+        for k in x["checks"]:cc[k]+=1
+    return all(v<=row[key][k] for key,c in (("malformedOptionCounts",oc),("malformedShapeCounts",sc),("matchCounts",mc),("checkCounts",cc)) for k,v in c.items()) and (bad>12 or (cc==row["checkCounts"] and oc==row["malformedOptionCounts"] and sc==row["malformedShapeCounts"]))
 def failure_projection(error):
     kind=("TIMEOUT" if isinstance(error,subprocess.TimeoutExpired) else
           "COMMAND" if isinstance(error,subprocess.SubprocessError) else
@@ -120,9 +150,11 @@ def failure_projection(error):
         if "debugProfile" not in result and valid_input_option_profile(input_profile):result["inputOptionProfile"]=input_profile
         operand_profile=getattr(error,"input_operand_profile",None)
         if "debugProfile" not in result and "inputOptionProfile" not in result and valid_input_operand_profile(operand_profile):result["inputOperandProfile"]=operand_profile
+        rsp_profile=getattr(error,"rsp_failure_profile",None)
+        if set(result)=={"kind","frames"} and valid_rsp_failure_profile(rsp_profile):result["rspFailureProfile"]=rsp_profile
     return result
 def valid_failure_projection(row):
-    return (type(row) is dict and set(row) in ({"kind","frames"},{"kind","frames","debugProfile"},{"kind","frames","inputOptionProfile"},{"kind","frames","inputOperandProfile"}) and
+    return (type(row) is dict and set(row) in ({"kind","frames"},{"kind","frames","debugProfile"},{"kind","frames","inputOptionProfile"},{"kind","frames","inputOperandProfile"},{"kind","frames","rspFailureProfile"}) and
             type(row["kind"]) is str and row["kind"] in FAILURE_KINDS and
             type(row["frames"]) is list and len(row["frames"])<=6 and
             all(type(x) is dict and set(x)=={"role","line"} and
@@ -130,7 +162,8 @@ def valid_failure_projection(row):
                 type(x["line"]) is int and 0<x["line"]<=10000 for x in row["frames"]) and
 ("debugProfile" not in row or row["kind"]=="VALIDATION" and valid_debug_profile(row["debugProfile"]) and any(x.get("role")=="DEBUG_PRODUCT_PLAN" for x in row["frames"] if type(x) is dict)) and
             ("inputOptionProfile" not in row or row["kind"]=="VALIDATION" and valid_input_option_profile(row["inputOptionProfile"]) and any(x["role"]=="DEBUG_PRODUCT_PLAN" for x in row["frames"])) and
-            ("inputOperandProfile" not in row or row["kind"]=="VALIDATION" and valid_input_operand_profile(row["inputOperandProfile"]) and any(x["role"]=="DEBUG_PRODUCT_PLAN" for x in row["frames"])))
+            ("inputOperandProfile" not in row or row["kind"]=="VALIDATION" and valid_input_operand_profile(row["inputOperandProfile"]) and any(x["role"]=="DEBUG_PRODUCT_PLAN" for x in row["frames"])) and
+            ("rspFailureProfile" not in row or row["kind"]=="VALIDATION" and valid_rsp_failure_profile(row["rspFailureProfile"]) and any(x["role"]=="DEBUG_PRODUCT_PLAN" for x in row["frames"])))
 PARENT_BOUNDARIES=frozenset(("ROOT_SETUP","PARENT_SOURCE_HOLD","COMPILE_PROXY","PROXY_HOLD","CARGO_ROOT","PROXY_FINISH","PARENT_SOURCE_RECHECK","PROXY_SCOPE_CLOSE"))
 def parent_failure_row(env,boundary,error,proxy):
     row={"scope":"PRODUCT_LOCKED_DLL_FAILURE_ONLY","boundary":boundary,
@@ -167,15 +200,18 @@ def write_product_failure(env,error):
     # No admission effect. Exclusive fresh output under exact owned runner only.
     p=exact_new_path(failure_marker_path(env));row=failure_envelope(env,error)
     need(valid_failure_envelope(row,env),"product failure shape")
-    with p.open("xb") as out:out.write((json.dumps(row,sort_keys=True,separators=(",",":"))+"\n").encode("ascii"))
+    raw=(json.dumps(row,sort_keys=True,separators=(",",":"))+"\n").encode("ascii")
+    need(len(raw)<=(8192 if "rspFailureProfile" in row["failure"] else 2048),"product failure size")
+    with p.open("xb") as out:out.write(raw)
 def read_product_failure(env):
     # Failure-only, never a qualification or input to a subsequent launch.
     try:
         p=canonical(failure_marker_path(env))
-        with p.open("rb") as f:raw=f.read(2049)
-        need(0<len(raw)<=2048,"product failure size")
+        with p.open("rb") as f:raw=f.read(8193)
+        need(0<len(raw)<=8192,"product failure size")
         row=json.loads(raw)
         need(valid_failure_envelope(row,env) and raw==(json.dumps(row,sort_keys=True,separators=(",",":"))+"\n").encode("ascii"),"product failure shape")
+        need(len(raw)<=(8192 if "rspFailureProfile" in row["failure"] else 2048),"product failure size")
         return row
     except (OSError,ValueError,KeyError):return None
 

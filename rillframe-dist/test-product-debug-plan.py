@@ -70,6 +70,57 @@ class DebugPlan(unittest.TestCase):
     self.assertEqual(D["typed_rsp"](rsp([t.replace("/NATVIS:","/natvis:").replace("/DEF:","/def:") for t in TOKENS]),p,ROOTS,DIRECT),rows)
     self.assertEqual(args.count(ARCH),1);self.assertEqual(args.count("ucrt.lib"),1)
     self.assertNotIn(SDK,args);self.assertNotIn(ATL,args)
+ def test_failure_rsp_census_preserves_actual_rejection_and_no_raw(self):
+    import json
+    final=runpy.run_path(str(H/"windows-0111-final-link-proof.py"))
+    p=plan()
+    self.assertEqual(D["typed_rsp"](rsp(TOKENS),p,ROOTS,DIRECT)[-1],("linked","target",ARCH))
+    bad=["/DEFAULTLIB:"+SDK,"/WHOLEARCHIVE:"+ARCH,r"C:/alien/secretnamed.lib",r"\\?\C:\alien\secretnamed.lib",r"relative\secretnamed.lib",r"C:\alias\..\file.lib",r"C:\CON.lib"]
+    try:D["typed_rsp"](rsp(TOKENS+bad*3),p,ROOTS,DIRECT)
+    except ValueError as error:
+        self.assertEqual(str(error),"noncanonical linker path")
+        profile=error.rsp_failure_profile;marker=final["failure_projection"](error)
+        # Actual bounded marker writer/reader, with path resolver mocked only
+        # to our private synthetic temporary ordinary file (no Win32 scope).
+        import tempfile
+        env={"RF_EXPECTED_RECIPE_SHA":"a"*40,"RF_EXPECTED_RECIPE_TREE":"b"*40,"GITHUB_RUN_ID":"123","GITHUB_RUN_ATTEMPT":"1"}
+        with tempfile.TemporaryDirectory() as temp:
+            path=pathlib.Path(temp)/"failure.json"
+            with patch.dict(final["write_product_failure"].__globals__,{"failure_marker_path":lambda _:path,"exact_new_path":lambda x:x,"canonical":lambda x:x}):
+                final["write_product_failure"](env,error)
+                self.assertGreater(path.stat().st_size,2048);self.assertLessEqual(path.stat().st_size,8192)
+                self.assertEqual(final["read_product_failure"](env)["failure"],marker)
+                self.assertIsNone(final["read_product_failure"]({**env,"GITHUB_RUN_ID":"124"}))
+                path.write_bytes(b"x"*8193);self.assertIsNone(final["read_product_failure"](env))
+    else:self.fail("existing strict parser admitted known malformed rows")
+    self.assertTrue(final["valid_rsp_failure_profile"](profile))
+    self.assertEqual(profile["rowCount"],31)
+    self.assertEqual(profile["invalidCount"],21)
+    self.assertEqual(profile["optionCounts"]["DEFAULTLIB"],3)
+    self.assertEqual(profile["optionCounts"]["WHOLEARCHIVE"],3)
+    self.assertEqual(profile["shapeCounts"]["DRIVE_FORWARD_SLASH"],3)
+    self.assertEqual(profile["shapeCounts"]["EXTENDED"],3)
+    self.assertEqual(len(profile["firstMalformed"]),12)
+    self.assertEqual(profile["firstMalformed"][1]["match"],"DIRECT_EXACT")
+    self.assertEqual(marker["rspFailureProfile"],profile)
+    self.assertTrue(final["valid_failure_projection"](marker))
+    self.assertNotIn("secretnamed",json.dumps(marker));self.assertNotIn(SDK,json.dumps(marker));self.assertNotIn("sha256",json.dumps(marker))
+    import copy
+    for change in (lambda q:q["firstMalformed"][0].update(raw="forbidden"),
+                   lambda q:q["firstMalformed"][0].update(match="INVENTED"),
+                   lambda q:q["firstMalformed"][0].update(ordinal=31),
+                   lambda q:q["optionCounts"].update(BARE=0),
+                   lambda q:q["matchCounts"].update(OTHER=0),
+                   lambda q:q.update(reason="raw path string")):
+        q=copy.deepcopy(profile);change(q);self.assertFalse(final["valid_rsp_failure_profile"](q))
+    with self.assertRaisesRegex(ValueError,"EXACT_TYPED_COMPLETE_INPUT_SCOPE") as later:
+        D["typed_rsp"](rsp(TOKENS[:1]+[TOKENS[2],TOKENS[1]]+TOKENS[3:]),p,ROOTS,DIRECT)
+    q=later.exception.rsp_failure_profile
+    self.assertTrue(final["valid_rsp_failure_profile"](q));self.assertEqual(q["invalidCount"],0)
+    with self.assertRaises(ValueError) as bad_encoding:
+        D["typed_rsp"](b"\xff\xfe\x01",p,ROOTS,DIRECT)
+    self.assertEqual(bad_encoding.exception.rsp_failure_profile["status"],"DECODE_REFUSED")
+    self.assertTrue(final["valid_rsp_failure_profile"](bad_encoding.exception.rsp_failure_profile))
  def test_typed_response_negatives(self):
     p=plan();bad=[TOKENS[1:],TOKENS[:4]+[DEF]+TOKENS[5:],TOKENS[:4]+["/DEF:"+DEF.upper()]+TOKENS[5:],TOKENS+[TOKENS[0]],TOKENS+[r"C:\unknown\alien.lib"],TOKENS+[ENTRY.upper()],TOKENS+[ENTRY.replace("\\root.obj","\\.\\root.obj")],TOKENS+[OUT+".exp"],TOKENS+[OUT.removesuffix(".dll")+".pdb"],TOKENS+["/DEFAULTLIB:"+SDK],TOKENS+[r"\\?\C:\foo.lib"],TOKENS+["../foo.lib"],TOKENS[:1]+[TOKENS[2],TOKENS[1]]+TOKENS[3:],TOKENS+[DEF]]
     for a in bad:

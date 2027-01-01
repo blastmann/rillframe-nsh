@@ -10,7 +10,7 @@ def need(ok, message):
 
 HERE=Path(__file__).resolve().parent
 
-def source_route(argv,cwd,env,timeout,root_observer,source_meta):
+def source_route(argv,cwd,env,timeout,root_observer,source_meta,*,listing_context=None):
     # No launch before the exact independent current composite pins and
     # same-job pre-Cargo layout receipt. Only the exact filtered inventory,
     # source27 and WARP. The inventory never executes a test body.
@@ -20,10 +20,15 @@ def source_route(argv,cwd,env,timeout,root_observer,source_meta):
     need(type(argv) is list and bool(argv) and cwd==work/"source-native-tests" and cwd.resolve(strict=True)==cwd,"exact observed source root scope")
     exe=M["recipe_file"](Path(argv[0]));need(exe.parent==cwd and exe.suffix.lower()==".exe" and M["file_meta"](exe)==source_meta,"exact held source executable")
     rp=M["recipe_file"](work/"standard-source-first.json");need(0<rp.stat().st_size<=256<<10,"bounded current source-first receipt");raw=rp.read_bytes();receipt=M["strict_json"](raw);need(raw==M["canonical"](receipt) and receipt["schema"]==2 and receipt["status"]=="ACTUAL_SOURCE_COMPILE_ONLY_REVIEW_REQUIRED" and receipt["compile"]["actualTestExe"]==source_meta and receipt["layoutReceiptSha256"]==D["sha"](layout) and receipt["layoutStepSha256"]==D["sha"](D["canonical"](step)) and all(receipt[k]==identity[k] for k in ("recipeHeadSha","recipeTree","runId","runAttempt")),"current source-first executable binding")
-    pp=M["recipe_file"](work/"standard-user-native-plan.json");need(0<pp.stat().st_size<=128<<10,"bounded current product plan");praw=pp.read_bytes();plan=M["strict_json"](praw);need(praw==M["canonical"](plan),"canonical current product plan")
-    Q=runpy.run_path(str(HERE/"windows-0111-standard-user-native-plan.py"))
-    M["require_standard_source_policy"](Q["standard_source_policy"](),plan["currentSameRun"]["candidatePlan"])
-    D["validate_source_first_receipt"](receipt,plan)
+    if os.environ.get("RF_SOURCE_LISTING_ONLY_0111")=="true":
+        L=runpy.run_path(str(HERE/"windows-0111-listing-only.py"))
+        L["check_route"](D,argv,exe,work,receipt,timeout,root_observer,listing_context)
+    else:
+        need(listing_context is None,"no listing context on product route")
+        pp=M["recipe_file"](work/"standard-user-native-plan.json");need(0<pp.stat().st_size<=128<<10,"bounded current product plan");praw=pp.read_bytes();plan=M["strict_json"](praw);need(praw==M["canonical"](plan),"canonical current product plan")
+        Q=runpy.run_path(str(HERE/"windows-0111-standard-user-native-plan.py"))
+        M["require_standard_source_policy"](Q["standard_source_policy"](),plan["currentSameRun"]["candidatePlan"])
+        D["validate_source_first_receipt"](receipt,plan)
     listing,source,warp=M["commands_for"](exe)
     need((argv==listing and timeout==90 and root_observer is None) or
          (callable(root_observer) and ((argv==source and timeout==180) or (argv==warp and timeout==120))),"exact approved source fixture command")
@@ -32,8 +37,8 @@ def source_route(argv,cwd,env,timeout,root_observer,source_meta):
     if argv==warp:expected.update(NSH_D3D11_FIXTURE_BUNDLE=str(work/"d3d11"/"bundle.nshc"),NSH_D3D11_FIXTURE_DATA=str(cwd/"d3d-data"))
     need(env==expected,"exact source fixture environment");return exe
 
-def capture_source_runtime_proof(argv,cwd,env,*,timeout,root_observer,source_meta,listing_stats=None):
-    exe=source_route(argv,cwd,env,timeout,root_observer,source_meta)
+def capture_source_runtime_proof(argv,cwd,env,*,timeout,root_observer,source_meta,listing_stats=None,listing_context=None):
+    exe=source_route(argv,cwd,env,timeout,root_observer,source_meta,**({} if listing_context is None else {"listing_context":listing_context}))
     listing=root_observer is None
     need((listing and type(listing_stats) is dict and not listing_stats) or
          (not listing and listing_stats is None),"exact listing diagnostics scope")

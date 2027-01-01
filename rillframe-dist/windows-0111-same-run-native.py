@@ -237,13 +237,13 @@ def listing_failure(detail):
                      for k in ("stdout","stderr")),"listing capture fields")
     return detail
 
-def capture_listing(cmd,cwd,env,meta,progress):
+def capture_listing(cmd,cwd,env,meta,progress,*,listing_context=None):
     detail=progress["listingDiagnostic"]={"checkpoint":"capture"}
     stats={}
     try:
         supervisor=runpy.run_path(str(HERE/"windows-0111-owned-source-runtime.py"))
         obs=supervisor["capture_source_runtime_proof"](cmd,cwd,env,timeout=90,root_observer=None,
-                                                       source_meta=meta,listing_stats=stats)
+                                                       source_meta=meta,listing_stats=stats,listing_context=listing_context)
         detail["checkpoint"]="ownership"
         need(obs["jobTotalProcesses"]==1,"listing single process")
         receipt=validate_owned_capture(obs,single=True)

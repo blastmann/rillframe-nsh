@@ -7,6 +7,72 @@ V6=runpy.run_path(str(HERE/"test-windows-0111-v6-validation.py"))
 HIST=HERE/"producer-evidence-history/52686722349"
 GRAPH=(HIST/"cargo-review.json").read_bytes()
 
+class ListingOnlyTests(unittest.TestCase):
+    def setUp(self):
+        self.L=runpy.run_path(str(HERE/"windows-0111-listing-only.py"))
+        self.env={k:"false" for k in self.L["OTHERS"]}
+        self.env.update(RF_SOURCE_LISTING_ONLY_0111="true",RF_STANDARD_USER_NATIVE_0111="true",
+                        RF_PRODUCT_MANAGED_LINK_PROBE_0111="off")
+
+    def test_exclusive_dispatch_and_early_return(self):
+        selected=self.L["selected"]
+        self.assertFalse(selected({}))
+        self.assertTrue(selected(self.env))
+        for key in self.L["OTHERS"]:
+            with self.assertRaises(ValueError):selected({**self.env,key:"true"})
+            with self.assertRaises(ValueError):selected({k:v for k,v in self.env.items() if k!=key})
+        for change in ({"RF_STANDARD_USER_NATIVE_0111":"false"},{"RF_PRODUCT_MANAGED_LINK_PROBE_0111":"fixture"},
+                       {"RF_PRODUCT_LINK_JOB_POLICY_JSON":"{}"},{"RF_SOURCE_LISTING_ONLY_0111":"1"}):
+            with self.assertRaises(ValueError):selected({**self.env,**change})
+        code=(HERE/"observe-windows-0111-producer.py").read_text(encoding="utf8")
+        start=code.index('source_first_lease=source_first["run_source_first"]')
+        stop=code.index('return inventory["observe"]',start)
+        self.assertLess(stop,code.index('stage = "same-source-cli"',start))
+        w=(HERE.parent/".github/workflows/rillframe-windows-desktop-release-r2.yml").read_text()
+        self.assertIn("default: false",w.split("      observe_0111_source_listing_only:",1)[1].split("      observe_0111_standard_user_native:",1)[0])
+        self.assertEqual(w.count("/source-listing-only.json"),1)
+        self.assertIn("inputs.observe_0111_source_listing_only && steps.observe.outputs.listing_evidence_ready == 'true'",w)
+        self.assertIn("Listing only excludes full native and product replay",w)
+
+    def test_no_other_command_or_stale_lease(self):
+        from unittest.mock import Mock,patch
+        work=Path("C:/work");exe=work/"source-native-tests/test.exe"
+        listing,source,warp=M["commands_for"](exe)
+        D={"M":M,"validate_source_first_receipt":Mock()}
+        receipt={"schema":2};lease=Mock();lease.verify.return_value=(work/"cargo/test.exe",receipt,[])
+        context=(lease,{"currentSameRun":{}})
+        with patch.dict(os.environ,self.env):
+            call=self.L["check_route"]
+            call(D,listing,exe,work,receipt,90,None,context)
+            for cmd,t,observer,c in ((source,180,lambda:None,context),(warp,120,lambda:None,context),
+                                    (source,90,None,context),(warp,90,None,context),(listing[:-1],90,None,context),
+                                    (listing+["other"],90,None,context),(listing,90,None,None),(listing,91,None,context)):
+                with self.assertRaises(ValueError):call(D,cmd,exe,work,receipt,t,observer,c)
+            with self.assertRaises(ValueError):call(D,listing,exe,work,{},90,None,context)
+
+    def test_bounded_receipt_only(self):
+        identity={"runId":123,"runAttempt":1}
+        row={"schema":1,"scope":self.L["SCOPE"],**identity,"status":"NONPASS","failedStage":"listing",
+             "testBodiesExecuted":False,"productBuildAuthorized":False,"candidateDllLoaded":False,
+             "foreignExecuted":False,"releaseAuthorized":False,"externalCallerVerified":False,
+             "testExe":{"bytes":8,"sha256":"b"*64},"sourceFirstSha256":"a"*64,
+             "listingDiagnostic":{"checkpoint":"capture","reason":"stdout-limit","capture":{}}}
+        validate=self.L["validate"]
+        validate(row,identity,M)
+        for change in ({"runAttempt":True},{"foreignExecuted":True},{"releaseAuthorized":True},
+                       {"path":"private"},{"listingDiagnostic":{"reason":"private"}},{"testExe":{"bytes":1}}):
+            with self.assertRaises((ValueError,KeyError)):validate({**row,**change},identity,M)
+        row.pop("listingDiagnostic")
+        capture={"stdoutSha256":"a"*64,"stdoutBytes":2177,"stderrSha256":M["sha"](b""),"stderrBytes":0,
+                 "rootPid":1,"rootCreation":"1","rootExitCode":0,"jobTotalProcesses":1,"jobActiveProcesses":0,
+                 "stdoutEof":True,"stderrEof":True,"naturalDrain":True,"forcedTermination":False,
+                 "status":"SOURCE_OWNED_CAPTURE_PENDING_EXTERNAL_CALLER"}
+        row.update(status="ACTUAL_SOURCE_LISTING_ONLY_REVIEW_REQUIRED",failedStage=None,listing=capture,
+                   reviewedCount=28,inventorySha256=M["sha"](M["canonical"]([*M["CASES"],M["D3D"]])))
+        validate(row,identity,M)
+        for change in ({"jobTotalProcesses":2},{"stdoutBytes":65537},{"stdout":"private"},{"naturalDrain":False}):
+            with self.assertRaises(ValueError):validate({**row,"listing":{**capture,**change}},identity,M)
+
 class SameRunTests(unittest.TestCase):
     def test_source_test_environment_uses_producer_snapshot(self):
         from unittest.mock import patch

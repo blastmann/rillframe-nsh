@@ -109,6 +109,47 @@ class ListingOnlyTests(unittest.TestCase):
                 with self.assertRaises(ValueError):call(D,cmd,exe,work,receipt,t,observer,c)
             with self.assertRaises(ValueError):call(D,listing,exe,work,{},90,None,context)
 
+    def test_mapping_never_grants_execution(self):
+        from unittest.mock import patch,Mock
+        Q=self.L["load"]("source-listing-mapping")
+        imports,pins,direct=Q["inventory"]()
+        self.assertEqual((len(imports),len(pins),len(direct)),(47,70,36))
+        env=dict(self.env,RF_SOURCE_MAPPING_ONLY_0111="true")
+        self.assertFalse(Q["selected"](self.env))
+        self.assertTrue(Q["selected"](env))
+        for bad in ({"RF_SOURCE_MAPPING_ONLY_0111":"1"},{"RF_SOURCE_LISTING_ONLY_0111":"false"},
+                    {"RF_FULL_NATIVE_REQUEST_0111":"true"},{"RF_SOURCE_COMPILE_DIAGNOSTIC_0111":"true"}):
+            with self.assertRaises(ValueError):Q["selected"]({**env,**bad})
+        exe=Path("work/source-native-tests/test.exe")
+        listing,body,warp=M["commands_for"](exe)
+        lease=Mock();lease.verify.return_value=(Path("work/cargo/test.exe"),{},imports)
+        context=(lease,{},{});D=dict(M=M,validate_source_first_receipt=Mock())
+        with patch.dict(os.environ,env):
+            for cmd in (body,warp,listing[:-1],listing+["--ignored"]):
+                with self.assertRaises(ValueError):self.L["check_route"](D,cmd,exe,Path("work"),{},90,None,context)
+            self.L["check_route"](D,listing,exe,Path("work"),{},90,None,context)
+        workflow=(HERE.parent/".github/workflows/rillframe-windows-desktop-release-r2.yml").read_text()
+        self.assertIn("default: false",workflow.split("      observe_0111_source_mapping_only:",1)[1].split("      observe_0111_source_listing_only:",1)[0])
+        self.assertIn("Mapping requires listing only",workflow)
+
+    def test_mapping_projection(self):
+        Q=self.L["load"]("source-listing-mapping")
+        known={"system/a.dll":1,"system/b.dll":2}
+        ix,unknown=Q["project"](["exe","system/b.dll","private/a.dll"],"exe",known)
+        self.assertEqual(ix,[2])
+        self.assertEqual(unknown,[Q["digest"]("private/a.dll")])
+        for paths in ([],["system/a.dll"],["exe","exe"],["exe","a","a"],["exe"]+list(range(256))):
+            with self.assertRaises(ValueError):Q["project"](paths,"exe",known)
+
+    @unittest.skipUnless(os.name=="nt","Windows process APIs")
+    def test_current_python_mapping_api_only(self):
+        Q=self.L["load"]("source-listing-mapping")
+        R=Q["load"]("restricted-access-observation")
+        api=R["APIs"]()
+        self.assertEqual(set(Q["token"](api,api.process())),{"identitySha256","adminEnabled","elevated"})
+        with api.held(api.system_root()/"kernel32.dll",False) as held:
+            self.assertIn(Q["final"](api,held[0]),Q["sampler"](R["api"])(api.process()))
+
     def test_bounded_receipt_only(self):
         identity={"runId":123,"runAttempt":1}
         row={"schema":1,"scope":self.L["SCOPE"],**identity,"status":"NONPASS","failedStage":"listing",
@@ -131,6 +172,38 @@ class ListingOnlyTests(unittest.TestCase):
         validate(row,identity,M)
         for change in ({"jobTotalProcesses":2},{"stdoutBytes":65537},{"stdout":"private"},{"naturalDrain":False}):
             with self.assertRaises(ValueError):validate({**row,"listing":{**capture,**change}},identity,M)
+
+        from unittest.mock import patch
+        Q=self.L["load"]("source-listing-mapping")
+        probe=Q["Probe"].__new__(Q["Probe"])
+        probe.required=set(range(70));probe.image="exe";probe.known={str(i):i for i in range(70)}
+        probe.subject=Q["digest"]([1,"1"]);probe.samples=0;probe.best=[];probe.unknown=set()
+        probe.ids=[Q["digest"](i) for i in range(70)]
+        probe.token=dict(identitySha256="a"*64,elevated=True,adminEnabled=True)
+        probe.read=lambda process:["exe",*probe.known]
+        probe.sample(None,1,"1")
+        detail=probe.finish(capture)
+        with self.assertRaises(ValueError):validate(dict(row,mapping=detail),identity,M)
+        with patch.dict(os.environ,dict(self.env,RF_SOURCE_MAPPING_ONLY_0111="true")):
+            validate(dict(row,mapping=detail),identity,M)
+            with self.assertRaises(ValueError):validate(row,identity,M)
+            for bad in (dict(standardUserVerified=True),dict(testExecutionAuthorized=True),dict(runtimeTrustAuthorized=True),
+                        dict(mappedIndexes=[True]),dict(rootIdentitySha256="b"*64),dict(attempts=513),
+                        dict(unknownPathDigests=["private"]),dict(unknownPathDigests=["a"*64]),dict(extra="private")):
+                with self.assertRaises(ValueError):validate(dict(row,mapping={**detail,**bad}),identity,M)
+            probe.read=lambda process:["exe","transient"]
+            probe.sample(None,1,"1")
+            probe.read=lambda process:["exe",*probe.known]
+            probe.sample(None,1,"1")
+            self.assertEqual(probe.finish(capture)["unknownPathDigests"],[Q["digest"]("transient")])
+            probe.best=[];probe.unknown=set()
+            failed=probe.finish(capture)
+            _,pins,direct=Q["inventory"]()
+            failed["missingRequiredIndexes"]=[i for i,n in enumerate(sorted(pins)) if n in direct|{"ucrtbase.dll"}]
+            with self.assertRaises(ValueError):validate(dict(row,mapping=failed),identity,M)
+            partial=dict(row,mapping=failed,status="NONPASS",failedStage="mapping")
+            partial.pop("reviewedCount");partial.pop("inventorySha256")
+            validate(partial,identity,M)
 
 class SameRunTests(unittest.TestCase):
     def test_source_test_environment_uses_producer_snapshot(self):

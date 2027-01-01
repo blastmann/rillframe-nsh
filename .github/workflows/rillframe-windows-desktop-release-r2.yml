@@ -32,6 +32,11 @@ on:
         type: boolean
         default: false
         required: true
+      observe_0111_source_mapping_only:
+        description: Sample held system mappings on the listing root (requires source listing only)
+        type: boolean
+        default: false
+        required: false
       observe_0111_source_listing_only:
         description: Compile the reviewed source fixture and list exactly 28 names only (no test bodies or product)
         type: boolean
@@ -134,6 +139,7 @@ jobs:
           $ErrorActionPreference = 'Stop'
           if ($env:GITHUB_REPOSITORY -ne 'blastmann/rillframe-nsh' -or $env:RUNNER_ENVIRONMENT -ne 'github-hosted' -or $env:GITHUB_RUN_ATTEMPT -ne '1' -or $env:GITHUB_REF -ne 'refs/heads/dot/windows-0111-notice-candidate-intake') { throw 'Expected fresh hosted candidate branch' }
           if ($env:RF_EXPECTED_RECIPE_SHA -cnotmatch '^[0-9a-f]{40}$' -or $env:RF_EXPECTED_RECIPE_TREE -cnotmatch '^[0-9a-f]{40}$') { throw 'Exact reviewed recipe required' }
+          if ('${{ inputs.observe_0111_source_mapping_only }}' -eq 'true' -and '${{ inputs.observe_0111_source_listing_only }}' -ne 'true') { throw 'Mapping requires listing only' }
           if ('${{ inputs.observe_0111_source_listing_only }}' -eq 'true' -and ('${{ inputs.observe_0111_standard_user_native }}' -ne 'false' -or $env:RF_PRODUCT_FULLPATH_REPLAY_0111 -ne 'false')) { throw 'Listing only excludes full native and product replay' }
           if ($env:RF_STANDARD_USER_PREFLIGHT_0111 -ne 'false') { throw 'Old CreateProcessAsUser preflight retired' }
           if ($env:RF_STANDARD_USER_CPWL_0111 -notin @('true','false')) { throw 'Invalid CPWL mode' }
@@ -420,6 +426,7 @@ jobs:
         if: ${{ !inputs.observe_0111_native_host && !inputs.observe_0111_standard_user_preflight && !inputs.observe_0111_standard_user_cpwl && !inputs.observe_0111_link_format_fixture && !inputs.observe_0111_source_compile_diagnostic && !inputs.observe_0111_locale_loader_probe && !inputs.observe_0111_composite_layout_probe && inputs.observe_0111_managed_probe == 'off' }}
         id: observe
         env:
+          RF_SOURCE_MAPPING_ONLY_0111: ${{ inputs.observe_0111_source_mapping_only }}
           RF_SOURCE_LISTING_ONLY_0111: ${{ inputs.observe_0111_source_listing_only }}
           RF_FULL_NATIVE_REQUEST_0111: ${{ inputs.observe_0111_standard_user_native }}
           RF_STANDARD_LAYOUT_OUTCOME: ${{ steps.native_layout.outcome }}

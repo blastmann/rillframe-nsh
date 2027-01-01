@@ -73,3 +73,19 @@ ordinary self-primary claims, activation context, no adjacent Python runtime,
 live mapped identities and independent caller readback for test-desktop-embed.py,
 test-desktop-host-r2.py and test-desktop-host-r3.py. Neither source role can
 supply these proofs. A later full run must establish all product gates anew.
+
+## Listing mapping discovery
+
+The existing listing-only workflow now accepts the additional default-off
+observe_0111_source_mapping_only switch. Require producer and listing-only true,
+all other observer switches false, managed probe off and exact recipe pins.
+The existing source-listing-only.json gains a mapping object only for discovery.
+Read mappedIndexes and missingRequiredIndexes against sorted(inventory()[1])
+in windows-0111-source-listing-mapping.py. All 70 System32 files are held
+and checked for size and hash. The root primary token is observed before
+resume. The strongest single sample must show the held EXE, all 36 named
+direct DLLs and ucrtbase. Unknown path digests accumulate across samples.
+This bounded snapshot cannot establish the 11 API-set resolutions, complete
+module lifetimes, signature trust or an ordinary user. An elevated token
+is a discovery result and blocks future body admission. The existing 27
+names remain separate from the ignored D3D fixture. No bodies are enabled.

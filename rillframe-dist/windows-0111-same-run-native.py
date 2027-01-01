@@ -196,6 +196,8 @@ def verify_listing(raw,diagnostic=None):
     SOURCE_TESTS["verify_listing"](text)
 
 LISTING_FAILURES={
+    **{key:key for key in ("mapping-inventory","mapping-token","mapping-sample","mapping-recheck")},
+    **{f"mapping-pin-{i}":f"mapping-pin-{i}" for i in range(70)},
     "native regression stdout oversized":"stdout-limit","native regression stderr oversized":"stderr-limit",
     "native regression command failed":"exit","native regression stdout absent":"empty-stdout",
     "native observed capture scope":"stderr-or-accounting","native regression deadline":"deadline",

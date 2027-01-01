@@ -32,7 +32,10 @@ def check_route(D,argv,exe,work,receipt,timeout,observer,context):
     need(selected(os.environ) and context is not None and timeout==90 and observer is None)
     M=D["M"]
     need(argv==[str(exe),"--list","--exact",*M["CASES"],M["D3D"]])
-    lease,binding=context
+    mapping=load("source-listing-mapping")["selected"](os.environ)
+    need(type(context) is tuple and len(context)==(3 if mapping else 2))
+    if mapping:need(type(context[2]) is dict and not context[2])
+    lease,binding=context[:2]
     D["validate_source_first_receipt"](receipt,binding)
     original,current,_=lease.verify(binding,HERE.parent,work/"cargo",work,os.environ)
     need(current==receipt and exe.name==original.name and exe!=original)
@@ -69,7 +72,16 @@ def observe(lease,env,identity,work):
             child=M["source_test_environment"](env,cwd)
             listing=M["commands_for"](copy)[0]
             row["failedStage"]="listing"
-            capture=M["capture_listing"](listing,cwd,child,meta,progress,listing_context=(lease,binding))
+            mapping=load("source-listing-mapping")
+            enabled=mapping["selected"](os.environ)
+            detail={}
+            context=(lease,binding,detail) if enabled else (lease,binding)
+            capture=M["capture_listing"](listing,cwd,child,meta,progress,listing_context=context)
+            if enabled:
+                row["failedStage"]="mapping"
+                mapping["validate"](detail,capture)
+                row.update(mapping=detail,listing=capture)
+                need(detail["mappedIndexes"] and not detail["missingRequiredIndexes"] and not detail["unknownPathDigests"])
             row["failedStage"]="recheck"
             need(lease.verify(*args)==(exe,receipt,imports) and M["file_meta"](copy)==meta)
         row.update(status="ACTUAL_SOURCE_LISTING_ONLY_REVIEW_REQUIRED",failedStage=None,
@@ -89,7 +101,18 @@ def validate(row,identity,M):
          and all(type(row[k]) is type(v) and row[k]==v for k,v in identity.items()))
     if evidence&set(row):
         need(M["digest"](row["sourceFirstSha256"]) and M["exact_meta"](row["testExe"]))
+    enabled=load("source-listing-mapping")["selected"](os.environ)
+    if "mapping" in row:
+        need(enabled and row["failedStage"] in (None,"mapping","recheck"))
+        common.update(("mapping","listing"))
+        load("native-evidence")["source_capture"](row["listing"])
+        need(0<row["listing"]["stdoutBytes"]<=65536)
+        load("source-listing-mapping")["validate"](row["mapping"],row["listing"])
     if row["failedStage"] is None:
+        need(("mapping" in row)==enabled)
+        if enabled:
+            detail=row["mapping"]
+            need(detail["mappedIndexes"] and not detail["missingRequiredIndexes"] and not detail["unknownPathDigests"])
         need(set(row)==common|evidence|{"listing","reviewedCount","inventorySha256"}
              and row["status"]=="ACTUAL_SOURCE_LISTING_ONLY_REVIEW_REQUIRED"
              and row["reviewedCount"]==len(M["CASES"])+1==28
@@ -97,7 +120,8 @@ def validate(row,identity,M):
         load("native-evidence")["source_capture"](row["listing"])
         need(0<row["listing"]["stdoutBytes"]<=65536)
     else:
-        need(row["status"]=="NONPASS" and row["failedStage"] in ("held-source","held-pe","copy","listing","recheck"))
+        need(row["status"]=="NONPASS" and row["failedStage"] in ("held-source","held-pe","copy","listing","mapping","recheck"))
+        if row["failedStage"]=="mapping":need(enabled)
         if row["failedStage"]!="held-source":common|=evidence
         if row["failedStage"]=="listing":
             common.add("listingDiagnostic")

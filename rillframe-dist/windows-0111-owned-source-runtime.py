@@ -42,7 +42,9 @@ def capture_source_runtime_proof(argv,cwd,env,*,timeout,root_observer,source_met
     listing=root_observer is None
     need((listing and type(listing_stats) is dict and not listing_stats) or
          (not listing and listing_stats is None),"exact listing diagnostics scope")
-    def capture_held():
+    probe=None
+    progress=["mapping-inventory"]
+    def capture_held(image_handle):
         observed=True
         # Existing reviewed owned Job, bounded pipes, absolute deadline and
         # strict natural drain. No console host in the single-process Job.
@@ -110,6 +112,10 @@ def capture_source_runtime_proof(argv,cwd,env,*,timeout,root_observer,source_met
                     need(member(process,job,ctypes.byref(in_job)) and in_job.value and getpid(process)==pid and pid>0 and times(process,*[ctypes.byref(t) for t in stamp]),"actual native root/job identity")
                     root_pid=int(pid);creation=str(stamp[0].dwHighDateTime<<32|stamp[0].dwLowDateTime)
                     need(creation!="0","native root creation unavailable")
+                if probe is not None:
+                    progress[0]="mapping-token"
+                    probe.suspended(process,root_pid,creation,image_handle)
+                    progress[0]=None
                 need(resume(thread)==1,"cannot resume owned native root")
             close(thread);thread=None
             for h in duplicates:close(h)
@@ -118,10 +124,14 @@ def capture_source_runtime_proof(argv,cwd,env,*,timeout,root_observer,source_met
             eof=False;erreof=not observed
             while True:
                 now=time.monotonic();need(now<deadline,"native regression deadline")
-                if root_observer is not None and _winapi.WaitForSingleObject(process,0)!=_winapi.WAIT_OBJECT_0:
+                if (probe is not None or root_observer is not None) and _winapi.WaitForSingleObject(process,0)!=_winapi.WAIT_OBJECT_0:
                     in_job=w.BOOL();stamp=[w.FILETIME() for _ in range(4)]
                     need(member(process,job,ctypes.byref(in_job)) and in_job.value and getpid(process)==root_pid and times(process,*[ctypes.byref(t) for t in stamp]) and str(stamp[0].dwHighDateTime<<32|stamp[0].dwLowDateTime)==creation,"same actual live owned root")
-                    root_observer(process,root_pid,creation)
+                    if probe is not None:
+                        progress[0]="mapping-sample"
+                        probe.sample(process,root_pid,creation)
+                        progress[0]=None
+                    else:root_observer(process,root_pid,creation)
                     need(time.monotonic()<deadline,"native regression deadline after root observation")
                 if not eof:
                     count=w.DWORD()
@@ -154,7 +164,7 @@ def capture_source_runtime_proof(argv,cwd,env,*,timeout,root_observer,source_met
                             complete=True;return result
                         complete=True;return bytes(raw).decode("utf8")
                     need(now<root_exit_deadline,"native root exited without full owned job and pipe drain")
-                time.sleep(.01)
+                time.sleep(0 if probe is not None and probe.samples<512 else .01)
         finally:
             # No joins or blocking pipe reads. The only signalled processes are the
             # suspended exact root before successful assignment, or the owned job.
@@ -178,4 +188,21 @@ def capture_source_runtime_proof(argv,cwd,env,*,timeout,root_observer,source_met
     api=runpy.run_path(str(HERE/"windows-0111-restricted-access-observation.py"))["APIs"]()
     with api.held(exe,False) as h:
         need(h[2]==source_meta["sha256"] and api.file_identity(h[0],False)[3]==source_meta["bytes"],"exact source copy held through observed root")
-        return capture_held()
+        if os.environ.get("RF_SOURCE_MAPPING_ONLY_0111","false")=="false":return capture_held(h[0])
+        from contextlib import ExitStack
+        mapping=runpy.run_path(str(HERE/"windows-0111-source-listing-mapping.py"))
+        need(listing and mapping["selected"](os.environ),"mapping listing only")
+        lease,binding,detail=listing_context
+        work=cwd.parent
+        _,_,imports=lease.verify(binding,HERE.parent,work/"cargo",work,os.environ)
+        try:
+            with ExitStack() as stack:
+                probe=mapping["Probe"](stack,imports,progress)
+                progress[0]=None
+                result=capture_held(h[0])
+                progress[0]="mapping-recheck"
+                detail.update(probe.finish(result))
+            return result
+        except Exception as exc:
+            if progress[0] is None:raise
+            raise ValueError(progress[0]) from exc

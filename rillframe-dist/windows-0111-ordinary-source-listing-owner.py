@@ -576,7 +576,7 @@ def run_parent_capture(P,ledger,api,stage,credential,name,identity,old,privilege
 
 
 
-def run_provisioned_listing(policy,expected,intent):
+def run_provisioned_listing(policy,expected,intent,trace_observation=None):
     """Actual isolated fresh owner mint, using existing CPWL resource managers.
 
     Explicit admission binds the reviewed role and current recipe. The input intent exists only inside
@@ -594,6 +594,9 @@ def run_provisioned_listing(policy,expected,intent):
     class Scope(S['ScopeAPIs']):
         def require_dependents_closed(self):resources.child_closed()
     resources=Resources();api=Account();scope=Scope(api);trace=ST['LifecycleTrace']();profile_trace=S['ProfileTrace']();ui_trace=S['UITrace']();nonce=expected['nonce'];priv=tuple(policy['privilegeNames']);need(priv==tuple(A['PRIVILEGE_NAMES']))
+    # Passive in-process observation only. The caller projects only finite phase labels.
+    # No trace is used to make an admission or lifecycle decision.
+    if type(trace_observation) is list:trace_observation.append(trace)
     with api.a.current_token(query_only=True) as h:
         parent=U['token_user'](scope.ui,h)[0];need(re.fullmatch(r'S-1-5-21-(?:[0-9]+-){3}[0-9]+',parent))
     work_expected=U['canonical'](Path(os.environ['RUNNER_TEMP']))/('rf-standard-preflight-'+nonce)

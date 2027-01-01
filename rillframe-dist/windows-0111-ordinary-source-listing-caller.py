@@ -13,6 +13,10 @@ import subprocess
 HERE=Path(__file__).resolve().parent
 MODE='RF_SOURCE_ORDINARY_MAPPING_ONLY_0111'
 SCOPE='ORDINARY_CPWL_SOURCE_LISTING_ONLY_OBSERVATION'
+# Exactly mirror the existing LifecycleTrace finite phase registry. A pure test
+# checks equality to the registry, so new labels require explicit source review.
+TRACE_PHASES=frozenset(('account-cleanup', 'account-dependent-close', 'account-ready', 'job-call', 'manifest-create', 'manifest-hold', 'manifest-remove', 'manifest-validate', 'material', 'material-release', 'profile', 'profile-cleanup', 'profile-hold', 'resources-complete', 'runtime-dir-create', 'runtime-dir-descriptor', 'runtime-dir-hold', 'runtime-drain', 'runtime-file-close', 'runtime-file-copy', 'runtime-file-create', 'runtime-file-descriptor', 'runtime-file-final-hold', 'runtime-file-identity', 'runtime-release', 'runtime-remove-directory', 'runtime-remove-file', 'runtime-scope', 'ui', 'ui-cleanup', 'work-absent', 'work-create', 'work-dacl', 'work-descriptor', 'work-drain', 'work-hold', 'work-remove', 'work-retain', 'work-scope'))
+TRACE_CLEANUP_PHASES=frozenset(('account-cleanup', 'account-dependent-close', 'manifest-remove', 'material-release', 'profile-cleanup', 'runtime-drain', 'runtime-file-close', 'runtime-release', 'runtime-remove-directory', 'runtime-remove-file', 'ui-cleanup', 'work-absent', 'work-drain', 'work-remove'))
 
 
 def need(ok):
@@ -60,12 +64,42 @@ def validate_owned(actual,source,identity):
     return actual
 
 
+
+def project_owner_failure(trace_observation):
+    """Only finite existing phase labels; no exception, error code, path or identity."""
+    trace=trace_observation[0] if type(trace_observation) is list and len(trace_observation)==1 else None
+    def phase(row,allowed):
+        label=row.get('phase') if type(row) is dict else None
+        return label if type(label) is str and label in allowed else None
+    first=phase(getattr(trace,'first',None),TRACE_PHASES-TRACE_CLEANUP_PHASES)
+    cleanup=phase(getattr(trace,'cleanup',None),TRACE_CLEANUP_PHASES)
+    # Absence of recorded failure never claims cleanup completed.
+    return {'firstPhase':first,'cleanupPhase':cleanup,'cleanupStatus':'failure-observed' if cleanup else 'unknown'}
+
+
+def validate_owner_diagnostic(value):
+    need(type(value) is dict and set(value)=={'firstPhase','cleanupPhase','cleanupStatus'})
+    first=value['firstPhase'];cleanup=value['cleanupPhase']
+    need(first is None or type(first) is str and first in TRACE_PHASES-TRACE_CLEANUP_PHASES)
+    need(cleanup is None or type(cleanup) is str and cleanup in TRACE_CLEANUP_PHASES)
+    need(value['cleanupStatus']==('failure-observed' if cleanup else 'unknown'))
+
+
+def record_owner_nonpass(row,trace_observation):
+    # This can annotate only the existing failure; it cannot change authority.
+    need(row['status']=='NONPASS' and row['failedStage']=='ordinary-owner')
+    row['ordinaryOwnerDiagnostic']=project_owner_failure(trace_observation)
+    return row
+
 def validate(row,identity,source=None):
     false=('externalCallerVerified','runtimeTrustAuthorized','testBodiesExecuted','testExecutionAuthorized','nativeProductAuthorized','candidateDllLoaded','foreignExecuted','releaseAuthorized')
     common=set(identity)|{'schema','scope','status','failedStage',*false}
     need(type(row) is dict and row['schema']==1 and type(row['schema']) is int and row['scope']==SCOPE and all(type(row[k]) is type(v) and row[k]==v for k,v in identity.items()) and all(row[k] is False for k in false))
     if row['status']=='NONPASS':
-        need(row['failedStage'] in ('held-source','ordinary-owner','post-owner-recheck') and set(row)==common)
+        need(row['failedStage'] in ('held-source','ordinary-owner','post-owner-recheck'))
+        if row['failedStage']=='ordinary-owner':
+            need(set(row)==common|{'ordinaryOwnerDiagnostic'});validate_owner_diagnostic(row['ordinaryOwnerDiagnostic'])
+        else:need(set(row)==common)
     else:
         need(row['status']=='PENDING_EXTERNAL_CALLER' and row['failedStage'] is None and set(row)==common|{'sourceFirstSha256','actual'} and type(source) is bytes and row['sourceFirstSha256']==sha(source));validate_owned(row['actual'],source,identity)
     return row
@@ -75,15 +109,17 @@ def observe(lease,env,identity,work):
     require(env);require(os.environ);need(lease is not None)
     D=load('source-compile-diagnostic');_,current,_,_=D['require_source_first_admission'](env);need(current==identity and work==Path(env['RUNNER_TEMP']).resolve(strict=True)/f"nsh-0111-producer-{current['runId']}")
     row={'schema':1,'scope':SCOPE,**identity,'status':'NONPASS','failedStage':'held-source',**dict.fromkeys(('externalCallerVerified','runtimeTrustAuthorized','testBodiesExecuted','testExecutionAuthorized','nativeProductAuthorized','candidateDllLoaded','foreignExecuted','releaseAuthorized'),False)}
+    trace_observation=[]
     try:
         F=load('final-link-proof');O=load('ordinary-source-listing-owner');C=load('standard-user-native-caller');G=load('standard-user-contract')
         with load('product-root-route')['held_source_first'](F,env,work,F['api_scope']()) as held:
             binding=held['binding'];args=(binding,HERE.parent,work/'cargo',work,env);exe,receipt,imports=lease.verify(*args);need(receipt==held['receipt']);raw=(work/'standard-source-first.json').read_bytes();need(raw==D['canonical'](receipt) and sha(raw)==held['proof']['receiptSha256'])
             base={'recipeHead':identity['recipeHeadSha'],'recipeTree':identity['recipeTree'],'runId':identity['runId']};policy=G['require_native_admission'](env);expected=C['expected'](base,policy);effective=C['effective_policy'](policy,base['recipeHead']);row['failedStage']='ordinary-owner'
             intent={'lease':lease,'binding':binding,'producerWork':work,'sourceExpected':{k:identity[k] for k in ('recipeHeadSha','recipeTree','runId','runAttempt')}}
-            actual=O['run_provisioned_listing'](effective,expected,intent);row['failedStage']='post-owner-recheck';need(lease.verify(*args)==(exe,receipt,imports) and raw==(work/'standard-source-first.json').read_bytes() and actual['expected']==expected);validate_owned(actual,raw,identity)
+            actual=O['run_provisioned_listing'](effective,expected,intent,trace_observation);row['failedStage']='post-owner-recheck';need(lease.verify(*args)==(exe,receipt,imports) and raw==(work/'standard-source-first.json').read_bytes() and actual['expected']==expected);validate_owned(actual,raw,identity)
         row.update(status='PENDING_EXTERNAL_CALLER',failedStage=None,sourceFirstSha256=sha(raw),actual=actual)
-    except (OSError,ValueError,KeyError,RuntimeError,subprocess.SubprocessError):pass # finite stage only; no exception strings or private path
+    except (OSError,ValueError,KeyError,RuntimeError,subprocess.SubprocessError):
+        if row['failedStage']=='ordinary-owner':record_owner_nonpass(row,trace_observation) # finite phase only; no exception strings or private path
     return validate(row,identity,raw if row['status']!='NONPASS' else None)
 
 

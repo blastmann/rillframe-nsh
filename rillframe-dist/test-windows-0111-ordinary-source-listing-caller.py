@@ -99,11 +99,45 @@ class Tests(unittest.TestCase):
     def test_finite_nonpass_claim_no_authority(self):
         identity={'runId':1,'recipeHeadSha':'a'*40,'recipeTree':'b'*40,'runAttempt':1};false=('externalCallerVerified','runtimeTrustAuthorized','testBodiesExecuted','testExecutionAuthorized','nativeProductAuthorized','candidateDllLoaded','foreignExecuted','releaseAuthorized')
         row={'schema':1,'scope':C['SCOPE'],**identity,'status':'NONPASS','failedStage':'ordinary-owner',**dict.fromkeys(false,False)}
+        C['record_owner_nonpass'](row,[])
         self.assertEqual(C['validate'](row,identity),row)
         for k in false:
             with self.subTest(k=k),self.assertRaises(ValueError):C['validate']({**row,k:True},identity)
         for change in ({'actual':{}},{'failedStage':'private path'},{'runAttempt':2},{'status':'PASS'},{'failedStage':None}):
             with self.subTest(change=change),self.assertRaises(ValueError):C['validate']({**row,**change},identity)
         self.assertNotIn('actual',row)
+
+
+    def test_owner_diagnostic_finite_projection_only(self):
+        stage=load('standard-user-stage')
+        self.assertEqual(C['TRACE_PHASES'],frozenset(stage['LIFECYCLE_PHASES']))
+        self.assertEqual(C['TRACE_CLEANUP_PHASES'],frozenset(stage['LIFECYCLE_CLEANUP']))
+        identity={'runId':1,'recipeHeadSha':'a'*40,'recipeTree':'b'*40,'runAttempt':1}
+        false=('externalCallerVerified','runtimeTrustAuthorized','testBodiesExecuted','testExecutionAuthorized','nativeProductAuthorized','candidateDllLoaded','foreignExecuted','releaseAuthorized')
+        row={'schema':1,'scope':C['SCOPE'],**identity,'status':'NONPASS','failedStage':'ordinary-owner',**dict.fromkeys(false,False)}
+        trace=stage['LifecycleTrace']()
+        trace.begin('material');trace.capture(ValueError('PRIVATE-EXCEPTION-MARKER'))
+        trace.begin('runtime-remove-file',3);trace.api_error(5);trace.capture(OSError('PRIVATE-CLEANUP-MARKER'),cleanup=True)
+        expected={'firstPhase':'material','cleanupPhase':'runtime-remove-file','cleanupStatus':'failure-observed'}
+        for traces,want in (([],{'firstPhase':None,'cleanupPhase':None,'cleanupStatus':'unknown'}),
+                            ([trace],expected),([trace,trace],{'firstPhase':None,'cleanupPhase':None,'cleanupStatus':'unknown'})):
+            actual=C['record_owner_nonpass'](dict(row),traces)
+            self.assertEqual(actual['ordinaryOwnerDiagnostic'],want)
+            self.assertEqual({k:v for k,v in actual.items() if k!='ordinaryOwnerDiagnostic'},row)
+            self.assertEqual(C['validate'](actual,identity),actual)
+            self.assertNotIn('PRIVATE-',C['canon'](actual).decode())
+            self.assertFalse(any(actual[k] for k in false))
+        exact=C['record_owner_nonpass'](dict(row),[trace])
+        for change in ({'firstPhase':'private path'},{'firstPhase':'account-cleanup'},{'cleanupPhase':'material'},
+                       {'cleanupStatus':'verified'},{'cleanupPhase':None},{'reportedError':5},{'identity':'private'}):
+            with self.subTest(change=change),self.assertRaises(ValueError):
+                C['validate']({**exact,'ordinaryOwnerDiagnostic':{**expected,**change}},identity)
+        with self.assertRaises(ValueError):C['validate'](row,identity)
+        for state in ('held-source','post-owner-recheck'):
+            other={**row,'failedStage':state}
+            self.assertEqual(C['validate'](other,identity),other)
+            with self.assertRaises(ValueError):C['validate']({**other,'ordinaryOwnerDiagnostic':expected},identity)
+            with self.assertRaises(ValueError):C['record_owner_nonpass'](other,[trace])
+        with self.assertRaises(ValueError):C['record_owner_nonpass']({**row,'status':'PENDING_EXTERNAL_CALLER'},[trace])
 
 if __name__=='__main__':unittest.main()

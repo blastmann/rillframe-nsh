@@ -63,9 +63,11 @@ def validate_child(row,env,F):
     else:need(status=="KNOWN_CURRENT_OPERAND_GRAMMAR_ACCEPTED" and row["inputOptionProfile"] is None and row["inputOperandProfile"] is None)
     return row
 def expected_absent(work,target):
-    names=("nsh_platform_windows.dll","nsh_platform_windows.dll.lib","nsh_platform_windows.dll.exp","nsh_platform_windows.pdb")
+    names=("nsh_platform_windows.dll","nsh_platform_windows.dll.lib","nsh_platform_windows.dll.exp","nsh_platform_windows.lib","nsh_platform_windows.exp","nsh_platform_windows.pdb")
     roots=(target/TARGET/"release",target/TARGET/"release"/"deps")
     return [work/"desktop-link.map",work/"final-link-proxy"/"receipt.json",work/"final-link-proxy"/"product-fullpath-replay.json",*(r/n for r in roots for n in names)]
+def root_outputs_absent(work,target):
+    return all(not p.exists() and not p.is_symlink() for p in expected_absent(work,target))
 def child(env,args):
     work=require(env);need(env.get(CHILD)==str(work) and os.name=="nt" and Path.cwd()==ROOT)
     F=runpy.run_path(str(HERE/"windows-0111-final-link-proof.py"))
@@ -98,7 +100,7 @@ def child(env,args):
         for path,n,h in responses:
             item=stack.enter_context(F["held_identity"](api,path,limit=16<<20));need(item["meta"]=={"bytes":n,"sha256":h});held[str(path)]=item
         expanded,binding=S["expand_held"](args,held,str(scratch))
-        need(binding["expandedSha256"]==expanded_sha and len(expanded)<=16000 and all(not p.exists() and not p.is_symlink() for p in expected_absent(work,target)))
+        need(binding["expandedSha256"]==expanded_sha and len(expanded)<=16000 and root_outputs_absent(work,target))
         projection=classify(D,expanded)
         row={"schema":1,"scope":SCOPE,**identity(env),"graphSha256":gh["meta"]["sha256"],"compilerSha256":ch["meta"]["sha256"],"linkerSha256":lh["meta"]["sha256"],"argvSha256":binding["argvSha256"],"expandedArgumentSha256":expanded_sha,"argumentCount":len(expanded),"responseFileCount":len(responses),**projection,**dict.fromkeys(FALSE_PROOFS,False)}
         validate_child(row,env,F)
@@ -165,7 +167,7 @@ def main(env):
         code,elapsed=bounded_cargo(command(cargo,proxy,work/"desktop-link.map"),link_env,3000)
         scope.verify(work,proxy_meta)
     d=work/"final-link-proxy";child_raw=P["ordinary"](d/"argv-diagnostic-child.json",MAX_RECEIPT);child_row=validate_child(P["exact_json"](child_raw),link_env,F)
-    need(child_raw==canonical(child_row) and (d/"argv-diagnostic.intent").is_file() and not (d/"argv-diagnostic.duplicate").exists() and all(not p.exists() and not p.is_symlink() for p in expected_absent(work,target)))
+    need(child_raw==canonical(child_row) and (d/"argv-diagnostic.intent").is_file() and not (d/"argv-diagnostic.duplicate").exists() and root_outputs_absent(work,target))
     need(P["ordinary"](audit,4<<20)==raw and P["run"](["git","rev-parse","HEAD"])==head and P["run"](["git","rev-parse","HEAD^{tree}"])==tree)
     result={"schema":1,"scope":SCOPE,"child":child_row,"cargoExit":code,"cargoSeconds":elapsed,"bootstrapProxyLinked":True,"dependencyToolLinksPossible":True,"rootOutputAbsent":True,"proxyScopeRechecked":True,"graphScope":{"normal":418,"normalAndBuild":441,"registry":431,"workspace":10},"toolchainSha256":sha(canonical(stable))}
     validate_result(result,link_env,F);body=canonical(result);need(len(body)<=MAX_RECEIPT);paths["require_no_private_paths"](body,e)

@@ -68,6 +68,22 @@ class Cases(unittest.TestCase):
         for mutate in (lambda r:r.update(cargoExit=0),lambda r:r.update(rootOutputAbsent=False),lambda r:r["child"].update(productRootLinkInvoked=True),lambda r:r["child"].update(graphSha256="9"*64),lambda r:r["child"].update(rawArgumentRetention=True),lambda r:r["child"].update(argumentCount=2),lambda r:r["child"].update(rawOperand="secret"),lambda r:r["graphScope"].update(normal=1)):
             b=copy.deepcopy(row);mutate(b)
             with self.assertRaises(ValueError):A["validate_result"](b,e,F)
+ def test_exact_root_output_alternative_import_export_absence(self):
+    with tempfile.TemporaryDirectory() as temp:
+        work=pathlib.Path(temp).resolve();target=work/"cargo"
+        roots=(target/A["TARGET"]/"release",target/A["TARGET"]/"release"/"deps")
+        for p in roots:p.mkdir(parents=True,exist_ok=True)
+        self.assertTrue(A["root_outputs_absent"](work,target))
+        for parent in roots:
+            for name in ("nsh_platform_windows.lib","nsh_platform_windows.exp","nsh_platform_windows.dll.lib","nsh_platform_windows.dll.exp"):
+                path=parent/name
+                self.assertIn(path,A["expected_absent"](work,target))
+                path.write_bytes(b"unexpected")
+                self.assertFalse(A["root_outputs_absent"](work,target))
+                path.unlink()
+                self.assertTrue(A["root_outputs_absent"](work,target))
+        unrelated=roots[1]/"other-dependency.lib";unrelated.write_bytes(b"ordinary dependency")
+        self.assertTrue(A["root_outputs_absent"](work,target))
  def test_selected_root_deliberate_refusal_mocked_live_holds(self):
     with tempfile.TemporaryDirectory() as temp:
         e=env(pathlib.Path(temp).resolve());work=A["require"](e)

@@ -1,5 +1,5 @@
 """Pure source contract for the exact hosted tiny static manifest route."""
-import pathlib,runpy,unittest
+import json,pathlib,runpy,unittest
 HERE=pathlib.Path(__file__).resolve().parent
 M=runpy.run_path(str(HERE/"windows-0111-libtest-manifest-fixture.py"))
 def env():
@@ -103,6 +103,8 @@ class Contract(unittest.TestCase):
         stdout=b"fixture";stderr=b""
         q={"jobAssigned":True,"naturalDrain":False,"stdoutEof":True,"stderrEof":True,"forcedTermination":True,"rootExitCode":0,"jobActiveProcesses":1,"jobTotalProcesses":14,"failedStage":"deadline","rootIdentitySha256":"a"*64,"stdoutBytes":len(stdout),"stdoutSha256":M["sha"](stdout),"stderrBytes":0,"stderrSha256":M["sha"](stderr),"residualDiagnostic":M["residual_report"]("OBSERVED","RUSTC")}
         with self.assertRaises(ValueError):M["qualify_job"](q,stdout,stderr)
+        q["preCleanupStaticDiagnostic"]=M["precleanup_static_report"]("OBSERVED",{"classification":"absent","executable":M["row"](b"fixture")})
+        with self.assertRaises(ValueError):M["qualify_job"](q,stdout,stderr)
         with self.assertRaises(ValueError):M["residual_report"]("OBSERVED","private")
         with self.assertRaises(ValueError):M["residual_report"]("CHANGED","CARGO")
         helper=(HERE/"windows-0111-libtest-manifest-fixture.py").read_text()
@@ -111,6 +113,55 @@ class Contract(unittest.TestCase):
         self.assertLess(helper.index("qualify_job(job,stdout,stderr)"),helper.index("exe,res=parse_cargo(stdout,cwd,target)"))
         self.assertIn("openp(0x00101000,False,pid)",helper)
         self.assertNotIn("EnumProcesses",helper)
+    def test_precleanup_static_fake_observation_and_negative(self):
+        from contextlib import contextmanager
+        def scenario(auth=(True,)*5,live=(True,)*5,fail=None,late=False,kind="absent"):
+            a=iter(auth);l=iter(live);calls=[];clock=[0.0]
+            def auth_fn():calls.append("auth");return next(a)
+            def live_fn():calls.append("live");return next(l)
+            def select():
+                calls.append("select")
+                if fail=="select":raise ValueError("private")
+                return "exact-pe","exact-res"
+            @contextmanager
+            def hold(pe,res,budget,gate):
+                self.assertEqual((pe,res),("exact-pe","exact-res"))
+                calls.append("hold")
+                try:
+                    budget();gate();gate()
+                    if fail=="hold":raise OSError("private")
+                    yield b"owned static fixture"
+                    if fail=="close":raise OSError("private")
+                finally:calls.append("close")
+            def classify(b):
+                calls.append("classify")
+                if late:clock[0]=2
+                if fail=="classify":raise ValueError("private")
+                return kind
+            def guard():
+                calls.append("guard")
+                if fail=="guard":raise ValueError("private")
+            got=M["precleanup_static_observe"](clock=lambda:clock[0],deadline=1,recheck=live_fn,authenticated=auth_fn,select=select,held_read=hold,classify=classify,guard=guard)
+            self.assertIs(got["diagnosticOnly"],True);self.assertIs(got["qualificationAuthority"],False);self.assertIs(got["naturalDrain"],False)
+            self.assertNotIn("private",str(got));return got,calls
+        for kind in ("absent","default-no-common-controls","v6","unsupported"):
+            got,calls=scenario(kind=kind);self.assertEqual(got["state"],"OBSERVED")
+            self.assertEqual(got["observation"],{"classification":kind,"executable":M["row"](b"owned static fixture")})
+            self.assertLess(calls.index("classify"),calls.index("close"))
+        for kw in [dict(auth=(False,)),dict(auth=(1,)),dict(live=(False,)),dict(auth=(True,False)),dict(live=(True,False)),dict(live=(True,True,False)),dict(live=(True,True,True,True,False)),dict(auth=(True,True,True,True,False)),dict(fail="select"),dict(fail="hold"),dict(fail="classify"),dict(fail="guard"),dict(fail="close"),dict(late=True),dict(kind="private")]:
+            got,calls=scenario(**kw);self.assertEqual(got,M["precleanup_static_report"]("UNAVAILABLE"))
+            if kw.get("auth") in ((False,),(1,)) or kw.get("live") in ((False,),):self.assertNotIn("hold",calls)
+        helper=(HERE/"windows-0111-libtest-manifest-fixture.py").read_text()
+        self.assertLess(helper.index("try:residual=observe_residual"),helper.index("forced=bool(terminate(job,1))"))
+        self.assertIn('if role=="baseline":',helper)
+        self.assertIn('qualify_job(job,stdout,stderr)',helper)
+    def test_precleanup_vctip_pin_exact_prior(self):
+        p=HERE/M["VCTIP_PRIOR"];raw=p.read_bytes();current=json.loads(raw)["observations"]["toolchain"]
+        got=M["baseline_vctip_pin"](raw,current)
+        self.assertEqual(got,{"bytes":521696,"sha256":"726bdba9ae9c4de7a1085825bed6bdb6daee5d41e117059d634cecd5da0839db","signatureSha256":"6924ceb7bf428a0c0a6eb018c13f5e6010ecbfa72fa59deb9a5d7ebf9c6ac895"})
+        with self.assertRaises(ValueError):M["baseline_vctip_pin"](raw+b" ",current)
+        for key in ("toolsetVersion","locatorSha256","toolsetConfigSha256","tools"):
+            with self.subTest(key=key),self.assertRaises((ValueError,TypeError,KeyError)):M["baseline_vctip_pin"](raw,{**current,key:"other"})
     def test_python_identity(self):
         P=pathlib.Path;exe=P.cwd()/"python.exe";other=P.cwd()/"different.exe"
         meta={"bytes":104952,"sha256":"4d6f5f81a4bca11191c4c7c6b43632694d0a4ce74e068619d8fdc161d469859a"}

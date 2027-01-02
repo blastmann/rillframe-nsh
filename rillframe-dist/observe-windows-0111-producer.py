@@ -586,6 +586,11 @@ TINY_LIBTEST_MANIFEST_RESIDUAL_BASE="c09d2e1bc0ed9ad8cdb411116572aa212deffb15"
 TINY_LIBTEST_MANIFEST_RESIDUAL_TREE="0c86d942e02fa46895baba70882079bfc41c2c17"
 TINY_LIBTEST_MANIFEST_RESIDUAL_FILES={"rillframe-dist/windows-0111-libtest-manifest-fixture.py":"9cecb38cc2b12fdb9e842841559806652f169e7c4b4af6c3f6a3235433904965","rillframe-dist/test-windows-0111-libtest-manifest-fixture.py":"663a2e5c7389a406f6cc1177b14f88bdd896c02fe363a7d9a27e4cadc2f9a9f5"}
 TINY_LIBTEST_MANIFEST_RESIDUAL_PATHS=set(TINY_LIBTEST_MANIFEST_RESIDUAL_FILES)|{"rillframe-dist/observe-windows-0111-producer.py"}
+# Actual run 53293613238: root0/dual EOF, name-only VCTIP singleton, forced NONPASS.
+TINY_LIBTEST_MANIFEST_PRECLEANUP_STATIC_BASE="7ce839caed009368a4f028ccb7012f8e99058ea3"
+TINY_LIBTEST_MANIFEST_PRECLEANUP_STATIC_TREE="44be8c8366ba52192d6bed18a4f6d50477b326e9"
+TINY_LIBTEST_MANIFEST_PRECLEANUP_STATIC_FILES={"rillframe-dist/windows-0111-libtest-manifest-fixture.py":"2718b655ea4af8571382cdc5bcc30e075992e2be423d2f16bc825ad9b0ed2869","rillframe-dist/test-windows-0111-libtest-manifest-fixture.py":"cc25ca1b1a63db8e822aaad7dc7499e7dfdbbb6cf32766974572a70b06b20745"}
+TINY_LIBTEST_MANIFEST_PRECLEANUP_STATIC_PATHS=set(TINY_LIBTEST_MANIFEST_PRECLEANUP_STATIC_FILES)|{"rillframe-dist/observe-windows-0111-producer.py"}
 SOURCE_ORDINARY_MAPPING_STATIC_MANIFEST_BASE='1d65a2e40ee88919bb25ee99ffd7082b64767d10'
 SOURCE_ORDINARY_MAPPING_STATIC_MANIFEST_TREE='84a5da3df5a68acc97015c0f27eb5dcf8a4a97c8'
 SOURCE_ORDINARY_MAPPING_STATIC_MANIFEST_FILES={'rillframe-dist/test-windows-0111-ordinary-source-listing-owner.py': '96913ff5b798171755c3a8c6cbe16f96d25c609970bb7d183697304586aafd66', 'rillframe-dist/windows-0111-ordinary-source-listing-caller.py': '521fc9c93c0e6e0594ea954a19ee5eda2a0d1baad76a920e522392111e752442', 'rillframe-dist/windows-0111-ordinary-source-listing-owner.py': '36904dcd7883f9f60d2381a16cc0119e01b6c06cc297afdcbafe94b8e142ff29', 'rillframe-dist/windows-0111-source-comctl-provenance.py': '1b01de56e3ceafa4dcf54b261ba2a028eed2ae7bd3446f1842777f3375168bbf'}
@@ -980,6 +985,13 @@ def immutable_parent(head):
 def attest_commit_paths(head):
     need(type(head) is str and COMMIT.fullmatch(head),"Invalid receipt commit identity")
     parent=immutable_parent(head)
+    if parent==TINY_LIBTEST_MANIFEST_PRECLEANUP_STATIC_BASE:
+        attest_commit_paths(parent)
+        need(run(["git","rev-parse",parent+"^{tree}"])==TINY_LIBTEST_MANIFEST_PRECLEANUP_STATIC_TREE,"Exact tiny libtest pre-cleanup static predecessor")
+        need(set(run(["git","diff","--name-only",parent,head]).splitlines())==TINY_LIBTEST_MANIFEST_PRECLEANUP_STATIC_PATHS,"Exact tiny libtest pre-cleanup static paths")
+        for path,expected in TINY_LIBTEST_MANIFEST_PRECLEANUP_STATIC_FILES.items():
+            need(re.fullmatch(r"[0-9a-f]{64}",expected) is not None and digest(subprocess.check_output(["git","show",head+":"+path],cwd=ROOT,timeout=30))==expected,"Exact tiny libtest pre-cleanup static source")
+        return
     if parent==TINY_LIBTEST_MANIFEST_RESIDUAL_BASE:
         attest_commit_paths(parent)
         need(run(["git","rev-parse",parent+"^{tree}"])==TINY_LIBTEST_MANIFEST_RESIDUAL_TREE,"Exact tiny libtest residual diagnostic predecessor")
@@ -2333,7 +2345,7 @@ def attest_source_paths():
     head=run(["git","rev-parse","HEAD"])
     attest_commit_paths(head)
     parent=immutable_parent(head)
-    tiny_libtest_manifest=(parent in (TINY_LIBTEST_MANIFEST_BASE,TINY_LIBTEST_MANIFEST_SETUP_TEST_FIX_BASE,TINY_LIBTEST_MANIFEST_STEP3_TEST_FIX_BASE,TINY_LIBTEST_MANIFEST_RESIDUAL_BASE))
+    tiny_libtest_manifest=(parent in (TINY_LIBTEST_MANIFEST_BASE,TINY_LIBTEST_MANIFEST_SETUP_TEST_FIX_BASE,TINY_LIBTEST_MANIFEST_STEP3_TEST_FIX_BASE,TINY_LIBTEST_MANIFEST_RESIDUAL_BASE,TINY_LIBTEST_MANIFEST_PRECLEANUP_STATIC_BASE))
     ordinary_mapping_static_manifest=tiny_libtest_manifest or (parent==SOURCE_ORDINARY_MAPPING_STATIC_MANIFEST_BASE)
     ordinary_mapping_child_bootstrap=ordinary_mapping_static_manifest or (parent in (SOURCE_ORDINARY_MAPPING_CHILD_BOOTSTRAP_BASE,SOURCE_ORDINARY_MAPPING_FINITE_EXIT_BASE,SOURCE_ORDINARY_MAPPING_FINITE_EXIT_PIN_FIX_BASE))
     ordinary_mapping_job_diagnostic=ordinary_mapping_child_bootstrap or (parent==SOURCE_ORDINARY_MAPPING_JOB_DIAGNOSTIC_BASE)

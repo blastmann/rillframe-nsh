@@ -1,7 +1,7 @@
 """Exact hosted two-role tiny libtest compile only; no product, test or PE execution."""
 import ast, ctypes, hashlib, json, os, pathlib, re, runpy, stat, struct, subprocess, sys, time
 import xml.etree.ElementTree as ET
-from contextlib import ExitStack
+from contextlib import ExitStack, contextmanager
 from pathlib import Path
 HERE=Path(__file__).resolve().parent
 ROOT=HERE.parent
@@ -116,7 +116,39 @@ def residual_role_for_image(image,known,held_name_matches,link):
         if image==str(p):
             return role if role in RESIDUAL_ROLES and held_name_matches(p) is True else "OTHER_OWNED_IMAGE"
     return "VCTIP_NAME_ONLY_UNQUALIFIED" if image==str(link.with_name("vctip.exe")) else "OTHER_OWNED_IMAGE"
-def observe_deadline_residual(root_pid,root_birth,total,deadline,*,clock,census,open_member,member_state,read_image,image_role,close_member):
+def precleanup_static_report(state,observation=None):
+    need(type(state) is str and state in ("OBSERVED","UNAVAILABLE") and (observation is None if state=="UNAVAILABLE" else type(observation) is dict and set(observation)=={"classification","executable"}),"finite pre-cleanup static diagnostic")
+    if observation is not None:
+        r=observation["executable"]
+        need(observation["classification"] in ("absent","default-no-common-controls","v6","unsupported") and type(r) is dict and set(r)=={"bytes","sha256"} and type(r["bytes"]) is int and 0<r["bytes"]<=16<<20 and type(r["sha256"]) is str and re.fullmatch(r"[0-9a-f]{64}",r["sha256"]),"finite static classification")
+    return {"state":state,"role":"baseline","diagnosticOnly":True,"qualificationAuthority":False,"naturalDrain":False,"observation":observation}
+
+def precleanup_static_observe(*,clock,deadline,recheck,authenticated,select,held_read,classify,guard):
+    result=precleanup_static_report("UNAVAILABLE")
+    def call(fn,*args):
+        need(clock()<deadline,"static diagnostic budget")
+        value=fn(*args)
+        need(clock()<deadline,"static diagnostic budget")
+        return value
+    try:
+        need(call(authenticated) is True and call(recheck) is True,"exact held singleton")
+        call(guard)
+        pe,res=call(select)
+        def live_gate():
+            need(call(authenticated) is True and call(recheck) is True,"same held singleton")
+        live_gate()
+        with held_read(pe,res,lambda:need(clock()<deadline,"static diagnostic budget"),live_gate) as raw:
+            need(clock()<deadline and type(raw) is bytes and 0<len(raw)<=16<<20,"bounded baseline PE")
+            observation={"classification":call(classify,raw),"executable":row(raw)}
+            call(guard)
+            need(call(authenticated) is True and call(recheck) is True,"same held singleton")
+        need(clock()<deadline,"static diagnostic budget")
+        result=precleanup_static_report("OBSERVED",observation)
+    except Exception:
+        pass
+    return result
+
+def observe_deadline_residual(root_pid,root_birth,total,deadline,*,clock,census,open_member,member_state,read_image,image_role,close_member,static_observe=None):
     # A finite, cooperative read-only observation inside the existing failure
     # cleanup budget. These callbacks cannot grant natural or qualified exit.
     result=residual_report("UNAVAILABLE");handle=None
@@ -147,7 +179,16 @@ def observe_deadline_residual(root_pid,root_birth,total,deadline,*,clock,census,
             again_role=call(image_role,again) if image_text(again) else None
             second=call(census);final=call(member_state,handle,pid)
             if not exact_census(second) or second!=first or not live(final) or final!=before or again!=image or again_role!=role:result=residual_report("CHANGED")
-            else:result=residual_report("OBSERVED",role)
+            else:
+                result=residual_report("OBSERVED",role)
+                if role=="VCTIP_NAME_ONLY_UNQUALIFIED" and static_observe is not None:
+                    # Same query-only member handle is held throughout.
+                    def recheck():
+                        return (census()==first and member_state(handle,pid)==before
+                                and read_image(handle)==image and member_state(handle,pid)==before
+                                and census()==first)
+                    try:static_observe(image,recheck)
+                    except Exception:pass
     except Exception:
         result=residual_report("UNAVAILABLE")
     finally:
@@ -156,7 +197,7 @@ def observe_deadline_residual(root_pid,root_birth,total,deadline,*,clock,census,
             except Exception:result=residual_report("UNAVAILABLE")
     return result
 
-def capture_cargo(cargo,cwd,env,guard,residual_image_role):
+def capture_cargo(cargo,cwd,env,guard,residual_image_role,precleanup_static=None):
     # Exact repository-owned fixture argv; no arbitrary child or product path.
     need(os.name=="nt" and cwd.name=="nsh-platform-windows" and cwd.parent.name=="crates" and cwd.parent.parent.name=="source" and cwd.parent.parent.parent.name in ("baseline","marker"))
     role=cwd.parent.parent.parent.name;require_lineage(os.environ,os.environ.get("RF_EXPECTED_RECIPE_SHA"),os.environ.get("RF_EXPECTED_RECIPE_TREE"))
@@ -190,7 +231,7 @@ def capture_cargo(cargo,cwd,env,guard,residual_image_role):
 
     job=None;process=None;thread=None;reader=None;writer=None;errreader=None;errwriter=None;duplicates=[];assigned=False;complete=False
     deadline=time.monotonic()+timeout;raw=bytearray();errraw=bytearray();root_exit_deadline=None;cap=64*1024
-    root_pid=None;creation=None;root_exit=None;info=None;stage="setup";eof=False;erreof=False;failure=None;forced=False;post_active=None;post_total=None;residual=None
+    root_pid=None;creation=None;root_exit=None;info=None;stage="setup";eof=False;erreof=False;failure=None;forced=False;post_active=None;post_total=None;residual=None;static_diagnostic=None
     getpid=kernel.GetProcessId;getpid.argtypes=(w.HANDLE,);getpid.restype=w.DWORD
     times=kernel.GetProcessTimes;times.argtypes=(w.HANDLE,*([ctypes.POINTER(w.FILETIME)]*4));times.restype=w.BOOL
     member=kernel.IsProcessInJob;member.argtypes=(w.HANDLE,w.HANDLE,ctypes.POINTER(w.BOOL));member.restype=w.BOOL
@@ -203,7 +244,7 @@ def capture_cargo(cargo,cwd,env,guard,residual_image_role):
     def active():
         info=BasicAccounting();need(bool(query(job,1,ctypes.byref(info),ctypes.sizeof(info),None)),"owned job accounting failed")
         return info
-    def observe_residual(total,diagnostic_deadline):
+    def observe_residual(total,diagnostic_deadline,static_deadline):
         # Bind residual-only APIs lazily: unavailable observation must not
         # affect the natural path or original failure and Job cleanup.
         class BasicProcessIdList(ctypes.Structure):
@@ -211,7 +252,7 @@ def capture_cargo(cargo,cwd,env,guard,residual_image_role):
         openp=kernel.OpenProcess;openp.argtypes=(w.DWORD,w.BOOL,w.DWORD);openp.restype=w.HANDLE
         image=kernel.QueryFullProcessImageNameW;image.argtypes=(w.HANDLE,w.DWORD,w.LPWSTR,ctypes.POINTER(w.DWORD));image.restype=w.BOOL
         def native_budget():
-            need(time.monotonic()<diagnostic_deadline,"residual diagnostic budget")
+            need(time.monotonic()<static_deadline,"residual diagnostic budget")
         def census():
             native_budget();counts=active();native_budget();listed=BasicProcessIdList();returned=w.DWORD()
             if not query(job,3,ctypes.byref(listed),ctypes.sizeof(listed),ctypes.byref(returned)):return None
@@ -237,7 +278,10 @@ def capture_cargo(cargo,cwd,env,guard,residual_image_role):
             native_budget();buf=ctypes.create_unicode_buffer(32768);size=w.DWORD(len(buf))
             if not image(handle,0,buf,ctypes.byref(size)) or not 0<size.value<len(buf) or len(buf.value)!=size.value:return None
             return buf.value
-        return observe_deadline_residual(root_pid,creation,total,diagnostic_deadline,clock=time.monotonic,census=census,open_member=open_member,member_state=member_state,read_image=read_image,image_role=residual_image_role,close_member=close)
+        def observe_static(image,recheck):
+            nonlocal static_diagnostic
+            static_diagnostic=precleanup_static(image,recheck,bytes(raw),static_deadline)
+        return observe_deadline_residual(root_pid,creation,total,diagnostic_deadline,clock=time.monotonic,census=census,open_member=open_member,member_state=member_state,read_image=read_image,image_role=residual_image_role,close_member=close,static_observe=observe_static if precleanup_static is not None else None)
     try:
         stage="job-create";job=create(None,None);need(bool(job),"cannot create owned native job")
         limits=ExtendedLimits();limits.BasicLimitInformation.LimitFlags=0x2000 # KILL_ON_JOB_CLOSE
@@ -308,7 +352,10 @@ def capture_cargo(cargo,cwd,env,guard,residual_image_role):
                 cleanup_end=None
                 if info is not None and residual_eligible(failure,assigned,root_exit,eof,erreof,int(info.TotalProcesses),int(info.ActiveProcesses)):
                     started=time.monotonic();cleanup_end=started+5
-                    try:residual=observe_residual(int(info.TotalProcesses),min(cleanup_end,started+.25))
+                    # Optional evidence consumes at most one cooperative second
+                    # of original 5s cleanup; no grace or changed exit policy.
+                    if precleanup_static is not None:static_diagnostic=precleanup_static_report("UNAVAILABLE")
+                    try:residual=observe_residual(int(info.TotalProcesses),min(cleanup_end,started+.25),min(cleanup_end,started+(1 if precleanup_static is not None else .25)))
                     except Exception:residual=residual_report("UNAVAILABLE")
                 forced=bool(terminate(job,1))
                 end=time.monotonic()+5 if cleanup_end is None else cleanup_end
@@ -329,7 +376,18 @@ def capture_cargo(cargo,cwd,env,guard,residual_image_role):
     # never published by this function. No process identifiers are exported.
     status={"rootExitCode":root_exit,"rootIdentitySha256":None if root_pid is None or creation is None else hashlib.sha256(f"{root_pid}:{creation}".encode("ascii")).hexdigest(),"jobAssigned":assigned,"jobTotalProcesses":None if info is None else int(info.TotalProcesses),"jobActiveProcesses":None if info is None else int(info.ActiveProcesses),"stdoutEof":eof,"stderrEof":erreof,"naturalDrain":complete,"forcedTermination":forced,"postCleanupActiveProcesses":post_active,"postCleanupTotalProcesses":post_total,"failedStage":failure,"stdoutBytes":len(raw),"stdoutSha256":hashlib.sha256(raw).hexdigest(),"stderrBytes":len(errraw),"stderrSha256":hashlib.sha256(errraw).hexdigest()}
     if residual is not None:status["residualDiagnostic"]=residual
+    if static_diagnostic is not None:
+        status["preCleanupStaticDiagnostic"]=static_diagnostic if residual==residual_report("OBSERVED","VCTIP_NAME_ONLY_UNQUALIFIED") else precleanup_static_report("UNAVAILABLE")
     return status,bytes(raw),bytes(errraw)
+
+VCTIP_PRIOR="windows-0111-tiny-fullpath-actual-pass-52907964478.json"
+VCTIP_PRIOR_SHA="6e01f7828774fde461a1aa62b6d053e4b15a71ff807d09084a4d5bfba9f88a09"
+def baseline_vctip_pin(raw,current):
+    need(type(raw) is bytes and sha(raw)==VCTIP_PRIOR_SHA,"exact prior metadata")
+    prior=strict_json(raw);o=prior["observations"];tc=o["toolchain"];v=o["residualToolCandidate"]
+    need(prior["runId"]==52907964478 and v["basename"]=="vctip.exe" and o["commands"]["link"]["controlledAuxiliaryDrain"] is True and o["commands"]["link"]["jobObservation"]["allLifetimeMembersObserved"] is not True,"prior metadata only")
+    need(all(current[k]==tc[k] for k in ("toolsetVersion","locatorSha256","toolsetConfigSha256")) and current["tools"]["link.exe"]==tc["tools"]["link.exe"],"same actual toolchain")
+    return {"bytes":v["size"],"sha256":v["sha256"],"signatureSha256":v["signatureSha256"]}
 
 def current_python_image():
     # This is the running process's actual loaded executable, not PATH/argv.
@@ -434,7 +492,64 @@ def main(env):
                 for n in ("profile","local","roaming","temp","cargo-home"):(scope/n).mkdir(exist_ok=False)
                 child=role_environment(scope,role,cargo,rustc,link,vc_lib,sdk,system)
                 result["failedStage"]=role+"-compile";guard()
-                job,stdout,stderr=capture_cargo(cargo,cwd,child,guard,residual_image_role)
+                # Baseline only, never an authority or control over the Job.
+                # Optional prehold failure retains original natural/forced path.
+                auxiliary=ExitStack();precleanup=None
+                if role=="baseline":
+                    try:
+                        prior=HERE/VCTIP_PRIOR
+                        prior_rows=tracked_exact(O,head,tree,[prior])
+                        prior_hold=auxiliary.enter_context(F["held_identity"](api,prior,limit=256<<10))
+                        raw_prior=regular(prior,256<<10)
+                        need(prior_hold["meta"]==row(raw_prior)==prior_rows[prior.relative_to(ROOT).as_posix()])
+                        pin=baseline_vctip_pin(raw_prior,tc)
+                        vctip=F["canonical"](link.with_name("vctip.exe"))
+                        need(vctip==link.with_name("vctip.exe") and vctip.stat().st_nlink==1)
+                        auxiliary.enter_context(F["held_parents"](api,[vctip]))
+                        vh=auxiliary.enter_context(F["held_identity"](api,vctip,limit=pin["bytes"]))
+                        vn=F["named_id"](vctip)
+                        need(vh["meta"]=={"bytes":pin["bytes"],"sha256":pin["sha256"]})
+                        vi=S["FILE_INFO"](ctypes.sizeof(S["FILE_INFO"]),str(vctip),vh["handle"],None)
+                        vs=H["signature_projection"](trust.verify(1,vi))
+                        need(H["coherent_signature"](vs) and sha(canon(vs))==pin["signatureSha256"])
+                        def authenticated(image):
+                            return (image==str(vctip) and F["named_id"](vctip)==vn
+                                    and api.file_identity(vh["handle"],False)==vh["identity"]
+                                    and vctip.stat().st_nlink==1)
+                        @contextmanager
+                        def held_read(exe,res,budget,live_gate):
+                            # Only exact Cargo-selected private paths. Hold both
+                            # parents and the PE with no write/delete sharing until
+                            # after parsing and final same-member recheck.
+                            budget()
+                            with F["held_parents"](api,[exe,res]),ExitStack() as output:
+                                budget()
+                                need(not os.path.lexists(str(res)) and exe.stat().st_nlink==1)
+                                h=output.enter_context(F["held_identity"](api,exe,limit=16<<20))
+                                n=F["named_id"](exe)
+                                budget();parts=[]
+                                for chunk in h["chunks"]():budget();parts.append(chunk)
+                                pe=b"".join(parts)
+                                def check():
+                                    budget()
+                                    need(row(pe)==h["meta"] and F["named_id"](exe)==n and api.file_identity(h["handle"],False)==h["identity"] and exe.stat().st_nlink==1 and not os.path.lexists(str(res)))
+                                check()
+                                yield pe
+                                check()
+                            budget()
+                        def precleanup(image,recheck,raw,deadline):
+                            return precleanup_static_observe(clock=time.monotonic,deadline=deadline,recheck=recheck,authenticated=lambda:authenticated(image),select=lambda:parse_cargo(raw,cwd,target),held_read=held_read,classify=parser["classify_manifest"],guard=guard)
+                    except Exception:
+                        precleanup=None
+                        try:auxiliary.close()
+                        except Exception:pass
+                job=None
+                try:
+                    job,stdout,stderr=capture_cargo(cargo,cwd,child,guard,residual_image_role,precleanup)
+                finally:
+                    try:auxiliary.close()
+                    except Exception:
+                        if job is not None and "preCleanupStaticDiagnostic" in job:job["preCleanupStaticDiagnostic"]=precleanup_static_report("UNAVAILABLE")
                 result["cases"].append({"role":role,"job":job,"pe":None})
                 qualify_job(job,stdout,stderr)
                 result["failedStage"]=role+"-static";exe,res=parse_cargo(stdout,cwd,target)

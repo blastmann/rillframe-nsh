@@ -70,7 +70,7 @@ class Tests(unittest.TestCase):
         run=block.split('        run: |',1)[1]
         self.assertEqual([line.strip() for line in run.splitlines() if line.strip()],[
             "if ($env:RF_SOURCE_ORDINARY_MAPPING_ONLY_0111 -eq 'true') {",
-            'python -I -S -B rillframe-dist/observe-windows-0111-producer.py',
+            "python -I -S -B -c \"import runpy; runpy.run_path('rillframe-dist/observe-windows-0111-producer.py')['main']()\"",
             '} else {','python -B rillframe-dist/observe-windows-0111-producer.py','}','exit $LASTEXITCODE'])
         # Extract the existing exact interpreter flag predicate, and exercise
         # the real Python flags with both workflow commands. Never invoke
@@ -91,10 +91,44 @@ class Tests(unittest.TestCase):
         # No module is invoked as __main__. Check the real source-load boundary
         # under isolated no-site mode without executing any test body or native code.
         for line,expected in ((run.splitlines()[2],True),(run.splitlines()[4],False)):
-            options=line.strip().split()[1:-1]
+            command=line.strip()
+            options=(command.split(' -c ',1)[0] if expected else command.rsplit(' ',1)[0]).split()[1:]
             probe='import sys,json,pathlib,runpy; print(json.dumps([bool('+predicate+'), [callable(runpy.run_path(str(pathlib.Path('+repr(str(BASE))+')/n))[f]) for n,f in '+repr(import_commands)+'.items()]]))'
             actual=json.loads(subprocess.check_output([sys.executable,*options,'-c',probe],timeout=60))
             self.assertEqual(actual,[expected,[True]*len(import_commands)])
+
+        # The producer is already in the separately pinned source inventory.
+        # Do not widen the existing runtime's child/caller exclusion lists.
+        producer=BASE/'observe-windows-0111-producer.py'
+        caller=runpy.run_path(str(BASE/'windows-0111-standard-user-caller.py'))
+        self.assertIn(producer.name,caller['DYNAMIC_SOURCE_NAMES'])
+        nodes=ast.parse(producer.read_text(encoding='utf-8')).body
+        guard=nodes[-1]
+        self.assertEqual(ast.dump(guard),ast.dump(ast.parse('if __name__ == "__main__":\n    main()').body[0]))
+        self.assertFalse(any(isinstance(n,ast.Attribute) and isinstance(n.value,ast.Name) and n.value.id=='sys' and n.attr in ('argv','modules') for n in ast.walk(ast.Module(body=nodes,type_ignores=[]))))
+        # Real isolated subprocesses, exact existing stdlib inventory source
+        # and a synthetic entry. No product/owner/account/Cargo/native call.
+        import tempfile
+        runtime=(BASE/'windows-0111-standard-user-runtime.py').read_text()
+        functions='\n\n'.join(ast.get_source_segment(runtime,n) for n in ast.parse(runtime).body if isinstance(n,ast.FunctionDef) and n.name in ('safe_relative','stdlib_relative','imported_stdlib'))
+        with tempfile.TemporaryDirectory() as scratch:
+            fixture=Path(scratch)/producer.name
+            fixture.write_text(
+                "from pathlib import Path,PurePosixPath\nimport sys,json,re\n"
+                "HERE=Path(__file__).resolve().parent\nREQUIRED_STARTUP=('Lib/os.py',)\nMAX_ROWS=512\n"
+                "U={'canonical':lambda path:Path(path)}\n"
+                "def need(ok):\n    if not ok:raise ValueError('synthetic inventory rejection')\n"
+                +functions+"\n"
+                "def main():\n"
+                "    main_module=sys.modules['__main__'];accepted=True\n"
+                "    try:imported_stdlib(HERE/'synthetic-python',{'__main__':main_module},native_layout=True)\n"
+                "    except ValueError:accepted=False\n"
+                "    print(json.dumps([accepted,hasattr(main_module,'__file__'),__name__,Path(__file__).resolve().parent==HERE,sys.argv[0]=='-c']))\n"
+                "if __name__=='__main__':main()\n",encoding='utf-8')
+            direct=json.loads(subprocess.check_output([sys.executable,'-I','-S','-B',str(fixture)],timeout=10))
+            wrapped=json.loads(subprocess.check_output([sys.executable,'-I','-S','-B','-c','import runpy; runpy.run_path('+repr(str(fixture))+')['+"'main'"+']()'],timeout=10))
+            self.assertEqual(direct,[False,True,'__main__',True,False])
+            self.assertEqual(wrapped,[True,False,'<run_path>',True,True])
 
     def test_finite_nonpass_claim_no_authority(self):
         identity={'runId':1,'recipeHeadSha':'a'*40,'recipeTree':'b'*40,'runAttempt':1};false=('externalCallerVerified','runtimeTrustAuthorized','testBodiesExecuted','testExecutionAuthorized','nativeProductAuthorized','candidateDllLoaded','foreignExecuted','releaseAuthorized')
@@ -108,6 +142,23 @@ class Tests(unittest.TestCase):
         self.assertNotIn('actual',row)
 
 
+    def test_material_diagnostic_projection_is_bounded_and_typed(self):
+        stage=load('standard-user-stage');runtime=load('standard-user-runtime')
+        row=runtime['material_trace']('module-signature',1,cpwl=True)
+        row['expectedSha256']='a'*64;row['observedSha256']='b'*64
+        trace=stage['LifecycleTrace']();trace.begin('material');trace.capture(runtime['MaterialDiagnosticFailure'](row))
+        actual=C['project_owner_failure']([trace]);expected={'stage':'module-signature','rowKind':'module','rowIndex':1,'stdlibHoldStage':None}
+        self.assertEqual(actual,{'firstPhase':'material','cleanupPhase':None,'cleanupStatus':'unknown','material':expected})
+        C['validate_owner_diagnostic'](actual)
+        self.assertNotIn('expectedSha256',C['canon'](actual).decode())
+        for change in ({'stage':'private path'},{'rowKind':'stdlib'},{'rowIndex':True},{'rowIndex':-1},{'rowIndex':79},{'stdlibHoldStage':'close'},{'reportedError':5}):
+            with self.subTest(change=change),self.assertRaises(ValueError):C['validate_owner_diagnostic']({**actual,'material':{**expected,**change}})
+        with self.assertRaises(ValueError):C['validate_owner_diagnostic']({**actual,'firstPhase':'profile'})
+        trace.material={**row,'rowIndex':True}
+        self.assertIsNone(C['project_owner_failure']([trace])['material'])
+        trace.material=runtime['material_trace']('stdlib-inventory',cpwl=True)
+        self.assertEqual(C['project_owner_failure']([trace])['material'],{'stage':'stdlib-inventory','rowKind':None,'rowIndex':None,'stdlibHoldStage':None})
+
     def test_owner_diagnostic_finite_projection_only(self):
         stage=load('standard-user-stage')
         self.assertEqual(C['TRACE_PHASES'],frozenset(stage['LIFECYCLE_PHASES']))
@@ -118,9 +169,9 @@ class Tests(unittest.TestCase):
         trace=stage['LifecycleTrace']()
         trace.begin('material');trace.capture(ValueError('PRIVATE-EXCEPTION-MARKER'))
         trace.begin('runtime-remove-file',3);trace.api_error(5);trace.capture(OSError('PRIVATE-CLEANUP-MARKER'),cleanup=True)
-        expected={'firstPhase':'material','cleanupPhase':'runtime-remove-file','cleanupStatus':'failure-observed'}
-        for traces,want in (([],{'firstPhase':None,'cleanupPhase':None,'cleanupStatus':'unknown'}),
-                            ([trace],expected),([trace,trace],{'firstPhase':None,'cleanupPhase':None,'cleanupStatus':'unknown'})):
+        expected={'firstPhase':'material','cleanupPhase':'runtime-remove-file','cleanupStatus':'failure-observed','material':None}
+        for traces,want in (([],{'firstPhase':None,'cleanupPhase':None,'cleanupStatus':'unknown','material':None}),
+                            ([trace],expected),([trace,trace],{'firstPhase':None,'cleanupPhase':None,'cleanupStatus':'unknown','material':None})):
             actual=C['record_owner_nonpass'](dict(row),traces)
             self.assertEqual(actual['ordinaryOwnerDiagnostic'],want)
             self.assertEqual({k:v for k,v in actual.items() if k!='ordinaryOwnerDiagnostic'},row)

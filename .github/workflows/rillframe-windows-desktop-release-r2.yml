@@ -447,7 +447,7 @@ jobs:
           RF_STANDARD_LAYOUT_RECEIPT_SHA: ${{ steps.native_layout.outputs.layout_receipt_sha }}
         run: |
           if ($env:RF_SOURCE_ORDINARY_MAPPING_ONLY_0111 -eq 'true') {
-            python -I -S -B rillframe-dist/observe-windows-0111-producer.py
+            python -I -S -B -c "import runpy; runpy.run_path('rillframe-dist/observe-windows-0111-producer.py')['main']()"
           } else {
             python -B rillframe-dist/observe-windows-0111-producer.py
           }

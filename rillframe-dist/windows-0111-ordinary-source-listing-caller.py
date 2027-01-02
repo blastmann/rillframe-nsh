@@ -74,15 +74,32 @@ def project_owner_failure(trace_observation):
     first=phase(getattr(trace,'first',None),TRACE_PHASES-TRACE_CLEANUP_PHASES)
     cleanup=phase(getattr(trace,'cleanup',None),TRACE_CLEANUP_PHASES)
     # Absence of recorded failure never claims cleanup completed.
-    return {'firstPhase':first,'cleanupPhase':cleanup,'cleanupStatus':'failure-observed' if cleanup else 'unknown'}
+    material=None
+    raw=getattr(trace,'material',None)
+    if first=='material' and type(raw) is dict:
+        try:
+            R=load('standard-user-runtime');R['validate_material_diagnostic'](raw)
+            need(raw['schema']==3 and raw['stage']!='runtime-cleanup')
+            material={k:raw[k] for k in ('stage','rowKind','rowIndex','stdlibHoldStage')}
+        except (ValueError,KeyError,TypeError):
+            pass  # Preserve the original failure without unqualified finer evidence.
+    return {'firstPhase':first,'cleanupPhase':cleanup,'cleanupStatus':'failure-observed' if cleanup else 'unknown','material':material}
 
 
 def validate_owner_diagnostic(value):
-    need(type(value) is dict and set(value)=={'firstPhase','cleanupPhase','cleanupStatus'})
+    need(type(value) is dict and set(value)=={'firstPhase','cleanupPhase','cleanupStatus','material'})
     first=value['firstPhase'];cleanup=value['cleanupPhase']
     need(first is None or type(first) is str and first in TRACE_PHASES-TRACE_CLEANUP_PHASES)
     need(cleanup is None or type(cleanup) is str and cleanup in TRACE_CLEANUP_PHASES)
     need(value['cleanupStatus']==('failure-observed' if cleanup else 'unknown'))
+    m=value['material']
+    if m is not None:
+        need(first=='material' and type(m) is dict and set(m)=={'stage','rowKind','rowIndex','stdlibHoldStage'})
+        R=load('standard-user-runtime');stages=R['MATERIAL_STAGES'];limits=R['MATERIAL_LIMITS']
+        stage=m['stage'];kind=m['rowKind'];i=m['rowIndex'];hold=m['stdlibHoldStage']
+        need(type(stage) is str and stage in stages and stage!='runtime-cleanup' and kind==stages[stage])
+        need(i is None if kind is None else type(i) is int and 0<=i<=limits[kind]-1+(1 if kind in ('module','held') else 0))
+        need(hold is None or stage=='stdlib-hold' and type(hold) is str and hold in ('path','open','canonical','identity','hash','rehash','close'))
 
 
 def record_owner_nonpass(row,trace_observation):

@@ -574,6 +574,12 @@ TINY_LIBTEST_MANIFEST_SETUP_TEST_FIX_BASE="d489be602b109ff94c2a424910e4c84cd00ed
 TINY_LIBTEST_MANIFEST_SETUP_TEST_FIX_TREE="d35dd522c2fc9b2071dd985c6af1275cd6327090"
 TINY_LIBTEST_MANIFEST_SETUP_TEST_FIX_FILES={"rillframe-dist/test-product-managed-probe.py":"8c3b9cc19afa095dacc6f25c9d3e0b944679a1bcac434f9eac401f2bb939fb90"}
 TINY_LIBTEST_MANIFEST_SETUP_TEST_FIX_PATHS=set(TINY_LIBTEST_MANIFEST_SETUP_TEST_FIX_FILES)|{"rillframe-dist/observe-windows-0111-producer.py"}
+
+# Actual run 53288389321 stopped at a stale complete source-test count; no fixture ran.
+TINY_LIBTEST_MANIFEST_STEP3_TEST_FIX_BASE="2bf6d2fd8535e829a8ae97a74c3cfa05fe1b31f3"
+TINY_LIBTEST_MANIFEST_STEP3_TEST_FIX_TREE="a58b389dcce1c05174c217ffe4057d4e8529e70e"
+TINY_LIBTEST_MANIFEST_STEP3_TEST_FIX_FILES={"rillframe-dist/test-source-first-git-core.py":"3ceb42643fd87357bbf27cba2a2e2947e4d0f54f1ace86f6aa786867cffb3ef9","rillframe-dist/test-windows-0111-standard-user-policy.py":"db4cbb6e4bdf9d5caa55602b0f8409409efd47f0591679cdf04b61892ab0b969"}
+TINY_LIBTEST_MANIFEST_STEP3_TEST_FIX_PATHS=set(TINY_LIBTEST_MANIFEST_STEP3_TEST_FIX_FILES)|{"rillframe-dist/observe-windows-0111-producer.py"}
 SOURCE_ORDINARY_MAPPING_STATIC_MANIFEST_BASE='1d65a2e40ee88919bb25ee99ffd7082b64767d10'
 SOURCE_ORDINARY_MAPPING_STATIC_MANIFEST_TREE='84a5da3df5a68acc97015c0f27eb5dcf8a4a97c8'
 SOURCE_ORDINARY_MAPPING_STATIC_MANIFEST_FILES={'rillframe-dist/test-windows-0111-ordinary-source-listing-owner.py': '96913ff5b798171755c3a8c6cbe16f96d25c609970bb7d183697304586aafd66', 'rillframe-dist/windows-0111-ordinary-source-listing-caller.py': '521fc9c93c0e6e0594ea954a19ee5eda2a0d1baad76a920e522392111e752442', 'rillframe-dist/windows-0111-ordinary-source-listing-owner.py': '36904dcd7883f9f60d2381a16cc0119e01b6c06cc297afdcbafe94b8e142ff29', 'rillframe-dist/windows-0111-source-comctl-provenance.py': '1b01de56e3ceafa4dcf54b261ba2a028eed2ae7bd3446f1842777f3375168bbf'}
@@ -968,6 +974,13 @@ def immutable_parent(head):
 def attest_commit_paths(head):
     need(type(head) is str and COMMIT.fullmatch(head),"Invalid receipt commit identity")
     parent=immutable_parent(head)
+    if parent==TINY_LIBTEST_MANIFEST_STEP3_TEST_FIX_BASE:
+        attest_commit_paths(parent)
+        need(run(["git","rev-parse",parent+"^{tree}"])==TINY_LIBTEST_MANIFEST_STEP3_TEST_FIX_TREE,"Exact tiny libtest step3-test correction predecessor")
+        need(set(run(["git","diff","--name-only",parent,head]).splitlines())==TINY_LIBTEST_MANIFEST_STEP3_TEST_FIX_PATHS,"Exact tiny libtest step3-test correction paths")
+        for path,expected in TINY_LIBTEST_MANIFEST_STEP3_TEST_FIX_FILES.items():
+            need(re.fullmatch(r"[0-9a-f]{64}",expected) is not None and digest(subprocess.check_output(["git","show",head+":"+path],cwd=ROOT,timeout=30))==expected,"Exact tiny libtest step3-test correction source")
+        return
     if parent==TINY_LIBTEST_MANIFEST_SETUP_TEST_FIX_BASE:
         attest_commit_paths(parent)
         need(run(["git","rev-parse",parent+"^{tree}"])==TINY_LIBTEST_MANIFEST_SETUP_TEST_FIX_TREE,"Exact tiny libtest setup-test correction predecessor")
@@ -2307,7 +2320,7 @@ def attest_source_paths():
     head=run(["git","rev-parse","HEAD"])
     attest_commit_paths(head)
     parent=immutable_parent(head)
-    tiny_libtest_manifest=(parent in (TINY_LIBTEST_MANIFEST_BASE,TINY_LIBTEST_MANIFEST_SETUP_TEST_FIX_BASE))
+    tiny_libtest_manifest=(parent in (TINY_LIBTEST_MANIFEST_BASE,TINY_LIBTEST_MANIFEST_SETUP_TEST_FIX_BASE,TINY_LIBTEST_MANIFEST_STEP3_TEST_FIX_BASE))
     ordinary_mapping_static_manifest=tiny_libtest_manifest or (parent==SOURCE_ORDINARY_MAPPING_STATIC_MANIFEST_BASE)
     ordinary_mapping_child_bootstrap=ordinary_mapping_static_manifest or (parent in (SOURCE_ORDINARY_MAPPING_CHILD_BOOTSTRAP_BASE,SOURCE_ORDINARY_MAPPING_FINITE_EXIT_BASE,SOURCE_ORDINARY_MAPPING_FINITE_EXIT_PIN_FIX_BASE))
     ordinary_mapping_job_diagnostic=ordinary_mapping_child_bootstrap or (parent==SOURCE_ORDINARY_MAPPING_JOB_DIAGNOSTIC_BASE)

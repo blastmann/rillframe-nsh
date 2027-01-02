@@ -611,6 +611,7 @@ class Producer(unittest.TestCase):
             "Separate exact cheap product managed linker probe":5,
             "Exact no-dependency Cargo root linker environment probe only":5,
             "Exact tiny two-link debug PDB fixture only":5,
+            "Exact two tiny unit-lib manifest static fixture only":5,
             "Exact locked product root argv diagnostic only":75,
             "Separate harmless CPWL standard-user preflight":8,
             "Separate current CPWL native-layout preflight":25,
@@ -651,7 +652,9 @@ class Producer(unittest.TestCase):
         self.assertNotIn("nsh_platform_windows.dll", workflow)
         for name in M["EVIDENCE_NAMES"] | {"SHA256SUMS"}:
             self.assertIn("/evidence/" + name, workflow)
-        self.assertEqual(workflow.count("actions/upload-artifact@"), 21)
+        self.assertEqual(workflow.count("actions/upload-artifact@"), 22)
+        self.assertEqual(workflow.count("/nsh-0111-libtest-manifest-${{ github.run_id }}/libtest-manifest.json"),1)
+        self.assertNotIn("/nsh-0111-libtest-manifest-/**",workflow)
         self.assertEqual(workflow.count("/nsh-0111-product-argv-${{ github.run_id }}/probe.json"),1)
         self.assertNotIn("/nsh-0111-product-argv-/**",workflow)
         product_argv=workflow.split("      - name: Exact locked product root argv diagnostic only",1)[1].split("      - name: Observe locked graph",1)[0]

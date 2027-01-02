@@ -7,6 +7,9 @@ HERE=Path(__file__).resolve().parent
 ROOT=HERE.parent
 MODE="RF_PRODUCT_MANAGED_LINK_PROBE_0111"
 ROLE="libtest-manifest"
+MARKER_OBSERVATION_ROLE="libtest-manifest-marker-observation"
+BASELINE_RECEIPT="windows-0111-libtest-manifest-baseline-static-53297176923.json"
+BASELINE_RECEIPT_PIN={"bytes":3905,"sha256":"fb512f48486404735013a35f073f06ff89955c6686c664d216f147474f04ef68"}
 MARKER="RF_NSH_SOURCE_LIBTEST_MANIFEST_V1"
 VALUE="source-libtest-only-v1"
 FALSE_ROLES=("RF_PRODUCT_FULLPATH_REPLAY_0111","RF_STANDARD_USER_NATIVE_0111","RF_NATIVE_0111","RF_NATIVE_HOST_0111","RF_NATIVE_BASELINE_0111","RF_STANDARD_USER_PREFLIGHT_0111","RF_STANDARD_USER_CPWL_0111","RF_LINK_FORMAT_FIXTURE_0111","RF_COMPOSITE_LAYOUT_PROBE_0111","RF_STANDARD_USER_LOCALE_LOADER_PROBE_0111","RF_SOURCE_COMPILE_DIAGNOSTIC_0111","RF_SOURCE_LISTING_ONLY_0111","RF_SOURCE_MAPPING_ONLY_0111","RF_SOURCE_ORDINARY_MAPPING_ONLY_0111","RF_FULL_NATIVE_REQUEST_0111")
@@ -38,10 +41,28 @@ def regular(p,cap):
 def put(p,b):
     with p.open("xb") as f:f.write(b);f.flush();os.fsync(f.fileno())
 def require_mode(env):
-    need(env.get(MODE)==ROLE and all(env.get(k,"false")=="false" for k in FALSE_ROLES),"exact exclusive role")
+    need(env.get(MODE) in (ROLE,MARKER_OBSERVATION_ROLE) and all(env.get(k,"false")=="false" for k in FALSE_ROLES),"exact exclusive tiny role")
     need(all(env.get(k)==v for k,v in {"GITHUB_ACTIONS":"true","RUNNER_ENVIRONMENT":"github-hosted","RUNNER_OS":"Windows","GITHUB_REPOSITORY":"blastmann/rillframe-nsh","GITHUB_REF":"refs/heads/dot/windows-0111-notice-candidate-intake","GITHUB_EVENT_NAME":"workflow_dispatch","GITHUB_RUN_ATTEMPT":"1","GITHUB_WORKFLOW_REF":"blastmann/rillframe-nsh/.github/workflows/rillframe-windows-desktop-release-r2.yml@refs/heads/dot/windows-0111-notice-candidate-intake"}.items()),"exact hosted identity")
     need("RF_PRODUCT_LINK_JOB_POLICY_JSON" not in env and not any(k.casefold()==MARKER.casefold() for k in env),"no caller policy/marker")
     need(re.fullmatch(r"[1-9][0-9]{0,18}",env.get("GITHUB_RUN_ID","")) and re.fullmatch(r"[0-9a-f]{40}",env.get("RF_EXPECTED_RECIPE_SHA","")) and re.fullmatch(r"[0-9a-f]{40}",env.get("RF_EXPECTED_RECIPE_TREE","")) and env.get("GITHUB_SHA")==env.get("RF_EXPECTED_RECIPE_SHA"),"exact reviewed head/tree")
+def selected_roles(env):
+    require_mode(env)
+    return ("marker",) if env[MODE]==MARKER_OBSERVATION_ROLE else ("baseline","marker")
+
+def require_marker_prehold(callback,authenticated):
+    need(callable(callback) and callable(authenticated) and authenticated() is True,"marker-only requires exact pre-held authenticated VCTIP")
+
+def baseline_marker_basis(raw,current_run):
+    need(type(raw) is bytes and row(raw)==BASELINE_RECEIPT_PIN,"exact original baseline NONPASS receipt")
+    x=strict_json(raw)
+    need(raw==canon(x) and x["schema"]==1 and x["scope"]=="TINY_HOSTED_LIBTEST_MANIFEST_STATIC_ONLY" and x["repository"]=="blastmann/rillframe-nsh" and x["workflowPath"]==".github/workflows/rillframe-windows-desktop-release-r2.yml" and x["recipeRef"]=="refs/heads/dot/windows-0111-notice-candidate-intake","exact historical observation identity")
+    need(type(current_run) is int and current_run>0 and current_run!=53297176923 and x["runId"]==53297176923 and x["runAttempt"]==1 and x["recipeHeadSha"]=="00b9061a8c59a87766a9a9ecd7699f320b6f2df7" and x["recipeTree"]=="cfc8f8d00e1736a384e2b4996db2c0bafa510582" and x["lineage"]=={"head":x["recipeHeadSha"],"tree":x["recipeTree"],"runId":x["runId"],"reviewedRecipeStep":True},"distinct independently reviewed baseline")
+    need(x["status"]=="NONPASS" and x["failedStage"]=="baseline-compile" and all(x[k] is False for k in ("testBodiesExecuted","fixtureExecuted","candidateLoaded","releaseAuthorized","production")) and type(x["cases"]) is list and len(x["cases"])==1,"no historical authority or marker")
+    c=x["cases"][0];j=c["job"]
+    need(c["role"]=="baseline" and c["pe"] is None and j["failedStage"]=="deadline" and j["jobAssigned"] is j["stdoutEof"] is j["stderrEof"] is j["forcedTermination"] is True and j["naturalDrain"] is False and all(type(j[k]) is int and j[k]==v for k,v in {"rootExitCode":0,"jobTotalProcesses":14,"jobActiveProcesses":1,"postCleanupActiveProcesses":0,"postCleanupTotalProcesses":14}.items()),"exact prior failed Job and owned cleanup")
+    need(j["residualDiagnostic"]==residual_report("OBSERVED","VCTIP_NAME_ONLY_UNQUALIFIED") and j["preCleanupStaticDiagnostic"]==precleanup_static_report("OBSERVED",{"classification":"absent","executable":{"bytes":714752,"sha256":"ea8336da24fa7a0566e56bf954566d2c35bdb6a690364136cbf477cdc09d9e62"}}),"exact authenticated baseline diagnostic")
+    return x
+
 def require_lineage(env,head,tree):
     require_mode(env)
     need(env.get("RF_LIBTEST_LINEAGE_READY")=="true" and env.get("RF_LIBTEST_LINEAGE_HEAD")==head==env["RF_EXPECTED_RECIPE_SHA"] and env.get("RF_LIBTEST_LINEAGE_TREE")==tree==env["RF_EXPECTED_RECIPE_TREE"] and env.get("RF_LIBTEST_LINEAGE_RUN_ID")==env["GITHUB_RUN_ID"],"same-run preceding exact lineage step")
@@ -116,15 +137,28 @@ def residual_role_for_image(image,known,held_name_matches,link):
         if image==str(p):
             return role if role in RESIDUAL_ROLES and held_name_matches(p) is True else "OTHER_OWNED_IMAGE"
     return "VCTIP_NAME_ONLY_UNQUALIFIED" if image==str(link.with_name("vctip.exe")) else "OTHER_OWNED_IMAGE"
-def precleanup_static_report(state,observation=None):
-    need(type(state) is str and state in ("OBSERVED","UNAVAILABLE") and (observation is None if state=="UNAVAILABLE" else type(observation) is dict and set(observation)=={"classification","executable"}),"finite pre-cleanup static diagnostic")
+def precleanup_static_report(state,observation=None,*,role="baseline"):
+    fields={"classification","executable"} if role=="baseline" else {"classification","executable","resource","embedded","language","exactManifest"}
+    need(role in ("baseline","marker") and type(state) is str and state in ("OBSERVED","UNAVAILABLE") and (observation is None if state=="UNAVAILABLE" else type(observation) is dict and set(observation)==fields),"finite pre-cleanup static diagnostic")
     if observation is not None:
         r=observation["executable"]
         need(observation["classification"] in ("absent","default-no-common-controls","v6","unsupported") and type(r) is dict and set(r)=={"bytes","sha256"} and type(r["bytes"]) is int and 0<r["bytes"]<=16<<20 and type(r["sha256"]) is str and re.fullmatch(r"[0-9a-f]{64}",r["sha256"]),"finite static classification")
-    return {"state":state,"role":"baseline","diagnosticOnly":True,"qualificationAuthority":False,"naturalDrain":False,"observation":observation}
+        if role=="marker":
+            need(observation["resource"]==RESOURCE and type(observation["resource"]["bytes"]) is int and type(observation["resource"]["sha256"]) is str and type(observation["exactManifest"]) is bool,"exact generated marker resource")
+            if observation["exactManifest"]:
+                need(observation["classification"]=="v6" and observation["embedded"]==FIXTURE_ROWS[MANIFEST_PATH] and type(observation["embedded"]["bytes"]) is int and type(observation["embedded"]["sha256"]) is str and type(observation["language"]) is int and observation["language"]==0,"exact marked manifest bytes/language")
+            else:need(observation["embedded"] is observation["language"] is None,"no inexact embedded proof")
+    return {"state":state,"role":role,"diagnosticOnly":True,"qualificationAuthority":False,"naturalDrain":False,"observation":observation}
 
-def precleanup_static_observe(*,clock,deadline,recheck,authenticated,select,held_read,classify,guard):
-    result=precleanup_static_report("UNAVAILABLE")
+def marker_static_observation(parser,pe,res):
+    need(type(pe) is bytes and 0<len(pe)<=16<<20 and type(res) is bytes and row(res)==RESOURCE,"exact bounded generated resource")
+    classification=parser["classify_manifest"](pe)
+    entry=parser["embedded_manifest"](pe,allow_absent=True) if classification=="v6" else None
+    exact=entry is not None and type(entry[1]) is int and entry[1]==0 and row(entry[0])==FIXTURE_ROWS[MANIFEST_PATH]
+    return {"classification":classification,"executable":row(pe),"resource":row(res),"embedded":row(entry[0]) if exact else None,"language":entry[1] if exact else None,"exactManifest":exact}
+
+def precleanup_static_observe(*,clock,deadline,recheck,authenticated,select,held_read,classify,guard,role="baseline"):
+    result=precleanup_static_report("UNAVAILABLE",role=role)
     def call(fn,*args):
         need(clock()<deadline,"static diagnostic budget")
         value=fn(*args)
@@ -138,12 +172,16 @@ def precleanup_static_observe(*,clock,deadline,recheck,authenticated,select,held
             need(call(authenticated) is True and call(recheck) is True,"same held singleton")
         live_gate()
         with held_read(pe,res,lambda:need(clock()<deadline,"static diagnostic budget"),live_gate) as raw:
-            need(clock()<deadline and type(raw) is bytes and 0<len(raw)<=16<<20,"bounded baseline PE")
-            observation={"classification":call(classify,raw),"executable":row(raw)}
+            if role=="marker":
+                need(type(raw) is tuple and len(raw)==2,"exact held marker PE and RES")
+                observation=call(classify,*raw)
+            else:
+                need(clock()<deadline and type(raw) is bytes and 0<len(raw)<=16<<20,"bounded baseline PE")
+                observation={"classification":call(classify,raw),"executable":row(raw)}
             call(guard)
             need(call(authenticated) is True and call(recheck) is True,"same held singleton")
         need(clock()<deadline,"static diagnostic budget")
-        result=precleanup_static_report("OBSERVED",observation)
+        result=precleanup_static_report("OBSERVED",observation,role=role)
     except Exception:
         pass
     return result
@@ -203,7 +241,7 @@ def capture_cargo(cargo,cwd,env,guard,residual_image_role,precleanup_static=None
     role=cwd.parent.parent.parent.name;require_lineage(os.environ,os.environ.get("RF_EXPECTED_RECIPE_SHA"),os.environ.get("RF_EXPECTED_RECIPE_TREE"))
     work=Path(os.environ["RUNNER_TEMP"]).resolve(strict=True)/("nsh-0111-libtest-manifest-"+os.environ["GITHUB_RUN_ID"])
     scope=work/role
-    need(cwd==scope/"source/crates/nsh-platform-windows" and Path(env["CARGO_TARGET_DIR"])==scope/"target" and callable(guard) and callable(residual_image_role) and cargo==Path(env["RUSTC"]).with_name("cargo.exe"),"exact role scope")
+    need(role in selected_roles(os.environ) and cwd==scope/"source/crates/nsh-platform-windows" and Path(env["CARGO_TARGET_DIR"])==scope/"target" and callable(guard) and callable(residual_image_role) and cargo==Path(env["RUSTC"]).with_name("cargo.exe"),"exact role scope")
     need(env.get(MARKER)==VALUE if role=="marker" else MARKER not in env)
     argv=[str(cargo),*ARGS];timeout=90;observed=True
     import _winapi
@@ -354,7 +392,7 @@ def capture_cargo(cargo,cwd,env,guard,residual_image_role,precleanup_static=None
                     started=time.monotonic();cleanup_end=started+5
                     # Optional evidence consumes at most one cooperative second
                     # of original 5s cleanup; no grace or changed exit policy.
-                    if precleanup_static is not None:static_diagnostic=precleanup_static_report("UNAVAILABLE")
+                    if precleanup_static is not None:static_diagnostic=precleanup_static_report("UNAVAILABLE",role=role)
                     try:residual=observe_residual(int(info.TotalProcesses),min(cleanup_end,started+.25),min(cleanup_end,started+(1 if precleanup_static is not None else .25)))
                     except Exception:residual=residual_report("UNAVAILABLE")
                 forced=bool(terminate(job,1))
@@ -377,7 +415,7 @@ def capture_cargo(cargo,cwd,env,guard,residual_image_role,precleanup_static=None
     status={"rootExitCode":root_exit,"rootIdentitySha256":None if root_pid is None or creation is None else hashlib.sha256(f"{root_pid}:{creation}".encode("ascii")).hexdigest(),"jobAssigned":assigned,"jobTotalProcesses":None if info is None else int(info.TotalProcesses),"jobActiveProcesses":None if info is None else int(info.ActiveProcesses),"stdoutEof":eof,"stderrEof":erreof,"naturalDrain":complete,"forcedTermination":forced,"postCleanupActiveProcesses":post_active,"postCleanupTotalProcesses":post_total,"failedStage":failure,"stdoutBytes":len(raw),"stdoutSha256":hashlib.sha256(raw).hexdigest(),"stderrBytes":len(errraw),"stderrSha256":hashlib.sha256(errraw).hexdigest()}
     if residual is not None:status["residualDiagnostic"]=residual
     if static_diagnostic is not None:
-        status["preCleanupStaticDiagnostic"]=static_diagnostic if residual==residual_report("OBSERVED","VCTIP_NAME_ONLY_UNQUALIFIED") else precleanup_static_report("UNAVAILABLE")
+        status["preCleanupStaticDiagnostic"]=static_diagnostic if residual==residual_report("OBSERVED","VCTIP_NAME_ONLY_UNQUALIFIED") else precleanup_static_report("UNAVAILABLE",role=role)
     return status,bytes(raw),bytes(errraw)
 
 VCTIP_PRIOR="windows-0111-tiny-fullpath-actual-pass-52907964478.json"
@@ -405,16 +443,23 @@ def require_python_identity(executable,image,held_meta,signature_sha,policy):
     return {"bytes":held_meta["bytes"],"sha256":held_meta["sha256"],"signatureSha256":signature_sha,"actualImageMatched":True}
 
 def main(env):
-    require_mode(env);need(os.name=="nt")
+    require_mode(env);need(os.name=="nt");mode=env[MODE];marker_only=mode==MARKER_OBSERVATION_ROLE
     O=runpy.run_path(str(HERE/"observe-windows-0111-producer.py"))
     head=O["run"](["git","rev-parse","HEAD"]);tree=O["run"](["git","rev-parse","HEAD^{tree}"])
     identity=O["hosted_identity"](env,head,tree);lineage=require_lineage(env,head,tree)
     tracked_paths=[Path(__file__).resolve(),HERE/"windows-0111-source-comctl-provenance.py",HERE/"windows-0111-native-owner-policy-proposal.json",ROOT/MANIFEST_PATH]
+    if marker_only:tracked_paths.append(HERE/BASELINE_RECEIPT)
     tracked=tracked_exact(O,head,tree,tracked_paths)
     runner=Path(env["RUNNER_TEMP"]).resolve(strict=True);work=runner/("nsh-0111-libtest-manifest-"+str(identity["runId"]))
     need(not work.exists() and not (runner/"nsh-desktop-cargo").exists() and not (runner/f"nsh-0111-producer-{identity['runId']}").exists(),"fresh exclusive tiny scope")
+    basis=baseline_marker_basis(regular(HERE/BASELINE_RECEIPT,64<<10),int(identity["runId"])) if marker_only else None
+    if marker_only:need(all(identity[k]==basis[k] for k in ("sourceRunId","sourceRunAttempt","validatedSourceRevision","validatedSourceTree","combinedSourceRevision","combinedSourceTree","combinedResolverReceiptSha256","cargoLockSha256")),"exact historical source/lock basis")
     no_ancestor_config(work);work.mkdir(exist_ok=False)
     result={"schema":1,"scope":"TINY_HOSTED_LIBTEST_MANIFEST_STATIC_ONLY",**identity,"status":"NONPASS","failedStage":"tools","testBodiesExecuted":False,"fixtureExecuted":False,"candidateLoaded":False,"releaseAuthorized":False,"production":False,"lineage":lineage,"trackedInputs":tracked,"cases":[]}
+    if marker_only:
+        result["scope"]="TINY_HOSTED_LIBTEST_MARKER_STATIC_OBSERVATION_ONLY"
+        result["qualificationAuthority"]=False;result["combinedRoleQualified"]=False
+        result["historicalBaseline"]={"receipt":BASELINE_RECEIPT_PIN,"runId":basis["runId"],"status":"NONPASS","classification":"absent","qualificationAuthority":False}
     try:
         policy=strict_json(regular(HERE/"windows-0111-native-owner-policy-proposal.json",256<<10))
         T=runpy.run_path(str(HERE/"windows-0111-toolchain-observation.py"))
@@ -470,7 +515,7 @@ def main(env):
                 return residual_role_for_image(image,residual_known,lambda p:p in held and p in named and F["named_id"](p)==named[p],link)
             # Keep the held tool/source provenance; no product project or global Cargo home.
             def guard():
-                need(os.environ.get(MODE)==ROLE,"role drift")
+                need(os.environ.get(MODE)==mode,"role drift")
                 need(all(F["named_id"](p)==n for p,n in named.items()),"held input name drift")
                 need(work.resolve(strict=True)==work,"exact scope")
             # Rust compiler and actual Cargo identities already pinned; version observations
@@ -478,7 +523,10 @@ def main(env):
             for exe,args,want in ((rustc,["-vV"],b"commit-hash: 58cf8f9c35b355199727627d07ae34a4e2846d67"),(cargo,["-Vv"],b"commit-hash: 5f94df4789f005f9a352888e8355ffc645b7ed0e")):
                 out=subprocess.check_output([str(exe),*args],cwd=work,env=toolenv,timeout=20,stderr=subprocess.DEVNULL);need(want in out.splitlines(),"exact Rust version")
             result["toolIdentity"]={"rustc":policy["tools"]["rustc"]["sha256"],"cargo":policy["tools"]["cargoActual"]["sha256"],"msvc":H["stable_toolchain_projection"](tc),"sdkVersion":"10.0.26100.0"}
-            for role in ("baseline","marker"):
+            if marker_only:
+                need(result["toolIdentity"]==basis["toolIdentity"] and result["pythonIdentity"]==basis["pythonIdentity"],"same exact historically reviewed tools")
+                need(all(tracked[p]==basis["trackedInputs"][p] for p in (MANIFEST_PATH,"rillframe-dist/windows-0111-native-owner-policy-proposal.json","rillframe-dist/windows-0111-source-comctl-provenance.py")),"same manifest, parser and native policy")
+            for role in selected_roles(env):
                 result["failedStage"]=role+"-prepare"
                 scope=work/role;scope.mkdir(exist_ok=False)
                 source=scope/"source";source.mkdir(exist_ok=False)
@@ -495,7 +543,8 @@ def main(env):
                 # Baseline only, never an authority or control over the Job.
                 # Optional prehold failure retains original natural/forced path.
                 auxiliary=ExitStack();precleanup=None
-                if role=="baseline":
+                if marker_only:result["failedStage"]="marker-prehold"
+                if role=="baseline" or marker_only:
                     try:
                         prior=HERE/VCTIP_PRIOR
                         prior_rows=tracked_exact(O,head,tree,[prior])
@@ -524,32 +573,46 @@ def main(env):
                             budget()
                             with F["held_parents"](api,[exe,res]),ExitStack() as output:
                                 budget()
-                                need(not os.path.lexists(str(res)) and exe.stat().st_nlink==1)
+                                need(exe.stat().st_nlink==1 and (res.stat().st_nlink==1 if marker_only else not os.path.lexists(str(res))))
+                                if marker_only:live_gate()
                                 h=output.enter_context(F["held_identity"](api,exe,limit=16<<20))
                                 n=F["named_id"](exe)
+                                rh=None;rn=None;resraw=None
+                                if marker_only:
+                                    budget();live_gate()
+                                    rh=output.enter_context(F["held_identity"](api,res,limit=4096));rn=F["named_id"](res)
+                                    need(rh["meta"]==RESOURCE and res.stat().st_nlink==1,"exact generated marker RES")
+                                    budget();resraw=b"".join(rh["chunks"]());need(row(resraw)==RESOURCE)
+                                    live_gate()
                                 budget();parts=[]
                                 for chunk in h["chunks"]():budget();parts.append(chunk)
                                 pe=b"".join(parts)
                                 def check():
                                     budget()
-                                    need(row(pe)==h["meta"] and F["named_id"](exe)==n and api.file_identity(h["handle"],False)==h["identity"] and exe.stat().st_nlink==1 and not os.path.lexists(str(res)))
+                                    need(row(pe)==h["meta"] and F["named_id"](exe)==n and api.file_identity(h["handle"],False)==h["identity"] and exe.stat().st_nlink==1)
+                                    if marker_only:need(row(resraw)==rh["meta"]==RESOURCE and F["named_id"](res)==rn and api.file_identity(rh["handle"],False)==rh["identity"] and res.stat().st_nlink==1)
+                                    else:need(not os.path.lexists(str(res)))
                                 check()
-                                yield pe
+                                yield (pe,resraw) if marker_only else pe
                                 check()
                             budget()
                         def precleanup(image,recheck,raw,deadline):
-                            return precleanup_static_observe(clock=time.monotonic,deadline=deadline,recheck=recheck,authenticated=lambda:authenticated(image),select=lambda:parse_cargo(raw,cwd,target),held_read=held_read,classify=parser["classify_manifest"],guard=guard)
+                            classifier=(lambda pe,res:marker_static_observation(parser,pe,res)) if marker_only else parser["classify_manifest"]
+                            return precleanup_static_observe(clock=time.monotonic,deadline=deadline,recheck=recheck,authenticated=lambda:authenticated(image),select=lambda:parse_cargo(raw,cwd,target),held_read=held_read,classify=classifier,guard=guard,role=role)
                     except Exception:
                         precleanup=None
                         try:auxiliary.close()
                         except Exception:pass
                 job=None
                 try:
+                    if marker_only:
+                        require_marker_prehold(precleanup,lambda:authenticated(str(vctip)))
+                        result["failedStage"]="marker-compile"
                     job,stdout,stderr=capture_cargo(cargo,cwd,child,guard,residual_image_role,precleanup)
                 finally:
                     try:auxiliary.close()
                     except Exception:
-                        if job is not None and "preCleanupStaticDiagnostic" in job:job["preCleanupStaticDiagnostic"]=precleanup_static_report("UNAVAILABLE")
+                        if job is not None and "preCleanupStaticDiagnostic" in job:job["preCleanupStaticDiagnostic"]=precleanup_static_report("UNAVAILABLE",role=role)
                 result["cases"].append({"role":role,"job":job,"pe":None})
                 qualify_job(job,stdout,stderr)
                 result["failedStage"]=role+"-static";exe,res=parse_cargo(stdout,cwd,target)
@@ -557,13 +620,19 @@ def main(env):
                 if role=="marker":
                     h=hold(res);r=regular(res,4096);need(h["meta"]==row(r))
                 else:need(not os.path.lexists(str(res)));r=None
-                result["cases"][-1]["pe"]=qualify_pe(role,parser,pe,r)
+                if marker_only:
+                    diag=marker_static_observation(parser,pe,r)
+                    result["cases"][-1]["markerStaticDiagnostic"]=precleanup_static_report("OBSERVED",diag,role="marker")
+                    need(diag["exactManifest"] is True,"exact marker manifest static observation")
+                else:result["cases"][-1]["pe"]=qualify_pe(role,parser,pe,r)
                 for rel,b in values.items():need(regular(source/rel,64<<10)==b,"unchanged fixture source")
                 guard()
-            need(len(result["cases"])==2 and all(x["pe"] is not None for x in result["cases"]))
+            if marker_only:
+                need(len(result["cases"])==1 and result["cases"][0]["role"]=="marker" and result["cases"][0]["pe"] is None and result["cases"][0]["markerStaticDiagnostic"]["observation"]["exactManifest"] is True,"marker-only static result")
+            else:need(len(result["cases"])==2 and all(x["pe"] is not None for x in result["cases"]))
             need(require_python_identity(python,F["canonical"](current_python_image()),ph["meta"],sha(canon(signature)),policy["tools"]["python"])==result["pythonIdentity"],"same actual Python image at postflight")
             need(require_lineage(env,head,tree)==lineage and tracked_exact(O,head,tree,tracked_paths)==tracked,"same preceding lineage and raw tracked inputs")
-        result.update(status="PASS_TINY_HOSTED_ROLE_PROOF",failedStage=None)
+        result.update(status="OBSERVED_MARKER_STATIC_ONLY_REVIEW_REQUIRED" if marker_only else "PASS_TINY_HOSTED_ROLE_PROOF",failedStage=None)
     except (ValueError,OSError,KeyError,TypeError,subprocess.SubprocessError):
         # Finite stage only; never export raw Cargo logs, paths, PE or exceptions.
         pass
@@ -572,7 +641,7 @@ def main(env):
     need(regular(work/"libtest-manifest.json",64<<10)==raw)
     with Path(env["GITHUB_OUTPUT"]).open("a",encoding="ascii") as f:f.write("libtest_manifest_ready=true\nrun_id="+str(identity["runId"])+"\n")
     print(result["status"])
-    return 0 if result["status"]=="PASS_TINY_HOSTED_ROLE_PROOF" else 1
+    return 0 if result["status"]==("OBSERVED_MARKER_STATIC_ONLY_REVIEW_REQUIRED" if marker_only else "PASS_TINY_HOSTED_ROLE_PROOF") else 1
 
 if __name__=="__main__":
     import sys

@@ -444,7 +444,7 @@ class ManagedProbe(unittest.TestCase):
     self.assertIn("observe_0111_managed_probe:",w)
     self.assertIn("default: 'off'",w)
     self.assertEqual(w.count("&& inputs.observe_0111_managed_probe == 'off'"),1)
-    managed_setup_roles="(inputs.observe_0111_managed_probe == 'off' || inputs.observe_0111_managed_probe == 'linker-env' || inputs.observe_0111_managed_probe == 'debug-pdb' || inputs.observe_0111_managed_probe == 'product-argv' || inputs.observe_0111_managed_probe == 'libtest-manifest')"
+    managed_setup_roles="(inputs.observe_0111_managed_probe == 'off' || inputs.observe_0111_managed_probe == 'linker-env' || inputs.observe_0111_managed_probe == 'debug-pdb' || inputs.observe_0111_managed_probe == 'product-argv' || inputs.observe_0111_managed_probe == 'libtest-manifest' || inputs.observe_0111_managed_probe == 'libtest-manifest-marker-observation')"
     self.assertEqual(w.count(managed_setup_roles),2)
     for heading in ("- uses: actions-rust-lang/setup-rust-toolchain@a188e68d0fd2bd36ad51dccb2b07ba6e75105f30", "- name: Use exact compiler"):
         step=w.split(heading,1)[1].split("\n      - ",1)[0]

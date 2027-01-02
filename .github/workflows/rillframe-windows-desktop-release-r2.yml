@@ -68,6 +68,7 @@ on:
           - debug-pdb
           - product-argv
           - libtest-manifest
+          - libtest-manifest-marker-observation
         default: 'off'
         required: true
       observe_0111_link_format_fixture:
@@ -158,7 +159,7 @@ jobs:
           if ($env:RF_STANDARD_USER_PREFLIGHT_0111 -ne 'false') { throw 'Old CreateProcessAsUser preflight retired' }
           if ($env:RF_STANDARD_USER_CPWL_0111 -notin @('true','false')) { throw 'Invalid CPWL mode' }
           if ($env:RF_STANDARD_USER_CPWL_0111 -eq 'true' -and ($env:RF_NATIVE_0111 -ne 'false' -or $env:RF_NATIVE_HOST_0111 -ne 'false' -or $env:RF_NATIVE_BASELINE_0111 -ne 'false')) { throw 'Separate CPWL only' }
-          if ($env:RF_PRODUCT_MANAGED_LINK_PROBE_0111 -notin @('off','metadata','fixture','linker-env','debug-pdb','product-argv','libtest-manifest')) { throw 'Exact separate managed probe role' }
+          if ($env:RF_PRODUCT_MANAGED_LINK_PROBE_0111 -notin @('off','metadata','fixture','linker-env','debug-pdb','product-argv','libtest-manifest','libtest-manifest-marker-observation')) { throw 'Exact separate managed probe role' }
           if ($env:RF_PRODUCT_MANAGED_LINK_PROBE_0111 -ne 'off' -and @($env:RF_PRODUCT_FULLPATH_REPLAY_0111,$env:RF_STANDARD_USER_NATIVE_0111,$env:RF_NATIVE_0111,$env:RF_NATIVE_HOST_0111,$env:RF_NATIVE_BASELINE_0111,$env:RF_STANDARD_USER_PREFLIGHT_0111,$env:RF_STANDARD_USER_CPWL_0111,$env:RF_LINK_FORMAT_FIXTURE_0111,$env:RF_COMPOSITE_LAYOUT_PROBE_0111,$env:RF_STANDARD_USER_LOCALE_LOADER_PROBE_0111,$env:RF_SOURCE_COMPILE_DIAGNOSTIC_0111) -contains 'true') { throw 'Managed probe cannot select another execution role' }
           if ($env:RF_PRODUCT_FULLPATH_REPLAY_0111 -notin @('true','false') -or ($env:RF_PRODUCT_FULLPATH_REPLAY_0111 -eq 'true' -and $env:RF_STANDARD_USER_NATIVE_0111 -ne 'true') -or (Test-Path Env:RF_PRODUCT_LINK_JOB_POLICY_JSON)) { throw 'Explicit product standard-native mode only; no caller policy' }
           if ($env:RF_STANDARD_USER_NATIVE_0111 -notin @('true','false')) { throw 'Invalid standard native mode' }
@@ -171,7 +172,7 @@ jobs:
           if ($env:RF_STANDARD_USER_LOCALE_LOADER_PROBE_0111 -eq "true" -and ($env:RF_STANDARD_USER_NATIVE_0111 -ne "false" -or $env:RF_STANDARD_USER_CPWL_0111 -ne "false" -or $env:RF_STANDARD_USER_PREFLIGHT_0111 -ne "false" -or $env:RF_NATIVE_0111 -ne "false" -or $env:RF_NATIVE_HOST_0111 -ne "false" -or $env:RF_NATIVE_BASELINE_0111 -ne "false" -or $env:RF_LINK_FORMAT_FIXTURE_0111 -ne "false" -or $env:RF_SOURCE_COMPILE_DIAGNOSTIC_0111 -ne "false")) { throw "Separate locale loader only" }
           if ($env:RF_COMPOSITE_LAYOUT_PROBE_0111 -notin @("true","false")) { throw "Invalid composite layout probe mode" }
           if ($env:RF_COMPOSITE_LAYOUT_PROBE_0111 -eq "true" -and ($env:RF_STANDARD_USER_NATIVE_0111 -ne "false" -or $env:RF_STANDARD_USER_LOCALE_LOADER_PROBE_0111 -ne "false" -or $env:RF_STANDARD_USER_CPWL_0111 -ne "false" -or $env:RF_STANDARD_USER_PREFLIGHT_0111 -ne "false" -or $env:RF_NATIVE_0111 -ne "false" -or $env:RF_NATIVE_HOST_0111 -ne "false" -or $env:RF_NATIVE_BASELINE_0111 -ne "false" -or $env:RF_LINK_FORMAT_FIXTURE_0111 -ne "false" -or $env:RF_SOURCE_COMPILE_DIAGNOSTIC_0111 -ne "false")) { throw "Separate composite layout probe only" }
-          if ($env:RF_PRODUCT_MANAGED_LINK_PROBE_0111 -eq 'libtest-manifest') {
+          if ($env:RF_PRODUCT_MANAGED_LINK_PROBE_0111 -in @('libtest-manifest','libtest-manifest-marker-observation')) {
             if ('${{ inputs.observe_0111_source_listing_only }}' -ne 'false' -or '${{ inputs.observe_0111_source_mapping_only }}' -ne 'false' -or '${{ inputs.observe_0111_source_ordinary_mapping_only }}' -ne 'false') { throw 'Tiny libtest excludes all listing modes' }
             python -I -S -B -c "import os,runpy; runpy.run_path('rillframe-dist/windows-0111-libtest-manifest-fixture.py')['require_mode'](os.environ)"
             if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
@@ -264,7 +265,7 @@ jobs:
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           python -B rillframe-dist/test-windows-0111-tiny-fullpath-probe.py
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          python -B -c "import runpy,os; o=runpy.run_path('rillframe-dist/observe-windows-0111-producer.py'); o['attest_source_paths'](); None if os.environ.get('RF_PRODUCT_MANAGED_LINK_PROBE_0111') in ('linker-env','debug-pdb','product-argv','libtest-manifest') or any(os.environ.get(k)=='true' for k in ('RF_LINK_FORMAT_FIXTURE_0111','RF_SOURCE_COMPILE_DIAGNOSTIC_0111','RF_STANDARD_USER_LOCALE_LOADER_PROBE_0111','RF_COMPOSITE_LAYOUT_PROBE_0111')) else (o['standard_preflight']() if os.environ.get('RF_STANDARD_USER_CPWL_0111')=='true' else (o['native_preflight'](),o['baseline_only_preflight']()))"
+          python -B -c "import runpy,os; o=runpy.run_path('rillframe-dist/observe-windows-0111-producer.py'); o['attest_source_paths'](); None if os.environ.get('RF_PRODUCT_MANAGED_LINK_PROBE_0111') in ('linker-env','debug-pdb','product-argv','libtest-manifest','libtest-manifest-marker-observation') or any(os.environ.get(k)=='true' for k in ('RF_LINK_FORMAT_FIXTURE_0111','RF_SOURCE_COMPILE_DIAGNOSTIC_0111','RF_STANDARD_USER_LOCALE_LOADER_PROBE_0111','RF_COMPOSITE_LAYOUT_PROBE_0111')) else (o['standard_preflight']() if os.environ.get('RF_STANDARD_USER_CPWL_0111')=='true' else (o['native_preflight'](),o['baseline_only_preflight']()))"
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           if ($env:RF_SOURCE_COMPILE_DIAGNOSTIC_0111 -eq 'true') {
             python -I -S -B -c "import os,runpy; runpy.run_path('rillframe-dist/windows-0111-source-compile-diagnostic.py')['require_admission'](os.environ)"
@@ -278,7 +279,7 @@ jobs:
             python -I -S -B -c "import os,runpy; runpy.run_path('rillframe-dist/windows-0111-source-first-composite.py')['require_probe_external'](os.environ)"
             if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           }
-          if ($env:RF_PRODUCT_MANAGED_LINK_PROBE_0111 -eq 'libtest-manifest') {
+          if ($env:RF_PRODUCT_MANAGED_LINK_PROBE_0111 -in @('libtest-manifest','libtest-manifest-marker-observation')) {
             # Only after the unconditional source lineage/clean checks and all
             # exact role guards above have succeeded. This output is not a dispatch input.
             "libtest_lineage_ready=true" >> $env:GITHUB_OUTPUT
@@ -373,14 +374,14 @@ jobs:
           if-no-files-found: error
           retention-days: 7
       - uses: actions-rust-lang/setup-rust-toolchain@a188e68d0fd2bd36ad51dccb2b07ba6e75105f30
-        if: ${{ !inputs.observe_0111_standard_user_preflight && !inputs.observe_0111_standard_user_cpwl && !inputs.observe_0111_link_format_fixture && !inputs.observe_0111_locale_loader_probe && !inputs.observe_0111_composite_layout_probe && (inputs.observe_0111_managed_probe == 'off' || inputs.observe_0111_managed_probe == 'linker-env' || inputs.observe_0111_managed_probe == 'debug-pdb' || inputs.observe_0111_managed_probe == 'product-argv' || inputs.observe_0111_managed_probe == 'libtest-manifest') }}
+        if: ${{ !inputs.observe_0111_standard_user_preflight && !inputs.observe_0111_standard_user_cpwl && !inputs.observe_0111_link_format_fixture && !inputs.observe_0111_locale_loader_probe && !inputs.observe_0111_composite_layout_probe && (inputs.observe_0111_managed_probe == 'off' || inputs.observe_0111_managed_probe == 'linker-env' || inputs.observe_0111_managed_probe == 'debug-pdb' || inputs.observe_0111_managed_probe == 'product-argv' || inputs.observe_0111_managed_probe == 'libtest-manifest' || inputs.observe_0111_managed_probe == 'libtest-manifest-marker-observation') }}
         with:
           toolchain: 1.99.1-x86_64-pc-windows-msvc
           cache: false
           override: false
           build-warnings: ''
       - name: Use exact compiler
-        if: ${{ !inputs.observe_0111_standard_user_preflight && !inputs.observe_0111_standard_user_cpwl && !inputs.observe_0111_link_format_fixture && !inputs.observe_0111_locale_loader_probe && !inputs.observe_0111_composite_layout_probe && (inputs.observe_0111_managed_probe == 'off' || inputs.observe_0111_managed_probe == 'linker-env' || inputs.observe_0111_managed_probe == 'debug-pdb' || inputs.observe_0111_managed_probe == 'product-argv' || inputs.observe_0111_managed_probe == 'libtest-manifest') }}
+        if: ${{ !inputs.observe_0111_standard_user_preflight && !inputs.observe_0111_standard_user_cpwl && !inputs.observe_0111_link_format_fixture && !inputs.observe_0111_locale_loader_probe && !inputs.observe_0111_composite_layout_probe && (inputs.observe_0111_managed_probe == 'off' || inputs.observe_0111_managed_probe == 'linker-env' || inputs.observe_0111_managed_probe == 'debug-pdb' || inputs.observe_0111_managed_probe == 'product-argv' || inputs.observe_0111_managed_probe == 'libtest-manifest' || inputs.observe_0111_managed_probe == 'libtest-manifest-marker-observation') }}
         shell: pwsh
         run: |
           $rustc = rustup which rustc
@@ -413,7 +414,7 @@ jobs:
           if-no-files-found: error
           retention-days: 7
       - name: Exact two tiny unit-lib manifest static fixture only
-        if: inputs.observe_0111_managed_probe == 'libtest-manifest'
+        if: inputs.observe_0111_managed_probe == 'libtest-manifest' || inputs.observe_0111_managed_probe == 'libtest-manifest-marker-observation'
         id: libtest_manifest_fixture
         timeout-minutes: 5
         env:
@@ -423,7 +424,7 @@ jobs:
           RF_LIBTEST_LINEAGE_RUN_ID: ${{ steps.reviewed_recipe.outputs.libtest_lineage_run_id }}
         run: python -I -S -B rillframe-dist/windows-0111-libtest-manifest-fixture.py
       - name: Upload only sanitized tiny libtest manifest metadata
-        if: always() && inputs.observe_0111_managed_probe == 'libtest-manifest' && steps.libtest_manifest_fixture.outputs.libtest_manifest_ready == 'true' && steps.libtest_manifest_fixture.outputs.run_id == github.run_id
+        if: always() && (inputs.observe_0111_managed_probe == 'libtest-manifest' || inputs.observe_0111_managed_probe == 'libtest-manifest-marker-observation') && steps.libtest_manifest_fixture.outputs.libtest_manifest_ready == 'true' && steps.libtest_manifest_fixture.outputs.run_id == github.run_id
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
         with:
           name: nsh-windows-0111-libtest-manifest-fixture-only

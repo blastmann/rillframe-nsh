@@ -1,5 +1,6 @@
 """Pure source contract for the exact hosted tiny static manifest route."""
-import json,pathlib,runpy,unittest
+import json,pathlib,runpy,struct,unittest
+from unittest import mock
 HERE=pathlib.Path(__file__).resolve().parent
 M=runpy.run_path(str(HERE/"windows-0111-libtest-manifest-fixture.py"))
 def env():
@@ -162,6 +163,75 @@ class Contract(unittest.TestCase):
         with self.assertRaises(ValueError):M["baseline_vctip_pin"](raw+b" ",current)
         for key in ("toolsetVersion","locatorSha256","toolsetConfigSha256","tools"):
             with self.subTest(key=key),self.assertRaises((ValueError,TypeError,KeyError)):M["baseline_vctip_pin"](raw,{**current,key:"other"})
+    def test_marker_only_mode_and_original_two_roles(self):
+        e=env();self.assertEqual(M["selected_roles"](e),("baseline","marker"))
+        marker={**e,M["MODE"]:M["MARKER_OBSERVATION_ROLE"]}
+        self.assertEqual(M["selected_roles"](marker),("marker",))
+        for k in M["FALSE_ROLES"]:
+            with self.subTest(k=k),self.assertRaises(ValueError):M["selected_roles"]({**marker,k:"true"})
+        with self.assertRaises(ValueError):M["selected_roles"]({**marker,M["MARKER"]:M["VALUE"]})
+    def test_marker_only_prehold_mandatory_no_compile_on_unknown(self):
+        c=lambda *a:None
+        M["require_marker_prehold"](c,lambda:True)
+        for args in ((None,lambda:True),(c,None),(c,lambda:False),(c,lambda:1)):
+            with self.subTest(args=args),self.assertRaises(ValueError):M["require_marker_prehold"](*args)
+        helper=(HERE/"windows-0111-libtest-manifest-fixture.py").read_text()
+        self.assertLess(helper.index('if marker_only:result["failedStage"]="marker-prehold"'),helper.index("require_marker_prehold(precleanup,lambda:authenticated(str(vctip)))"))
+        self.assertLess(helper.index("require_marker_prehold(precleanup,lambda:authenticated(str(vctip)))"),helper.index("job,stdout,stderr=capture_cargo"))
+    def test_marker_baseline_actual_raw_and_no_authority(self):
+        raw=(HERE/M["BASELINE_RECEIPT"]).read_bytes()
+        self.assertEqual(M["row"](raw),M["BASELINE_RECEIPT_PIN"])
+        basis=M["baseline_marker_basis"](raw,123456)
+        self.assertEqual(basis["status"],"NONPASS");self.assertIsNone(basis["cases"][0]["pe"])
+        for run in (53297176923,True,0):
+            with self.assertRaises(ValueError):M["baseline_marker_basis"](raw,run)
+        with self.assertRaises(ValueError):M["baseline_marker_basis"](raw+b" ",123456)
+        for change in (
+            lambda x:x.update(status="PASS_TINY_HOSTED_ROLE_PROOF"),
+            lambda x:x.update(releaseAuthorized=True),
+            lambda x:x["cases"][0].update(pe={}),
+            lambda x:x["cases"][0]["job"].update(postCleanupActiveProcesses=1),
+            lambda x:x["cases"][0]["job"].update(rootExitCode=False),
+            lambda x:x["cases"][0]["job"].update(naturalDrain=True),
+            lambda x:x["cases"][0]["job"]["preCleanupStaticDiagnostic"].update(qualificationAuthority=True),
+            lambda x:x["cases"][0]["job"]["preCleanupStaticDiagnostic"]["observation"].update(classification="v6"),
+        ):
+            x=json.loads(raw);change(x);changed=M["canon"](x)
+            with mock.patch.dict(M["baseline_marker_basis"].__globals__,{"BASELINE_RECEIPT_PIN":M["row"](changed)}),self.assertRaises(ValueError):
+                M["baseline_marker_basis"](changed,123456)
+    def test_marker_static_exact_pe_res_and_language(self):
+        manifest=(HERE.parent/M["MANIFEST_PATH"]).read_bytes()
+        res=struct.pack("<IIHHHH",0,32,0xffff,0,0xffff,0)+bytes(16)+struct.pack("<IIHHHHIHHII",len(manifest),32,0xffff,24,0xffff,1,0,0x0030,0,0,0)+manifest
+        self.assertEqual(M["row"](res),M["RESOURCE"])
+        def pe(raw=None,lang=0):
+            p=bytearray(4096);p[:2]=b"MZ";struct.pack_into("<I",p,0x3c,0x80);p[0x80:0x84]=b"PE\0\0"
+            struct.pack_into("<HHIIIHH",p,0x84,0x8664,1,0,0,0,0xf0,2);opt=0x98
+            struct.pack_into("<H",p,opt,0x20b);struct.pack_into("<I",p,opt+108,16)
+            struct.pack_into("<IIII",p,opt+0xf0+8,0x800,0x1000,0x800,0x400)
+            if raw is not None:
+                struct.pack_into("<II",p,opt+112+2*8,0x1000,0x800);base=0x400
+                for off in (0,24,48):struct.pack_into("<IIHHHH",p,base+off,0,0,0,0,0,1)
+                struct.pack_into("<II",p,base+16,24,0x80000018);struct.pack_into("<II",p,base+40,1,0x80000030);struct.pack_into("<II",p,base+64,lang,72)
+                struct.pack_into("<IIII",p,base+72,0x1100,len(raw),0,0);p[base+256:base+256+len(raw)]=raw
+            return bytes(p)
+        parser=M["static_parser"]()
+        diag=M["marker_static_observation"](parser,pe(manifest),res)
+        self.assertEqual(diag["classification"],"v6");self.assertIs(diag["exactManifest"],True)
+        self.assertEqual(diag["embedded"],M["FIXTURE_ROWS"][M["MANIFEST_PATH"]]);self.assertEqual(diag["language"],0)
+        report=M["precleanup_static_report"]("OBSERVED",diag,role="marker")
+        self.assertIs(report["qualificationAuthority"],False);self.assertIs(report["naturalDrain"],False)
+        for raw in (pe(),pe(manifest,1033),pe(manifest.replace(b"6.0.0.0",b"5.0.0.0")),b"bad"):
+            got=M["marker_static_observation"](parser,raw,res);self.assertIs(got["exactManifest"],False);self.assertIsNone(got["embedded"]);self.assertIsNone(got["language"])
+        with self.assertRaises(ValueError):M["marker_static_observation"](parser,pe(manifest),res+b" ")
+        with self.assertRaises(ValueError):M["precleanup_static_report"]("OBSERVED",{**diag,"language":True},role="marker")
+        from contextlib import contextmanager
+        @contextmanager
+        def held(exe,resource,budget,gate):
+            gate();budget();yield pe(manifest),res
+        got=M["precleanup_static_observe"](clock=lambda:0,deadline=1,recheck=lambda:True,authenticated=lambda:True,select=lambda:("pe","res"),held_read=held,classify=lambda a,b:M["marker_static_observation"](parser,a,b),guard=lambda:None,role="marker")
+        self.assertEqual(got,report)
+        got=M["precleanup_static_observe"](clock=lambda:0,deadline=1,recheck=lambda:True,authenticated=lambda:False,select=lambda:("pe","res"),held_read=held,classify=lambda a,b:M["marker_static_observation"](parser,a,b),guard=lambda:None,role="marker")
+        self.assertEqual(got,M["precleanup_static_report"]("UNAVAILABLE",role="marker"))
     def test_python_identity(self):
         P=pathlib.Path;exe=P.cwd()/"python.exe";other=P.cwd()/"different.exe"
         meta={"bytes":104952,"sha256":"4d6f5f81a4bca11191c4c7c6b43632694d0a4ce74e068619d8fdc161d469859a"}
@@ -179,8 +249,9 @@ class Contract(unittest.TestCase):
             with self.subTest(k=k),self.assertRaises(ValueError):M["require_lineage"]({**e,k:"other"},head,tree)
     def test_workflow_scope(self):
         w=(HERE.parent/".github/workflows/rillframe-windows-desktop-release-r2.yml").read_text()
-        self.assertIn("          - libtest-manifest\n        default: 'off'",w)
+        self.assertIn("          - libtest-manifest\n          - libtest-manifest-marker-observation\n        default: 'off'",w)
         self.assertEqual(w.count("inputs.observe_0111_managed_probe == 'libtest-manifest'"),4)
+        self.assertEqual(w.count("inputs.observe_0111_managed_probe == 'libtest-manifest-marker-observation'"),4)
         self.assertIn("inputs.observe_0111_managed_probe == 'off' }}\n",w)
         self.assertEqual(w.count("/nsh-0111-libtest-manifest-${{ github.run_id }}/libtest-manifest.json"),1)
         self.assertNotIn("/nsh-0111-libtest-manifest-/**",w)

@@ -491,26 +491,58 @@ def validate_child_result(raw,claim,expected_slots):
     return q
 
 
+JOB_CALL_PHASES=frozenset(('preflight','paths','environment','bind','capture-create','ledger-start','hold-exe','hold-listing','hold-source-closure','hold-runtime-sources','hold-manifest','hold-userenv','capture-prepare','job-create','job-limits','observer-create','process-create','process-handles-and-assign','birth-token','suspended','observer-root','claim-bind','resume','capture-loop','root-exit','observer-finish','capture-finish','child-source-proof','child-result-proof','outer-members-proof','runtime-proof','final-recheck'))
+JOB_CALL_CLEANUP=frozenset(('cleanup-drain','cleanup-observer','cleanup-handles','cleanup-holds','cleanup-ledger','cleanup-capture'))
+JOB_CALL_ERRORS=frozenset(('value','os','key','type','ctypes-argument','runtime','other','cpwl-return'))
+
+def validate_job_call_diagnostic(row):
+    need(type(row) is dict and set(row)=={'first','cleanup'})
+    need(row['first'] is not None or row['cleanup'] is not None)
+    for key,allowed in (('first',JOB_CALL_PHASES),('cleanup',JOB_CALL_CLEANUP)):
+        v=row[key]
+        if v is None:continue
+        need(type(v) is dict and set(v)=={'phase','category','win32Error'} and type(v['phase']) is str and v['phase'] in allowed and type(v['category']) is str and v['category'] in JOB_CALL_ERRORS)
+        code=v['win32Error'];need(code is None or v['category'] in ('os','cpwl-return') and type(code) is int and 0<code<=0xffffffff)
+    return row
+
+class ListingJobTrace:
+    """Passive finite projection only; no exception strings or identity."""
+    def __init__(self):
+        self.phase='preflight';self.first=self.cleanup=None
+    def begin(self,phase):self.phase=phase
+    def capture(self,e,cleanup=False):
+        category=('ctypes-argument' if isinstance(e,C.ArgumentError) else 'os' if isinstance(e,OSError) else 'key' if isinstance(e,KeyError) else 'type' if isinstance(e,TypeError) else 'value' if isinstance(e,ValueError) else 'runtime' if isinstance(e,RuntimeError) else 'other')
+        code=getattr(e,'winerror',None) if category=='os' else None
+        row={'phase':self.phase,'category':category,'win32Error':code if type(code) is int and 0<code<=0xffffffff else None}
+        key='cleanup' if cleanup else 'first'
+        if getattr(self,key) is None:setattr(self,key,row)
+    def returned_cpwl_error(self,ok,error):
+        if ok is False and self.phase=='process-create' and self.first is None and type(error) is int and 0<error<=0xffffffff:
+            self.first={'phase':'process-create','category':'cpwl-return','win32Error':error}
+    def report(self):return validate_job_call_diagnostic({'first':self.first,'cleanup':self.cleanup})
+
+
 class ClosedListingNonpass(ValueError):
     """Raised only after actual owned parent Job, capture and handles closed."""
 
 
-def run_parent_capture(P,ledger,api,stage,credential,name,identity,old,privileges,desktop,profile,temp,work,harmless,policy_pins,parent,pins,expected,recheck):
+def run_parent_capture(P,ledger,api,stage,credential,name,identity,old,privileges,desktop,profile,temp,work,harmless,policy_pins,parent,pins,expected,recheck,diagnostic=None):
     """Separate CPWL parent owner, not used by prior CPWL role or workflow.
 
     Caller is the existing owner mint/account/profile/desktop context, and has
     entered held_listing_stage. The only additional active member admitted is
     its staged exact listing child, externally observed and bound to child proof.
     """
+    d=diagnostic if diagnostic is not None else ListingJobTrace();d.begin('preflight')
     require_admission(os.environ);P['require_admission']();G=P['G'];U=P['U'];J=P['J'];A=P['A'];need(type(ledger) is J['JobLedger'] and type(credential) is P['OneShotCredential'] and credential.name==name and ledger._state=='fresh');need(api.get(name)==identity and stage.parent==parent and stage.user==identity[0] and harmless['token']==old and harmless['privilegeNames']==list(privileges) and desktop=='RFStd_'+harmless['nonce']+'\\Desk_'+harmless['nonce'])
-    a=api.a;exe=U['canonical'](Path(policy_pins['pythonPath']));source=U['canonical'](Path(policy_pins['sourceRoot']));work=U['canonical'](work);need(exe==work/'runtime'/'python'/'python.exe' and source==work/'runtime'/'source')
+    d.begin('paths');a=api.a;exe=U['canonical'](Path(policy_pins['pythonPath']));source=U['canonical'](Path(policy_pins['sourceRoot']));work=U['canonical'](work);need(exe==work/'runtime'/'python'/'python.exe' and source==work/'runtime'/'source')
     entry=U['canonical'](work/'listing'/'source'/'windows-0111-ordinary-source-listing-owner.py');listing=U['canonical'](work/'listing'/'source'/'fixture.exe');need(set(policy_pins)=={'pythonPath','pythonSha256','sourceRoot','sourcePins'} and G['digest'](policy_pins['pythonSha256']) and pins['sourceClosure']['count']==len(listing_source_names()))
-    env=J['child_environment'](os.environ,U['canonical'](a.system_root()).parent,U['canonical'](profile),U['canonical'](temp));env[MODE]='true';env['RF_SOURCE_MAPPING_ONLY_0111']='false';env['RF_SOURCE_LISTING_ONLY_0111']='true';env['RF_STANDARD_USER_NATIVE_0111']='true';env['RF_PRODUCT_MANAGED_LINK_PROBE_0111']='off'
+    d.begin('environment');env=J['child_environment'](os.environ,U['canonical'](a.system_root()).parent,U['canonical'](profile),U['canonical'](temp));env[MODE]='true';env['RF_SOURCE_MAPPING_ONLY_0111']='false';env['RF_SOURCE_LISTING_ONLY_0111']='true';env['RF_STANDARD_USER_NATIVE_0111']='true';env['RF_PRODUCT_MANAGED_LINK_PROBE_0111']='off'
     for key in load('listing-only')['OTHERS']:env[key]='false'
     cmd=C.create_unicode_buffer(subprocess.list2cmdline([str(exe),'-I','-S','-B',str(entry),harmless['nonce']]));envbuf=C.create_unicode_buffer('\0'.join(f'{k}={v}' for k,v in sorted(env.items(),key=lambda r:r[0].casefold()))+'\0\0')
-    k=C.WinDLL('kernel32.dll',winmode=0x800,use_last_error=True);adv=C.WinDLL('advapi32.dll',winmode=0x800,use_last_error=True);b=A['bind'];H=W.HANDLE;D=W.DWORD;B=W.BOOL;V=C.c_void_p
+    d.begin('bind');k=C.WinDLL('kernel32.dll',winmode=0x800,use_last_error=True);adv=C.WinDLL('advapi32.dll',winmode=0x800,use_last_error=True);b=A['bind'];H=W.HANDLE;D=W.DWORD;B=W.BOOL;V=C.c_void_p
     create=b(adv,'CreateProcessWithLogonW',B,list(P['CPWL_ARGS']));createjob=b(k,'CreateJobObjectW',H,[V,W.LPCWSTR]);setjob=b(k,'SetInformationJobObject',B,[H,C.c_int,V,D]);assign=b(k,'AssignProcessToJobObject',B,[H,H]);query=b(k,'QueryInformationJobObject',B,[H,C.c_int,V,D,C.POINTER(D)]);member=b(k,'IsProcessInJob',B,[H,H,C.POINTER(B)]);wait=b(k,'WaitForSingleObject',D,[H,D]);resume=b(k,'ResumeThread',D,[H]);pidof=b(k,'GetProcessId',D,[H]);tidof=b(k,'GetThreadId',D,[H]);thread_owner=b(k,'GetProcessIdOfThread',D,[H]);birthp=b(k,'GetProcessTimes',B,[H,*([C.POINTER(W.FILETIME)]*4)]);birtht=b(k,'GetThreadTimes',B,[H,*([C.POINTER(W.FILETIME)]*4)]);image=b(k,'QueryFullProcessImageNameW',B,[H,D,W.LPWSTR,C.POINTER(D)]);exitcode=b(k,'GetExitCodeProcess',B,[H,C.POINTER(D)]);close=b(k,'CloseHandle',B,[H]);kill=b(k,'TerminateJobObject',B,[H,W.UINT]);killroot=b(k,'TerminateProcess',B,[H,W.UINT])
-    cap=capture_class()(stage,work,parent,identity[0]);stack=ExitStack();job=proc=thread=observer=None;assigned=False;natural=False;primary=None;ledger._start()
+    d.begin('capture-create');cap=capture_class()(stage,work,parent,identity[0]);stack=ExitStack();job=proc=thread=observer=None;assigned=False;natural=False;primary=None;d.begin('ledger-start');ledger._start()
     def counts():
         z=U['JOB_ACCOUNTING']();need(query(job,1,C.byref(z),C.sizeof(z),None));return z
     def birth(fn,h):
@@ -520,33 +552,35 @@ def run_parent_capture(P,ledger,api,stage,credential,name,identity,old,privilege
         try:return P['child_token'](old,api.token_row(h,identity,privileges,old['sessionId']))
         finally:need(close(h))
     try:
-        eh=stack.enter_context(a.held(exe,False));need(eh[2]==policy_pins['pythonSha256']);lh=stack.enter_context(a.held(listing,False));need(file_pin(a,lh)==pins['exe'])
-        need(held_source_closure(a,stack,work/'listing'/'source')==pins['sourceClosure'])
+        d.begin('hold-exe');eh=stack.enter_context(a.held(exe,False));need(eh[2]==policy_pins['pythonSha256']);d.begin('hold-listing');lh=stack.enter_context(a.held(listing,False));need(file_pin(a,lh)==pins['exe'])
+        d.begin('hold-source-closure');need(held_source_closure(a,stack,work/'listing'/'source')==pins['sourceClosure'])
+        d.begin('hold-runtime-sources')
         for filename,digest in policy_pins['sourcePins'].items():
             p=U['canonical'](source/filename);need(p.is_relative_to(source) and stack.enter_context(a.held(p,False))[2]==digest)
-        mh=stack.enter_context(a.held(work/'runtime-manifest.json',False));raw=(work/'runtime-manifest.json').read_bytes();need(0<len(raw)<=128<<10 and sha(raw)==mh[2]==harmless['runtimeManifestSha256']);runtime=load('standard-user-runtime');manifest=runtime['validate_manifest'](json.loads(raw),cpwl=True,native_layout=True);need(raw==G['canonical'](manifest))
-        pin=next(r for r in manifest['modules'] if r['base']=='system32' and r['relative']=='userenv.dll');uh=stack.enter_context(a.held(a.system_root()/'userenv.dll',False));need(uh[2]==pin['sha256'] and a.file_identity(uh[0],False)[3]==pin['size'])
-        cap.prepare();job=createjob(None,None);need(bool(job));limits=U['EXT_LIMITS']();limits.basic.flags=0x2000|8;limits.basic.activeLimit=3;need(setjob(job,9,C.byref(limits),C.sizeof(limits)))
-        observer=observer_class()(k,job,api,exe,old['userSidSha256'],birth,listing,pins['exe']);si=U['SI']();si.cb=C.sizeof(si);si.desktop=desktop;pi=U['PI']();ok,error=credential.invoke(create,name,exe,cmd,envbuf,work,si,pi);need(ok);proc,thread=pi.process,pi.thread;need(proc and thread and assign(job,proc));assigned=True;pb,tb=birth(birthp,proc),birth(birtht,thread);actual=token()
+        d.begin('hold-manifest');mh=stack.enter_context(a.held(work/'runtime-manifest.json',False));raw=(work/'runtime-manifest.json').read_bytes();need(0<len(raw)<=128<<10 and sha(raw)==mh[2]==harmless['runtimeManifestSha256']);runtime=load('standard-user-runtime');manifest=runtime['validate_manifest'](json.loads(raw),cpwl=True,native_layout=True);need(raw==G['canonical'](manifest))
+        d.begin('hold-userenv');pin=next(r for r in manifest['modules'] if r['base']=='system32' and r['relative']=='userenv.dll');uh=stack.enter_context(a.held(a.system_root()/'userenv.dll',False));need(uh[2]==pin['sha256'] and a.file_identity(uh[0],False)[3]==pin['size'])
+        d.begin('capture-prepare');cap.prepare();d.begin('job-create');job=createjob(None,None);need(bool(job));d.begin('job-limits');limits=U['EXT_LIMITS']();limits.basic.flags=0x2000|8;limits.basic.activeLimit=3;need(setjob(job,9,C.byref(limits),C.sizeof(limits)))
+        d.begin('observer-create');observer=observer_class()(k,job,api,exe,old['userSidSha256'],birth,listing,pins['exe']);si=U['SI']();si.cb=C.sizeof(si);si.desktop=desktop;pi=U['PI']();d.begin('process-create');ok,error=credential.invoke(create,name,exe,cmd,envbuf,work,si,pi);d.returned_cpwl_error(ok,error);need(ok);d.begin('process-handles-and-assign');proc,thread=pi.process,pi.thread;need(proc and thread and assign(job,proc));assigned=True;d.begin('birth-token');pb,tb=birth(birthp,proc),birth(birtht,thread);actual=token()
         def suspended():
             need(wait(proc,0)==258 and wait(thread,0)==258 and pidof(proc)==pi.pid and tidof(thread)==pi.tid and thread_owner(thread)==pi.pid and birth(birthp,proc)==pb and birth(birtht,thread)==tb and token()==actual);buf=C.create_unicode_buffer(32768);n=D(len(buf));need(image(proc,0,buf,C.byref(n)) and Path(buf.value)==exe);z=counts();m=B();need(z.total==1 and z.active==1 and member(proc,job,C.byref(m)) and m.value)
-        suspended();observer.bind_root(proc,int(pi.pid),pb,eh[2],actual['sessionId']);observer.poll();bound=bind_listing_claim({**harmless,'token':actual},expected,pins,{'pid':int(pi.pid),'creation':str(pb)});claim_raw=cap.bind_claim(bound);suspended();recheck();need(resume(thread)==1)
+        d.begin('suspended');suspended();d.begin('observer-root');observer.bind_root(proc,int(pi.pid),pb,eh[2],actual['sessionId']);observer.poll();d.begin('claim-bind');bound=bind_listing_claim({**harmless,'token':actual},expected,pins,{'pid':int(pi.pid),'creation':str(pb)});claim_raw=cap.bind_claim(bound);d.begin('suspended');suspended();recheck();d.begin('resume');need(resume(thread)==1)
         deadline=time.monotonic()+120
         while True:
-            need(time.monotonic()<deadline);cap.poll_size();observer.poll()
+            d.begin('capture-loop');need(time.monotonic()<deadline);cap.poll_size();observer.poll()
             if wait(proc,0)==0:
-                z=counts();ec=D();need(exitcode(proc,C.byref(ec)) and ec.value==0)
+                d.begin('root-exit');z=counts();ec=D();need(exitcode(proc,C.byref(ec)) and ec.value==0)
                 if z.active==0:break
             time.sleep(.02)
-        members=observer.finish(int(z.total),int(z.active));raw,again=cap.finish();need(again==claim_raw and pidof(proc)==pi.pid and birth(birthp,proc)==pb);child_source,checked_imports=exact_source_receipt((work/'listing'/'source'/'source-first.json').read_bytes(),expected,{k:pins['exe'][k] for k in ('bytes','sha256')});sp=child_source['postCompileProgress'];slots=load('source-comctl-provenance')['comctl_slots'](listing.read_bytes(),sp['peDescriptorDiagnostic'],sp['peThunkProof'],pins['exe']['sha256']);child=validate_child_result(raw,bound,slots);validate_outer_members(members,bound,child);proof=P['validate_file_proof'](G['canonical'](child['baselineProof']),bound['harmlessClaim']);runtime['verify_subset'](manifest['modules'],proof['moduleSubset'],native_layout=True);runtime['verify_subset'](manifest['stdlib'],proof['stdlibSubset']);recheck();natural=True
+        d.begin('observer-finish');members=observer.finish(int(z.total),int(z.active));d.begin('capture-finish');raw,again=cap.finish();need(again==claim_raw and pidof(proc)==pi.pid and birth(birthp,proc)==pb);d.begin('child-source-proof');child_source,checked_imports=exact_source_receipt((work/'listing'/'source'/'source-first.json').read_bytes(),expected,{k:pins['exe'][k] for k in ('bytes','sha256')});sp=child_source['postCompileProgress'];slots=load('source-comctl-provenance')['comctl_slots'](listing.read_bytes(),sp['peDescriptorDiagnostic'],sp['peThunkProof'],pins['exe']['sha256']);d.begin('child-result-proof');child=validate_child_result(raw,bound,slots);d.begin('outer-members-proof');validate_outer_members(members,bound,child);d.begin('runtime-proof');proof=P['validate_file_proof'](G['canonical'](child['baselineProof']),bound['harmlessClaim']);runtime['verify_subset'](manifest['modules'],proof['moduleSubset'],native_layout=True);runtime['verify_subset'](manifest['stdlib'],proof['stdlibSubset']);d.begin('final-recheck');recheck();natural=True
         capture={'claimSize':len(claim_raw),'claimSha256':sha(claim_raw),'resultSize':len(raw),'resultSha256':sha(raw),'claimIdentitySha256':P['physical_digest'](cap.rows['claim'][1]),'resultIdentitySha256':P['physical_digest'](cap.rows['result'][1]),'noDeleteHold':True,'noWriteFinalHold':True,'naturalDrain':True}
         return {'scope':'ORDINARY_CPWL_SOURCE_OWNER_PENDING_EXTERNAL_CALLER','claim':bound,'claimSha256':sha(claim_raw),'resultSha256':sha(raw),'fileCapture':capture,'child':child,'members':members,'actualSupervisorToken':actual,'outerJob':{'activeLimit':3,'total':3,'active':0,'rootExit':0,'assignedBeforeResume':True,'naturalDrain':True,'forcedTermination':False},'externalCallerVerified':False,'runtimeTrustAuthorized':False,'testExecutionAuthorized':False,'releaseAuthorized':False}
     except Exception as problem:
-        primary=problem
+        d.capture(problem);primary=problem
     finally:
         # Exact owned resource cleanup; no successful authority if forced.
         drained=False
         try:
+            d.begin('cleanup-drain')
             if proc:
                 if not natural:
                     # A signaled supervisor can leave its own listing child live.
@@ -560,16 +594,27 @@ def run_parent_capture(P,ledger,api,stage,credential,name,identity,old,privilege
                         need(time.monotonic()<until);time.sleep(.02)
                     z=counts();need(z.active==0 and (not natural or z.total==3))
             drained=True
+        except Exception as problem:
+            d.capture(problem,cleanup=True);raise
         finally:
             # A failed observer must not skip closing the kill-on-close Job.
             try:
+                d.begin('cleanup-observer')
                 if observer is not None:observer.close()
+            except Exception as problem:
+                d.capture(problem,cleanup=True);raise
             finally:
                 try:
+                    d.begin('cleanup-handles')
                     for h in (thread,proc,job):
                         if h:need(close(h))
-                finally:stack.close()
-        need(drained);ledger._close();cap.cleanup(ledger)
+                except Exception as problem:
+                    d.capture(problem,cleanup=True);raise
+                finally:
+                    try:d.begin('cleanup-holds');stack.close()
+                    except Exception as problem:d.capture(problem,cleanup=True);raise
+        try:d.begin('cleanup-ledger');need(drained);ledger._close();d.begin('cleanup-capture');cap.cleanup(ledger)
+        except Exception as problem:d.capture(problem,cleanup=True);raise
     if primary is not None:raise ClosedListingNonpass("ORDINARY_LISTING_PARENT_CLOSED_NONPASS") from None
 
 
@@ -618,11 +663,14 @@ def run_provisioned_listing(policy,expected,intent,trace_observation=None):
                                             with O['held_manifest'](api.a,resources,work,manifest,trace,cpwl=True,native_layout=True) as manifest_sha:
                                                 harmless={'nonce':nonce,'token':old,'privilegeNames':list(priv),'runtimeManifestSha256':manifest_sha,'profileIdentitySha256':P['physical_digest'](physical),**{k:ui[role][sub] for k,role,sub in (('stationIdentitySha256','window-station','identitySha256'),('desktopIdentitySha256','desktop','identitySha256'),('stationDescriptorSha256','window-station','descriptorSha256'),('desktopDescriptorSha256','desktop','descriptorSha256'))}}
                                                 with held_listing_stage(api.a,scope.ui,resources,work,parent,identity[0],token,intent['lease'],intent['binding'],intent['producerWork'],intent['sourceExpected']) as (pins,recheck):
-                                                    trace.begin('job-call');trace.jobCalled=True
+                                                    trace.begin('job-call');trace.jobCalled=True;job_diagnostic=ListingJobTrace()
                                                     try:
-                                                        actual=run_parent_capture(P,resources._ledger,api,stage,credential,name,identity,old,priv,desktop,profile,temp,work,harmless,{'pythonPath':str(stage.root/'python'/'python.exe'),'pythonSha256':policy['pythonSha256'],'sourceRoot':str(stage.root/'source'),'sourcePins':policy['sourcePins']},parent,pins,intent['sourceExpected'],recheck)
+                                                        actual=run_parent_capture(P,resources._ledger,api,stage,credential,name,identity,old,priv,desktop,profile,temp,work,harmless,{'pythonPath':str(stage.root/'python'/'python.exe'),'pythonSha256':policy['pythonSha256'],'sourceRoot':str(stage.root/'source'),'sourcePins':policy['sourcePins']},parent,pins,intent['sourceExpected'],recheck,job_diagnostic)
                                                     except ClosedListingNonpass as problem:
-                                                        resources.child_closed();need(credential.wiped and not resources._complete);trace.capture(problem);deferred_failure=problem
+                                                        trace.job=job_diagnostic.report();trace.capture(problem);resources.child_closed();need(credential.wiped and not resources._complete);deferred_failure=problem
+                                                    except Exception as problem:
+                                                        if job_diagnostic.first is None and job_diagnostic.cleanup is None:job_diagnostic.capture(problem)
+                                                        trace.job=job_diagnostic.report();trace.capture(problem);raise
                                         finally:resources.no_launch_if_fresh()
                             finally:resources.no_launch_if_fresh()
             resources.complete_resources()

@@ -83,15 +83,22 @@ def project_owner_failure(trace_observation):
             material={k:raw[k] for k in ('stage','rowKind','rowIndex','stdlibHoldStage')}
         except (ValueError,KeyError,TypeError):
             pass  # Preserve the original failure without unqualified finer evidence.
-    return {'firstPhase':first,'cleanupPhase':cleanup,'cleanupStatus':'failure-observed' if cleanup else 'unknown','material':material}
+    result={'firstPhase':first,'cleanupPhase':cleanup,'cleanupStatus':'failure-observed' if cleanup else 'unknown','material':material}
+    raw=getattr(trace,'job',None)
+    if first=='job-call' and type(raw) is dict:
+        try:result['job']=load('ordinary-source-listing-owner')['validate_job_call_diagnostic'](raw)
+        except (ValueError,KeyError,TypeError):pass
+    return result
 
 
 def validate_owner_diagnostic(value):
-    need(type(value) is dict and set(value)=={'firstPhase','cleanupPhase','cleanupStatus','material'})
+    need(type(value) is dict and set(value) in ({'firstPhase','cleanupPhase','cleanupStatus','material'},{'firstPhase','cleanupPhase','cleanupStatus','material','job'}))
     first=value['firstPhase'];cleanup=value['cleanupPhase']
     need(first is None or type(first) is str and first in TRACE_PHASES-TRACE_CLEANUP_PHASES)
     need(cleanup is None or type(cleanup) is str and cleanup in TRACE_CLEANUP_PHASES)
     need(value['cleanupStatus']==('failure-observed' if cleanup else 'unknown'))
+    if 'job' in value:
+        need(first=='job-call');load('ordinary-source-listing-owner')['validate_job_call_diagnostic'](value['job'])
     m=value['material']
     if m is not None:
         need(first=='material' and type(m) is dict and set(m)=={'stage','rowKind','rowIndex','stdlibHoldStage'})

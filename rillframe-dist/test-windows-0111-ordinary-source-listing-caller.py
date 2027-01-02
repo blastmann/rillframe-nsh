@@ -15,6 +15,23 @@ def load(name):
 C['selected'].__globals__['load']=load
 
 class Tests(unittest.TestCase):
+    def test_nested_job_diagnostic_preserves_first_and_cleanup(self):
+        O=load('ordinary-source-listing-owner');d=O['ListingJobTrace']()
+        d.begin('process-create');d.capture(ValueError('private path'))
+        d.begin('cleanup-observer');d.capture(RuntimeError('private path'),cleanup=True)
+        d.begin('cleanup-handles');d.capture(ValueError('must not overwrite'),cleanup=True)
+        class Trace:pass
+        trace=Trace();trace.first={'phase':'job-call'};trace.job=d.report()
+        expected={'first':{'phase':'process-create','category':'value','win32Error':None},'cleanup':{'phase':'cleanup-observer','category':'runtime','win32Error':None}}
+        projected=C['project_owner_failure']([trace]);self.assertEqual(projected['job'],expected);C['validate_owner_diagnostic'](projected)
+        self.assertNotIn('private',json.dumps(projected))
+        bad={**projected,'job':{**expected,'first':{**expected['first'],'phase':'private'}}}
+        with self.assertRaises(ValueError):C['validate_owner_diagnostic'](bad)
+        trace.job=bad['job'];self.assertNotIn('job',C['project_owner_failure']([trace]))
+        d=O['ListingJobTrace']();d.begin('cleanup-capture');d.capture(ValueError('private'),cleanup=True)
+        self.assertIsNone(d.report()['first'])
+        d=O['ListingJobTrace']();d.begin('process-create');d.returned_cpwl_error(False,1314);d.capture(ValueError('private'));self.assertEqual(d.report()['first'],{'phase':'process-create','category':'cpwl-return','win32Error':1314})
+
     def test_exclusive_default_off(self):
         l=load('listing-only');env={k:'false' for k in l['OTHERS']};env.update(RF_SOURCE_LISTING_ONLY_0111='true',RF_STANDARD_USER_NATIVE_0111='true',RF_PRODUCT_MANAGED_LINK_PROBE_0111='off',RF_SOURCE_MAPPING_ONLY_0111='false')
         self.assertFalse(C['selected'](env));env[C['MODE']]='true';self.assertTrue(C['selected'](env))

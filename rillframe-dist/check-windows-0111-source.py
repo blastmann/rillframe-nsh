@@ -7,7 +7,7 @@ import sys
 
 ROOT = Path(__file__).resolve().parent.parent
 FEATURES = "desktop-d3d11,net,websocket,media,webp,svg,shader,crypto,zlib"
-TESTS = (
+LEGACY_TESTS = (
     "desktop_embed::options_tests::invalid_options_rejected_without_creation",
     "desktop_embed::options_tests::options_apply_only_initial_public_configuration",
     "desktop_embed::options_tests::v2_invalid_option_buffers_rejected_before_read_or_create",
@@ -29,6 +29,14 @@ TESTS = (
     "keyboard::tests::focus_and_tab_walk_the_focus_stops",
     "access::uia::tests::get_focus_and_has_keyboard_focus_are_scoped_per_window",
     "access::uia::tests::is_keyboard_focusable_respects_disabled_and_focusable_prop",
+)
+TESTS = (*LEGACY_TESTS,
+    "window::tests::a_later_creation_message_keeps_the_windows_data",
+    "window::tests::data_of_a_window_that_was_not_made_is_released",
+    "keyboard::tests::key_release_after_window_focus_loss_never_activates",
+    "keyboard::tests::modal_or_alert_cancels_the_held_key_even_when_focus_returns",
+    "cxx_guard::tests::a_call_that_returns_gives_its_value",
+    "cxx_guard::tests::a_cxx_exception_fails_the_call_instead_of_the_process",
 )
 D3D_FIXTURE_TEST = "desktop_embed::d3d11::tests::d3d_owner_lease"
 

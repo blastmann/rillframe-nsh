@@ -1,0 +1,980 @@
+{
+  "claim": "Combined Windows lock resolver only; no parser test/build/native/license/release approval",
+  "runId": "52672119231",
+  "recipe": "ee8f265e9743a406184483cdd0848e7f1bf51e50",
+  "tree": "340e18e29988d62994ff36d54f3df67f57a53e9b",
+  "result": "CANDIDATE_REVIEW_REQUIRED",
+  "cargoVersion": "cargo 1.99.1 (5f94df478 2026-08-27)",
+  "patchedBaselineGraphs": {
+    "normal": {
+      "count": 419,
+      "sha256": "4dd43cd4ddbebd36a88035af0d26f669bb5e77af21306a9ad07058425e0de73d"
+    },
+    "normal,build": {
+      "count": 444,
+      "sha256": "0ab749defd623bcd0d8be47e25cd05cda64cf1b0a925b29a46d4c8fe05ad0d7f"
+    }
+  },
+  "lockDelta": {
+    "removed": [
+      {
+        "name": "futf",
+        "version": "0.1.5",
+        "source": "registry+https://github.com/rust-lang/crates.io-index"
+      },
+      {
+        "name": "html5ever",
+        "version": "0.27.0",
+        "source": "registry+https://github.com/rust-lang/crates.io-index"
+      },
+      {
+        "name": "mac",
+        "version": "0.1.1",
+        "source": "registry+https://github.com/rust-lang/crates.io-index"
+      },
+      {
+        "name": "markup5ever",
+        "version": "0.12.1",
+        "source": "registry+https://github.com/rust-lang/crates.io-index"
+      },
+      {
+        "name": "markup5ever_rcdom",
+        "version": "0.3.0",
+        "source": "registry+https://github.com/rust-lang/crates.io-index"
+      },
+      {
+        "name": "phf_codegen",
+        "version": "0.11.3",
+        "source": "registry+https://github.com/rust-lang/crates.io-index"
+      },
+      {
+        "name": "string_cache",
+        "version": "0.8.9",
+        "source": "registry+https://github.com/rust-lang/crates.io-index"
+      },
+      {
+        "name": "string_cache_codegen",
+        "version": "0.5.4",
+        "source": "registry+https://github.com/rust-lang/crates.io-index"
+      },
+      {
+        "name": "tendril",
+        "version": "0.4.3",
+        "source": "registry+https://github.com/rust-lang/crates.io-index"
+      },
+      {
+        "name": "xml5ever",
+        "version": "0.18.1",
+        "source": "registry+https://github.com/rust-lang/crates.io-index"
+      }
+    ],
+    "added": [
+      {
+        "name": "html5ever",
+        "version": "0.38.0",
+        "source": "registry+https://github.com/rust-lang/crates.io-index"
+      },
+      {
+        "name": "markup5ever",
+        "version": "0.38.0",
+        "source": "registry+https://github.com/rust-lang/crates.io-index"
+      },
+      {
+        "name": "markup5ever_rcdom",
+        "version": "0.38.0+unofficial",
+        "source": "registry+https://github.com/rust-lang/crates.io-index"
+      },
+      {
+        "name": "phf",
+        "version": "0.13.1",
+        "source": "registry+https://github.com/rust-lang/crates.io-index"
+      },
+      {
+        "name": "phf_codegen",
+        "version": "0.13.1",
+        "source": "registry+https://github.com/rust-lang/crates.io-index"
+      },
+      {
+        "name": "phf_generator",
+        "version": "0.13.1",
+        "source": "registry+https://github.com/rust-lang/crates.io-index"
+      },
+      {
+        "name": "phf_shared",
+        "version": "0.13.1",
+        "source": "registry+https://github.com/rust-lang/crates.io-index"
+      },
+      {
+        "name": "string_cache",
+        "version": "0.9.0",
+        "source": "registry+https://github.com/rust-lang/crates.io-index"
+      },
+      {
+        "name": "string_cache_codegen",
+        "version": "0.6.1",
+        "source": "registry+https://github.com/rust-lang/crates.io-index"
+      },
+      {
+        "name": "tendril",
+        "version": "0.5.1",
+        "source": "registry+https://github.com/rust-lang/crates.io-index"
+      },
+      {
+        "name": "web_atoms",
+        "version": "0.2.6",
+        "source": "registry+https://github.com/rust-lang/crates.io-index"
+      },
+      {
+        "name": "xml5ever",
+        "version": "0.38.0",
+        "source": "registry+https://github.com/rust-lang/crates.io-index"
+      }
+    ],
+    "changedCommon": [
+      {
+        "name": "nsh-base",
+        "version": "0.11.1",
+        "source": null
+      }
+    ],
+    "unrelatedChanges": [],
+    "sharedBoundaryChanges": [],
+    "oldDomClosure": [
+      {
+        "name": "bitflags",
+        "version": "2.13.2",
+        "source": "registry+https://github.com/rust-lang/crates.io-index"
+      },
+      {
+        "name": "cfg-if",
+        "version": "1.0.5",
+        "source": "registry+https://github.com/rust-lang/crates.io-index"
+      },
+      {
+        "name": "futf",
+        "version": "0.1.5",
+        "source": "registry+https://github.com/rust-lang/crates.io-index"
+      },
+      {
+        "name": "html5ever",
+        "version": "0.27.0",
+        "source": "registry+https://github.com/rust-lang/crates.io-index"
+      },
+      {
+        "name": "libc",
+        "version": "0.2.190",
+        "source": "registry+https://github.com/rust-lang/crates.io-index"
+      },
+      {
+        "name": "lock_api",
+        "version": "0.4.14",
+        "source": "registry+https://github.com/rust-lang/crates.io-index"
+      },
+      {
+        "name": "log",
+        "version": "0.4.34",
+        "source": "registry+https://github.com/rust-lang/crates.io-index"
+      },
+      {
+        "name": "mac",
+        "version": "0.1.1",
+        "source": "registry+https://github.com/rust-lang/crates.io-index"
+      },
+      {
+        "name": "markup5ever",
+        "version": "0.12.1",
+        "source": "registry+https://github.com/rust-lang/crates.io-index"
+      },
+      {
+        "name": "markup5ever_rcdom",
+        "version": "0.3.0",
+        "source": "registry+https://github.com/rust-lang/crates.io-index"
+      },
+      {
+        "name": "new_debug_unreachable",
+        "version": "1.0.6",
+        "source": "registry+https://github.com/rust-lang/crates.io-index"
+      },
+      {
+        "name": "parking_lot",
+        "version": "0.12.5",
+        "source": "registry+https://github.com/rust-lang/crates.io-index"
+      },
+      {
+        "name": "parking_lot_core",
+        "version": "0.9.12",
+        "source": "registry+https://github.com/rust-lang/crates.io-index"
+      },
+      {
+        "name": "phf",
+        "version": "0.11.3",
+        "source": "registry+https://github.com/rust-lang/crates.io-index"
+      },
+      {
+        "name": "phf_codegen",
+        "version": "0.11.3",
+        "source": "registry+https://github.com/rust-lang/crates.io-index"
+      },
+      {
+        "name": "phf_generator",
+        "version": "0.11.3",
+        "source": "registry+https://github.com/rust-lang/crates.io-index"
+      },
+      {
+        "name": "phf_macros",
+        "version": "0.11.3",
+        "source": "registry+https://github.com/rust-lang/crates.io-index"
+      },
+      {
+        "name": "phf_shared",
+        "version": "0.11.3",
+        "source": "registry+https://github.com/rust-lang/crates.io-index"
+      },
+      {
+        "name": "precomputed-hash",
+        "version": "0.1.1",
+        "source": "registry+https://github.com/rust-lang/crates.io-index"
+      },
+      {
+        "name": "proc-macro2",
+        "version": "1.0.107",
+        "source": "registry+https://github.com/rust-lang/crates.io-index"
+      },
+      {
+        "name": "quote",
+        "version": "1.0.47",
+        "source": "registry+https://github.com/rust-lang/crates.io-index"
+      },
+      {
+        "name": "rand",
+        "version": "0.8.8",
+        "source": "registry+https://github.com/rust-lang/crates.io-index"
+      },
+      {
+        "name": "rand_core",
+        "version": "0.6.4",
+        "source": "registry+https://github.com/rust-lang/crates.io-index"
+      },
+      {
+        "name": "redox_syscall",
+        "version": "0.5.18",
+        "source": "registry+https://github.com/rust-lang/crates.io-index"
+      },
+      {
+        "name": "scopeguard",
+        "version": "1.2.0",
+        "source": "registry+https://github.com/rust-lang/crates.io-index"
+      },
+      {
+        "name": "serde",
+        "version": "1.0.229",
+        "source": "registry+https://github.com/rust-lang/crates.io-index"
+      },
+      {
+        "name": "serde_core",
+        "version": "1.0.229",
+        "source": "registry+https://github.com/rust-lang/crates.io-index"
+      },
+      {
+        "name": "serde_derive",
+        "version": "1.0.229",
+        "source": "registry+https://github.com/rust-lang/crates.io-index"
+      },
+      {
+        "name": "siphasher",
+        "version": "1.0.4",
+        "source": "registry+https://github.com/rust-lang/crates.io-index"
+      },
+      {
+        "name": "smallvec",
+        "version": "1.16.3",
+        "source": "registry+https://github.com/rust-lang/crates.io-index"
+      },
+      {
+        "name": "string_cache",
+        "version": "0.8.9",
+        "source": "registry+https://github.com/rust-lang/crates.io-index"
+      },
+      {
+        "name": "string_cache_codegen",
+        "version": "0.5.4",
+        "source": "registry+https://github.com/rust-lang/crates.io-index"
+      },
+      {
+        "name": "syn",
+        "version": "2.0.119",
+        "source": "registry+https://github.com/rust-lang/crates.io-index"
+      },
+      {
+        "name": "syn",
+        "version": "3.0.9",
+        "source": "registry+https://github.com/rust-lang/crates.io-index"
+      },
+      {
+        "name": "tendril",
+        "version": "0.4.3",
+        "source": "registry+https://github.com/rust-lang/crates.io-index"
+      },
+      {
+        "name": "unicode-ident",
+        "version": "1.0.27",
+        "source": "registry+https://github.com/rust-lang/crates.io-index"
+      },
+      {
+        "name": "utf-8",
+        "version": "0.7.6",
+        "source": "registry+https://github.com/rust-lang/crates.io-index"
+      },
+      {
+        "name": "windows-link",
+        "version": "0.2.1",
+        "source": "registry+https://github.com/rust-lang/crates.io-index"
+      },
+      {
+        "name": "xml5ever",
+        "version": "0.18.1",
+        "source": "registry+https://github.com/rust-lang/crates.io-index"
+      }
+    ],
+    "newDomClosure": [
+      {
+        "name": "bitflags",
+        "version": "2.13.2",
+        "source": "registry+https://github.com/rust-lang/crates.io-index"
+      },
+      {
+        "name": "cfg-if",
+        "version": "1.0.5",
+        "source": "registry+https://github.com/rust-lang/crates.io-index"
+      },
+      {
+        "name": "fastrand",
+        "version": "2.5.0",
+        "source": "registry+https://github.com/rust-lang/crates.io-index"
+      },
+      {
+        "name": "html5ever",
+        "version": "0.38.0",
+        "source": "registry+https://github.com/rust-lang/crates.io-index"
+      },
+      {
+        "name": "libc",
+        "version": "0.2.190",
+        "source": "registry+https://github.com/rust-lang/crates.io-index"
+      },
+      {
+        "name": "lock_api",
+        "version": "0.4.14",
+        "source": "registry+https://github.com/rust-lang/crates.io-index"
+      },
+      {
+        "name": "log",
+        "version": "0.4.34",
+        "source": "registry+https://github.com/rust-lang/crates.io-index"
+      },
+      {
+        "name": "markup5ever",
+        "version": "0.38.0",
+        "source": "registry+https://github.com/rust-lang/crates.io-index"
+      },
+      {
+        "name": "markup5ever_rcdom",
+        "version": "0.38.0+unofficial",
+        "source": "registry+https://github.com/rust-lang/crates.io-index"
+      },
+      {
+        "name": "new_debug_unreachable",
+        "version": "1.0.6",
+        "source": "registry+https://github.com/rust-lang/crates.io-index"
+      },
+      {
+        "name": "parking_lot",
+        "version": "0.12.5",
+        "source": "registry+https://github.com/rust-lang/crates.io-index"
+      },
+      {
+        "name": "parking_lot_core",
+        "version": "0.9.12",
+        "source": "registry+https://github.com/rust-lang/crates.io-index"
+      },
+      {
+        "name": "phf",
+        "version": "0.13.1",
+        "source": "registry+https://github.com/rust-lang/crates.io-index"
+      },
+      {
+        "name": "phf_codegen",
+        "version": "0.13.1",
+        "source": "registry+https://github.com/rust-lang/crates.io-index"
+      },
+      {
+        "name": "phf_generator",
+        "version": "0.13.1",
+        "source": "registry+https://github.com/rust-lang/crates.io-index"
+      },
+      {
+        "name": "phf_shared",
+        "version": "0.13.1",
+        "source": "registry+https://github.com/rust-lang/crates.io-index"
+      },
+      {
+        "name": "precomputed-hash",
+        "version": "0.1.1",
+        "source": "registry+https://github.com/rust-lang/crates.io-index"
+      },
+      {
+        "name": "proc-macro2",
+        "version": "1.0.107",
+        "source": "registry+https://github.com/rust-lang/crates.io-index"
+      },
+      {
+        "name": "quote",
+        "version": "1.0.47",
+        "source": "registry+https://github.com/rust-lang/crates.io-index"
+      },
+      {
+        "name": "redox_syscall",
+        "version": "0.5.18",
+        "source": "registry+https://github.com/rust-lang/crates.io-index"
+      },
+      {
+        "name": "scopeguard",
+        "version": "1.2.0",
+        "source": "registry+https://github.com/rust-lang/crates.io-index"
+      },
+      {
+        "name": "serde",
+        "version": "1.0.229",
+        "source": "registry+https://github.com/rust-lang/crates.io-index"
+      },
+      {
+        "name": "serde_core",
+        "version": "1.0.229",
+        "source": "registry+https://github.com/rust-lang/crates.io-index"
+      },
+      {
+        "name": "serde_derive",
+        "version": "1.0.229",
+        "source": "registry+https://github.com/rust-lang/crates.io-index"
+      },
+      {
+        "name": "siphasher",
+        "version": "1.0.4",
+        "source": "registry+https://github.com/rust-lang/crates.io-index"
+      },
+      {
+        "name": "smallvec",
+        "version": "1.16.3",
+        "source": "registry+https://github.com/rust-lang/crates.io-index"
+      },
+      {
+        "name": "string_cache",
+        "version": "0.9.0",
+        "source": "registry+https://github.com/rust-lang/crates.io-index"
+      },
+      {
+        "name": "string_cache_codegen",
+        "version": "0.6.1",
+        "source": "registry+https://github.com/rust-lang/crates.io-index"
+      },
+      {
+        "name": "syn",
+        "version": "3.0.9",
+        "source": "registry+https://github.com/rust-lang/crates.io-index"
+      },
+      {
+        "name": "tendril",
+        "version": "0.5.1",
+        "source": "registry+https://github.com/rust-lang/crates.io-index"
+      },
+      {
+        "name": "unicode-ident",
+        "version": "1.0.27",
+        "source": "registry+https://github.com/rust-lang/crates.io-index"
+      },
+      {
+        "name": "web_atoms",
+        "version": "0.2.6",
+        "source": "registry+https://github.com/rust-lang/crates.io-index"
+      },
+      {
+        "name": "windows-link",
+        "version": "0.2.1",
+        "source": "registry+https://github.com/rust-lang/crates.io-index"
+      },
+      {
+        "name": "xml5ever",
+        "version": "0.38.0",
+        "source": "registry+https://github.com/rust-lang/crates.io-index"
+      }
+    ],
+    "reviewRequired": false
+  },
+  "selectedGraphs": {
+    "normal": {
+      "oldCount": 419,
+      "newCount": 418,
+      "removed": [
+        [
+          "futf",
+          "0.1.5"
+        ],
+        [
+          "html5ever",
+          "0.27.0"
+        ],
+        [
+          "mac",
+          "0.1.1"
+        ],
+        [
+          "markup5ever",
+          "0.12.1"
+        ],
+        [
+          "markup5ever_rcdom",
+          "0.3.0"
+        ],
+        [
+          "phf",
+          "0.11.3"
+        ],
+        [
+          "phf_shared",
+          "0.11.3"
+        ],
+        [
+          "string_cache",
+          "0.8.9"
+        ],
+        [
+          "tendril",
+          "0.4.3"
+        ],
+        [
+          "xml5ever",
+          "0.18.1"
+        ]
+      ],
+      "added": [
+        [
+          "html5ever",
+          "0.38.0"
+        ],
+        [
+          "markup5ever",
+          "0.38.0"
+        ],
+        [
+          "markup5ever_rcdom",
+          "0.38.0+unofficial"
+        ],
+        [
+          "phf",
+          "0.13.1"
+        ],
+        [
+          "phf_shared",
+          "0.13.1"
+        ],
+        [
+          "string_cache",
+          "0.9.0"
+        ],
+        [
+          "tendril",
+          "0.5.1"
+        ],
+        [
+          "web_atoms",
+          "0.2.6"
+        ],
+        [
+          "xml5ever",
+          "0.38.0"
+        ]
+      ],
+      "outsideClosure": {
+        "removed": [],
+        "added": []
+      },
+      "reviewRequired": false,
+      "pathEvidence": "selected node sets intersect exact lock closure from nsh-platform-windows through nsh-base; not complete target edge proof"
+    },
+    "normal,build": {
+      "oldCount": 444,
+      "newCount": 441,
+      "removed": [
+        [
+          "futf",
+          "0.1.5"
+        ],
+        [
+          "html5ever",
+          "0.27.0"
+        ],
+        [
+          "mac",
+          "0.1.1"
+        ],
+        [
+          "markup5ever",
+          "0.12.1"
+        ],
+        [
+          "markup5ever_rcdom",
+          "0.3.0"
+        ],
+        [
+          "phf",
+          "0.11.3"
+        ],
+        [
+          "phf_codegen",
+          "0.11.3"
+        ],
+        [
+          "phf_generator",
+          "0.11.3"
+        ],
+        [
+          "phf_shared",
+          "0.11.3"
+        ],
+        [
+          "rand",
+          "0.8.8"
+        ],
+        [
+          "rand_core",
+          "0.6.4"
+        ],
+        [
+          "string_cache",
+          "0.8.9"
+        ],
+        [
+          "string_cache_codegen",
+          "0.5.4"
+        ],
+        [
+          "tendril",
+          "0.4.3"
+        ],
+        [
+          "xml5ever",
+          "0.18.1"
+        ]
+      ],
+      "added": [
+        [
+          "html5ever",
+          "0.38.0"
+        ],
+        [
+          "markup5ever",
+          "0.38.0"
+        ],
+        [
+          "markup5ever_rcdom",
+          "0.38.0+unofficial"
+        ],
+        [
+          "phf",
+          "0.13.1"
+        ],
+        [
+          "phf_codegen",
+          "0.13.1"
+        ],
+        [
+          "phf_generator",
+          "0.13.1"
+        ],
+        [
+          "phf_shared",
+          "0.13.1"
+        ],
+        [
+          "string_cache",
+          "0.9.0"
+        ],
+        [
+          "string_cache_codegen",
+          "0.6.1"
+        ],
+        [
+          "tendril",
+          "0.5.1"
+        ],
+        [
+          "web_atoms",
+          "0.2.6"
+        ],
+        [
+          "xml5ever",
+          "0.38.0"
+        ]
+      ],
+      "outsideClosure": {
+        "removed": [],
+        "added": []
+      },
+      "reviewRequired": false,
+      "pathEvidence": "selected node sets intersect exact lock closure from nsh-platform-windows through nsh-base; not complete target edge proof"
+    }
+  },
+  "retainedPatchNoticeCandidates": [
+    {
+      "name": "crc32c",
+      "version": "0.6.9",
+      "archiveSha256": "7f132a176423ee852e8f0a35d43088d1850966b50745be818a88b76f64b1c6cb",
+      "license": "MIT OR Apache-2.0",
+      "notices": {
+        "LICENSE-APACHE": {
+          "sha256": "cfc7749b96f63bd31c3c42b5c471bf756814053e847c10f3eb003417bc523d30",
+          "bytes": 11358
+        },
+        "LICENSE-MIT": {
+          "sha256": "10ee639af58890becf8c0751984e576cf6ef7d3f619cbfc47603d7be5eb77e01",
+          "bytes": 1082
+        }
+      },
+      "status": "candidate-review-required"
+    },
+    {
+      "name": "escape-simd",
+      "version": "0.1.1",
+      "archiveSha256": "f0440157235aa4badd45ea073af8de2ba44ffead74bf8a7833b215533c36f08e",
+      "license": "MIT AND Apache-2.0",
+      "notices": {
+        "LICENSE": {
+          "sha256": "954a942f9846ed16e113c7f8fea4a3134d245cb5c40a70dd6aae45ff3a743973",
+          "bytes": 1088
+        },
+        "LICENSE-APACHE": {
+          "sha256": "c71d239df91726fc519c6eb72d318ec65820627232b2f796219e87dcf35d0ab4",
+          "bytes": 11357
+        },
+        "NOTICE": {
+          "sha256": "4dd596e085d863cefb558a9338e38cbf94663e1c1235fba9c05579d1536c76ac",
+          "bytes": 3321
+        }
+      },
+      "status": "candidate-review-required"
+    },
+    {
+      "name": "json-escape-simd",
+      "version": "3.1.3",
+      "archiveSha256": "d302fe9761f19c4123edfe82b66be55a08e54012403cd7e27f8a176538737954",
+      "license": "MIT",
+      "notices": {
+        "LICENSE": {
+          "sha256": "954a942f9846ed16e113c7f8fea4a3134d245cb5c40a70dd6aae45ff3a743973",
+          "bytes": 1088
+        },
+        "LICENSE-APACHE": {
+          "sha256": "c71d239df91726fc519c6eb72d318ec65820627232b2f796219e87dcf35d0ab4",
+          "bytes": 11357
+        },
+        "NOTICE": {
+          "sha256": "4dd596e085d863cefb558a9338e38cbf94663e1c1235fba9c05579d1536c76ac",
+          "bytes": 3321
+        }
+      },
+      "status": "candidate-review-required"
+    }
+  ],
+  "addedSelectedNoticeCandidates": [
+    {
+      "name": "html5ever",
+      "version": "0.38.0",
+      "archiveSha256": "1054432bae2f14e0061e33d23402fbaa67a921d319d56adc6bcf887ddad1cbc2",
+      "license": "MIT OR Apache-2.0",
+      "notices": {
+        "LICENSE-APACHE": {
+          "sha256": "a60eea817514531668d7e00765731449fe14d059d3249e0bc93b36de45f759f2",
+          "bytes": 10847
+        },
+        "LICENSE-MIT": {
+          "sha256": "86dd7f026f916daf7511e39951ad8ea8cf55a8db67ae64060dacf829761c18f3",
+          "bytes": 1076
+        }
+      },
+      "status": "candidate-review-required"
+    },
+    {
+      "name": "markup5ever",
+      "version": "0.38.0",
+      "archiveSha256": "8983d30f2915feeaaab2d6babdd6bc7e9ed1a00b66b5e6d74df19aa9c0e91862",
+      "license": "MIT OR Apache-2.0",
+      "notices": {
+        "LICENSE-APACHE": {
+          "sha256": "a60eea817514531668d7e00765731449fe14d059d3249e0bc93b36de45f759f2",
+          "bytes": 10847
+        },
+        "LICENSE-MIT": {
+          "sha256": "86dd7f026f916daf7511e39951ad8ea8cf55a8db67ae64060dacf829761c18f3",
+          "bytes": 1076
+        }
+      },
+      "status": "candidate-review-required"
+    },
+    {
+      "name": "markup5ever_rcdom",
+      "version": "0.38.0+unofficial",
+      "archiveSha256": "333171ccdf66e915257740d44e38ea5b1b19ce7b45d33cc35cb6f118fbd981ff",
+      "license": "MIT OR Apache-2.0",
+      "notices": {
+        "LICENSE-APACHE": {
+          "sha256": "a60eea817514531668d7e00765731449fe14d059d3249e0bc93b36de45f759f2",
+          "bytes": 10847
+        },
+        "LICENSE-MIT": {
+          "sha256": "86dd7f026f916daf7511e39951ad8ea8cf55a8db67ae64060dacf829761c18f3",
+          "bytes": 1076
+        }
+      },
+      "status": "candidate-review-required"
+    },
+    {
+      "name": "phf",
+      "version": "0.13.1",
+      "archiveSha256": "c1562dc717473dbaa4c1f85a36410e03c047b2e7df7f45ee938fbef64ae7fadf",
+      "license": "MIT",
+      "notices": {
+        "LICENSE": {
+          "sha256": "0ab4d106b6faac07fb6a051815fd1b4d862d730895e2d7d7358c2f13565e7a38",
+          "bytes": 1099
+        }
+      },
+      "status": "candidate-review-required"
+    },
+    {
+      "name": "phf_codegen",
+      "version": "0.13.1",
+      "archiveSha256": "49aa7f9d80421bca176ca8dbfebe668cc7a2684708594ec9f3c0db0805d5d6e1",
+      "license": "MIT",
+      "notices": {
+        "LICENSE": {
+          "sha256": "0ab4d106b6faac07fb6a051815fd1b4d862d730895e2d7d7358c2f13565e7a38",
+          "bytes": 1099
+        }
+      },
+      "status": "candidate-review-required"
+    },
+    {
+      "name": "phf_generator",
+      "version": "0.13.1",
+      "archiveSha256": "135ace3a761e564ec88c03a77317a7c6b80bb7f7135ef2544dbe054243b89737",
+      "license": "MIT",
+      "notices": {
+        "LICENSE": {
+          "sha256": "0ab4d106b6faac07fb6a051815fd1b4d862d730895e2d7d7358c2f13565e7a38",
+          "bytes": 1099
+        }
+      },
+      "status": "candidate-review-required"
+    },
+    {
+      "name": "phf_shared",
+      "version": "0.13.1",
+      "archiveSha256": "e57fef6bc5981e38c2ce2d63bfa546861309f875b8a75f092d1d54ae2d64f266",
+      "license": "MIT",
+      "notices": {
+        "LICENSE": {
+          "sha256": "0ab4d106b6faac07fb6a051815fd1b4d862d730895e2d7d7358c2f13565e7a38",
+          "bytes": 1099
+        }
+      },
+      "status": "candidate-review-required"
+    },
+    {
+      "name": "string_cache",
+      "version": "0.9.0",
+      "archiveSha256": "a18596f8c785a729f2819c0f6a7eae6ebeebdfffbfe4214ae6b087f690e31901",
+      "license": "MIT OR Apache-2.0",
+      "notices": {
+        "LICENSE-APACHE": {
+          "sha256": "a60eea817514531668d7e00765731449fe14d059d3249e0bc93b36de45f759f2",
+          "bytes": 10847
+        },
+        "LICENSE-MIT": {
+          "sha256": "62065228e42caebca7e7d7db1204cbb867033de5982ca4009928915e4095f3a3",
+          "bytes": 1067
+        }
+      },
+      "status": "candidate-review-required"
+    },
+    {
+      "name": "string_cache_codegen",
+      "version": "0.6.1",
+      "archiveSha256": "585635e46db231059f76c5849798146164652513eb9e8ab2685939dd90f29b69",
+      "license": "MIT OR Apache-2.0",
+      "notices": {
+        "LICENSE-APACHE": {
+          "sha256": "a60eea817514531668d7e00765731449fe14d059d3249e0bc93b36de45f759f2",
+          "bytes": 10847
+        },
+        "LICENSE-MIT": {
+          "sha256": "62065228e42caebca7e7d7db1204cbb867033de5982ca4009928915e4095f3a3",
+          "bytes": 1067
+        }
+      },
+      "status": "candidate-review-required"
+    },
+    {
+      "name": "tendril",
+      "version": "0.5.1",
+      "archiveSha256": "5fed54709c5b3a53d09bb1c113ea4f5ceafd1e772ddcb0030a82e1d56c087b08",
+      "license": "MIT OR Apache-2.0",
+      "notices": {
+        "LICENSE-APACHE": {
+          "sha256": "a60eea817514531668d7e00765731449fe14d059d3249e0bc93b36de45f759f2",
+          "bytes": 10847
+        },
+        "LICENSE-MIT": {
+          "sha256": "60a7062291b01ba068f300612cdbdc20382ac1d4934f07bcdd7167c15299f309",
+          "bytes": 1061
+        }
+      },
+      "status": "candidate-review-required"
+    },
+    {
+      "name": "web_atoms",
+      "version": "0.2.6",
+      "archiveSha256": "ba8b815c1b593dc0baf78dd0f4fc8fdb2de53198fb1163738093e9a311c33fb3",
+      "license": "MIT OR Apache-2.0",
+      "notices": {
+        "LICENSE-APACHE": {
+          "sha256": "a60eea817514531668d7e00765731449fe14d059d3249e0bc93b36de45f759f2",
+          "bytes": 10847
+        },
+        "LICENSE-MIT": {
+          "sha256": "86dd7f026f916daf7511e39951ad8ea8cf55a8db67ae64060dacf829761c18f3",
+          "bytes": 1076
+        }
+      },
+      "status": "candidate-review-required"
+    },
+    {
+      "name": "xml5ever",
+      "version": "0.38.0",
+      "archiveSha256": "d3dc9559429edf0cd3f327cc0afd9d6b36fa8cec6d93107b7fbe64f806b5f2d9",
+      "license": "MIT OR Apache-2.0",
+      "notices": {
+        "LICENSE-APACHE": {
+          "sha256": "a60eea817514531668d7e00765731449fe14d059d3249e0bc93b36de45f759f2",
+          "bytes": 10847
+        },
+        "LICENSE-MIT": {
+          "sha256": "86dd7f026f916daf7511e39951ad8ea8cf55a8db67ae64060dacf829761c18f3",
+          "bytes": 1076
+        }
+      },
+      "status": "candidate-review-required"
+    }
+  ],
+  "candidateLockSha256": "4417a2b850fec4fea659715cbe6a492040fde86a2d882fb7d459cb4b383f9a9f",
+  "baseLockSha256": "3b05cf7a77badf8c1294933d058dd0fa6c15aae5401b560b4190749ae5d85cc7"
+}

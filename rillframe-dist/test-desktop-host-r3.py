@@ -23,12 +23,19 @@ class V3(c.Structure):
             c.POINTER(U32), c.POINTER(U32), c.POINTER(U32), c.POINTER(U32)))]
 
 
-def main():
+def main(*, verified_module=None, argv=None):
     cli = argparse.ArgumentParser(description=__doc__)
     cli.add_argument("dll", type=Path)
     cli.add_argument("bundle", type=Path)
-    args = cli.parse_args()
-    module = c.CDLL(str(args.dll.resolve()), winmode=0x900)
+    args = cli.parse_args(argv)
+    if verified_module is None:
+        # Original reviewed stable-recipe standalone entry. The separate
+        # candidate-only bootstrap must always supply an already held module.
+        module = c.CDLL(str(args.dll.resolve()), winmode=0x900)
+    else:
+        check(type(verified_module._handle) is int and verified_module._handle > 0
+              and Path(verified_module._name) == args.dll.resolve(), "Verified candidate module identity mismatch")
+        module = verified_module
 
     def query(name, shape, version):
         f = getattr(module, name)

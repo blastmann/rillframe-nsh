@@ -260,7 +260,7 @@ thumbprint=$s.SignerCertificate.Thumbprint;fileVersion=$vi.FileVersion;productNa
         raise ValueError("Canonical Windows PowerShell malformed observation") from None
 
 
-def system_observation(symbols):
+def system_observation(symbols, *, held_callback=None):
     k = ctypes.WinDLL("kernel32", use_last_error=True)
     k.GetSystemDirectoryW.argtypes = [wintypes.LPWSTR, wintypes.UINT]
     k.GetSystemDirectoryW.restype = wintypes.UINT
@@ -317,6 +317,9 @@ def system_observation(symbols):
         # The held path is queried without a native DLL load. Canonical
         # Windows PowerShell modules are selected in the child process only.
         asset = powershell_observation(root)
+        if held_callback is not None:
+            need(k.SetFilePointerEx(handle,0,None,0),"Cannot rewind held runtime for observation")
+            held_callback(path,handle,raw)
         need(0 < k.GetFinalPathNameByHandleW(handle,actual,len(actual),0)<len(actual)
              and actual.value.casefold()==("\\\\?\\"+str(path)).casefold()
              and identity()==before and sha(held_bytes(before[3]))==sha(raw),

@@ -431,3 +431,36 @@ fn rule_context() {
         r#"doc(paragraph("a"), blockquote(heading{level=1}("b")))"#
     );
 }
+
+
+#[test]
+fn dom_migration_html_markdown_entity_link_roundtrip() {
+    use crate::rich_editor::formats::{DocFormat, HtmlFormat, MarkdownFormat};
+
+    let schema = starter::schema();
+    let html = HtmlFormat::default();
+    let markdown = MarkdownFormat::default();
+    let source = "<p>one &amp; &#x4e2d; <strong>bold</strong> <a href=\"https://example.com/a\" title=\"T\">link</a></p>";
+    let doc = html.parse(&schema, source).unwrap();
+    let rendered = html.serialize(&doc).unwrap();
+    let reparsed = html.parse(&schema, &rendered).unwrap();
+    assert_eq!(show(&doc), show(&reparsed));
+    let md = markdown.serialize(&doc).unwrap();
+    let from_markdown = markdown.parse(&schema, &md).unwrap();
+    assert!(doc.eq(&from_markdown), "unstable HTML/Markdown roundtrip: {md:?}");
+}
+
+#[test]
+fn dom_migration_malformed_paragraph_and_table_roundtrip() {
+    use crate::rich_editor::formats::{DocFormat, HtmlFormat};
+
+    let schema = starter::schema();
+    let html = HtmlFormat::default();
+    let malformed = "<!doctype html><p>one<p>two &copy;<table><tr><td>a<td>b</table>";
+    let repaired = "<!doctype html><p>one</p><p>two &copy;</p><table><tbody><tr><td>a</td><td>b</td></tr></tbody></table>";
+    let a = html.parse(&schema, malformed).unwrap();
+    let b = html.parse(&schema, repaired).unwrap();
+    assert!(a.eq(&b));
+    let encoded = html.serialize(&a).unwrap();
+    assert!(a.eq(&html.parse(&schema, &encoded).unwrap()));
+}

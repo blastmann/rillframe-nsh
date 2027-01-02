@@ -40,13 +40,20 @@ def check(condition, label):
         raise RuntimeError(label)
 
 
-def main():
+def main(*, verified_module=None, argv=None):
     p = argparse.ArgumentParser(description=__doc__)
     p.add_argument("dll", type=Path)
     p.add_argument("bundle", type=Path)
     p.add_argument("--expect-d3d11", action="store_true")
-    args = p.parse_args()
-    module = c.CDLL(str(args.dll.resolve()), winmode=0x900)
+    args = p.parse_args(argv)
+    if verified_module is None:
+        # Original reviewed stable-recipe standalone entry. The separate
+        # candidate-only bootstrap must always supply an already held module.
+        module = c.CDLL(str(args.dll.resolve()), winmode=0x900)
+    else:
+        check(type(verified_module._handle) is int and verified_module._handle > 0
+              and Path(verified_module._name) == args.dll.resolve(), "Verified candidate module identity mismatch")
+        module = verified_module
     query = module.nsh_desktop_embed_query_v1
     query.argtypes = [U32]
     query.restype = c.POINTER(Table)

@@ -12,8 +12,10 @@ BASE_TREE="0ac582c5ae91db5cd29ac6fc92043eeb9ca89f7c"
 # The hosted variant identity is the actual approved recipe HEAD/tree, not an unreachable local commit.
 PROJECTION_TREE="7578880c86e5e7b6cfa37842b25f4c28b723c61f"
 BUILD_BLOB="1f29a8a41da4b60c4221f7655ed671a6eb558440"
-RECIPE_PARENT="13d266f7c446d84534cd16de2603e99568cae591"
-RECIPE_PARENT_TREE="6e4dcd902a5e3106e5301887d5c21d862433b9cf"
+ORIGINAL_RECIPE_PARENT="13d266f7c446d84534cd16de2603e99568cae591"
+ORIGINAL_RECIPE_PARENT_TREE="6e4dcd902a5e3106e5301887d5c21d862433b9cf"
+RECIPE_PARENT="5c05b94712fc77087dfbf7cd3e41a39cda6bee3e"
+RECIPE_PARENT_TREE="507cd7f725dc6301f220deaa40da2d3abd1d371d"
 BUILD_PATH="crates/nsh-platform-windows/build.rs"
 BEFORE={"bytes":1175,"sha256":"32d44c5a0cb50f68951beefdc98130e73297dc83f02787ff3b405b161e5b6858"}
 AFTER={"bytes":4384,"sha256":"a6445b6a89b39ff749c08af18ea9aa2707d17b742db8c88ad6fd0bd85b030e0e"}
@@ -93,6 +95,8 @@ def verify_recipe_variant(git,env,build_raw,manifest_raw):
     variant=variant_receipt(head,tree)
     need(head==env.get("RF_EXPECTED_RECIPE_SHA") and git(["rev-parse","HEAD"])==head.encode()+b"\n" and git(["rev-parse","HEAD^{tree}"])==tree.encode()+b"\n")
     need(git(["rev-list","--parents","-n","1",head])==(head+" "+RECIPE_PARENT+"\n").encode() and git(["rev-parse",RECIPE_PARENT+"^{tree}"])==RECIPE_PARENT_TREE.encode()+b"\n")
+    # The original source-only variant remains an immutable exact ancestor.
+    need(git(["rev-list","--parents","-n","1",RECIPE_PARENT])==(RECIPE_PARENT+" "+ORIGINAL_RECIPE_PARENT+"\n").encode() and git(["rev-parse",ORIGINAL_RECIPE_PARENT+"^{tree}"])==ORIGINAL_RECIPE_PARENT_TREE.encode()+b"\n")
     need(row(build_raw)==AFTER and git(["show",head+":"+BUILD_PATH])==build_raw and row(manifest_raw)==MANIFEST and git(["show",head+":"+HOST_MANIFEST])==manifest_raw)
     need(projected_tree(git,build_raw)==PROJECTION_TREE)
     return {"scope":"SOURCE_TEST_VARIANT_RECIPE_PROJECTION_ONLY","recipeHead":head,"recipeTree":tree,"variant":variant,"qualificationAuthority":False}

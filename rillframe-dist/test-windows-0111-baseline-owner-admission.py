@@ -49,20 +49,37 @@ class Scope(unittest.TestCase):
         for bad in (dict(hosted(),RF_NATIVE_0111="true"),dict(hosted(),RF_NATIVE_HOST_0111="true"),dict(hosted(),RF_NATIVE_BASELINE_0111="1"),{"RF_NATIVE_0111":"TRUE"}):
             with self.assertRaises(ValueError):O["dispatch_options"](bad)
     def test_baseline_only_main_routes_before_native_build(self):
+        # A reviewed typed source-only recipe must refuse baseline requests
+        # earlier than the historical product-owner gate, even if that owner
+        # is hypothetically parked. Prove the exact variant, not generic drift.
+        variant=runpy.run_path(str(HERE/"test-product-evidence-transport.py"))["exact_source_variant_for_product_tests"]()
+        expected="SOURCE_TEST_MANIFEST_VARIANT_NONPASS" if variant is not None else "Exact product-only producer admission"
         main=O["main"];owner=Mock(return_value=self.policy);baseline=Mock();native=Mock(side_effect=AssertionError("cannot enter native producer"))
         def globals_for_test():
             return {"run":Mock(side_effect=["a"*40,"b"*40]),"hosted_identity":Mock(return_value={"runId":123}),"attest_source_paths":Mock(),"baseline_only_preflight":owner,"run_baseline_only":baseline,"native_preflight":native}
-        with patch.dict(os.environ,hosted(),clear=True),patch.dict(main.__globals__,globals_for_test()):
-            with self.assertRaisesRegex(ValueError,"Exact product-only producer admission"):main()
+        first=globals_for_test()
+        with patch.dict(os.environ,hosted(),clear=True),patch.dict(main.__globals__,first):
+            with self.assertRaisesRegex(ValueError,expected):main()
         baseline.assert_not_called();native.assert_not_called();owner.assert_not_called()
-        actual_loader=runpy.run_path
+        if variant is not None:
+            for name in ("run","hosted_identity","attest_source_paths"):first[name].assert_not_called()
+        actual_loader=runpy.run_path;loaded_names=[]
         def parked(path,*args,**kw):
+            loaded_names.append(Path(path).name)
             loaded=actual_loader(path,*args,**kw)
             if Path(path).name=="windows-0111-product-owned-link.py":return {**loaded,"APPROVED_PRODUCT_JOB_SHA256":None}
             return loaded
-        with patch.dict(os.environ,hosted(),clear=True),patch.dict(main.__globals__,globals_for_test()),patch.object(runpy,"run_path",side_effect=parked):
-            main()
-        baseline.assert_called_once_with({"runId":123},self.policy);native.assert_not_called()
+        second=globals_for_test()
+        with patch.dict(os.environ,hosted(),clear=True),patch.dict(main.__globals__,second),patch.object(runpy,"run_path",side_effect=parked):
+            if variant is None:main()
+            else:
+                with self.assertRaisesRegex(ValueError,expected):main()
+        if variant is None:
+            baseline.assert_called_once_with({"runId":123},self.policy);native.assert_not_called()
+        else:
+            baseline.assert_not_called();native.assert_not_called();owner.assert_not_called()
+            for name in ("run","hosted_identity","attest_source_paths"):second[name].assert_not_called()
+            self.assertEqual(loaded_names,["windows-0111-source-test-manifest-variant.py"])
     def test_baseline_only_owned_scratch_never_creates_cargo_home(self):
         fn=O["run_baseline_only"];observe=Mock();attest=Mock()
         with tempfile.TemporaryDirectory() as d:

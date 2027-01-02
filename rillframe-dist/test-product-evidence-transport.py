@@ -5,6 +5,38 @@ HERE=pathlib.Path(__file__).resolve().parent
 T=runpy.run_path(str(HERE/"windows-0111-product-evidence-transport.py"))
 V=runpy.run_path(str(HERE/"windows-0111-v6-validation.py"))
 OLD=runpy.run_path(str(HERE/"test-windows-0111-v6-validation.py"))
+# The source-only variant intentionally refuses the historical product and
+# parked Git-core loader pins. This pure test never rewrites those pins or
+# accepts a generic drift: the exact reviewed source variant must be proven.
+SOURCE_NAME="windows-0111-source-compile-diagnostic.py"
+OLD_SOURCE_SHA="668a6a724f37b0aca97f901abd88a07516898c76c592df206b7625ca07399693"
+VARIANT_SOURCE_SHA="350d3a175b8b8cc965e74f96bd325d571cac65cd3aa7697db340e816680d4266"
+def exact_source_variant_for_product_tests():
+    import subprocess
+    build=(HERE.parent/"crates/nsh-platform-windows/build.rs").read_bytes()
+    current=(HERE/SOURCE_NAME).read_bytes()
+    if T["sha"](build)=="32d44c5a0cb50f68951beefdc98130e73297dc83f02787ff3b405b161e5b6858":
+        if T["sha"](current)!=OLD_SOURCE_SHA:raise ValueError("legacy exact product source changed")
+        return None
+    helper=runpy.run_path(str(HERE/"windows-0111-source-test-manifest-variant.py"))
+    def git(args):return subprocess.check_output(["git",*args],cwd=HERE.parent,timeout=30)
+    head=git(["rev-parse","HEAD"]).decode("ascii").strip();tree=git(["rev-parse","HEAD^{tree}"]).decode("ascii").strip()
+    proof=helper["verify_recipe_variant"](git,{"GITHUB_SHA":head,"RF_EXPECTED_RECIPE_SHA":head,"RF_EXPECTED_RECIPE_TREE":tree},build,(HERE.parent/helper["HOST_MANIFEST"]).read_bytes())
+    if proof["variant"]!=helper["variant_receipt"](head,tree) or proof["qualificationAuthority"] is not False:raise ValueError("exact source-only variant projection")
+    if T["sha"](current)!=VARIANT_SOURCE_SHA or git(["show",head+":rillframe-dist/"+SOURCE_NAME])!=current:raise ValueError("exact variant source bytes")
+    historical=git(["show",helper["ORIGINAL_RECIPE_PARENT"]+":rillframe-dist/"+SOURCE_NAME])
+    if T["sha"](historical)!=OLD_SOURCE_SHA:raise ValueError("historical product dependency changed")
+    return proof
+
+def assert_product_replay_admission(test,review,variant):
+    if variant is None:return review["admit"]()
+    test.assertEqual(review["PINS"][SOURCE_NAME],OLD_SOURCE_SHA)
+    # Every other current dependency retains the existing exact pin. The one
+    # reviewed source-only delta must be refused by the actual legacy loader.
+    mismatches={name:pin for name,pin in review["PINS"].items() if T["sha"]((HERE/name).read_bytes())!=pin}
+    test.assertEqual(mismatches,{SOURCE_NAME:OLD_SOURCE_SHA})
+    with test.assertRaisesRegex(ValueError,"exact product consumer dependency"):review["admit"]()
+
 class Transport(unittest.TestCase):
  def test_tracked_policy_is_dormant_and_ambient_policy_denied(self):
     self.assertIsNone(T["workflow_policy"]({},"a"*40,"b"*40))
@@ -74,10 +106,22 @@ class Transport(unittest.TestCase):
     seam=route["exact_source"]("windows-0111-product-fullpath-seam.py",route["SEAM_SHA"])
     route["exact_source"]("windows-0111-final-link-proof.py",route["FINAL_SHA"])
     review=runpy.run_path(str(HERE/"windows-0111-product-replay-validation.py"))
-    self.assertEqual(owner["APPROVED_PRODUCT_JOB_SHA256"],owner["sha"]((HERE/"windows-0111-product-controlled-material-proposal.json").read_bytes()[:-1]));review["admit"]()
+    self.assertEqual(owner["APPROVED_PRODUCT_JOB_SHA256"],owner["sha"]((HERE/"windows-0111-product-controlled-material-proposal.json").read_bytes()[:-1]))
+    variant=exact_source_variant_for_product_tests();assert_product_replay_admission(self,review,variant)
     self.assertEqual(composite["POLICY_SHA256"],composite["sha"](composite["canonical"](composite["policy"]())));self.assertIsNone(composite["PROBE_POLICY_SHA256"])
-    for name in h["DEPS"]:h["load"](name)
+    if variant is not None:
+        self.assertEqual(h["DEPS"][SOURCE_NAME],OLD_SOURCE_SHA)
+        self.assertEqual(g["DEPS"][SOURCE_NAME],OLD_SOURCE_SHA)
+        with self.assertRaisesRegex(ValueError,"HOST_GIT_CORE_OBSERVATION_NONPASS"):h["load"](SOURCE_NAME)
+        with self.assertRaisesRegex(ValueError,"GIT_CORE_OBSERVATION_NONPASS"):g["load"](SOURCE_NAME)
+    for name in h["DEPS"]:
+        if variant is not None and name==SOURCE_NAME:continue # explicitly refused above
+        h["load"](name)
     for name,pin in {**g["DEPS"],**composite["SHARED_PINS"],**composite["EXTRA_PINS"],**review["PINS"],**owner["DEPENDENCIES"]}.items():
+        if variant is not None and name==SOURCE_NAME:
+            self.assertEqual(pin,OLD_SOURCE_SHA)
+            self.assertEqual(T["sha"]((HERE/name).read_bytes()),VARIANT_SOURCE_SHA)
+            continue # exact historical preimage and actual refusals proven above
         self.assertEqual(T["sha"]((HERE/name).read_bytes()),pin,name)
         # Read exactly the pinned bytes, not a mocked run_path or dynamic pin.
         runpy.run_path(str(HERE/name))

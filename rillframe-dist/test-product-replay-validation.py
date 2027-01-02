@@ -24,7 +24,8 @@ def project(x,*,reseal=True):
     return M["project"](receipt,raw,source,graph,layout,step,V,S,D,R)
 class Consumer(unittest.TestCase):
  def test_dormant_before_input(self):
-    M["admit"]()
+    P=runpy.run_path(str(HERE/"test-product-evidence-transport.py"))
+    P["assert_product_replay_admission"](self,M,P["exact_source_variant_for_product_tests"]())
     with patch.dict(M["admit"].__globals__,{"PRODUCT_REVIEW_POLICY_SHA256":None}),self.assertRaisesRegex(ValueError,"PRODUCT_REVIEW_DORMANT"):M["verify"](*([None]*6))
  def test_positive_structural_only_and_legacy_rejected(self):
     x=fixture();result=project(x);self.assertEqual(result["scope"],"PRODUCT_REPLAY_STRUCTURAL_REVIEW_REQUIRED");self.assertTrue(result["originalArgumentDigestMatched"]);self.assertFalse(result["rawArgumentsRecomputed"]);self.assertTrue(all(result[k] is False for k in M["NEGATIVE"]))

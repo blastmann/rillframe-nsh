@@ -25,6 +25,16 @@ SAME_JOB = {
 # Separate later review classes; these need not run in the original producer job
 # but a real verifier must bind their raw subject to the same candidate.
 OPTIONAL_SAME_JOB_FILES = {"source_first": {"source-first-git-core-observation.json"}}
+PRODUCT_SAME_JOB = {**SAME_JOB, "producer": ("nsh-windows-0111-product-replay-observation-only",
+    ("producer-evidence.json","cargo-review.json","workspace-asset-candidates.json","SHA256SUMS",
+     "product-fullpath-replay.json","product-replay-structural-review.json","standard-source-first.json",
+     "product-layout.json","product-layout-step.json"))}
+
+def same_job_contract(same):
+    producer=same.get("producer") if type(same) is dict else None
+    if type(producer) is dict and producer.get("artifact")==PRODUCT_SAME_JOB["producer"][0]:
+        return PRODUCT_SAME_JOB
+    return SAME_JOB
 LATER = {"linked_source_closure", "notices_rights", "runtime_redistribution",
          "clean_relink", "immutable_candidate_retention"}
 IDENTITY = {"sourceCommit", "sourceTree", "recipeCommit", "recipeTree",
@@ -98,7 +108,7 @@ def inspect_intake(declaration, expected_identity):
     if not fields(same, SAME_JOB):
         return reject("SAME_JOB_EVIDENCE_INCOMPLETE")
     used = {raw["artifactId"]}
-    for role, (name, required_files) in SAME_JOB.items():
+    for role, (name, required_files) in same_job_contract(same).items():
         row = same[role]
         if not fields(row, ("artifact", "artifactId", "identity", "files")):
             return reject("SAME_JOB_RECEIPT_FIELDS")

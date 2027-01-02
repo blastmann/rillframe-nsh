@@ -17,12 +17,22 @@ on:
         type: boolean
         required: true
         default: false
+      package_reviewed_0111_retained:
+        description: Package independently reviewed exact retained Windows 0.11.1 producer bytes (no native build or Release)
+        type: boolean
+        required: false
+        default: false
+      package_review_0111_sha:
+        description: Exact independently approved retained candidate review SHA256 (dormant until actual review)
+        type: string
+        required: false
+        default: ''
 permissions:
   contents: read
   actions: read
 jobs:
   windows-desktop-release-build:
-    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && ((inputs.package_reviewed_r2 && !inputs.package_reviewed_r3 && !inputs.package_reviewed_r4) || (!inputs.package_reviewed_r2 && inputs.package_reviewed_r3 && !inputs.package_reviewed_r4) || (!inputs.package_reviewed_r2 && !inputs.package_reviewed_r3 && inputs.package_reviewed_r4))
+    if: ${{ !inputs.package_reviewed_0111_retained && github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && ((inputs.package_reviewed_r2 && !inputs.package_reviewed_r3 && !inputs.package_reviewed_r4) || (!inputs.package_reviewed_r2 && inputs.package_reviewed_r3 && !inputs.package_reviewed_r4) || (!inputs.package_reviewed_r2 && !inputs.package_reviewed_r3 && inputs.package_reviewed_r4)) }}
     runs-on: windows-2025
     timeout-minutes: 60
     env:
@@ -91,7 +101,7 @@ jobs:
           retention-days: 7
   attest-reviewed-package:
     needs: windows-desktop-release-build
-    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && ((inputs.package_reviewed_r2 && !inputs.package_reviewed_r3 && !inputs.package_reviewed_r4) || (!inputs.package_reviewed_r2 && inputs.package_reviewed_r3 && !inputs.package_reviewed_r4) || (!inputs.package_reviewed_r2 && !inputs.package_reviewed_r3 && inputs.package_reviewed_r4)) && needs.windows-desktop-release-build.result == 'success'
+    if: ${{ !inputs.package_reviewed_0111_retained && github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && ((inputs.package_reviewed_r2 && !inputs.package_reviewed_r3 && !inputs.package_reviewed_r4) || (!inputs.package_reviewed_r2 && inputs.package_reviewed_r3 && !inputs.package_reviewed_r4) || (!inputs.package_reviewed_r2 && !inputs.package_reviewed_r3 && inputs.package_reviewed_r4)) && needs.windows-desktop-release-build.result == 'success' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     permissions:
@@ -122,3 +132,86 @@ jobs:
           create-storage-record: false
       - name: Recheck immutable downloaded reviewed package after attestation
         run: python -B rillframe-dist/build-windows-desktop-r2-release.py --profile "$NSH_REVIEWED_PROFILE" verify --directory "$RUNNER_TEMP/nsh-reviewed-desktop-candidate" --compare-subjects "$RUNNER_TEMP/nsh-desktop-subjects.sha256"
+
+  retained-0111-package:
+    if: inputs.package_reviewed_0111_retained
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    permissions:
+      actions: read
+      contents: read
+    outputs:
+      archive_sha256: ${{ steps.package.outputs.archiveSha256 }}
+      receipt_sha256: ${{ steps.package.outputs.receiptSha256 }}
+      bom_sha256: ${{ steps.package.outputs.bomSha256 }}
+    steps:
+      - name: Require exclusive main first-attempt retained package mode
+        env:
+          OLD_R2: ${{ inputs.package_reviewed_r2 }}
+          OLD_R3: ${{ inputs.package_reviewed_r3 }}
+          OLD_R4: ${{ inputs.package_reviewed_r4 }}
+          REVIEW_SHA: ${{ inputs.package_review_0111_sha }}
+        run: |
+          set -euo pipefail
+          [[ "$GITHUB_REPOSITORY" == 'blastmann/rillframe-nsh' && "$GITHUB_REF" == refs/heads/main && "$GITHUB_EVENT_NAME" == workflow_dispatch && "$GITHUB_RUN_ATTEMPT" == 1 ]]
+          [[ "$OLD_R2" == false && "$OLD_R3" == false && "$OLD_R4" == false && "$REVIEW_SHA" =~ ^[0-9a-f]{64}$ ]]
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - name: Package original reviewed retained 0.11.1 bytes only
+        id: package
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REVIEW_SHA: ${{ inputs.package_review_0111_sha }}
+        run: |
+          set -euo pipefail
+          [[ "$(git rev-parse HEAD)" == "$GITHUB_SHA" && -z "$(git status --porcelain --untracked-files=all)" ]]
+          python3 -B rillframe-dist/windows_0111_retained_package_job.py package --review-sha "$REVIEW_SHA" --out "$RUNNER_TEMP/nsh-0111-retained-package"
+          cd "$RUNNER_TEMP/nsh-0111-retained-package"
+          printf 'archiveSha256=%s\n' "$(sha256sum nsh-windows-x64-desktop-v1-d3d11.zip | cut -d' ' -f1)" >> "$GITHUB_OUTPUT"
+          printf 'receiptSha256=%s\n' "$(sha256sum release-receipt.json | cut -d' ' -f1)" >> "$GITHUB_OUTPUT"
+          printf 'bomSha256=%s\n' "$(sha256sum release-bom.json | cut -d' ' -f1)" >> "$GITHUB_OUTPUT"
+      - name: Upload exact retained Windows 0.11.1 package candidate (not Release)
+        if: success()
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+        with:
+          name: nsh-windows-desktop-0111-package-candidate
+          path: |
+            ${{ runner.temp }}/nsh-0111-retained-package/nsh-windows-x64-desktop-v1-d3d11.zip
+            ${{ runner.temp }}/nsh-0111-retained-package/nsh-windows-x64-desktop-v1-d3d11.zip.sha256
+            ${{ runner.temp }}/nsh-0111-retained-package/release-bom.json
+            ${{ runner.temp }}/nsh-0111-retained-package/release-receipt.json
+          if-no-files-found: error
+          retention-days: 7
+  attest-retained-0111-package:
+    needs: retained-0111-package
+    if: inputs.package_reviewed_0111_retained && needs.retained-0111-package.result == 'success'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      actions: read
+      contents: read
+      attestations: write
+      id-token: write
+    env:
+      ARCHIVE_SHA: ${{ needs.retained-0111-package.outputs.archive_sha256 }}
+      RECEIPT_SHA: ${{ needs.retained-0111-package.outputs.receipt_sha256 }}
+      BOM_SHA: ${{ needs.retained-0111-package.outputs.bom_sha256 }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          name: nsh-windows-desktop-0111-package-candidate
+          path: ${{ runner.temp }}/nsh-0111-retained-package
+      - name: Verify exact retained package and emit two subject hashes
+        run: python3 -B rillframe-dist/windows_0111_retained_package_job.py verify --directory "$RUNNER_TEMP/nsh-0111-retained-package" --archive-sha "$ARCHIVE_SHA" --receipt-sha "$RECEIPT_SHA" --bom-sha "$BOM_SHA" --emit-subjects "$RUNNER_TEMP/nsh-0111-subjects.sha256"
+      - name: Attest original retained package and authenticated receipt
+        uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6
+        with:
+          subject-checksums: ${{ runner.temp }}/nsh-0111-subjects.sha256
+          push-to-registry: false
+          create-storage-record: false
+      - name: Recheck exact retained package after attestation
+        run: python3 -B rillframe-dist/windows_0111_retained_package_job.py verify --directory "$RUNNER_TEMP/nsh-0111-retained-package" --archive-sha "$ARCHIVE_SHA" --receipt-sha "$RECEIPT_SHA" --bom-sha "$BOM_SHA" --compare-subjects "$RUNNER_TEMP/nsh-0111-subjects.sha256"

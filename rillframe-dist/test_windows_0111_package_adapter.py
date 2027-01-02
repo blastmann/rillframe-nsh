@@ -3,23 +3,48 @@ import copy,io,json,unittest,zipfile
 from pathlib import Path
 from windows_0111_package_adapter import *
 from test_windows_0111_package_intake_contract import fixture
-def fixture_bytes():
+def fixture_bytes(*, product=False):
     d,i=fixture();cli=b"synthetic CLI";dll=b"synthetic DLL"
+    old_source,old_tree=i["sourceCommit"],i["sourceTree"]
+    if product:i.update(sourceCommit=i["recipeCommit"],sourceTree=i["recipeTree"])
     i["cliSha256"]=sha(cli);i["dllSha256"]=sha(dll);d["identity"]=copy.deepcopy(i)
     d["rawCandidate"]["files"]={"engineDll":declaration_entry(dll),"sameSourceCli":declaration_entry(cli)}
     same={};later={};members={"nsh.exe":cli,"nsh_platform_windows.dll":dll}
-    for role,(_,names) in SAME_JOB.items():
+    contract=PRODUCT_SAME_JOB if product else SAME_JOB
+    mapping=PRODUCT_TRANSPORT_MAP if product else TRANSPORT_MAP
+    for role,(_,names) in contract.items():
         same[role]={n:canonical({"synthetic":role+"/"+n}) for n in names}
         d["sameJob"][role]["identity"]=copy.deepcopy(i)
+        d["sameJob"][role]["artifact"]=contract[role][0]
         d["sameJob"][role]["files"]={n:declaration_entry(v) for n,v in same[role].items()}
-        for n,v in same[role].items():members[TRANSPORT_MAP[role,n]]=v
+        for n,v in same[role].items():members[mapping[role,n]]=v
+    if product:
+        first={"schema":4,"scope":"PRODUCT_SOURCE_TEST_VARIANT_FIRST_ONLY","status":"ACTUAL_PRODUCT_SOURCE_TEST_VARIANT_COMPILE_ONLY_REVIEW_REQUIRED",
+            "liveHoldEstablishedForProduct":True,"liveHoldEstablishedForSourceListing":False,"releaseAuthorized":False,
+            "productVariantPolicySha256":"6"*64,"baseCombinedSourceRevision":old_source,"baseCombinedSourceTree":old_tree}
+        variant={"schema":1,"scope":"EXACT_SOURCE_TEST_MANIFEST_VARIANT_LINEAGE_ONLY","variantRevision":i["recipeCommit"],"variantTree":i["recipeTree"],
+           "baseCombinedRevision":old_source,"baseCombinedTree":old_tree,"sourceProjectionTree":"7"*40,
+           **dict.fromkeys(("qualificationAuthority","nativeLoadAuthorized","testExecutionAuthorized","productBuildAuthorized","releaseAuthorized"),False)}
+        first.update(sourceTestVariant=variant,recipeHeadSha=i["recipeCommit"],recipeTree=i["recipeTree"],runId=i["runId"],runAttempt=1)
+        same["source_first"]["standard-source-first.json"]=same["producer"]["standard-source-first.json"]=canonical(first)
+        same["producer"]["product-layout.json"]=same["layout"]["native-layout.json"]
+        same["source_native"]["standard-user-source-evidence.json"]=canonical({"source":{"sourceCompile":first},"releaseAuthorized":False})
+        proof={"recipeHead":i["recipeCommit"],"recipeTree":i["recipeTree"],"runId":i["runId"],"runAttempt":1,
+               "receiptSha256":sha(canonical(first)),"graphSha256":sha(same["producer"]["cargo-review.json"]),
+               "layoutReceiptSha256":sha(same["layout"]["native-layout.json"]),"layoutStepSha256":sha(same["producer"]["product-layout-step.json"])}
+        side=canonical({"sourceFirst":proof,"firstDll":declaration_entry(dll),"secondDll":declaration_entry(dll),"releaseAuthorized":False})
+        same["producer"]["product-fullpath-replay.json"]=side
+        same["producer"]["product-replay-structural-review.json"]=canonical({"sourceFirst":proof,"directRootDll":declaration_entry(dll),"sidecar":declaration_entry(side),"releaseAuthorized":False})
+        for role,rows in same.items():
+            d["sameJob"][role]["files"]={n:declaration_entry(v) for n,v in rows.items()}
+            for n,v in rows.items():members[mapping[role,n]]=v
     for role in LATER:
         later[role]=canonical({"synthetic":role})
         d["later"][role]["identity"]=copy.deepcopy(i);d["later"][role]["receipt"]=declaration_entry(later[role])
-    members[RAW_MANIFEST]=canonical({"schema":1,"status":"CANDIDATE_TRANSPORT_PENDING_EXTERNAL_CALLER",
+    members[RAW_MANIFEST]=canonical({"schema":2 if product else 1,"status":"CANDIDATE_TRANSPORT_PENDING_EXTERNAL_CALLER",
         "recipe":{"recipeHead":i["recipeCommit"],"recipeTree":i["recipeTree"],"runId":i["runId"]},
-        "source":i["sourceCommit"],"sourceTree":i["sourceTree"],"lockSha256":i["lockSha256"],
-        "files":{k:declaration_entry(v) for k,v in members.items()},**dict.fromkeys(FALSE_FIELDS,False)})
+        "source":old_source if product else i["sourceCommit"],"sourceTree":old_tree if product else i["sourceTree"],"lockSha256":i["lockSha256"],
+        "files":{k:declaration_entry(v) for k,v in members.items()},**dict.fromkeys(FALSE_FIELDS,False),**({"productSourceTestVariant":variant,"productVariantPolicySha256":"6"*64} if product else {})})
     transport=io.BytesIO()
     with zipfile.ZipFile(transport,"w",compression=zipfile.ZIP_STORED,allowZip64=False) as z:
         for name,raw in sorted(members.items()):
@@ -48,6 +73,58 @@ def accepted_for_synthetic_test_only(*args):
     assert len(args)==9
     return None
 class PackageAdapter(unittest.TestCase):
+    def test_exact_product_artifact_transport_and_legacy_distinct(self):
+        f=fixture_bytes(product=True);a=render_package(*f,verify_official_review=accepted_for_synthetic_test_only)
+        with zipfile.ZipFile(io.BytesIO(a[ARCHIVE])) as z:
+            self.assertEqual(z.read(DLL),b"synthetic DLL");self.assertFalse(json.loads(z.read("provenance.json"))["releaseAuthorized"])
+        self.assertEqual(json.loads(a[RECEIPT])["independentProofCommitments"]["sameJob"]["producer"]["artifact"],PRODUCT_SAME_JOB["producer"][0])
+        for name in ("product-fullpath-replay.json","product-replay-structural-review.json","product-layout-step.json"):
+            wrong=fixture_bytes(product=True);wrong[3]["producer"][name]+=b"wrong"
+            with self.subTest(name=name),self.assertRaises(ValueError):render_package(*wrong,verify_official_review=accepted_for_synthetic_test_only)
+        wrong=fixture_bytes(product=True);wrong[0]["sameJob"]["producer"]["artifact"]=SAME_JOB["producer"][0]
+        with self.assertRaises(ValueError):render_package(*wrong,verify_official_review=accepted_for_synthetic_test_only)
+        wrong=fixture_bytes(product=True);rebind_transport(wrong,lambda members,manifest:manifest.update(schema=1))
+        with self.assertRaises(ValueError):render_package(*wrong,verify_official_review=accepted_for_synthetic_test_only)
+    def test_product_cross_run_rebound_all_raw_commitments_denied(self):
+        f=fixture_bytes(product=True);same=f[3]
+        first=json.loads(same["source_first"]["standard-source-first.json"]);first["runId"]+=1
+        source=json.loads(same["source_native"]["standard-user-source-evidence.json"]);source["source"]["sourceCompile"]=first
+        side=json.loads(same["producer"]["product-fullpath-replay.json"])
+        proof=side["sourceFirst"];proof.update(runId=first["runId"],receiptSha256=sha(canonical(first)))
+        review=json.loads(same["producer"]["product-replay-structural-review.json"])
+        review["sourceFirst"]=proof;review["sidecar"]=declaration_entry(canonical(side))
+        updates={"evidence/standard-source-first.json":canonical(first),
+                 "evidence/standard-user-source-evidence.json":canonical(source),
+                 "evidence/product-fullpath-replay.json":canonical(side),
+                 "evidence/product-replay-structural-review.json":canonical(review)}
+        self.rebind_all_product_members(f,updates)
+        with self.assertRaisesRegex(ValueError,"typed product replay subject"):
+            render_package(*f,verify_official_review=accepted_for_synthetic_test_only)
+    def test_product_replay_binary_subject_rebound_all_raw_commitments_denied(self):
+        f=fixture_bytes(product=True);same=f[3]
+        side=json.loads(same["producer"]["product-fullpath-replay.json"])
+        wrong=declaration_entry(b"different synthetic DLL")
+        side["firstDll"]=side["secondDll"]=wrong
+        review=json.loads(same["producer"]["product-replay-structural-review.json"])
+        review["directRootDll"]=wrong;review["sidecar"]=declaration_entry(canonical(side))
+        self.rebind_all_product_members(f,{"evidence/product-fullpath-replay.json":canonical(side),
+                 "evidence/product-replay-structural-review.json":canonical(review)})
+        with self.assertRaisesRegex(ValueError,"typed product replay subject"):
+            render_package(*f,verify_official_review=accepted_for_synthetic_test_only)
+    def rebind_all_product_members(self,f,updates):
+        # Rebind every independent duplicate/artifact declaration and every
+        # transport member commitment: the expected refusal must be semantic.
+        seen=set()
+        for (role,name),member in PRODUCT_TRANSPORT_MAP.items():
+            if member in updates:
+                raw=updates[member];f[3][role][name]=raw
+                f[0]["sameJob"][role]["files"][name]=declaration_entry(raw)
+                seen.add(member)
+        self.assertEqual(seen,set(updates))
+        def update(members,manifest):
+            members.update(updates)
+            manifest["files"]={name:declaration_entry(raw) for name,raw in members.items()}
+        rebind_transport(f,update)
     def test_exact_synthetic_render_keeps_original_bin_and_no_authority(self):
         f=fixture_bytes();a=render_package(*f,verify_official_review=accepted_for_synthetic_test_only)
         self.assertEqual(a,render_package(*f,verify_official_review=accepted_for_synthetic_test_only))

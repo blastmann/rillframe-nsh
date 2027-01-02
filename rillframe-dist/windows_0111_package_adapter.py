@@ -3,7 +3,7 @@ Legacy JSON/file-entry/ZIP naming conventions; separate new schema.
 The hosted caller must use an independently reviewed official-proof verifier.
 """
 import hashlib,io,json,re,zipfile
-from windows_0111_package_intake_contract import inspect_intake,SAME_JOB,LATER
+from windows_0111_package_intake_contract import inspect_intake,SAME_JOB,PRODUCT_SAME_JOB,same_job_contract,LATER
 ARCHIVE="nsh-windows-x64-desktop-v1-d3d11.zip"
 BOM="release-bom.json"
 RECEIPT="release-receipt.json"
@@ -23,6 +23,9 @@ HEADERS={"include/nsh_desktop_embed_v1.h","include/nsh_desktop_embed_v2.h","incl
          "include/nsh_windows_d3d11_target_v1.h","include/nsh_windows_d3d11_target_v2.h","include/nsh_windows_desktop_host_v1.h"}
 TRANSPORT_MAP={(role,f):"evidence/"+("standard-user-foreign-summary.json" if role=="foreign_native" and f=="summary.json" else f)
                for role,(_,names) in SAME_JOB.items() for f in names}
+PRODUCT_TRANSPORT_MAP={**TRANSPORT_MAP,
+    **{("producer",n):"evidence/"+n for n in ("product-fullpath-replay.json","product-replay-structural-review.json","product-layout-step.json","standard-source-first.json")},
+    ("producer","product-layout.json"):"evidence/native-layout.json"}
 RAW_NAMES={"nsh.exe","nsh_platform_windows.dll"}
 RAW_MANIFEST="candidate-intake.json"
 FALSE_FIELDS={"externalCallerVerified","hardwareAcceptance","rightsApproved","packageApproved","releaseAuthorized","consumerLockAuthorized","retentionAuthorized"}
@@ -44,9 +47,9 @@ def read(raw):
     v=json.loads(raw.decode("ascii"),object_pairs_hook=unique,parse_constant=nonfinite)
     need(type(v) is dict,"metadata object");return v
 def bounded(raw,cap):need(type(raw) is bytes and 0<len(raw)<=cap,"bounded bytes required")
-def raw_members(raw):
+def raw_members(raw, *, product=False):
     bounded(raw,MAX_TOTAL)
-    names=RAW_NAMES|set(TRANSPORT_MAP.values())|{RAW_MANIFEST}
+    names=RAW_NAMES|set((PRODUCT_TRANSPORT_MAP if product else TRANSPORT_MAP).values())|{RAW_MANIFEST}
     with zipfile.ZipFile(io.BytesIO(raw)) as z:
         items=z.infolist();need(len(items)==len(names) and {x.filename for x in items}==names,"exact raw member inventory")
         need(sum(x.file_size for x in items)<=MAX_TOTAL,"expanded transport bound")
@@ -65,12 +68,16 @@ def exact_records(actual,records):
 def check_transport(declaration,identity,transport,same_job,later,policy,bom,source_closure):
     need(inspect_intake(declaration,identity).state=="SHAPE_VALID_NOT_ADMITTED","intake declaration mismatch")
     bounded(transport,MAX_TOTAL);need(sha(transport)==declaration["inputs"]["rawTransportSha256"],"raw transport hash")
-    files=raw_members(transport);raw=files.pop(RAW_MANIFEST);manifest=read(raw)
-    need(raw==canonical(manifest) and set(manifest)=={"schema","status","recipe","source","sourceTree","lockSha256","files"}|FALSE_FIELDS
-         and type(manifest["schema"]) is int and manifest["schema"]==1 and manifest["status"]=="CANDIDATE_TRANSPORT_PENDING_EXTERNAL_CALLER"
+    product=same_job_contract(declaration["sameJob"]) is PRODUCT_SAME_JOB
+    mapping=PRODUCT_TRANSPORT_MAP if product else TRANSPORT_MAP
+    files=raw_members(transport,product=product);raw=files.pop(RAW_MANIFEST);manifest=read(raw)
+    expected_fields={"schema","status","recipe","source","sourceTree","lockSha256","files"}|FALSE_FIELDS
+    if product:expected_fields|={"productSourceTestVariant","productVariantPolicySha256"}
+    need(raw==canonical(manifest) and set(manifest)==expected_fields
+         and type(manifest["schema"]) is int and manifest["schema"]==(2 if product else 1) and manifest["status"]=="CANDIDATE_TRANSPORT_PENDING_EXTERNAL_CALLER"
          and all(manifest[k] is False for k in FALSE_FIELDS),"pending transport manifest only")
     need(canonical(manifest["recipe"])==canonical({"recipeHead":identity["recipeCommit"],"recipeTree":identity["recipeTree"],"runId":identity["runId"]})
-         and manifest["source"]==identity["sourceCommit"] and manifest["sourceTree"]==identity["sourceTree"]
+         and (product or (manifest["source"]==identity["sourceCommit"] and manifest["sourceTree"]==identity["sourceTree"]))
          and manifest["lockSha256"]==identity["lockSha256"],"transport identity")
     need(canonical(manifest["files"])==canonical({k:declaration_entry(v) for k,v in files.items()}),"transport member commitments")
     need(declaration_entry(files["nsh.exe"])==declaration["rawCandidate"]["files"]["sameSourceCli"]
@@ -79,7 +86,37 @@ def check_transport(declaration,identity,transport,same_job,later,policy,bom,sou
     for role,rows in same_job.items():
         exact_records(rows,declaration["sameJob"][role]["files"])
         for item,body in rows.items():
-            if (role,item) in TRANSPORT_MAP:need(files[TRANSPORT_MAP[role,item]]==body,"independent original evidence differs")
+            if (role,item) in mapping:need(files[mapping[role,item]]==body,"independent original evidence differs")
+    if product:
+        first=read(files["evidence/standard-source-first.json"])
+        source=read(files["evidence/standard-user-source-evidence.json"])
+        review=read(files["evidence/product-replay-structural-review.json"])
+        side=read(files["evidence/product-fullpath-replay.json"])
+        proof={"recipeHead":identity["recipeCommit"],"recipeTree":identity["recipeTree"],"runId":identity["runId"],"runAttempt":1,
+            "receiptSha256":sha(files["evidence/standard-source-first.json"]),"graphSha256":sha(files["evidence/cargo-review.json"]),
+            "layoutReceiptSha256":sha(files["evidence/native-layout.json"]),"layoutStepSha256":sha(files["evidence/product-layout-step.json"])}
+        v=first["sourceTestVariant"]
+        # In product mode the package source identity means actual recipe
+        # full source/tree; the old combined base remains separate evidence.
+        need(type(v["schema"]) is int and v["schema"]==1 and v["scope"]=="EXACT_SOURCE_TEST_MANIFEST_VARIANT_LINEAGE_ONLY"
+             and v["variantRevision"]==identity["sourceCommit"]==identity["recipeCommit"]
+             and v["variantTree"]==identity["sourceTree"]==identity["recipeTree"]
+             and v["baseCombinedRevision"]==manifest["source"]==first["baseCombinedSourceRevision"]
+             and v["baseCombinedTree"]==manifest["sourceTree"]==first["baseCombinedSourceTree"]
+             and canonical(v)==canonical(manifest["productSourceTestVariant"])
+             and type(manifest["productVariantPolicySha256"]) is str and re.fullmatch("[0-9a-f]{64}",manifest["productVariantPolicySha256"])
+             and manifest["productVariantPolicySha256"]==first["productVariantPolicySha256"]
+             and all(v.get(k) is False for k in ("qualificationAuthority","nativeLoadAuthorized","testExecutionAuthorized","productBuildAuthorized","releaseAuthorized")), "exact source variant identity")
+        need(type(first["schema"]) is int and first["schema"]==4 and first["scope"]=="PRODUCT_SOURCE_TEST_VARIANT_FIRST_ONLY"
+             and first["status"]=="ACTUAL_PRODUCT_SOURCE_TEST_VARIANT_COMPILE_ONLY_REVIEW_REQUIRED"
+             and canonical({k:first[k] for k in ("recipeHeadSha","recipeTree","runId","runAttempt")}) ==
+                 canonical({"recipeHeadSha":identity["recipeCommit"],"recipeTree":identity["recipeTree"],"runId":identity["runId"],"runAttempt":1})
+             and first["liveHoldEstablishedForProduct"] is True and first["liveHoldEstablishedForSourceListing"] is False
+             and canonical(source["source"]["sourceCompile"])==canonical(first)
+             and canonical(review["sourceFirst"])==canonical(side["sourceFirst"])==canonical(proof)
+             and canonical(review["sidecar"])==canonical(declaration_entry(files["evidence/product-fullpath-replay.json"]))
+             and canonical(review["directRootDll"])==canonical(side["firstDll"])==canonical(side["secondDll"])==canonical(declaration_entry(files["nsh_platform_windows.dll"]))
+             and all(r.get("releaseAuthorized") is False for r in (first,source,review,side)), "typed product replay subject")
     for role,body in later.items():
         bounded(body,META);need(declaration_entry(body)==declaration["later"][role]["receipt"],"later independent receipt mismatch")
     for name,body in (("policySha256",policy),("bomSha256",bom),("sourceClosureSha256",source_closure)):

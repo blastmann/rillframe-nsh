@@ -562,9 +562,14 @@ def validate_fixture_compiler_version(version, head):
 
 
 
+# Prior 56d014a source-only lineage NONPASS: a 63-character owner pin.
+# This exact successor repairs the pin; it does not rewrite that run result.
+SOURCE_ORDINARY_MAPPING_FINITE_EXIT_PIN_FIX_BASE='56d014a55138605d24a07dd476f44496ea6ceaef'
+SOURCE_ORDINARY_MAPPING_FINITE_EXIT_PIN_FIX_TREE='154c34f01c2128958b6630f6a2ceb161ad6c005e'
+SOURCE_ORDINARY_MAPPING_FINITE_EXIT_PIN_FIX_PATHS={"rillframe-dist/observe-windows-0111-producer.py"}
 SOURCE_ORDINARY_MAPPING_FINITE_EXIT_BASE='a677d8e06998d36bab2d0a95abd7b8e39fcc3b96'
 SOURCE_ORDINARY_MAPPING_FINITE_EXIT_TREE='03899cee9e216d8a908e8871c7d1669d86d40826'
-SOURCE_ORDINARY_MAPPING_FINITE_EXIT_FILES={'rillframe-dist/windows-0111-ordinary-source-listing-owner.py': '8df83b0935bbaf55c82cb9f437ffc952cfef488eb8bf94d4a10d3c2a2449b95', 'rillframe-dist/test-windows-0111-ordinary-source-listing-owner.py': '8c0b0ce8979932280025258f8c780648f8fac3d3f2374d9bc525cedd5f6cbdf2'}
+SOURCE_ORDINARY_MAPPING_FINITE_EXIT_FILES={'rillframe-dist/windows-0111-ordinary-source-listing-owner.py': '8df83b0935bbbaf55c82cb9f437ffc952cfef488eb8bf94d4a10d3c2a2449b95', 'rillframe-dist/test-windows-0111-ordinary-source-listing-owner.py': '8c0b0ce8979932280025258f8c780648f8fac3d3f2374d9bc525cedd5f6cbdf2'}
 SOURCE_ORDINARY_MAPPING_FINITE_EXIT_PATHS=set(SOURCE_ORDINARY_MAPPING_FINITE_EXIT_FILES)|{"rillframe-dist/observe-windows-0111-producer.py"}
 SOURCE_ORDINARY_MAPPING_CHILD_BOOTSTRAP_BASE='52c4cfe4a6a452f23137860bc0eeff22a335aaa7'
 SOURCE_ORDINARY_MAPPING_CHILD_BOOTSTRAP_TREE='424534340a9c8dde4c7461814f6ab6cf60eee372'
@@ -949,12 +954,21 @@ def immutable_parent(head):
 def attest_commit_paths(head):
     need(type(head) is str and COMMIT.fullmatch(head),"Invalid receipt commit identity")
     parent=immutable_parent(head)
+    if parent==SOURCE_ORDINARY_MAPPING_FINITE_EXIT_PIN_FIX_BASE:
+        need(run(["git","rev-parse",parent+"^{tree}"])==SOURCE_ORDINARY_MAPPING_FINITE_EXIT_PIN_FIX_TREE,"Exact finite-exit pin correction predecessor")
+        need(set(run(["git","diff","--name-only",parent,head]).splitlines())==SOURCE_ORDINARY_MAPPING_FINITE_EXIT_PIN_FIX_PATHS,"Exact finite-exit pin correction path")
+        # Re-attest the immutable predecessor under the corrected 64-hex pin.
+        # The predecessor's actual failed historical run remains NONPASS.
+        attest_commit_paths(parent)
+        for path,expected in SOURCE_ORDINARY_MAPPING_FINITE_EXIT_FILES.items():
+            need(re.fullmatch(r"[0-9a-f]{64}",expected) is not None and digest(subprocess.check_output(["git","show",head+":"+path],cwd=ROOT,timeout=30))==expected,"Exact finite-exit pin correction unchanged source")
+        return
     if parent==SOURCE_ORDINARY_MAPPING_FINITE_EXIT_BASE:
         attest_commit_paths(parent)
         need(run(["git","rev-parse",parent+"^{tree}"])==SOURCE_ORDINARY_MAPPING_FINITE_EXIT_TREE,"Exact ordinary listing finite exit predecessor")
         need(set(run(["git","diff","--name-only",parent,head]).splitlines())==SOURCE_ORDINARY_MAPPING_FINITE_EXIT_PATHS,"Exact ordinary listing finite exit paths")
         for path,expected in SOURCE_ORDINARY_MAPPING_FINITE_EXIT_FILES.items():
-            need(digest(subprocess.check_output(["git","show",head+":"+path],cwd=ROOT,timeout=30))==expected,"Exact ordinary listing finite exit source")
+            need(re.fullmatch(r"[0-9a-f]{64}",expected) is not None and digest(subprocess.check_output(["git","show",head+":"+path],cwd=ROOT,timeout=30))==expected,"Exact ordinary listing finite exit source")
         return
     if parent==SOURCE_ORDINARY_MAPPING_CHILD_BOOTSTRAP_BASE:
         attest_commit_paths(parent)
@@ -2258,7 +2272,7 @@ def attest_source_paths():
     head=run(["git","rev-parse","HEAD"])
     attest_commit_paths(head)
     parent=immutable_parent(head)
-    ordinary_mapping_child_bootstrap=(parent in (SOURCE_ORDINARY_MAPPING_CHILD_BOOTSTRAP_BASE,SOURCE_ORDINARY_MAPPING_FINITE_EXIT_BASE))
+    ordinary_mapping_child_bootstrap=(parent in (SOURCE_ORDINARY_MAPPING_CHILD_BOOTSTRAP_BASE,SOURCE_ORDINARY_MAPPING_FINITE_EXIT_BASE,SOURCE_ORDINARY_MAPPING_FINITE_EXIT_PIN_FIX_BASE))
     ordinary_mapping_job_diagnostic=ordinary_mapping_child_bootstrap or (parent==SOURCE_ORDINARY_MAPPING_JOB_DIAGNOSTIC_BASE)
     ordinary_mapping_material_repair=ordinary_mapping_job_diagnostic or (parent==SOURCE_ORDINARY_MAPPING_MATERIAL_REPAIR_BASE)
     ordinary_mapping_diagnostic=ordinary_mapping_material_repair or (parent==SOURCE_ORDINARY_MAPPING_DIAGNOSTIC_BASE)

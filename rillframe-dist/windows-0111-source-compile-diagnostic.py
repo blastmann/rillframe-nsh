@@ -33,10 +33,14 @@ def reject_ambient_source_first(env):
     need(not any(k.upper() in forbidden for k in env))
 def variant_module():
     return runpy.run_path(str(HERE/"windows-0111-source-test-manifest-variant.py"))
-def variant_for_source(env,root,*,lineage=True):
+def variant_for_source(env,root,*,lineage=True,mark=None):
+    if mark is not None:mark("VARIANT_SOURCE")
     V=variant_module();build=(root/V["BUILD_PATH"]).read_bytes()
     if not V["source_mode"](build,env):return None
-    if lineage:O["attest_source_paths"]()
+    if lineage:
+        if mark is not None:mark("VARIANT_LINEAGE")
+        O["attest_source_paths"]()
+    if mark is not None:mark("VARIANT_PROJECTION")
     def git(args):return subprocess.check_output(["git",*args],cwd=root,timeout=30)
     return V["verify_recipe_variant"](git,env,build,(root/V["HOST_MANIFEST"]).read_bytes())
 def require_source_first_pins(prospective):
@@ -119,7 +123,23 @@ def validate_capture(row,body):
     need(integer(row["stdoutBytes"],0,65537) and row["stdoutBytes"]==len(body) and row["stdoutSha256"]==sha(body) and integer(row["stderrBytes"],0,65537) and digest(row["stderrSha256"]) and (row["stderrBytes"]>0 or row["stderrSha256"]==sha(b"")))
     if row["naturalDrain"]:need(row["jobAssigned"] and row["rootExitCode"] is not None and digest(row["rootIdentitySha256"]) and integer(row["jobTotalProcesses"],1,2**32-1) and row["jobActiveProcesses"]==0 and row["stdoutEof"] and row["stderrEof"] and not row["forcedTermination"] and row["failedStage"] is None)
     return row
-def post_job_readback(obs,body,work):
+VARIANT_CHILD_FAILURE_STAGES=("ADMISSION","ROOT_CARGO_PATH","WORK_TARGET_CARGO_PIN","LOCK_PIN","ACTUAL_CARGO_PIN","VARIANT_SOURCE","VARIANT_LINEAGE","VARIANT_PROJECTION","VARIANT_REQUIRED","CARGO_CANONICAL_BASENAME","CHILD_ENV","OUTPUT_DIRECTORY","RESULT_FINALIZATION")
+def child_failure_receipt(stage):
+    need(type(stage) is str and stage in VARIANT_CHILD_FAILURE_STAGES)
+    return {"scope":"ORDINARY_SOURCE_VARIANT_CHILD_FAILURE_ONLY","stage":stage,"qualificationAuthority":False}
+def variant_child_requested(env,build_raw):
+    # The old ordinary listing role can use these same flags. Require the
+    # independently reviewed raw variant source too, never mode flags alone.
+    return all(env.get(k)=="true" for k in ("RF_STANDARD_USER_NATIVE_0111","RF_SOURCE_LISTING_ONLY_0111","RF_SOURCE_ORDINARY_MAPPING_ONLY_0111")) and type(build_raw) is bytes and len(build_raw)==4384 and sha(build_raw)=="a6445b6a89b39ff749c08af18ea9aa2707d17b742db8c88ad6fd0bd85b030e0e"
+def variant_child_entry(argv):
+    # Only the already selected ordinary variant uses this separate diagnostic.
+    # It never turns a failed child into a successful compile receipt.
+    phase=["ADMISSION"]
+    try:
+        return child(*argv,standard=True,mark=lambda stage:phase.__setitem__(0,stage))
+    except Exception:
+        return child_failure_receipt(phase[0]),2
+def post_job_readback(obs,body,work,*,variant=False):
     # Diagnose even a missing/malformed child result. Actual owned Job
     # natural zero or explicit owned failure cleanup with actual zero is
     # required before reading the private raw files. Neither failure cleanup
@@ -131,7 +151,11 @@ def post_job_readback(obs,body,work):
     child=None
     if body:
         try:
-            candidate=M["strict_json"](body);need(body==canonical(candidate));child=validate_child(candidate);result["childResultStatus"]="VALID"
+            candidate=M["strict_json"](body);need(body==canonical(candidate))
+            if variant is True and drain=="NATURAL" and obs["rootExitCode"]==2 and obs["stderrBytes"]==0 and type(candidate) is dict and candidate.get("scope")=="ORDINARY_SOURCE_VARIANT_CHILD_FAILURE_ONLY":
+                need(candidate==child_failure_receipt(candidate.get("stage")) and candidate.get("qualificationAuthority") is False)
+                result["childResultStatus"]="VARIANT_CHILD_FAILURE";result["childFailureDiagnostic"]=candidate
+            else:child=validate_child(candidate);result["childResultStatus"]="VALID"
         except (OSError,ValueError,UnicodeError,TypeError,KeyError):result["childResultStatus"]="INVALID"
     try:
         a,raw=file_summary(work/"source-native-compile/cargo-json.log",M["MAX_CARGO_JSON"]); b,err=file_summary(work/"source-native-compile/cargo-stderr.log",CARGO_STDERR_MAX)
@@ -141,21 +165,46 @@ def post_job_readback(obs,body,work):
     except (OSError,ValueError,UnicodeError,TypeError,KeyError):
         return result,None
     return result,child if result["childStreamMatch"] is True else None
+def canonical_variant_cargo(cargo,expected):
+    # The already pinned parent-hold path may carry the literal PATHEXT
+    # suffix .EXE from shutil.which("cargo"). Only that basename spelling
+    # may change; never normalize arbitrary components or accept aliases.
+    cargo=M["recipe_file"](cargo)
+    need(cargo.name in ("cargo.exe","cargo.EXE") and M["file_meta"](cargo)==expected)
+    resolved=cargo.resolve(strict=True)
+    canonical_path=M["recipe_file"](cargo.with_name("cargo.exe"))
+    need(resolved.name=="cargo.exe" and canonical_path.name=="cargo.exe" and resolved==canonical_path and cargo.samefile(canonical_path) and resolved.samefile(canonical_path))
+    need(M["file_meta"](canonical_path)==expected and M["file_meta"](cargo)==expected)
+    return canonical_path
 def cargo_child_plan(env,cargo,argv,variant):
     reject_ambient_source_first(env) if variant is not None else need(not any(k.upper()=="RF_NSH_SOURCE_LIBTEST_MANIFEST_V1" for k in env))
     child_env=dict(env)
     if variant is not None:child_env=variant_module()["child_environment"](child_env,str(cargo),list(map(str,argv)),variant)
     return argv,child_env
-def child(root,work,cargo,*,standard=False):
-    p=require_source_first_admission(os.environ)[0]["compilePolicy"] if standard else require_admission(os.environ);root=Path(root);work=Path(work);cargo=M["recipe_file"](Path(cargo))
+def child(root,work,cargo,*,standard=False,mark=None):
+    if mark is not None:mark("ADMISSION")
+    p=require_source_first_admission(os.environ)[0]["compilePolicy"] if standard else require_admission(os.environ)
+    if mark is not None:mark("ROOT_CARGO_PATH")
+    root=Path(root);work=Path(work);cargo=M["recipe_file"](Path(cargo))
     prefix="nsh-0111-producer-" if standard else "nsh-0111-source-compile-diagnostic-"
+    if mark is not None:mark("WORK_TARGET_CARGO_PIN")
     need(work==Path(os.environ["RUNNER_TEMP"]).resolve()/(prefix+os.environ["GITHUB_RUN_ID"]) and root==ROOT and Path(os.environ["CARGO_TARGET_DIR"])==work/"cargo" and M["file_meta"](cargo)=={"sha256":p["toolPins"]["cargoProxy"]["sha256"],"bytes":p["toolPins"]["cargoProxy"]["size"]})
+    if mark is not None:mark("LOCK_PIN")
     need(sha((root/"Cargo.lock").read_bytes().replace(b"\r\n",b"\n"))==M["LOCK"])
+    if mark is not None:mark("ACTUAL_CARGO_PIN")
     actual=M["recipe_file"](Path(os.environ["RUSTC"]).parent/"cargo.exe");need(M["file_meta"](actual)=={"sha256":p["toolPins"]["cargoActual"]["sha256"],"bytes":p["toolPins"]["cargoActual"]["size"]})
-    variant=variant_for_source(dict(os.environ),root)
+    variant=variant_for_source(dict(os.environ),root) if mark is None else variant_for_source(dict(os.environ),root,mark=mark)
+    if mark is not None:
+        mark("VARIANT_REQUIRED");need(variant is not None)
     need(standard or variant is None)
+    if variant is not None:
+        if mark is not None:mark("CARGO_CANONICAL_BASENAME")
+        cargo=canonical_variant_cargo(cargo,{"sha256":p["toolPins"]["cargoProxy"]["sha256"],"bytes":p["toolPins"]["cargoProxy"]["size"]})
+    if mark is not None:mark("CHILD_ENV")
     argv,child_env=cargo_child_plan(os.environ,cargo,M["source_commands"](cargo),variant)
+    if mark is not None:mark("OUTPUT_DIRECTORY")
     stage=work/"source-native-compile";stage.mkdir(exist_ok=False);stdout=stage/"cargo-json.log";stderr=stage/"cargo-stderr.log"
+    if mark is not None:mark("RESULT_FINALIZATION")
     result={"cargoExit":None,"childBoundary":"cargo-start","actualTestExe":None}
     try:
         with stdout.open("xb") as out,stderr.open("xb") as err:
@@ -363,7 +412,7 @@ def run_source_first(identity,root,work,target,env,tool_paths,toolchain_observat
             pkg=work/"source-first-pkgid.log";b=T["bounded_command"]([cargo,"pkgid","--offline","--locked","-p","nsh-platform-windows"],ROOT,env,pkg,4096,30);value=b.decode("utf8").strip();need(M["source_package_id"](value,ROOT));receipt["pkgid"]={"combinedSha256":sha(b),"combinedBytes":len(b),"form":"COMPACT_VERSION" if value.endswith("#0.11.1") else "EXACT_NAMED_VERSION"}
             receipt["failedStage"]="source-first-owned-compile"
             obs,body=C["capture_source_diagnostic"]([str(python),"-I","-S","-B",str(HERE/"windows-0111-source-compile-diagnostic.py"),"--standard-child",str(ROOT),str(work),str(cargo)],work,env)
-            receipt["capture"]=validate_capture(obs,body);receipt["postJobReadback"],receipt["compile"]=post_job_readback(obs,body,work)
+            receipt["capture"]=validate_capture(obs,body);receipt["postJobReadback"],receipt["compile"]=post_job_readback(obs,body,work,variant=variant is not None)
             receipt["failedStage"]="source-compile-held-input-release"
         receipt["postCompileProgress"]["heldInputsReleased"]=True;receipt["failedStage"]="source-compile-capture-qualification"
         qualify_compile(obs,receipt["compile"]);receipt["postCompileProgress"]["captureQualified"]=True
@@ -451,7 +500,12 @@ def parent():
 if __name__=="__main__":
     try:
         if len(sys.argv)==5 and sys.argv[1] in ("--child","--standard-child"):
-            row,code=child(*sys.argv[2:],standard=sys.argv[1]=="--standard-child");sys.stdout.buffer.write(canonical(row));sys.stdout.buffer.flush()
+            variant_requested=False
+            if sys.argv[1]=="--standard-child" and all(os.environ.get(k)=="true" for k in ("RF_STANDARD_USER_NATIVE_0111","RF_SOURCE_LISTING_ONLY_0111","RF_SOURCE_ORDINARY_MAPPING_ONLY_0111")):
+                variant_requested=variant_child_requested(os.environ,(ROOT/"crates/nsh-platform-windows/build.rs").read_bytes())
+            if variant_requested:row,code=variant_child_entry(sys.argv[2:])
+            else:row,code=child(*sys.argv[2:],standard=sys.argv[1]=="--standard-child")
+            sys.stdout.buffer.write(canonical(row));sys.stdout.buffer.flush()
         else:need(len(sys.argv)==1);code=parent()
     except Exception:code=2
     raise SystemExit(code)

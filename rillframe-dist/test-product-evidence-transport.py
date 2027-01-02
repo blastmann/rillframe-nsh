@@ -10,7 +10,7 @@ OLD=runpy.run_path(str(HERE/"test-windows-0111-v6-validation.py"))
 # accepts a generic drift: the exact reviewed source variant must be proven.
 SOURCE_NAME="windows-0111-source-compile-diagnostic.py"
 OLD_SOURCE_SHA="668a6a724f37b0aca97f901abd88a07516898c76c592df206b7625ca07399693"
-VARIANT_SOURCE_SHA="350d3a175b8b8cc965e74f96bd325d571cac65cd3aa7697db340e816680d4266"
+VARIANT_SOURCE_SHA="79b4a441be940a3c32b25ab135aa52859e76f029c0d2cb1ae9ba55fa8d357a20"
 def exact_source_variant_for_product_tests():
     import subprocess
     build=(HERE.parent/"crates/nsh-platform-windows/build.rs").read_bytes()

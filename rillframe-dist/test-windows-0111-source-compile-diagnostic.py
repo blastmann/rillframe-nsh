@@ -69,6 +69,71 @@ class Tests(unittest.TestCase):
                     result,compile=D["post_job_readback"](failed,body,work);self.assertIsNone(result["streams"]);self.assertIsNone(compile)
                 result,compile=D["post_job_readback"](failed|{"forcedTermination":True,"postCleanupActiveProcesses":0,"postCleanupTotalProcesses":5},body,work)
                 self.assertEqual(result["drain"],"CONTROLLED_FAILURE_CLEANUP");self.assertIsNone(compile);self.assertEqual(result["streams"]["cargoStderr"]["sha256"],D["sha"](b"LNK1120"))
+    def test_variant_cargo_canonical_basename(self):
+        with tempfile.TemporaryDirectory() as td:
+            root=Path(td).resolve();lower=root/"cargo.exe";lower.write_bytes(b"not executable; path fixture only")
+            pin=M["file_meta"](lower)
+            if D["os"].name=="nt":
+                with patch.dict(D["os"].environ,{"PATHEXT":".COM;.EXE","NoDefaultCurrentDirectoryInExePath":"1"}):
+                    found=Path(D["shutil"].which("cargo",path=str(root)))
+                self.assertEqual(found.name,"cargo.EXE")
+                self.assertTrue(found.samefile(lower))
+            else:found=lower
+            actual=D["canonical_variant_cargo"](found,pin)
+            self.assertEqual(actual.name,"cargo.exe");self.assertTrue(actual.samefile(found));self.assertEqual(M["file_meta"](actual),pin)
+            for other in (root/"Cargo.exe",root/"cargo.ExE",root/"other.exe"):
+                with self.assertRaises(ValueError):D["canonical_variant_cargo"](other,pin)
+            with self.assertRaises(ValueError):D["canonical_variant_cargo"](found,pin|{"sha256":"0"*64})
+    def test_variant_cargo_canonical_identity_negatives(self):
+        # Explicit fake identity failures exercise impossible same-directory
+        # spelling races without creating an alias or invoking any executable.
+        from unittest.mock import Mock
+        original=Mock(name="original");original.name="cargo.EXE"
+        canonical_path=Mock(name="canonical");canonical_path.name="cargo.exe"
+        original.with_name.return_value=canonical_path;original.resolve.return_value=canonical_path
+        original.samefile.return_value=True;canonical_path.samefile.return_value=True
+        pin={"sha256":"a"*64,"bytes":7}
+        g=D["canonical_variant_cargo"].__globals__
+        fake=dict(M,recipe_file=lambda p:p,file_meta=lambda p:pin)
+        with patch.dict(g,{"M":fake}):
+            self.assertIs(D["canonical_variant_cargo"](original,pin),canonical_path)
+            for actor,member,value in ((original,"samefile",False),(canonical_path,"samefile",False),(original,"resolve",Mock(name="foreign"))):
+                method=getattr(actor,member);saved=method.return_value;method.return_value=value
+                try:
+                    with self.assertRaises(ValueError):D["canonical_variant_cargo"](original,pin)
+                finally:method.return_value=saved
+            fake["file_meta"]=lambda p:pin if p is original else pin|{"bytes":8}
+            with self.assertRaises(ValueError):D["canonical_variant_cargo"](original,pin)
+    def test_variant_child_finite_failure_only(self):
+        g=D["variant_child_entry"].__globals__
+        for phase in D["VARIANT_CHILD_FAILURE_STAGES"]:
+            def fail(*args,standard,mark):
+                self.assertTrue(standard);mark(phase);raise OSError("private path")
+            with patch.dict(g,{"child":fail}):
+                row,code=D["variant_child_entry"](["r","w","cargo"])
+            self.assertEqual(code,2);self.assertEqual(row,D["child_failure_receipt"](phase))
+            self.assertNotIn(b"private path",D["canonical"](row))
+        good=({"unchanged":"normal child"},0)
+        with patch.dict(g,{"child":lambda *a,**k:good}):
+            self.assertIs(D["variant_child_entry"]([]),good)
+        for bad in ("UNKNOWN",None,1):
+            with self.assertRaises(ValueError):D["child_failure_receipt"](bad)
+    def test_variant_child_failure_readback_is_not_compile(self):
+        good=D["child_failure_receipt"]("VARIANT_LINEAGE")
+        def observe(body,**kw):
+            return {"rootExitCode":2,"rootIdentitySha256":"b"*64,"jobAssigned":True,"jobTotalProcesses":4340,"jobActiveProcesses":0,"stdoutEof":True,"stderrEof":True,"naturalDrain":True,"forcedTermination":False,"postCleanupActiveProcesses":None,"postCleanupTotalProcesses":None,"failedStage":None,"stdoutBytes":len(body),"stdoutSha256":D["sha"](body),"stderrBytes":0,"stderrSha256":D["sha"](b""),**kw}
+        with tempfile.TemporaryDirectory() as td:
+            work=Path(td);body=D["canonical"](good)
+            read,compiled=D["post_job_readback"](observe(body),body,work,variant=True)
+            self.assertIsNone(compiled);self.assertEqual(read["childResultStatus"],"VARIANT_CHILD_FAILURE");self.assertEqual(read["childFailureDiagnostic"],good)
+            self.assertFalse(read["streams"]["cargoJson"]["present"])
+            with self.assertRaises(ValueError):D["qualify_compile"](observe(body),compiled)
+            for bad in (good|{"stage":"UNKNOWN"},good|{"qualificationAuthority":0},good|{"raw":"secret"}):
+                raw=D["canonical"](bad);r,c=D["post_job_readback"](observe(raw),raw,work,variant=True)
+                self.assertEqual(r["childResultStatus"],"INVALID");self.assertNotIn("childFailureDiagnostic",r);self.assertIsNone(c)
+            for capture,variant in ((observe(body),False),(observe(body,rootExitCode=0),True),(observe(body,stderrBytes=1,stderrSha256=D["sha"](b"x")),True)):
+                r,c=D["post_job_readback"](capture,body,work,variant=variant)
+                self.assertEqual(r["childResultStatus"],"INVALID");self.assertIsNone(c)
     def test_actual_historic_compile_not_postflight_pass(self):
         raw=(H/"windows-0111-source-compile-actual-nonpass-52837969183.json").read_bytes()
         self.assertEqual(D["sha"](raw),"06f0a169b691fa546c97998b55c12022ee0426d9f4431d3428ce86850bb1fec0")
@@ -915,6 +980,13 @@ def pe(raw=None,lang=0):
         struct.pack_into("<IIII",p,base+72,0x1100,len(raw),0,0);p[base+256:base+256+len(raw)]=raw
     return bytes(p)
 class SourceVariantContract(unittest.TestCase):
+    def test_variant_diagnostic_selector_needs_exact_source(self):
+        e=env();new=(REPO/V["BUILD_PATH"]).read_bytes();old=git(["show",V["BASE"]+":"+V["BUILD_PATH"]])
+        self.assertTrue(D["variant_child_requested"](e,new))
+        for raw in (old,new+b" ",None):
+            self.assertFalse(D["variant_child_requested"](e,raw))
+        for name in V["ROLE_TRUE"]:
+            self.assertFalse(D["variant_child_requested"](e|{name:"false"},new))
     def test_actual_git_variant_lineage(self):
         raw=(REPO/V["BUILD_PATH"]).read_bytes()
         self.assertEqual(V["projected_tree"](git,raw),V["PROJECTION_TREE"])

@@ -95,13 +95,74 @@ def qualify_pe(role,parser,pe,res):
         return {"classification":classification,"executable":row(pe),"resource":None,"embedded":None,"language":None}
     need(role=="marker" and classification=="v6" and entry is not None and type(entry[1]) is int and entry[1]==0 and row(entry[0])==FIXTURE_ROWS[MANIFEST_PATH] and row(res)==RESOURCE,"exact marked PE manifest")
     return {"classification":classification,"executable":row(pe),"resource":row(res),"embedded":row(entry[0]),"language":entry[1]}
-def capture_cargo(cargo,cwd,env,guard):
+RESIDUAL_ROLES=frozenset(("CARGO","RUSTC","LINK","CL","DUMPBIN","VCTIP_NAME_ONLY_UNQUALIFIED","OTHER_OWNED_IMAGE"))
+def residual_report(state,role="UNOBSERVED"):
+    need(type(state) is str and state in ("OBSERVED","UNAVAILABLE","CHANGED") and type(role) is str and (role in RESIDUAL_ROLES if state=="OBSERVED" else role=="UNOBSERVED"),"finite residual diagnostic")
+    return {"state":state,"role":role,"diagnosticOnly":True,"naturalDrain":False,"qualificationAuthority":False}
+def residual_uint(v,limit):
+    return type(v) is int and 0<v<=limit
+def residual_birth(v):
+    return type(v) is str and re.fullmatch(r"[1-9][0-9]{0,19}",v) is not None and int(v)<=0xffffffffffffffff
+def residual_eligible(failure,assigned,root_exit,eof,erreof,total,active):
+    return failure=="deadline" and assigned is eof is erreof is True and type(root_exit) is int and root_exit==0 and residual_uint(total,64) and type(active) is int and active==1
+def residual_census_row(total,active,assigned,listed,returned,min_bytes,max_bytes,pid):
+    if not all(type(x) is int for x in (total,active,assigned,listed,returned,min_bytes,max_bytes,pid)):return None
+    if not (1<=total<=64 and active==assigned==listed==1 and 0<min_bytes<=returned<=max_bytes and residual_uint(pid,0xffffffff)):return None
+    return total,active,pid
+def residual_role_for_image(image,known,held_name_matches,link):
+    # Called only after the query-only handle has verified Job membership.
+    # Match known held paths literally. Never open or resolve an unknown path.
+    for role,p in known:
+        if image==str(p):
+            return role if role in RESIDUAL_ROLES and held_name_matches(p) is True else "OTHER_OWNED_IMAGE"
+    return "VCTIP_NAME_ONLY_UNQUALIFIED" if image==str(link.with_name("vctip.exe")) else "OTHER_OWNED_IMAGE"
+def observe_deadline_residual(root_pid,root_birth,total,deadline,*,clock,census,open_member,member_state,read_image,image_role,close_member):
+    # A finite, cooperative read-only observation inside the existing failure
+    # cleanup budget. These callbacks cannot grant natural or qualified exit.
+    result=residual_report("UNAVAILABLE");handle=None
+    def budget():
+        need(clock()<deadline,"residual diagnostic budget")
+    def call(fn,*args):
+        budget();value=fn(*args);budget();return value
+    def exact_census(value):
+        return type(value) is tuple and len(value)==3 and type(value[0]) is type(value[1]) is int and value[0]==total and value[1]==1 and residual_uint(value[2],0xffffffff) and value[2]!=root_pid
+    def live(value):
+        return type(value) is tuple and len(value)==2 and residual_birth(value[0]) and int(value[0])>=int(root_birth) and value[1] is True
+    def image_text(value):
+        return type(value) is str and 0<len(value)<32768 and "\0" not in value
+    try:
+        need(residual_uint(root_pid,0xffffffff) and residual_birth(root_birth) and residual_uint(total,64),"residual exact scope")
+        first=call(census);need(exact_census(first),"residual singleton census")
+        pid=first[2]
+        # Assign the handle before the post-call budget check, so even a late
+        # OpenProcess return is closed by the unconditional finally below.
+        budget();handle=open_member(pid);budget();need(residual_uint(handle,0xffffffffffffffff),"residual member unavailable")
+        before=call(member_state,handle,pid);need(live(before),"residual member not verified")
+        image=call(read_image,handle);need(image_text(image),"residual image unavailable")
+        role=call(image_role,image);need(type(role) is str and role in RESIDUAL_ROLES,"finite residual role")
+        after=call(member_state,handle,pid)
+        if not live(after) or after!=before:result=residual_report("CHANGED")
+        else:
+            again=call(read_image,handle)
+            again_role=call(image_role,again) if image_text(again) else None
+            second=call(census);final=call(member_state,handle,pid)
+            if not exact_census(second) or second!=first or not live(final) or final!=before or again!=image or again_role!=role:result=residual_report("CHANGED")
+            else:result=residual_report("OBSERVED",role)
+    except Exception:
+        result=residual_report("UNAVAILABLE")
+    finally:
+        if residual_uint(handle,0xffffffffffffffff):
+            try:close_member(handle)
+            except Exception:result=residual_report("UNAVAILABLE")
+    return result
+
+def capture_cargo(cargo,cwd,env,guard,residual_image_role):
     # Exact repository-owned fixture argv; no arbitrary child or product path.
     need(os.name=="nt" and cwd.name=="nsh-platform-windows" and cwd.parent.name=="crates" and cwd.parent.parent.name=="source" and cwd.parent.parent.parent.name in ("baseline","marker"))
     role=cwd.parent.parent.parent.name;require_lineage(os.environ,os.environ.get("RF_EXPECTED_RECIPE_SHA"),os.environ.get("RF_EXPECTED_RECIPE_TREE"))
     work=Path(os.environ["RUNNER_TEMP"]).resolve(strict=True)/("nsh-0111-libtest-manifest-"+os.environ["GITHUB_RUN_ID"])
     scope=work/role
-    need(cwd==scope/"source/crates/nsh-platform-windows" and Path(env["CARGO_TARGET_DIR"])==scope/"target" and callable(guard) and cargo==Path(env["RUSTC"]).with_name("cargo.exe"),"exact role scope")
+    need(cwd==scope/"source/crates/nsh-platform-windows" and Path(env["CARGO_TARGET_DIR"])==scope/"target" and callable(guard) and callable(residual_image_role) and cargo==Path(env["RUSTC"]).with_name("cargo.exe"),"exact role scope")
     need(env.get(MARKER)==VALUE if role=="marker" else MARKER not in env)
     argv=[str(cargo),*ARGS];timeout=90;observed=True
     import _winapi
@@ -129,7 +190,7 @@ def capture_cargo(cargo,cwd,env,guard):
 
     job=None;process=None;thread=None;reader=None;writer=None;errreader=None;errwriter=None;duplicates=[];assigned=False;complete=False
     deadline=time.monotonic()+timeout;raw=bytearray();errraw=bytearray();root_exit_deadline=None;cap=64*1024
-    root_pid=None;creation=None;root_exit=None;info=None;stage="setup";eof=False;erreof=False;failure=None;forced=False;post_active=None;post_total=None
+    root_pid=None;creation=None;root_exit=None;info=None;stage="setup";eof=False;erreof=False;failure=None;forced=False;post_active=None;post_total=None;residual=None
     getpid=kernel.GetProcessId;getpid.argtypes=(w.HANDLE,);getpid.restype=w.DWORD
     times=kernel.GetProcessTimes;times.argtypes=(w.HANDLE,*([ctypes.POINTER(w.FILETIME)]*4));times.restype=w.BOOL
     member=kernel.IsProcessInJob;member.argtypes=(w.HANDLE,w.HANDLE,ctypes.POINTER(w.BOOL));member.restype=w.BOOL
@@ -142,6 +203,41 @@ def capture_cargo(cargo,cwd,env,guard):
     def active():
         info=BasicAccounting();need(bool(query(job,1,ctypes.byref(info),ctypes.sizeof(info),None)),"owned job accounting failed")
         return info
+    def observe_residual(total,diagnostic_deadline):
+        # Bind residual-only APIs lazily: unavailable observation must not
+        # affect the natural path or original failure and Job cleanup.
+        class BasicProcessIdList(ctypes.Structure):
+            _fields_=[("NumberOfAssignedProcesses",w.DWORD),("NumberOfProcessIdsInList",w.DWORD),("ProcessIdList",ctypes.c_size_t*16)]
+        openp=kernel.OpenProcess;openp.argtypes=(w.DWORD,w.BOOL,w.DWORD);openp.restype=w.HANDLE
+        image=kernel.QueryFullProcessImageNameW;image.argtypes=(w.HANDLE,w.DWORD,w.LPWSTR,ctypes.POINTER(w.DWORD));image.restype=w.BOOL
+        def native_budget():
+            need(time.monotonic()<diagnostic_deadline,"residual diagnostic budget")
+        def census():
+            native_budget();counts=active();native_budget();listed=BasicProcessIdList();returned=w.DWORD()
+            if not query(job,3,ctypes.byref(listed),ctypes.sizeof(listed),ctypes.byref(returned)):return None
+            return residual_census_row(int(counts.TotalProcesses),int(counts.ActiveProcesses),int(listed.NumberOfAssignedProcesses),int(listed.NumberOfProcessIdsInList),int(returned.value),BasicProcessIdList.ProcessIdList.offset+ctypes.sizeof(ctypes.c_size_t),ctypes.sizeof(listed),int(listed.ProcessIdList[0]))
+        def open_member(pid):
+            # Query and synchronize only; no terminate, injection, or global
+            # process enumeration. The returned handle is not authority.
+            return openp(0x00101000,False,pid)
+        def member_state(handle,pid):
+            in_job=w.BOOL();stamp=[w.FILETIME() for _ in range(4)]
+            # A listed PID can be recycled. Do not query identity/image until
+            # membership on this held handle and its exact PID are established.
+            native_budget()
+            if not member(handle,job,ctypes.byref(in_job)) or not in_job.value:return None
+            native_budget()
+            if getpid(handle)!=pid:return None
+            native_budget()
+            if not times(handle,*[ctypes.byref(t) for t in stamp]):return None
+            born=str(stamp[0].dwHighDateTime<<32|stamp[0].dwLowDateTime)
+            native_budget();wait=_winapi.WaitForSingleObject(handle,0)
+            return born,wait==258 # WAIT_TIMEOUT; process still active
+        def read_image(handle):
+            native_budget();buf=ctypes.create_unicode_buffer(32768);size=w.DWORD(len(buf))
+            if not image(handle,0,buf,ctypes.byref(size)) or not 0<size.value<len(buf) or len(buf.value)!=size.value:return None
+            return buf.value
+        return observe_deadline_residual(root_pid,creation,total,diagnostic_deadline,clock=time.monotonic,census=census,open_member=open_member,member_state=member_state,read_image=read_image,image_role=residual_image_role,close_member=close)
     try:
         stage="job-create";job=create(None,None);need(bool(job),"cannot create owned native job")
         limits=ExtendedLimits();limits.BasicLimitInformation.LimitFlags=0x2000 # KILL_ON_JOB_CLOSE
@@ -206,8 +302,16 @@ def capture_cargo(cargo,cwd,env,guard):
         # bounded failure cleanup. Record actual accounting after cleanup.
         if process is not None and not complete:
             if assigned:
+                # Any observation consumes at most the first cooperative
+                # 250ms of the existing five-second failure cleanup window.
+                # The Job signal and all original failure/PE guards are unchanged.
+                cleanup_end=None
+                if info is not None and residual_eligible(failure,assigned,root_exit,eof,erreof,int(info.TotalProcesses),int(info.ActiveProcesses)):
+                    started=time.monotonic();cleanup_end=started+5
+                    try:residual=observe_residual(int(info.TotalProcesses),min(cleanup_end,started+.25))
+                    except Exception:residual=residual_report("UNAVAILABLE")
                 forced=bool(terminate(job,1))
-                end=time.monotonic()+5
+                end=time.monotonic()+5 if cleanup_end is None else cleanup_end
                 while time.monotonic()<end:
                     try:
                         after=active();post_active=int(after.ActiveProcesses);post_total=int(after.TotalProcesses)
@@ -224,6 +328,7 @@ def capture_cargo(cargo,cwd,env,guard):
     # Private raw child stdout is consumed by the exact diagnostic parent,
     # never published by this function. No process identifiers are exported.
     status={"rootExitCode":root_exit,"rootIdentitySha256":None if root_pid is None or creation is None else hashlib.sha256(f"{root_pid}:{creation}".encode("ascii")).hexdigest(),"jobAssigned":assigned,"jobTotalProcesses":None if info is None else int(info.TotalProcesses),"jobActiveProcesses":None if info is None else int(info.ActiveProcesses),"stdoutEof":eof,"stderrEof":erreof,"naturalDrain":complete,"forcedTermination":forced,"postCleanupActiveProcesses":post_active,"postCleanupTotalProcesses":post_total,"failedStage":failure,"stdoutBytes":len(raw),"stdoutSha256":hashlib.sha256(raw).hexdigest(),"stderrBytes":len(errraw),"stderrSha256":hashlib.sha256(errraw).hexdigest()}
+    if residual is not None:status["residualDiagnostic"]=residual
     return status,bytes(raw),bytes(errraw)
 
 def current_python_image():
@@ -298,6 +403,13 @@ def main(env):
             values={k:v.encode("ascii") for k,v in FIXTURE_TEXT.items()};values[MANIFEST_PATH]=manifest
             need({k:row(v) for k,v in values.items()}==FIXTURE_ROWS)
             parser=static_parser()
+            # All known role paths were already independently pinned and held
+            # above. Only exact strings can select these known paths; never
+            # canonicalize, open, hash or sign an unknown process image.
+            def residual_image_role(image):
+                residual_known=(("CARGO",cargo),("RUSTC",rustc),("LINK",link),("CL",tools["cl.exe"]),("DUMPBIN",tools["dumpbin.exe"]))
+                # VCTIP is not a held tool or an admitted actor in this Job.
+                return residual_role_for_image(image,residual_known,lambda p:p in held and p in named and F["named_id"](p)==named[p],link)
             # Keep the held tool/source provenance; no product project or global Cargo home.
             def guard():
                 need(os.environ.get(MODE)==ROLE,"role drift")
@@ -322,7 +434,7 @@ def main(env):
                 for n in ("profile","local","roaming","temp","cargo-home"):(scope/n).mkdir(exist_ok=False)
                 child=role_environment(scope,role,cargo,rustc,link,vc_lib,sdk,system)
                 result["failedStage"]=role+"-compile";guard()
-                job,stdout,stderr=capture_cargo(cargo,cwd,child,guard)
+                job,stdout,stderr=capture_cargo(cargo,cwd,child,guard,residual_image_role)
                 result["cases"].append({"role":role,"job":job,"pe":None})
                 qualify_job(job,stdout,stderr)
                 result["failedStage"]=role+"-static";exe,res=parse_cargo(stdout,cwd,target)

@@ -36,6 +36,81 @@ class Contract(unittest.TestCase):
             with self.subTest(k=k),self.assertRaises(ValueError):M["qualify_job"]({**q,k:v},stdout,stderr)
         parser=M["static_parser"]();self.assertEqual(parser["classify_manifest"](b"not a PE"),"unsupported")
         with self.assertRaises(ValueError):M["qualify_pe"]("baseline",parser,b"not a PE",None)
+    def test_residual_eligibility_exact_failure_only(self):
+        args=["deadline",True,0,True,True,14,1];self.assertTrue(M["residual_eligible"](*args))
+        for i,v in [(0,"stdout"),(1,False),(2,1),(2,False),(3,1),(4,False),(5,65),(5,True),(6,0),(6,2),(6,True)]:
+            bad=list(args);bad[i]=v
+            with self.subTest(i=i,v=v):self.assertFalse(M["residual_eligible"](*bad))
+    def test_residual_census_exact_bounded_transport(self):
+        args=[14,1,1,1,16,16,136,17];self.assertEqual(M["residual_census_row"](*args),(14,1,17))
+        for i,v in [(0,65),(0,True),(1,0),(2,2),(3,0),(3,True),(4,15),(4,137),(7,0),(7,True),(7,0x100000000)]:
+            bad=list(args);bad[i]=v
+            with self.subTest(i=i,v=v):self.assertIsNone(M["residual_census_row"](*bad))
+    def test_residual_role_never_probes_unknown_path(self):
+        link=HERE/"link.exe";cargo=HERE/"cargo.exe";calls=[]
+        known=(("LINK",link),("CARGO",cargo))
+        def held(p):calls.append(p);return p==cargo
+        self.assertEqual(M["residual_role_for_image"](str(cargo),known,held,link),"CARGO")
+        self.assertEqual(M["residual_role_for_image"](str(link),known,held,link),"OTHER_OWNED_IMAGE")
+        self.assertEqual(M["residual_role_for_image"](str(link.with_name("vctip.exe")),known,held,link),"VCTIP_NAME_ONLY_UNQUALIFIED")
+        self.assertEqual(M["residual_role_for_image"]("foreign-private-image",known,held,link),"OTHER_OWNED_IMAGE")
+        self.assertEqual(calls,[cargo,link])
+    def residual_fixture(self,*,censuses=((14,1,17),(14,1,17)),states=(("1001",True),)*3,images=("private-qualified-image",)*2,roles=("RUSTC",)*2,fail="",late=False,close_fails=False,root_pid=9,root_birth="1000",total=14):
+        calls=[];clock=[0.0];iter_c=iter(censuses);iter_s=iter(states);iter_i=iter(images);iter_r=iter(roles)
+        def record(name,value):
+            calls.append(name)
+            if fail==name:raise OSError("private detail never emitted")
+            return value
+        def open_member(pid):
+            self.assertEqual(pid,17);handle=record("open",99)
+            if late:clock[0]=.3
+            return handle
+        def state(h,pid):self.assertEqual((h,pid),(99,17));return record("state",next(iter_s))
+        def image(h):self.assertEqual(h,99);return record("image",next(iter_i))
+        def role(s):return record("role",next(iter_r))
+        def close(h):
+            self.assertEqual(h,99);calls.append("close")
+            if close_fails:raise OSError("private close detail")
+        result=M["observe_deadline_residual"](root_pid,root_birth,total,.25,clock=lambda:clock[0],census=lambda:record("census",next(iter_c)),open_member=open_member,member_state=state,read_image=image,image_role=role,close_member=close)
+        self.assertEqual(set(result),{"state","role","diagnosticOnly","naturalDrain","qualificationAuthority"})
+        self.assertIs(result["diagnosticOnly"],True);self.assertIs(result["naturalDrain"],False);self.assertIs(result["qualificationAuthority"],False)
+        self.assertNotIn("private",str(result))
+        return result,calls
+    def test_residual_active_known_and_unqualified_roles(self):
+        for role in M["RESIDUAL_ROLES"]:
+            with self.subTest(role=role):
+                got,calls=self.residual_fixture(roles=(role,role))
+                self.assertEqual(got,M["residual_report"]("OBSERVED",role))
+                self.assertEqual(calls,["census","open","state","image","role","state","image","role","census","state","close"])
+    def test_residual_unverified_member_never_reads_image(self):
+        for bad in [None,("1000",False),("0999",True),("999",True),(1001,True),("18446744073709551616",True),("1001",1)]:
+            with self.subTest(bad=bad):
+                got,calls=self.residual_fixture(states=(bad,))
+                self.assertEqual(got,M["residual_report"]("UNAVAILABLE"));self.assertEqual(calls,["census","open","state","close"])
+        for bad in [None,(14,2,17),(14,1,9),(14,True,17),(14,1,0x100000000),(14,1,True)]:
+            got,calls=self.residual_fixture(censuses=(bad,))
+            self.assertEqual(got,M["residual_report"]("UNAVAILABLE"));self.assertEqual(calls,["census"])
+    def test_residual_race_and_unknown_and_close(self):
+        for kwargs in [dict(censuses=((14,1,17),(14,1,18))),dict(states=(("1001",True),("1002",True))),dict(states=(("1001",True),("1001",True),None)),dict(images=("known","changed")),dict(roles=("RUSTC","OTHER_OWNED_IMAGE"))]:
+            got,calls=self.residual_fixture(**kwargs)
+            self.assertEqual(got,M["residual_report"]("CHANGED"));self.assertEqual(calls[-1],"close")
+        for kwargs in [dict(fail="state"),dict(fail="image"),dict(fail="role"),dict(close_fails=True),dict(late=True),dict(roles=("private-unknown-role",)),dict(root_birth="01000")]:
+            got,calls=self.residual_fixture(**kwargs)
+            self.assertEqual(got,M["residual_report"]("UNAVAILABLE"))
+            if kwargs.get("root_birth") is None:self.assertEqual(calls[-1],"close")
+        got,calls=self.residual_fixture(late=True);self.assertEqual(calls,["census","open","close"])
+    def test_residual_status_does_not_qualify_forced_job(self):
+        stdout=b"fixture";stderr=b""
+        q={"jobAssigned":True,"naturalDrain":False,"stdoutEof":True,"stderrEof":True,"forcedTermination":True,"rootExitCode":0,"jobActiveProcesses":1,"jobTotalProcesses":14,"failedStage":"deadline","rootIdentitySha256":"a"*64,"stdoutBytes":len(stdout),"stdoutSha256":M["sha"](stdout),"stderrBytes":0,"stderrSha256":M["sha"](stderr),"residualDiagnostic":M["residual_report"]("OBSERVED","RUSTC")}
+        with self.assertRaises(ValueError):M["qualify_job"](q,stdout,stderr)
+        with self.assertRaises(ValueError):M["residual_report"]("OBSERVED","private")
+        with self.assertRaises(ValueError):M["residual_report"]("CHANGED","CARGO")
+        helper=(HERE/"windows-0111-libtest-manifest-fixture.py").read_text()
+        self.assertEqual(helper.count("terminate(job,1)"),1)
+        self.assertLess(helper.index("try:residual=observe_residual"),helper.index("forced=bool(terminate(job,1))"))
+        self.assertLess(helper.index("qualify_job(job,stdout,stderr)"),helper.index("exe,res=parse_cargo(stdout,cwd,target)"))
+        self.assertIn("openp(0x00101000,False,pid)",helper)
+        self.assertNotIn("EnumProcesses",helper)
     def test_python_identity(self):
         P=pathlib.Path;exe=P.cwd()/"python.exe";other=P.cwd()/"different.exe"
         meta={"bytes":104952,"sha256":"4d6f5f81a4bca11191c4c7c6b43632694d0a4ce74e068619d8fdc161d469859a"}

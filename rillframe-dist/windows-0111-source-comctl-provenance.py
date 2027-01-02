@@ -47,13 +47,15 @@ def pe_layout(raw):
     return rd,loc,directory
 
 
-def embedded_manifest(raw):
+def embedded_manifest(raw,*,allow_absent=False):
     """Exact one RT_MANIFEST/CREATEPROCESS_MANIFEST_RESOURCE_ID/lang leaf.
 
     Never guess language selection; reject alternatives, aliases, overlap,
     unsupported image layouts, external sidecars (separate held-file check).
     """
+    need(type(allow_absent) is bool)
     rd,loc,directory=pe_layout(raw);rva,size=directory(2)
+    if allow_absent and rva==size==0:return None
     need(24<=size<=16<<20);base=loc(rva,size);spans=[]
     def resource_at(fmt,off):
         need(type(off) is int and 0<=off<=size-struct.calcsize(fmt));return rd(fmt,base+off)
@@ -64,7 +66,9 @@ def embedded_manifest(raw):
         # Named entries can coexist elsewhere, but exact manifest chain is numeric only.
         need(all(bool(x&0x80000000)==(i<nn) for i,(x,_) in enumerate(rows)))
         return rows
-    root=entries(0);manifest=[v for k,v in root if k==24];need(len(manifest)==1 and manifest[0]&0x80000000)
+    root=entries(0);manifest=[v for k,v in root if k==24]
+    if allow_absent and not manifest:return None
+    need(len(manifest)==1 and manifest[0]&0x80000000)
     ids=entries(manifest[0]&0x7fffffff);need(len(ids)==1 and ids[0][0]==1 and ids[0][1]&0x80000000)
     langs=entries(ids[0][1]&0x7fffffff);need(len(langs)==1 and 0<=langs[0][0]<=0xffff and not langs[0][1]&0x80000000)
     off=langs[0][1];need(off%4==0 and not any(not(off+16<=a or off>=b) for a,b in spans))
@@ -73,17 +77,38 @@ def embedded_manifest(raw):
     return raw[rawoff:rawoff+n],langs[0][0]
 
 
-def common_controls_manifest(raw):
+def manifest_xml(raw):
     need(type(raw) is bytes and 0<len(raw)<=MAX_MANIFEST)
     # Require UTF-8 XML; no entities, DTD, processing beyond XML declaration.
     text=raw.decode('utf-8-sig',errors='strict');clean=re.sub(r'<!--(?:(?!--)[\s\S])*?-->', '', text);need('\0' not in clean and '<!' not in clean and clean.count('<?')<=1 and ('<?' not in clean or clean.startswith('<?xml ')))
-    root=ET.fromstring(text);ns='{urn:schemas-microsoft-com:asm.v1}';need(root.tag==ns+'assembly')
+    root=ET.fromstring(text);ns='{urn:schemas-microsoft-com:asm.v1}';need(root.tag==ns+'assembly');return root,ns
+
+
+def common_controls_manifest(raw):
+    root,ns=manifest_xml(raw)
     dependencies=root.findall(ns+'dependency/'+ns+'dependentAssembly/'+ns+'assemblyIdentity');matched=[]
     for e in dependencies:
         if e.attrib.get('name','').casefold()=='microsoft.windows.common-controls':matched.append(e)
     need(len(matched)==1);a=matched[0].attrib
     need(set(a)=={'type','name','version','processorArchitecture','publicKeyToken','language'} and a['type']=='win32' and a['name']=='Microsoft.Windows.Common-Controls' and a['version']=='6.0.0.0' and a['processorArchitecture'] in ('amd64','*') and a['publicKeyToken']=='6595b64144ccf1df' and a['language']=='*')
     return {'manifestSha256':sha(raw),'identitySha256':sha(canon(a))}
+
+
+STATIC_MANIFEST_CLASSES=frozenset(('absent','default-no-common-controls','v6','unsupported'))
+
+
+def classify_manifest(raw):
+    """Finite static PE classification only, no loader/context/launch authority."""
+    try:
+        entry=embedded_manifest(raw,allow_absent=True)
+        if entry is None:return 'absent'
+        manifest,_=entry;root,ns=manifest_xml(manifest)
+        # Default means no declared dependency at all; unknown dependency or
+        # malformed tree is unsupported, never a claimed v5 binding.
+        if not list(root.iter(ns+'dependency')):return 'default-no-common-controls'
+        common_controls_manifest(manifest);return 'v6'
+    except (ValueError,UnicodeError,ET.ParseError,struct.error,TypeError,IndexError):
+        return 'unsupported'
 
 
 def comctl_slots(raw,diag,proof,expected_exe_sha):

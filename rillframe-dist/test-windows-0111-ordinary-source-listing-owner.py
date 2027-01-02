@@ -164,6 +164,48 @@ class Tests(unittest.TestCase):
         for bad in ({'total':2},{'active':1},{'reasons':['UNRESOLVED_MEMBER']},{'authority':True}):
             with self.assertRaises(ValueError):O['validate_outer_members']({**obs,**bad},claim,child)
 
+    def test_static_pe_manifest_classes(self):
+        # Minimal synthetic PE32+ resource tree, never written/executed. Use
+        # exact RT_MANIFEST/id1/lang1033 and raw directory bounds.
+        def pe(manifest=None,*,other=False):
+            p=bytearray(4096);p[:2]=b'MZ';struct.pack_into('<I',p,0x3c,0x80);p[0x80:0x84]=b'PE\0\0'
+            struct.pack_into('<HHIIIHH',p,0x84,0x8664,1,0,0,0,0xf0,2);opt=0x98
+            struct.pack_into('<H',p,opt,0x20b);struct.pack_into('<I',p,opt+108,16)
+            struct.pack_into('<IIII',p,opt+0xf0+8,0x800,0x1000,0x800,0x400)
+            if manifest is not None or other:
+                struct.pack_into('<II',p,opt+112+2*8,0x1000,0x800);base=0x400
+                for off in (0,24,48):struct.pack_into('<IIHHHH',p,base+off,0,0,0,0,0,1)
+                struct.pack_into('<II',p,base+16,23 if other else 24,0x80000018)
+                struct.pack_into('<II',p,base+40,1,0x80000030);struct.pack_into('<II',p,base+64,1033,72)
+                raw=manifest or b'x';struct.pack_into('<IIII',p,base+72,0x1100,len(raw),0,0);p[base+256:base+256+len(raw)]=raw
+            return bytes(p)
+        default=b'<assembly xmlns="urn:schemas-microsoft-com:asm.v1" manifestVersion="1.0"></assembly>'
+        dep=b'<dependency><dependentAssembly><assemblyIdentity type="win32" name="Microsoft.Windows.Common-Controls" version="6.0.0.0" processorArchitecture="*" publicKeyToken="6595b64144ccf1df" language="*"/></dependentAssembly></dependency>'
+        v6=default.replace(b'</assembly>',dep+b'</assembly>')
+        cases=((pe(),'absent'),(pe(other=True),'absent'),(pe(default),'default-no-common-controls'),(pe(v6),'v6'),
+               (pe(v6.replace(b'6.0.0.0',b'5.0.0.0')),'unsupported'),(pe(b'<bad>'),'unsupported'),
+               (pe(v6.replace(b'Microsoft.Windows.Common-Controls',b'Unknown')),'unsupported'),(b'bad','unsupported'))
+        for raw,expected in cases:
+            with self.subTest(expected=expected):self.assertEqual(F['classify_manifest'](raw),expected)
+        for raw,_ in cases[:2]:
+            with self.assertRaises(ValueError):F['embedded_manifest'](raw)
+        self.assertEqual(F['embedded_manifest'](pe(v6)),(v6,1033))
+
+    def test_static_manifest_nonpass_envelope_and_early_gate(self):
+        caller=runpy.run_path(str(HERE/'windows-0111-ordinary-source-listing-caller.py'))
+        identity={'runId':1,'recipeHeadSha':'a'*40,'recipeTree':'b'*40,'runAttempt':1}
+        false=('externalCallerVerified','runtimeTrustAuthorized','testBodiesExecuted','testExecutionAuthorized','nativeProductAuthorized','candidateDllLoaded','foreignExecuted','releaseAuthorized')
+        row={'schema':1,'scope':caller['SCOPE'],**identity,'status':'NONPASS','failedStage':'static-manifest',**dict.fromkeys(false,False)}
+        for label in ('absent','default-no-common-controls','unsupported'):
+            v={**row,'staticManifestClass':label};self.assertEqual(caller['validate'](v,identity),v)
+            for field in false:
+                with self.assertRaises(ValueError):caller['validate']({**v,field:True},identity)
+        for label in ('v6','PRIVATE_SENTINEL',True,None):
+            with self.assertRaises(ValueError):caller['validate']({**row,'staticManifestClass':label},identity)
+        source=(HERE/'windows-0111-ordinary-source-listing-caller.py').read_text(encoding='utf8')
+        self.assertLess(source.index("['classify_manifest'](image)"), source.index("O['run_provisioned_listing']"))
+        self.assertLess(source.index("if classification=='v6':"),source.index("O['run_provisioned_listing']"))
+
     def test_manifest_xml_negative(self):
         raw=b'<?xml version="1.0" encoding="UTF-8"?><assembly xmlns="urn:schemas-microsoft-com:asm.v1"><dependency><dependentAssembly><assemblyIdentity type="win32" name="Microsoft.Windows.Common-Controls" version="6.0.0.0" processorArchitecture="amd64" publicKeyToken="6595b64144ccf1df" language="*"/></dependentAssembly></dependency></assembly>'
         self.assertEqual(F['common_controls_manifest'](raw)['manifestSha256'],hashlib.sha256(raw).hexdigest())

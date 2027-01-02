@@ -120,8 +120,10 @@ def validate(row,identity,source=None):
     common=set(identity)|{'schema','scope','status','failedStage',*false}
     need(type(row) is dict and row['schema']==1 and type(row['schema']) is int and row['scope']==SCOPE and all(type(row[k]) is type(v) and row[k]==v for k,v in identity.items()) and all(row[k] is False for k in false))
     if row['status']=='NONPASS':
-        need(row['failedStage'] in ('held-source','ordinary-owner','post-owner-recheck'))
-        if row['failedStage']=='ordinary-owner':
+        need(row['failedStage'] in ('held-source','static-manifest','ordinary-owner','post-owner-recheck'))
+        if row['failedStage']=='static-manifest':
+            need(set(row)==common|{'staticManifestClass'} and type(row['staticManifestClass']) is str and row['staticManifestClass'] in ('absent','default-no-common-controls','unsupported'))
+        elif row['failedStage']=='ordinary-owner':
             need(set(row)==common|{'ordinaryOwnerDiagnostic'});validate_owner_diagnostic(row['ordinaryOwnerDiagnostic'])
         else:need(set(row)==common)
     else:
@@ -138,10 +140,21 @@ def observe(lease,env,identity,work):
         F=load('final-link-proof');O=load('ordinary-source-listing-owner');C=load('standard-user-native-caller');G=load('standard-user-contract')
         with load('product-root-route')['held_source_first'](F,env,work,F['api_scope']()) as held:
             binding=held['binding'];args=(binding,HERE.parent,work/'cargo',work,env);exe,receipt,imports=lease.verify(*args);need(receipt==held['receipt']);raw=(work/'standard-source-first.json').read_bytes();need(raw==D['canonical'](receipt) and sha(raw)==held['proof']['receiptSha256'])
-            base={'recipeHead':identity['recipeHeadSha'],'recipeTree':identity['recipeTree'],'runId':identity['runId']};policy=G['require_native_admission'](env);expected=C['expected'](base,policy);effective=C['effective_policy'](policy,base['recipeHead']);row['failedStage']='ordinary-owner'
-            intent={'lease':lease,'binding':binding,'producerWork':work,'sourceExpected':{k:identity[k] for k in ('recipeHeadSha','recipeTree','runId','runAttempt')}}
-            actual=O['run_provisioned_listing'](effective,expected,intent,trace_observation);row['failedStage']='post-owner-recheck';need(lease.verify(*args)==(exe,receipt,imports) and raw==(work/'standard-source-first.json').read_bytes() and actual['expected']==expected);validate_owned(actual,raw,identity)
-        row.update(status='PENDING_EXTERNAL_CALLER',failedStage=None,sourceFirstSha256=sha(raw),actual=actual)
+            # The source-first lease remains held. Classify the exact built PE
+            # before minting an ordinary account/CPWL Job. Only the existing v6
+            # policy remains eligible: absent/default/unsupported stop early.
+            meta=receipt['compile']['actualTestExe'];image=exe.read_bytes();need(len(image)==meta['bytes'] and sha(image)==meta['sha256'])
+            classification=load('source-comctl-provenance')['classify_manifest'](image);del image
+            need(lease.verify(*args)==(exe,receipt,imports) and raw==(work/'standard-source-first.json').read_bytes())
+            need(type(classification) is str and classification in ('absent','default-no-common-controls','v6','unsupported'))
+            if classification=='v6':
+                base={'recipeHead':identity['recipeHeadSha'],'recipeTree':identity['recipeTree'],'runId':identity['runId']};policy=G['require_native_admission'](env);expected=C['expected'](base,policy);effective=C['effective_policy'](policy,base['recipeHead']);row['failedStage']='ordinary-owner'
+                intent={'lease':lease,'binding':binding,'producerWork':work,'sourceExpected':{k:identity[k] for k in ('recipeHeadSha','recipeTree','runId','runAttempt')}}
+                actual=O['run_provisioned_listing'](effective,expected,intent,trace_observation);row['failedStage']='post-owner-recheck';need(lease.verify(*args)==(exe,receipt,imports) and raw==(work/'standard-source-first.json').read_bytes() and actual['expected']==expected);validate_owned(actual,raw,identity)
+        # Publish static nonpass only once the existing held-source context
+        # exits normally; cleanup failure remains the original held-source NONPASS.
+        if classification!='v6':row.update(failedStage='static-manifest',staticManifestClass=classification)
+        else:row.update(status='PENDING_EXTERNAL_CALLER',failedStage=None,sourceFirstSha256=sha(raw),actual=actual)
     except (OSError,ValueError,KeyError,RuntimeError,subprocess.SubprocessError):
         if row['failedStage']=='ordinary-owner':record_owner_nonpass(row,trace_observation) # finite phase only; no exception strings or private path
     return validate(row,identity,raw if row['status']!='NONPASS' else None)

@@ -189,8 +189,10 @@ def current_root():
 class OrdinaryProbe:
     """Actual same-root token, exact module snapshot and COMCTL IAT backing."""
     def __init__(self,stack,imports,source_receipt,exe,claim):
-        self.claim=claim;self.samples=0;M=load('source-listing-mapping');self.M=M;self.R=load('restricted-access-observation');self.api=self.R['APIs']();self.base=M['Probe'](stack,imports,['start']);self.subject=None;self.best=[];self.unknown=set();self.iat=None
-        self.F=load('source-comctl-provenance');self.context,self.context_path,self.recheck=self.F['held_context'](self.api,stack,exe,claim['pins']['exe']['sha256']);p=source_receipt['postCompileProgress'];self.slots=self.F['comctl_slots'](exe.read_bytes(),p['peDescriptorDiagnostic'],p['peThunkProof'],claim['pins']['exe']['sha256'])
+        with listing_child_phase(28):
+            self.claim=claim;self.samples=0;M=load('source-listing-mapping');self.M=M;self.R=load('restricted-access-observation');self.api=self.R['APIs']();self.base=M['Probe'](stack,imports,['start']);self.subject=None;self.best=[];self.unknown=set();self.iat=None
+        with listing_child_phase(29):
+            self.F=load('source-comctl-provenance');self.context,self.context_path,self.recheck=self.F['held_context'](self.api,stack,exe,claim['pins']['exe']['sha256']);p=source_receipt['postCompileProgress'];self.slots=self.F['comctl_slots'](exe.read_bytes(),p['peDescriptorDiagnostic'],p['peThunkProof'],claim['pins']['exe']['sha256'])
         # Keep System32 COMCTL held (original inventory evidence), but an explicit
         # v6 context requires its resolved assembly, never a generic substitution.
         _,pins,_=M['inventory']();self.index=sorted(pins).index('comctl32.dll');need(self.index in self.base.required);self.system={p:i for p,i in self.base.known.items() if i!=self.index};self.required=self.base.required-{self.index};need(self.context_path not in self.system)
@@ -291,7 +293,7 @@ def capture_inner(argv,cwd,env,probe,image_handle,listing_stats):
                 need(creation!="0","native root creation unavailable")
             if probe is not None:
                 progress[0]="mapping-token"
-                probe.suspended(process,root_pid,creation,image_handle)
+                with listing_child_phase(32):probe.suspended(process,root_pid,creation,image_handle)
                 progress[0]=None
             need(resume(thread)==1,"cannot resume owned native root")
         close(thread);thread=None
@@ -306,7 +308,7 @@ def capture_inner(argv,cwd,env,probe,image_handle,listing_stats):
                 need(member(process,job,ctypes.byref(in_job)) and in_job.value and getpid(process)==root_pid and times(process,*[ctypes.byref(t) for t in stamp]) and str(stamp[0].dwHighDateTime<<32|stamp[0].dwLowDateTime)==creation,"same actual live owned root")
                 if probe is not None:
                     progress[0]="mapping-sample"
-                    probe.sample(process,root_pid,creation)
+                    with listing_child_phase(33):probe.sample(process,root_pid,creation)
                     progress[0]=None
                 else:root_observer(process,root_pid,creation)
                 need(time.monotonic()<deadline,"native regression deadline after root observation")
@@ -396,7 +398,10 @@ def write_owned_listing_result(api,result,raw,env):
 # untrusted payload crosses the ordinary child's exit-status boundary.
 CHILD_EXIT_LABELS={20:'bootstrap',21:'admission-argv',22:'claim-read',
                    23:'baseline-token',24:'held-source-import',25:'inner-listing',
-                   26:'post-recheck-result',27:'result-write'}
+                   26:'post-recheck-result',27:'result-write',
+                   28:'inner-system-pins',29:'inner-comctl-context',30:'inner-observer-env',
+                   31:'inner-owned-capture',32:'inner-suspended-token',33:'inner-live-mapping',
+                   34:'inner-listing-oracle',35:'inner-final-mapping'}
 CHILD_EXIT_OTHER='unclassified'
 
 class ListingChildFailure(Exception):
@@ -426,10 +431,14 @@ def actual_ordinary_listing(claim,nonce,api):
                 need(held_source_closure(api,stack,HERE)==claim['pins']['sourceClosure'])
                 eh=stack.enter_context(api.held(exe,False));rh=stack.enter_context(api.held(receipt,False));need(file_pin(api,eh)==claim['pins']['exe'] and file_pin(api,rh)==claim['pins']['receipt']);raw=receipt.read_bytes();meta={k:claim['pins']['exe'][k] for k in ('bytes','sha256')};need(sha(raw)==rh[2]);q,imports=exact_source_receipt(raw,claim['expected'],meta)
                 src=exe.read_bytes();need(sha(src)==meta['sha256']);diag,proof,observation,checked=load('source-import-exact-acceptance')['current_details'](src,N['approved_source_vocabulary'](),meta['sha256']);p=q['postCompileProgress'];need(checked==imports and diag==p['peDescriptorDiagnostic'] and proof==p['peThunkProof'] and observation==p['exactImportObservation']);del src
-            with listing_child_phase(25):
+            with listing_child_phase(30):
                 probe=OrdinaryProbe(stack,imports,q,exe,claim);argv=N['commands_for'](exe)[0]
                 system=api.system_root().parent;env={'SystemRoot':str(system),'WINDIR':str(system),'PATH':str(system/'System32'),'USERPROFILE':os.environ['USERPROFILE'],'TEMP':os.environ['TEMP'],'TMP':os.environ['TMP']};need(all(Path(env[k]).is_absolute() and Path(env[k]).resolve(strict=True)==Path(env[k]) for k in ('USERPROFILE','TEMP','TMP')))
-                stats={};obs=capture_inner(argv,work/'listing',env,probe,eh[0],stats);safe=N['validate_owned_capture'](obs,single=True);N['verify_listing'](obs['stdout']);mapping=probe.finish(safe)
+            with listing_child_phase(31):
+                stats={};obs=capture_inner(argv,work/'listing',env,probe,eh[0],stats)
+            with listing_child_phase(34):
+                safe=N['validate_owned_capture'](obs,single=True);N['verify_listing'](obs['stdout'])
+            with listing_child_phase(35):mapping=probe.finish(safe)
             with listing_child_phase(26):
                 need(file_pin(api,eh)==claim['pins']['exe'] and file_pin(api,rh)==claim['pins']['receipt'] and sha(exe.read_bytes())==meta['sha256'] and sha(receipt.read_bytes())==rh[2]);actual_token(api,R,owner,harmless['token'],harmless['privilegeNames'])
     with listing_child_phase(26):

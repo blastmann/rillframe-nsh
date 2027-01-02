@@ -392,34 +392,67 @@ def write_owned_listing_result(api,result,raw,env):
     finally:need(api.close(h))
 
 
+# Exit codes are finite diagnostic labels only. No exception text, paths, or
+# untrusted payload crosses the ordinary child's exit-status boundary.
+CHILD_EXIT_LABELS={20:'bootstrap',21:'admission-argv',22:'claim-read',
+                   23:'baseline-token',24:'held-source-import',25:'inner-listing',
+                   26:'post-recheck-result',27:'result-write'}
+CHILD_EXIT_OTHER='unclassified'
+
+class ListingChildFailure(Exception):
+    def __init__(self,code):self.code=code
+
+
+@contextmanager
+def listing_child_phase(code):
+    need(type(code) is int and code in CHILD_EXIT_LABELS)
+    try:yield
+    except ListingChildFailure:raise
+    except Exception:raise ListingChildFailure(code) from None
+
+
 def actual_ordinary_listing(claim,nonce,api):
     """Actual child entry after separate parent CPWL admission and claim bind."""
-    require_admission(os.environ);G=load('standard-user-contract');N=load('same-run-native');R=load('restricted-access-observation');need(set(claim)=={'scope','ordinaryPolicySha256','harmlessClaim','expected','pins','supervisorRoot','runtimeTrustAuthorized','testExecutionAuthorized'} and claim['scope']=='EXACT_ORDINARY_SOURCE_LISTING_CLAIM' and claim['ordinaryPolicySha256']==APPROVED_POLICY_SHA and claim['runtimeTrustAuthorized'] is claim['testExecutionAuthorized'] is False)
-    harmless=claim['harmlessClaim'];need(harmless['nonce']==nonce);need(bind_listing_claim(harmless,claim['expected'],claim['pins'],claim['supervisorRoot'])==claim)
-    work=Path.cwd();exe=work/'listing'/'source'/'fixture.exe';receipt=work/'listing'/'source'/'source-first.json'
-    need(HERE==work/'listing'/'source' and Path(__import__('sys').executable)==work/'runtime'/'python'/'python.exe')
-    collect=runpy.run_path(str(work/'runtime'/'source'/'windows-0111-standard-user-child.py'))['collect_proof'];baseline=collect(G['canonical'](harmless),nonce,verify_profile=True,native_layout=True);p=G['canonical'](json.loads(baseline));need(p==baseline and json.loads(p)['token']==harmless['token']);owner,root=current_root();need(root==claim['supervisorRoot']);actual_token(api,R,owner,harmless['token'],harmless['privilegeNames'])
-    with ExitStack() as stack:
-        need(held_source_closure(api,stack,HERE)==claim['pins']['sourceClosure'])
-        eh=stack.enter_context(api.held(exe,False));rh=stack.enter_context(api.held(receipt,False));need(file_pin(api,eh)==claim['pins']['exe'] and file_pin(api,rh)==claim['pins']['receipt']);raw=receipt.read_bytes();meta={k:claim['pins']['exe'][k] for k in ('bytes','sha256')};need(sha(raw)==rh[2]);q,imports=exact_source_receipt(raw,claim['expected'],meta)
-        src=exe.read_bytes();need(sha(src)==meta['sha256']);diag,proof,observation,checked=load('source-import-exact-acceptance')['current_details'](src,N['approved_source_vocabulary'](),meta['sha256']);p=q['postCompileProgress'];need(checked==imports and diag==p['peDescriptorDiagnostic'] and proof==p['peThunkProof'] and observation==p['exactImportObservation']);del src
-        probe=OrdinaryProbe(stack,imports,q,exe,claim);argv=N['commands_for'](exe)[0]
-        system=api.system_root().parent;env={'SystemRoot':str(system),'WINDIR':str(system),'PATH':str(system/'System32'),'USERPROFILE':os.environ['USERPROFILE'],'TEMP':os.environ['TEMP'],'TMP':os.environ['TMP']};need(all(Path(env[k]).is_absolute() and Path(env[k]).resolve(strict=True)==Path(env[k]) for k in ('USERPROFILE','TEMP','TMP')))
-        stats={};obs=capture_inner(argv,work/'listing',env,probe,eh[0],stats);safe=N['validate_owned_capture'](obs,single=True);N['verify_listing'](obs['stdout']);mapping=probe.finish(safe)
-        need(file_pin(api,eh)==claim['pins']['exe'] and file_pin(api,rh)==claim['pins']['receipt'] and sha(exe.read_bytes())==meta['sha256'] and sha(receipt.read_bytes())==rh[2]);actual_token(api,R,owner,harmless['token'],harmless['privilegeNames'])
-    out={'scope':'ORDINARY_CPWL_SOURCE_LISTING_PENDING_EXTERNAL_CALLER','claimSha256':sha(canon(claim)),'baselineProof':json.loads(baseline),'listing':safe,'reviewedCount':28,'inventorySha256':sha(canon(argv[3:])),'mapping':mapping,'sourceFirstSha256':claim['pins']['receipt']['sha256'],'testExe':meta,'externalCallerVerified':False,'testBodiesExecuted':False,'runtimeTrustAuthorized':False,'testExecutionAuthorized':False,'productBuildAuthorized':False,'releaseAuthorized':False}
-    raw=canon(out);need(0<len(raw)<=RESULT_CAP);return raw
+    with listing_child_phase(22):
+        require_admission(os.environ);G=load('standard-user-contract');N=load('same-run-native');R=load('restricted-access-observation');need(set(claim)=={'scope','ordinaryPolicySha256','harmlessClaim','expected','pins','supervisorRoot','runtimeTrustAuthorized','testExecutionAuthorized'} and claim['scope']=='EXACT_ORDINARY_SOURCE_LISTING_CLAIM' and claim['ordinaryPolicySha256']==APPROVED_POLICY_SHA and claim['runtimeTrustAuthorized'] is claim['testExecutionAuthorized'] is False)
+        harmless=claim['harmlessClaim'];need(harmless['nonce']==nonce);need(bind_listing_claim(harmless,claim['expected'],claim['pins'],claim['supervisorRoot'])==claim)
+        work=Path.cwd();exe=work/'listing'/'source'/'fixture.exe';receipt=work/'listing'/'source'/'source-first.json'
+        need(HERE==work/'listing'/'source' and Path(__import__('sys').executable)==work/'runtime'/'python'/'python.exe')
+    with listing_child_phase(23):
+        collect=runpy.run_path(str(work/'runtime'/'source'/'windows-0111-standard-user-child.py'))['collect_proof'];baseline=collect(G['canonical'](harmless),nonce,verify_profile=True,native_layout=True);p=G['canonical'](json.loads(baseline));need(p==baseline and json.loads(p)['token']==harmless['token']);owner,root=current_root();need(root==claim['supervisorRoot']);actual_token(api,R,owner,harmless['token'],harmless['privilegeNames'])
+    with listing_child_phase(26):
+        with ExitStack() as stack:
+            with listing_child_phase(24):
+                need(held_source_closure(api,stack,HERE)==claim['pins']['sourceClosure'])
+                eh=stack.enter_context(api.held(exe,False));rh=stack.enter_context(api.held(receipt,False));need(file_pin(api,eh)==claim['pins']['exe'] and file_pin(api,rh)==claim['pins']['receipt']);raw=receipt.read_bytes();meta={k:claim['pins']['exe'][k] for k in ('bytes','sha256')};need(sha(raw)==rh[2]);q,imports=exact_source_receipt(raw,claim['expected'],meta)
+                src=exe.read_bytes();need(sha(src)==meta['sha256']);diag,proof,observation,checked=load('source-import-exact-acceptance')['current_details'](src,N['approved_source_vocabulary'](),meta['sha256']);p=q['postCompileProgress'];need(checked==imports and diag==p['peDescriptorDiagnostic'] and proof==p['peThunkProof'] and observation==p['exactImportObservation']);del src
+            with listing_child_phase(25):
+                probe=OrdinaryProbe(stack,imports,q,exe,claim);argv=N['commands_for'](exe)[0]
+                system=api.system_root().parent;env={'SystemRoot':str(system),'WINDIR':str(system),'PATH':str(system/'System32'),'USERPROFILE':os.environ['USERPROFILE'],'TEMP':os.environ['TEMP'],'TMP':os.environ['TMP']};need(all(Path(env[k]).is_absolute() and Path(env[k]).resolve(strict=True)==Path(env[k]) for k in ('USERPROFILE','TEMP','TMP')))
+                stats={};obs=capture_inner(argv,work/'listing',env,probe,eh[0],stats);safe=N['validate_owned_capture'](obs,single=True);N['verify_listing'](obs['stdout']);mapping=probe.finish(safe)
+            with listing_child_phase(26):
+                need(file_pin(api,eh)==claim['pins']['exe'] and file_pin(api,rh)==claim['pins']['receipt'] and sha(exe.read_bytes())==meta['sha256'] and sha(receipt.read_bytes())==rh[2]);actual_token(api,R,owner,harmless['token'],harmless['privilegeNames'])
+    with listing_child_phase(26):
+        out={'scope':'ORDINARY_CPWL_SOURCE_LISTING_PENDING_EXTERNAL_CALLER','claimSha256':sha(canon(claim)),'baselineProof':json.loads(baseline),'listing':safe,'reviewedCount':28,'inventorySha256':sha(canon(argv[3:])),'mapping':mapping,'sourceFirstSha256':claim['pins']['receipt']['sha256'],'testExe':meta,'externalCallerVerified':False,'testBodiesExecuted':False,'runtimeTrustAuthorized':False,'testExecutionAuthorized':False,'productBuildAuthorized':False,'releaseAuthorized':False}
+        raw=canon(out);need(0<len(raw)<=RESULT_CAP);return raw
+
+
+def listing_child_main():
+    import sys
+    with listing_child_phase(21):
+        require_admission(os.environ);G=load('standard-user-contract');CPL=load('standard-user-cpwl-child');R=load('restricted-access-observation');api=R['APIs']()
+        need(len(sys.argv)==2 and G['nonce'](sys.argv[1]));work=Path.cwd();need(HERE==work/'listing'/'source' and Path(sys.executable)==work/'runtime'/'python'/'python.exe')
+    with listing_child_phase(22):
+        with contextmanager(CPL['read_claim'])(api,work/'cpwl-claim.json') as env:
+            raw=actual_ordinary_listing(env['claim'],sys.argv[1],api)
+            with listing_child_phase(27):
+                write_owned_listing_result(api,work/'cpwl-result.json',raw,env)
+
 
 
 def main():
-    import sys
-    require_admission(os.environ);G=load('standard-user-contract');CPL=load('standard-user-cpwl-child');R=load('restricted-access-observation');api=R['APIs']()
-    need(len(sys.argv)==2 and G['nonce'](sys.argv[1]));work=Path.cwd();need(HERE==work/'listing'/'source' and Path(sys.executable)==work/'runtime'/'python'/'python.exe')
-    with contextmanager(CPL['read_claim'])(api,work/'cpwl-claim.json') as env:
-        raw=actual_ordinary_listing(env['claim'],sys.argv[1],api);write_owned_listing_result(api,work/'cpwl-result.json',raw,env)
-
-
-
+    try:listing_child_main()
+    except ListingChildFailure as problem:raise SystemExit(problem.code) from None
 
 
 def validate_outer_members(row,claim,child):
@@ -491,7 +524,7 @@ def validate_child_result(raw,claim,expected_slots):
     return q
 
 
-JOB_CALL_PHASES=frozenset(('preflight','paths','environment','bind','capture-create','ledger-start','hold-exe','hold-listing','hold-source-closure','hold-runtime-sources','hold-manifest','hold-userenv','capture-prepare','job-create','job-limits','observer-create','process-create','process-handles-and-assign','birth-token','suspended','observer-root','claim-bind','resume','capture-loop','root-exit','observer-finish','capture-finish','child-source-proof','child-result-proof','outer-members-proof','runtime-proof','final-recheck'))
+JOB_CALL_PHASES=frozenset(('preflight','paths','environment','bind','capture-create','ledger-start','hold-exe','hold-listing','hold-source-closure','hold-runtime-sources','hold-manifest','hold-userenv','capture-prepare','job-create','job-limits','observer-create','process-create','process-handles-and-assign','birth-token','suspended','observer-root','claim-bind','resume','capture-loop','root-exit','root-job-count','root-exit-query','root-exit-status','observer-finish','capture-finish','child-source-proof','child-result-proof','outer-members-proof','runtime-proof','final-recheck'))
 JOB_CALL_CLEANUP=frozenset(('cleanup-drain','cleanup-observer','cleanup-handles','cleanup-holds','cleanup-ledger','cleanup-capture'))
 JOB_CALL_ERRORS=frozenset(('value','os','key','type','ctypes-argument','runtime','other','cpwl-return'))
 
@@ -501,7 +534,12 @@ def validate_job_call_diagnostic(row):
     for key,allowed in (('first',JOB_CALL_PHASES),('cleanup',JOB_CALL_CLEANUP)):
         v=row[key]
         if v is None:continue
-        need(type(v) is dict and set(v)=={'phase','category','win32Error'} and type(v['phase']) is str and v['phase'] in allowed and type(v['category']) is str and v['category'] in JOB_CALL_ERRORS)
+        need(type(v) is dict and type(v.get('phase')) is str and v['phase'] in allowed)
+        if v['phase']=='root-exit-status' and v.get('category')=='child-exit':
+            need(key=='first' and set(v)=={'phase','category','win32Error','childExit'} and v['win32Error'] is None
+                 and type(v['childExit']) is str and v['childExit'] in (*CHILD_EXIT_LABELS.values(),CHILD_EXIT_OTHER))
+            continue
+        need(set(v)=={'phase','category','win32Error'} and type(v['category']) is str and v['category'] in JOB_CALL_ERRORS)
         code=v['win32Error'];need(code is None or v['category'] in ('os','cpwl-return') and type(code) is int and 0<code<=0xffffffff)
     return row
 
@@ -519,6 +557,11 @@ class ListingJobTrace:
     def returned_cpwl_error(self,ok,error):
         if ok is False and self.phase=='process-create' and self.first is None and type(error) is int and 0<error<=0xffffffff:
             self.first={'phase':'process-create','category':'cpwl-return','win32Error':error}
+    def returned_child_exit(self,code):
+        need(self.phase=='root-exit-status' and type(code) is int and 0<code<=0xffffffff)
+        if self.first is None:
+            self.first={'phase':self.phase,'category':'child-exit','win32Error':None,
+                        'childExit':CHILD_EXIT_LABELS.get(code,CHILD_EXIT_OTHER)}
     def report(self):return validate_job_call_diagnostic({'first':self.first,'cleanup':self.cleanup})
 
 
@@ -529,13 +572,23 @@ class ClosedListingNonpass(ValueError):
 # Keep the listing entry outside sys.modules' stdlib census, exactly as the
 # isolated outer producer does. The admitted listing source remains held.
 def listing_child_argv(exe,entry,nonce):
-    bootstrap=("import runpy,sys\n"
-               "sys.argv=sys.argv[1:]\n"
-               "try:\n"
+    bootstrap=("try:\n"
+               "    import runpy,sys\n"
+               "    sys.argv=sys.argv[1:]\n"
                "    runpy.run_path(sys.argv[0])['main']()\n"
                "except Exception:\n"
-               "    raise SystemExit(2) from None\n")
+               "    raise SystemExit(20) from None\n")
     return [str(exe),'-I','-S','-B','-c',bootstrap,str(entry),nonce]
+
+
+def checked_listing_root_exit(d,counts,query_exit):
+    """Query failures cannot be classified as a child exit."""
+    d.begin('root-job-count');z=counts()
+    d.begin('root-exit-query');ok,code=query_exit();need(ok)
+    d.begin('root-exit-status')
+    if code!=0:d.returned_child_exit(code)
+    need(code==0)
+    return z
 
 
 def run_parent_capture(P,ledger,api,stage,credential,name,identity,old,privileges,desktop,profile,temp,work,harmless,policy_pins,parent,pins,expected,recheck,diagnostic=None):
@@ -580,7 +633,9 @@ def run_parent_capture(P,ledger,api,stage,credential,name,identity,old,privilege
         while True:
             d.begin('capture-loop');need(time.monotonic()<deadline);cap.poll_size();observer.poll()
             if wait(proc,0)==0:
-                d.begin('root-exit');z=counts();ec=D();need(exitcode(proc,C.byref(ec)) and ec.value==0)
+                def query_exit():
+                    ec=D();ok=exitcode(proc,C.byref(ec));return bool(ok),int(ec.value)
+                z=checked_listing_root_exit(d,counts,query_exit)
                 if z.active==0:break
             time.sleep(.02)
         d.begin('observer-finish');members=observer.finish(int(z.total),int(z.active));d.begin('capture-finish');raw,again=cap.finish();need(again==claim_raw and pidof(proc)==pi.pid and birth(birthp,proc)==pb);d.begin('child-source-proof');child_source,checked_imports=exact_source_receipt((work/'listing'/'source'/'source-first.json').read_bytes(),expected,{k:pins['exe'][k] for k in ('bytes','sha256')});sp=child_source['postCompileProgress'];slots=load('source-comctl-provenance')['comctl_slots'](listing.read_bytes(),sp['peDescriptorDiagnostic'],sp['peThunkProof'],pins['exe']['sha256']);d.begin('child-result-proof');child=validate_child_result(raw,bound,slots);d.begin('outer-members-proof');validate_outer_members(members,bound,child);d.begin('runtime-proof');proof=P['validate_file_proof'](G['canonical'](child['baselineProof']),bound['harmlessClaim']);runtime['verify_subset'](manifest['modules'],proof['moduleSubset'],native_layout=True);runtime['verify_subset'](manifest['stdlib'],proof['stdlibSubset']);d.begin('final-recheck');recheck();natural=True

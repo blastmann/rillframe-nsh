@@ -562,6 +562,10 @@ def validate_fixture_compiler_version(version, head):
 
 
 
+SOURCE_ORDINARY_MAPPING_FINITE_EXIT_BASE='a677d8e06998d36bab2d0a95abd7b8e39fcc3b96'
+SOURCE_ORDINARY_MAPPING_FINITE_EXIT_TREE='03899cee9e216d8a908e8871c7d1669d86d40826'
+SOURCE_ORDINARY_MAPPING_FINITE_EXIT_FILES={'rillframe-dist/windows-0111-ordinary-source-listing-owner.py': '8df83b0935bbaf55c82cb9f437ffc952cfef488eb8bf94d4a10d3c2a2449b95', 'rillframe-dist/test-windows-0111-ordinary-source-listing-owner.py': '8c0b0ce8979932280025258f8c780648f8fac3d3f2374d9bc525cedd5f6cbdf2'}
+SOURCE_ORDINARY_MAPPING_FINITE_EXIT_PATHS=set(SOURCE_ORDINARY_MAPPING_FINITE_EXIT_FILES)|{"rillframe-dist/observe-windows-0111-producer.py"}
 SOURCE_ORDINARY_MAPPING_CHILD_BOOTSTRAP_BASE='52c4cfe4a6a452f23137860bc0eeff22a335aaa7'
 SOURCE_ORDINARY_MAPPING_CHILD_BOOTSTRAP_TREE='424534340a9c8dde4c7461814f6ab6cf60eee372'
 SOURCE_ORDINARY_MAPPING_CHILD_BOOTSTRAP_FILES={'rillframe-dist/windows-0111-ordinary-source-listing-owner.py': '7bef99e731f9f8b508b224dc8fe52fd636efbd1fb02d8b6acea77cd7b8a5abf5', 'rillframe-dist/test-windows-0111-ordinary-source-listing-owner.py': '48c5bfc7b0e0b8ad26e3a3697c0f10c47bea43bda8fad8b93e12737d35675a37'}
@@ -945,6 +949,13 @@ def immutable_parent(head):
 def attest_commit_paths(head):
     need(type(head) is str and COMMIT.fullmatch(head),"Invalid receipt commit identity")
     parent=immutable_parent(head)
+    if parent==SOURCE_ORDINARY_MAPPING_FINITE_EXIT_BASE:
+        attest_commit_paths(parent)
+        need(run(["git","rev-parse",parent+"^{tree}"])==SOURCE_ORDINARY_MAPPING_FINITE_EXIT_TREE,"Exact ordinary listing finite exit predecessor")
+        need(set(run(["git","diff","--name-only",parent,head]).splitlines())==SOURCE_ORDINARY_MAPPING_FINITE_EXIT_PATHS,"Exact ordinary listing finite exit paths")
+        for path,expected in SOURCE_ORDINARY_MAPPING_FINITE_EXIT_FILES.items():
+            need(digest(subprocess.check_output(["git","show",head+":"+path],cwd=ROOT,timeout=30))==expected,"Exact ordinary listing finite exit source")
+        return
     if parent==SOURCE_ORDINARY_MAPPING_CHILD_BOOTSTRAP_BASE:
         attest_commit_paths(parent)
         need(run(["git","rev-parse",parent+"^{tree}"])==SOURCE_ORDINARY_MAPPING_CHILD_BOOTSTRAP_TREE,"Exact ordinary listing child bootstrap predecessor")
@@ -2247,7 +2258,7 @@ def attest_source_paths():
     head=run(["git","rev-parse","HEAD"])
     attest_commit_paths(head)
     parent=immutable_parent(head)
-    ordinary_mapping_child_bootstrap=(parent==SOURCE_ORDINARY_MAPPING_CHILD_BOOTSTRAP_BASE)
+    ordinary_mapping_child_bootstrap=(parent in (SOURCE_ORDINARY_MAPPING_CHILD_BOOTSTRAP_BASE,SOURCE_ORDINARY_MAPPING_FINITE_EXIT_BASE))
     ordinary_mapping_job_diagnostic=ordinary_mapping_child_bootstrap or (parent==SOURCE_ORDINARY_MAPPING_JOB_DIAGNOSTIC_BASE)
     ordinary_mapping_material_repair=ordinary_mapping_job_diagnostic or (parent==SOURCE_ORDINARY_MAPPING_MATERIAL_REPAIR_BASE)
     ordinary_mapping_diagnostic=ordinary_mapping_material_repair or (parent==SOURCE_ORDINARY_MAPPING_DIAGNOSTIC_BASE)

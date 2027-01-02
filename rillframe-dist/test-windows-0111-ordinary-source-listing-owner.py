@@ -62,7 +62,59 @@ class Tests(unittest.TestCase):
             self.assertEqual(good.returncode,0)
             self.assertEqual((good.stdout.strip(),good.stderr),(b'EXACT_CENSUS_AND_ARGV',b''))
             bad=call([*argv[:-1],'wrong'])
-            self.assertEqual((bad.returncode,bad.stdout,bad.stderr),(2,b'',b''))
+            self.assertEqual((bad.returncode,bad.stdout,bad.stderr),(20,b'',b''))
+
+    def test_finite_child_phase_subprocesses_and_unknown_bootstrap(self):
+        # Only synthetic phase injection; no native APIs/account/fixture.
+        with tempfile.TemporaryDirectory(prefix='rf-listing-phase-') as folder:
+            entry=Path(folder)/'phase.py'
+            owner=str(HERE/'windows-0111-ordinary-source-listing-owner.py')
+            fixture=("import runpy,sys\n"
+                     f"o=runpy.run_path({owner!r})\n"
+                     "def body():\n"
+                     "    code=int(sys.argv[1])\n"
+                     "    if code==0:return\n"
+                     "    with o['listing_child_phase'](code):\n"
+                     "        raise ValueError('PRIVATE_SENTINEL')\n"
+                     "o['main'].__globals__['listing_child_main']=body\n"
+                     "main=o['main']\n")
+            entry.write_text(fixture,encoding='utf-8')
+            for code in (0,*O['CHILD_EXIT_LABELS'],99):
+                with self.subTest(code=code):
+                    r=subprocess.run(O['listing_child_argv'](sys.executable,entry,str(code)),
+                                     capture_output=True,timeout=10,check=False)
+                    self.assertEqual((r.returncode,r.stdout,r.stderr),
+                                     (code if code in (0,*O['CHILD_EXIT_LABELS']) else 20,b'',b''))
+            entry.write_text("raise ValueError('PRIVATE_SENTINEL')\n",encoding='utf-8')
+            r=subprocess.run(O['listing_child_argv'](sys.executable,entry,'0'),
+                             capture_output=True,timeout=10,check=False)
+            self.assertEqual((r.returncode,r.stdout,r.stderr),(20,b'',b''))
+
+    def test_parent_exit_query_and_finite_projection(self):
+        run=O['checked_listing_root_exit'];Trace=O['ListingJobTrace']
+        marker=object();d=Trace()
+        self.assertIs(run(d,lambda:marker,lambda:(True,0)),marker)
+        self.assertIsNone(d.first)
+        def fail_count():raise ValueError('PRIVATE_SENTINEL')
+        for count,query,phase in ((fail_count,lambda inapplicable:None,'root-job-count'),
+                                  (lambda:marker,lambda:(False,27),'root-exit-query')):
+            d=Trace()
+            try:run(d,count,query)
+            except ValueError as e:d.capture(e)
+            else:self.fail('failed query accepted')
+            self.assertEqual(d.report()['first'],{'phase':phase,'category':'value','win32Error':None})
+        for code in (*O['CHILD_EXIT_LABELS'],2,0xffffffff):
+            d=Trace()
+            try:run(d,lambda:marker,lambda:(True,code))
+            except ValueError as e:d.capture(e)
+            else:self.fail('nonzero exit accepted')
+            expected=O['CHILD_EXIT_LABELS'].get(code,O['CHILD_EXIT_OTHER'])
+            self.assertEqual(d.report()['first'],{'phase':'root-exit-status','category':'child-exit','win32Error':None,'childExit':expected})
+            bad={'first':{**d.report()['first'],'childExit':'PRIVATE_SENTINEL'},'cleanup':None}
+            with self.assertRaises(ValueError):O['validate_job_call_diagnostic'](bad)
+            d.begin('cleanup-handles');d.capture(ValueError('PRIVATE_SENTINEL'),cleanup=True)
+            self.assertEqual(d.report()['first']['childExit'],expected)
+            self.assertNotIn('PRIVATE_SENTINEL',str(d.report()))
 
     def test_direct_owner_requires_exact_context(self):
         self.assertEqual(O['sha'](O['canon'](O['policy']())),O['APPROVED_POLICY_SHA'])

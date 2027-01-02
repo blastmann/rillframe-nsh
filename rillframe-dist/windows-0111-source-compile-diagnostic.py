@@ -1,6 +1,6 @@
 """Separate default-false hosted source-test compile diagnostics, never product/native."""
 import hashlib,json,os,re,runpy,shutil,subprocess,sys,time,tomllib
-from contextlib import ExitStack
+from contextlib import ExitStack,contextmanager
 from pathlib import Path
 HERE=Path(__file__).resolve().parent;ROOT=HERE.parent
 M=runpy.run_path(str(HERE/"windows-0111-same-run-native.py"))
@@ -29,8 +29,16 @@ def source_first_policy():
 def reject_ambient_source_first(env):
     # Keep exact real toolchain and canonical layout. Empty/alias keys
     # are rejected too: environment names on Windows are case-insensitive.
-    forbidden={"RUSTC_WRAPPER","RUSTC_WORKSPACE_WRAPPER","__CARGO_DEFAULT_LIB_METADATA","CARGO_BUILD_BUILD_DIR","CARGO_UNSTABLE_BUILD_DIR_NEW_LAYOUT"}
+    forbidden={"RF_NSH_SOURCE_LIBTEST_MANIFEST_V1","RUSTC_WRAPPER","RUSTC_WORKSPACE_WRAPPER","__CARGO_DEFAULT_LIB_METADATA","CARGO_BUILD_BUILD_DIR","CARGO_UNSTABLE_BUILD_DIR_NEW_LAYOUT"}
     need(not any(k.upper() in forbidden for k in env))
+def variant_module():
+    return runpy.run_path(str(HERE/"windows-0111-source-test-manifest-variant.py"))
+def variant_for_source(env,root,*,lineage=True):
+    V=variant_module();build=(root/V["BUILD_PATH"]).read_bytes()
+    if not V["source_mode"](build,env):return None
+    if lineage:O["attest_source_paths"]()
+    def git(args):return subprocess.check_output(["git",*args],cwd=root,timeout=30)
+    return V["verify_recipe_variant"](git,env,build,(root/V["HOST_MANIFEST"]).read_bytes())
 def require_source_first_pins(prospective):
     # Every separate literal must qualify before any source/Cargo work.
     # Historical isolated diagnostic pin never authorizes the full route.
@@ -133,17 +141,25 @@ def post_job_readback(obs,body,work):
     except (OSError,ValueError,UnicodeError,TypeError,KeyError):
         return result,None
     return result,child if result["childStreamMatch"] is True else None
+def cargo_child_plan(env,cargo,argv,variant):
+    reject_ambient_source_first(env) if variant is not None else need(not any(k.upper()=="RF_NSH_SOURCE_LIBTEST_MANIFEST_V1" for k in env))
+    child_env=dict(env)
+    if variant is not None:child_env=variant_module()["child_environment"](child_env,str(cargo),list(map(str,argv)),variant)
+    return argv,child_env
 def child(root,work,cargo,*,standard=False):
     p=require_source_first_admission(os.environ)[0]["compilePolicy"] if standard else require_admission(os.environ);root=Path(root);work=Path(work);cargo=M["recipe_file"](Path(cargo))
     prefix="nsh-0111-producer-" if standard else "nsh-0111-source-compile-diagnostic-"
     need(work==Path(os.environ["RUNNER_TEMP"]).resolve()/(prefix+os.environ["GITHUB_RUN_ID"]) and root==ROOT and Path(os.environ["CARGO_TARGET_DIR"])==work/"cargo" and M["file_meta"](cargo)=={"sha256":p["toolPins"]["cargoProxy"]["sha256"],"bytes":p["toolPins"]["cargoProxy"]["size"]})
     need(sha((root/"Cargo.lock").read_bytes().replace(b"\r\n",b"\n"))==M["LOCK"])
     actual=M["recipe_file"](Path(os.environ["RUSTC"]).parent/"cargo.exe");need(M["file_meta"](actual)=={"sha256":p["toolPins"]["cargoActual"]["sha256"],"bytes":p["toolPins"]["cargoActual"]["size"]})
+    variant=variant_for_source(dict(os.environ),root)
+    need(standard or variant is None)
+    argv,child_env=cargo_child_plan(os.environ,cargo,M["source_commands"](cargo),variant)
     stage=work/"source-native-compile";stage.mkdir(exist_ok=False);stdout=stage/"cargo-json.log";stderr=stage/"cargo-stderr.log"
     result={"cargoExit":None,"childBoundary":"cargo-start","actualTestExe":None}
     try:
         with stdout.open("xb") as out,stderr.open("xb") as err:
-            proc=subprocess.Popen(M["source_commands"](cargo),cwd=root,env=os.environ.copy(),stdout=out,stderr=err)
+            proc=subprocess.Popen(argv,cwd=root,env=child_env,stdout=out,stderr=err)
             result["childBoundary"]="cargo-owned-running";deadline=time.monotonic()+p["cargoChildSeconds"]
             while proc.poll() is None:
                 if stdout.stat().st_size>M["MAX_CARGO_JSON"] or stderr.stat().st_size>CARGO_STDERR_MAX:result["childBoundary"]="cargo-stream-bound";break
@@ -184,7 +200,7 @@ def finite_failure(exc):
     if isinstance(exc,KeyError):return "MISSING_FIELD"
     if isinstance(exc,RuntimeError):return "RUNTIME_ERROR"
     return "UNCLASSIFIED_VALIDATION"
-def final_source_postflight(receipt,work,source,target,api,F,*,allowed_imports=None,exact_alias=False):
+def final_source_postflight(receipt,work,source,target,api,F,*,allowed_imports=None,exact_alias=False,variant=None,env=None):
     # Separate current validated compile result from independently checked
     # PE and final source. Each stage is set before the operation and only
     # a successfully returned operation marks its own completion.
@@ -204,6 +220,12 @@ def final_source_postflight(receipt,work,source,target,api,F,*,allowed_imports=N
         progress["peDescriptorDiagnostic"]=descriptor_observation
         report_vocabulary=allowed_imports if allowed_imports is not None else N["native_policy"]()["sourceExeAllowedImports"]
         raw_pe=b"".join(h["chunks"]());need({"sha256":sha(raw_pe),"bytes":len(raw_pe)}==h["meta"])
+        if variant is not None:
+            receipt["failedStage"]="source-test-variant-static-manifest"
+            V=variant_module()
+            def guard():need(variant_for_source(env,source,lineage=False)==variant)
+            receipt["staticManifestProjection"]=V["held_projection"](api,F,guard,raw,source,target,h,raw_pe,receipt["compile"]["actualTestExe"],(HERE/"windows-0111-source-comctl-provenance.py").read_bytes(),variant["variant"])
+            receipt["failedStage"]="source-compile-executable-pe"
         if exact_alias:
             # Retain original diagnostic vocabulary and full strict classification;
             # the new exact route is never the old diagnostic's success path.
@@ -238,7 +260,11 @@ class HeldSourceFirst:
         # a path or metadata-only substitute from another invocation.
         approved,identity,layout,step=require_source_first_admission(env)
         need(all(self.receipt[k]==identity[k] for k in ("recipeHeadSha","recipeTree","runId","runAttempt")) and self.receipt["layoutReceiptSha256"]==sha(layout) and self.receipt["layoutStepSha256"]==sha(canonical(step)))
-        need(self.receipt["schema"]==2);validate_source_first_receipt(self.receipt,plan)
+        if self.receipt["schema"]==3:
+            variant=variant_for_source(env,root,lineage=False)
+            need(variant is not None);validate_source_first_receipt(self.receipt,plan,variant=variant)
+        else:
+            need(self.receipt["schema"]==2);validate_source_first_receipt(self.receipt,plan)
         need(self.receipt_path==work/"standard-source-first.json" and self.receipt_path.read_bytes()==canonical(self.receipt))
         return self._verify_live(root,target,work)
     def _verify_live(self,root,target,work):
@@ -253,20 +279,27 @@ class HeldSourceFirst:
         for part in self.hold["chunks"]():digest.update(part);size+=len(part)
         need({"sha256":digest.hexdigest(),"bytes":size}==self.hold["meta"] and sha(canonical(list(self.imports)))==self.receipt["postCompileProgress"]["peImports"]["canonicalSha256"])
         return self.exe,self.receipt,list(self.imports)
-def validate_source_first_receipt(row,plan):
+def validate_source_first_receipt(row,plan,*,variant=None):
     # Pure consumer validator for the separate source-first evidence.
     expected=source_first_policy();need(SOURCE_FIRST_POLICY_SHA256 is not None and sha(canonical(expected))==SOURCE_FIRST_POLICY_SHA256)
-    need(keys(row,"schema scope repository recipeRef recipeHeadSha recipeTree validatedSourceRevision validatedSourceTree sourceRunId sourceRunAttempt combinedSourceRevision combinedSourceTree combinedResolverReceiptSha256 cargoLockSha256 workflowPath runId runAttempt status failedStage policySha256 sourceFirstPolicySha256 toolchain graphSha256 layoutReceiptSha256 layoutStepSha256 pkgid capture postJobReadback compile failureReason postCompileProgress liveHoldEstablishedForProduct productBuildAuthorized nativeLoadAuthorized testExecutionAuthorized releaseAuthorized"))
+    expected_keys="schema scope repository recipeRef recipeHeadSha recipeTree validatedSourceRevision validatedSourceTree sourceRunId sourceRunAttempt combinedSourceRevision combinedSourceTree combinedResolverReceiptSha256 cargoLockSha256 workflowPath runId runAttempt status failedStage policySha256 sourceFirstPolicySha256 toolchain graphSha256 layoutReceiptSha256 layoutStepSha256 pkgid capture postJobReadback compile failureReason postCompileProgress liveHoldEstablishedForProduct productBuildAuthorized nativeLoadAuthorized testExecutionAuthorized releaseAuthorized"
+    if variant is not None:
+        V=variant_module();expected_variant=V["variant_receipt"](variant["recipeHead"],variant["recipeTree"])
+        need(canonical(variant["variant"])==canonical(expected_variant) and variant["qualificationAuthority"] is False)
+        V["validate_typed_receipt"](row,{k:row[k] for k in ("recipeHeadSha","recipeTree")},row["compile"]["actualTestExe"])
+        need(canonical(row["sourceTestVariant"])==canonical(expected_variant))
+        expected_keys=expected_keys.replace("combinedSourceRevision combinedSourceTree","baseCombinedSourceRevision baseCombinedSourceTree")+" sourceTestVariant staticManifestProjection liveHoldEstablishedForSourceListing"
+    need(keys(row,expected_keys))
     H=runpy.run_path(str(HERE/"windows-0111-native-host-preflight.py"));need(H["stable_toolchain_projection"](row["toolchain"])==expected["compilePolicy"]["stableToolchain"])
-    need(type(row["schema"]) is int and row["schema"] in (1,2) and row["scope"]=="STANDARD_NATIVE_SOURCE_FIRST_ONLY" and row["status"]=="ACTUAL_SOURCE_COMPILE_ONLY_REVIEW_REQUIRED" and row["failedStage"] is None and row["failureReason"] is None and row["sourceFirstPolicySha256"]==SOURCE_FIRST_POLICY_SHA256 and row["policySha256"]==POLICY_SHA256)
+    need(type(row["schema"]) is int and row["schema"] in ((1,2) if variant is None else (3,)) and row["scope"]==("STANDARD_NATIVE_SOURCE_FIRST_ONLY" if variant is None else "ORDINARY_SOURCE_TEST_VARIANT_FIRST_ONLY") and row["status"]==("ACTUAL_SOURCE_COMPILE_ONLY_REVIEW_REQUIRED" if variant is None else "ACTUAL_SOURCE_TEST_VARIANT_COMPILE_ONLY_REVIEW_REQUIRED") and row["failedStage"] is None and row["failureReason"] is None and row["sourceFirstPolicySha256"]==SOURCE_FIRST_POLICY_SHA256 and row["policySha256"]==POLICY_SHA256)
     c=plan["currentSameRun"];p=c["candidatePlan"]
-    need(row["repository"]==O["REPO"] and row["recipeRef"]==O["COMBINED_REF"] and row["workflowPath"]==O["WORKFLOW"] and row["combinedSourceRevision"]==p["source"]==M["SOURCE"] and row["combinedSourceTree"]==p["tree"]==M["TREE"] and row["cargoLockSha256"]==p["lockSha256"]==M["LOCK"] and row["combinedResolverReceiptSha256"]==O["COMBINED_RESOLVER"] and row["validatedSourceRevision"]==O["SOURCE"] and row["validatedSourceTree"]==O["SOURCE_TREE"] and row["sourceRunId"]==52571014046 and row["sourceRunAttempt"]==1)
+    need(row["repository"]==O["REPO"] and row["recipeRef"]==O["COMBINED_REF"] and row["workflowPath"]==O["WORKFLOW"] and row["combinedSourceRevision" if variant is None else "baseCombinedSourceRevision"]==p["source"]==M["SOURCE"] and row["combinedSourceTree" if variant is None else "baseCombinedSourceTree"]==p["tree"]==M["TREE"] and row["cargoLockSha256"]==p["lockSha256"]==M["LOCK"] and row["combinedResolverReceiptSha256"]==O["COMBINED_RESOLVER"] and row["validatedSourceRevision"]==O["SOURCE"] and row["validatedSourceTree"]==O["SOURCE_TREE"] and row["sourceRunId"]==52571014046 and row["sourceRunAttempt"]==1)
     need(row["recipeHeadSha"]==p["recipeHead"] and row["recipeTree"]==p["recipeTree"] and row["runId"]==p["runId"] and row["graphSha256"]==c["exactGraphSha256"] and row["layoutReceiptSha256"]==c["currentLayoutReceiptSha256"] and row["layoutStepSha256"]==c["currentLayoutExternalStepSha256"] and type(row["runAttempt"]) is int and row["runAttempt"]==1 and integer(row["runId"],1))
-    need(all(row[k] is False for k in ("productBuildAuthorized","nativeLoadAuthorized","testExecutionAuthorized","releaseAuthorized")) and row["liveHoldEstablishedForProduct"] is True)
+    need(all(row[k] is False for k in ("productBuildAuthorized","nativeLoadAuthorized","testExecutionAuthorized","releaseAuthorized")) and (row["liveHoldEstablishedForProduct"] is True if variant is None else row["liveHoldEstablishedForProduct"] is False and row["liveHoldEstablishedForSourceListing"] is True))
     child=validate_child(row["compile"]);validate_capture(row["capture"],canonical(child));qualify_compile(row["capture"],child)
     readback=row["postJobReadback"];need(keys(readback,"drain childResultStatus streams childStreamMatch") and readback["drain"]=="NATURAL" and readback["childResultStatus"]=="VALID" and readback["childStreamMatch"] is True and readback["streams"]=={k:child[k] for k in ("cargoJson","cargoStderr","cargoMessages","stderrDiagnostic")})
     progress=row["postCompileProgress"]
-    if row["schema"]==2:
+    if row["schema"] in (2,3):
         A=runpy.run_path(str(HERE/"windows-0111-source-import-exact-acceptance.py"))
         need(set(progress)==set(progress_template())|{"exactImportObservation"} and all(progress[k] is True for k in progress_template() if k not in ("peImports","peDescriptorDiagnostic","peThunkProof")))
         observed=A["validate_current"](progress["peDescriptorDiagnostic"],progress["peThunkProof"],progress["exactImportObservation"],child["actualTestExe"]["sha256"])
@@ -281,13 +314,37 @@ def validate_source_first_receipt(row,plan):
         need(len(observed)==len(set(observed)) and sha(canonical(sorted(observed)))==progress["peImports"]["canonicalSha256"])
     need(keys(row["pkgid"],"combinedSha256 combinedBytes form") and digest(row["pkgid"]["combinedSha256"]) and integer(row["pkgid"]["combinedBytes"],1,4096) and row["pkgid"]["form"] in ("COMPACT_VERSION","EXACT_NAMED_VERSION"))
     return row
+@contextmanager
+def held_variant_source_first(F,env,work,api):
+    # Source-listing only; product-root-route.held_source_first remains
+    # byte-identical and still requires its independent historical schema 2.
+    rp=work/"standard-source-first.json";gp=work/"evidence"/"cargo-review.json"
+    with F["held_parents"](api,[rp,gp]),F["held_identity"](api,rp,limit=256<<10) as rh,F["held_identity"](api,gp,limit=O["MAX_JSON"]) as gh:
+        def inspect_current():
+            _,identity,layout,step=require_source_first_admission(env)
+            variant=variant_for_source(env,ROOT,lineage=False);need(variant is not None)
+            raw=b"".join(rh["chunks"]());graph_raw=b"".join(gh["chunks"]());row=M["strict_json"](raw)
+            need(raw==canonical(row) and rh["meta"]=={"bytes":len(raw),"sha256":sha(raw)} and gh["meta"]=={"bytes":len(graph_raw),"sha256":sha(graph_raw)})
+            graph=O["exact_json"](graph_raw)
+            need(graph["sourceRevision"]==identity["recipeHeadSha"] and graph["sourceTree"]==identity["recipeTree"] and graph["cargoLockSha256"]==M["LOCK"])
+            M["verify_graph"](graph_raw,{"cargoReviewSha256":sha(graph_raw)})
+            binding={"currentSameRun":{"candidatePlan":{"recipeHead":identity["recipeHeadSha"],"recipeTree":identity["recipeTree"],"runId":identity["runId"],"source":M["SOURCE"],"tree":M["TREE"],"lockSha256":M["LOCK"]},"exactGraphSha256":sha(graph_raw),"currentLayoutReceiptSha256":sha(layout),"currentLayoutExternalStepSha256":sha(canonical(step))}}
+            validate_source_first_receipt(row,binding,variant=variant)
+            proof={"receiptSha256":sha(raw),"graphSha256":sha(graph_raw),"layoutReceiptSha256":sha(layout),"layoutStepSha256":sha(canonical(step)),"recipeHead":identity["recipeHeadSha"],"recipeTree":identity["recipeTree"],"runId":identity["runId"],"runAttempt":identity["runAttempt"]}
+            return {"binding":binding,"proof":proof,"receipt":row,"graph":graph}
+        result=inspect_current();frozen=canonical(result)
+        yield result
+        need(canonical(result)==frozen and canonical(inspect_current())==frozen)
+
 def run_source_first(identity,root,work,target,env,tool_paths,toolchain_observation,graph_path,layout_raw,layout_step,lease_stack):
     # The observer already owns current native-layout and graph/toolchain
     # receipts, but validates each again before one exact source-only compile.
-    p,actual,raw,step=require_source_first_admission(env);cp=p["compilePolicy"]
+    p,actual,raw,step=require_source_first_admission(env);cp=p["compilePolicy"];variant=variant_for_source(env,root)
     need(actual==identity and raw==layout_raw and step==layout_step and env["CARGO_TARGET_X86_64_PC_WINDOWS_MSVC_LINKER"]==str(tool_paths["link.exe"]) and root==ROOT and target==work/"cargo" and Path(env["CARGO_TARGET_DIR"])==target and work==Path(env["RUNNER_TEMP"]).resolve()/f"nsh-0111-producer-{identity['runId']}")
     H=runpy.run_path(str(HERE/"windows-0111-native-host-preflight.py"));need(H["stable_toolchain_projection"](toolchain_observation)==cp["stableToolchain"])
     receipt={"schema":2,"scope":"STANDARD_NATIVE_SOURCE_FIRST_ONLY",**identity,"status":"NONPASS","failedStage":"source-first-current-graph","policySha256":POLICY_SHA256,"sourceFirstPolicySha256":SOURCE_FIRST_POLICY_SHA256,"toolchain":toolchain_observation,"graphSha256":None,"layoutReceiptSha256":sha(raw),"layoutStepSha256":sha(canonical(step)),"pkgid":None,"capture":None,"postJobReadback":None,"compile":None,"failureReason":None,"postCompileProgress":progress_template(),"liveHoldEstablishedForProduct":False,"productBuildAuthorized":False,"nativeLoadAuthorized":False,"testExecutionAuthorized":False,"releaseAuthorized":False}
+    if variant is not None:
+        receipt.update(schema=3,scope="ORDINARY_SOURCE_TEST_VARIANT_FIRST_ONLY",sourceTestVariant=variant["variant"],baseCombinedSourceRevision=receipt.pop("combinedSourceRevision"),baseCombinedSourceTree=receipt.pop("combinedSourceTree"),staticManifestProjection=None,liveHoldEstablishedForSourceListing=False)
     F=runpy.run_path(str(HERE/"windows-0111-final-link-proof.py"));api=F["api_scope"]();C=runpy.run_path(str(HERE/"windows-0111-source-compile-diagnostic-capture.py"));lease=None
     try:
         graph_raw=O["ordinary"](graph_path,O["MAX_JSON"]);graph=O["exact_json"](graph_raw);need(graph["sourceRevision"]==identity["recipeHeadSha"] and graph["sourceTree"]==identity["recipeTree"] and graph["cargoLockSha256"]==M["LOCK"]);M["verify_graph"](graph_raw,{"cargoReviewSha256":sha(graph_raw)});receipt["graphSha256"]=sha(graph_raw)
@@ -298,6 +355,10 @@ def run_source_first(identity,root,work,target,env,tool_paths,toolchain_observat
                 h=held.enter_context(F["held_identity"](api,fp,limit=64<<20));need(h["meta"]=={"sha256":cp["toolPins"][role]["sha256"],"bytes":cp["toolPins"][role]["size"]})
             for fp in (HERE/"windows-0111-source-compile-diagnostic.py",HERE/"windows-0111-source-compile-diagnostic-capture.py",HERE/"windows-0111-same-run-native.py",graph_path,ROOT/"Cargo.lock"):
                 h=held.enter_context(F["held_identity"](api,fp,limit=4<<20));need(h["meta"]["sha256"]==sha(fp.read_bytes()))
+            if variant is not None:
+                for fp in (HERE/"windows-0111-source-test-manifest-variant.py",HERE/"windows-0111-source-comctl-provenance.py",ROOT/variant_module()["BUILD_PATH"],ROOT/variant_module()["HOST_MANIFEST"]):
+                    held.enter_context(F["held_identity"](api,fp,limit=1<<20))
+                need(variant_for_source(env,root)==variant)
             receipt["failedStage"]="source-first-cargo-pkgid"
             pkg=work/"source-first-pkgid.log";b=T["bounded_command"]([cargo,"pkgid","--offline","--locked","-p","nsh-platform-windows"],ROOT,env,pkg,4096,30);value=b.decode("utf8").strip();need(M["source_package_id"](value,ROOT));receipt["pkgid"]={"combinedSha256":sha(b),"combinedBytes":len(b),"form":"COMPACT_VERSION" if value.endswith("#0.11.1") else "EXACT_NAMED_VERSION"}
             receipt["failedStage"]="source-first-owned-compile"
@@ -306,19 +367,22 @@ def run_source_first(identity,root,work,target,env,tool_paths,toolchain_observat
             receipt["failedStage"]="source-compile-held-input-release"
         receipt["postCompileProgress"]["heldInputsReleased"]=True;receipt["failedStage"]="source-compile-capture-qualification"
         qualify_compile(obs,receipt["compile"]);receipt["postCompileProgress"]["captureQualified"]=True
-        exe,physical,imports=final_source_postflight(receipt,work,root,target,api,F,allowed_imports=p["sourceExeAllowedImports"],exact_alias=True)
+        exe,physical,imports=final_source_postflight(receipt,work,root,target,api,F,allowed_imports=p["sourceExeAllowedImports"],exact_alias=True,variant=variant,env=env)
         receipt["status"]="NONPASS";receipt["failedStage"]="source-first-live-executable-hold"
         ancestors=[lease_stack.enter_context(F["held_identity"](api,path,directory=True)) for path in reversed(tuple(p for p in exe.parents if p.is_relative_to(work)))]
         need(ancestors and ancestors[0]["path"]==work)
         h=lease_stack.enter_context(F["held_identity"](api,exe,limit=M["MAX_EXE"]));need(h["identity"]==physical and h["meta"]==receipt["compile"]["actualTestExe"])
-        receipt["liveHoldEstablishedForProduct"]=True
+        receipt["liveHoldEstablishedForProduct"]=variant is None
+        if variant is not None:receipt["liveHoldEstablishedForSourceListing"]=True
         lease=HeldSourceFirst(receipt,exe,physical,imports,h,ancestors,api,F,work/"standard-source-first.json")
         receipt["failedStage"]="source-first-live-executable-recheck";lease._verify_live(root,target,work)
-        receipt["status"]="ACTUAL_SOURCE_COMPILE_ONLY_REVIEW_REQUIRED";receipt["failedStage"]=None
+        receipt["status"]="ACTUAL_SOURCE_COMPILE_ONLY_REVIEW_REQUIRED" if variant is None else "ACTUAL_SOURCE_TEST_VARIANT_COMPILE_ONLY_REVIEW_REQUIRED";receipt["failedStage"]=None
         # Validate against current observed source/layout/graph identity,
         # not a fabricated product plan. The later real plan must agree.
         binding={"currentSameRun":{"candidatePlan":{"recipeHead":identity["recipeHeadSha"],"recipeTree":identity["recipeTree"],"runId":identity["runId"],"source":M["SOURCE"],"tree":M["TREE"],"lockSha256":M["LOCK"]},"exactGraphSha256":receipt["graphSha256"],"currentLayoutReceiptSha256":sha(raw),"currentLayoutExternalStepSha256":sha(canonical(step))}}
-        try:validate_source_first_receipt(receipt,binding)
+        try:
+            if variant is None:validate_source_first_receipt(receipt,binding)
+            else:validate_source_first_receipt(receipt,binding,variant=variant)
         except (OSError,ValueError,RuntimeError,KeyError,subprocess.SubprocessError):
             receipt["failedStage"]="source-first-receipt-validation";raise
     except (OSError,ValueError,RuntimeError,KeyError,subprocess.SubprocessError) as exc:
@@ -327,7 +391,7 @@ def run_source_first(identity,root,work,target,env,tool_paths,toolchain_observat
     with (work/"standard-source-first.json").open("xb") as f:f.write(body)
     need((work/"standard-source-first.json").read_bytes()==body)
     with Path(os.environ["GITHUB_OUTPUT"]).open("a",encoding="ascii",newline="\n") as f:f.write("source_first_evidence_ready=true\nrun_id="+str(identity["runId"])+"\n")
-    need(lease is not None and receipt["status"]=="ACTUAL_SOURCE_COMPILE_ONLY_REVIEW_REQUIRED")
+    need(lease is not None and receipt["status"]==("ACTUAL_SOURCE_COMPILE_ONLY_REVIEW_REQUIRED" if variant is None else "ACTUAL_SOURCE_TEST_VARIANT_COMPILE_ONLY_REVIEW_REQUIRED"))
     return lease
 def parent():
     p=require_admission(os.environ);need(os.name=="nt")

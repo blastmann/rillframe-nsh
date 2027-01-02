@@ -39,21 +39,22 @@ def load(name):
     need(path.is_file() and path.resolve(strict=True)==path);return runpy.run_path(str(path))
 
 
-def listing_source_names():
+VARIANT_SOURCE='windows-0111-source-test-manifest-variant.py'
+def listing_source_names(variant=False):
     # Relative imports in existing reviewed helpers require their full source
     # closure. Duplicate only bounded read-only source/JSON (never binaries,
     # packages, registry or build cache); the owned stage removes it after drain.
-    names=sorted(set(load('standard-user-native-runtime')['layout_source_names']())|set(NEW_SOURCES)|set(SUPPLEMENTAL))
+    need(type(variant) is bool);names=sorted(set(load('standard-user-native-runtime')['layout_source_names']())|set(NEW_SOURCES)|set(SUPPLEMENTAL)|({VARIANT_SOURCE} if variant else set()))
     need(len(names)<=128 and all(type(n) is str and 0<len(n)<=180 and all(re.fullmatch('[A-Za-z0-9_.-]+',x) and x not in ('.','..') for x in n.split('/')) and n.endswith(('.py','.json')) for n in names));return names
 
 
 def closure_pin(rows):
-    need(set(rows)==set(listing_source_names()) and all(set(r)=={'identitySha256','sha256','bytes'} and type(r['bytes']) is int and 0<r['bytes']<=1<<20 and re.fullmatch('[a-f0-9]{64}',r['identitySha256']) and re.fullmatch('[a-f0-9]{64}',r['sha256']) for r in rows.values()) and sum(r['bytes'] for r in rows.values())<=32<<20)
+    need(set(rows)==set(listing_source_names(VARIANT_SOURCE in rows)) and all(set(r)=={'identitySha256','sha256','bytes'} and type(r['bytes']) is int and 0<r['bytes']<=1<<20 and re.fullmatch('[a-f0-9]{64}',r['identitySha256']) and re.fullmatch('[a-f0-9]{64}',r['sha256']) for r in rows.values()) and sum(r['bytes'] for r in rows.values())<=32<<20)
     return {'count':len(rows),'sha256':sha(canon(rows))}
 
 
-def held_source_closure(api,stack,root):
-    names=listing_source_names();expected={root:set()};rows={}
+def held_source_closure(api,stack,root,variant=False):
+    names=listing_source_names(variant);expected={root:set()};rows={}
     for name in [*names,'fixture.exe','source-first.json']:
         path=root/name
         for x in [path,*path.parents]:
@@ -98,14 +99,16 @@ def source_git_raw(filename,head,held_bytes):
     # Every staged dependency is the exact reviewed Git blob, not merely
     # an arbitrary current host file whose hash can be carried into a claim.
     G=load('standard-user-contract')
-    need(filename in listing_source_names() and G['commit'](head) and type(held_bytes) is bytes and 0<len(held_bytes)<=1<<20)
+    need(filename in listing_source_names(True) and G['commit'](head) and type(held_bytes) is bytes and 0<len(held_bytes)<=1<<20)
     raw=subprocess.check_output(['git','show',head+':rillframe-dist/'+filename],cwd=HERE.parent,timeout=30)
     need(raw==held_bytes);return sha(raw)
 
 
 def exact_source_receipt(raw,expected,meta):
     N=load('same-run-native');q=N['strict_json'](raw)
-    need(raw==N['canonical'](q) and q['scope']=='STANDARD_NATIVE_SOURCE_FIRST_ONLY' and q['status']=='ACTUAL_SOURCE_COMPILE_ONLY_REVIEW_REQUIRED' and q['failedStage'] is None)
+    need(raw==N['canonical'](q) and q['failedStage'] is None)
+    if q.get('schema')==3:load('source-test-manifest-variant')['validate_typed_receipt'](q,expected,meta)
+    else:need(q['scope']=='STANDARD_NATIVE_SOURCE_FIRST_ONLY' and q['status']=='ACTUAL_SOURCE_COMPILE_ONLY_REVIEW_REQUIRED')
     need(all(q[k]==expected[k] and type(q[k]) is type(expected[k]) for k in ('recipeHeadSha','recipeTree','runId','runAttempt')) and expected['runAttempt']==1)
     need(q['compile']['actualTestExe']==meta and all(q[k] is False for k in ('testExecutionAuthorized','nativeLoadAuthorized','productBuildAuthorized','releaseAuthorized')))
     p=q['postCompileProgress'];need(p['peImports'] is not None)
@@ -137,7 +140,7 @@ def held_listing_stage(api,probe,resources,work,parent,user,initial_token,lease,
             eh=holds.enter_context(api.held(U['canonical'](original),False));need(file_pin(api,eh)['bytes']==meta['bytes'] and eh[2]==meta['sha256'])
             source_path,source_handle=stage.copy('source','fixture.exe',eh[0],meta['bytes'],meta['sha256']);receipt_path,receipt_handle=stage.copy('source','source-first.json',rh[0],len(raw),rh[2]);need(source_path==root/'source'/'fixture.exe' and receipt_path==root/'source'/'source-first.json')
             staged_sources={}
-            for filename in listing_source_names():
+            for filename in listing_source_names(receipt['schema']==3):
                 source=U['canonical'](HERE/filename);h=holds.enter_context(api.held(source,False));size=api.file_identity(h[0],False)[3];need(0<size<=1<<20);raw=source.read_bytes();need(len(raw)==size and source_git_raw(filename,expected['recipeHeadSha'],raw)==h[2])
                 copy,copy_handle=stage.copy('source',filename,h[0],size,h[2]);need(copy==root/'source'/filename);staged_sources[filename]=(copy,copy_handle)
             imp=W.HANDLE();need(api.duplicate(initial_token,0x8|0x4,None,2,2,C.byref(imp)) and imp.value)
@@ -159,7 +162,7 @@ def held_listing_stage(api,probe,resources,work,parent,user,initial_token,lease,
 def bind_listing_claim(harmless,expected,pins,supervisor_root):
     require_admission(os.environ);G=load('standard-user-contract');G['validate_token'](harmless['token'],harmless['token']['userSidSha256'])
     need(type(supervisor_root) is dict and set(supervisor_root)=={'pid','creation'} and type(supervisor_root['pid']) is int and supervisor_root['pid']>0 and type(supervisor_root['creation']) is str and re.fullmatch('[1-9][0-9]{0,19}',supervisor_root['creation']))
-    need(set(pins)=={'exe','receipt','sourceClosure'} and set(pins['sourceClosure'])=={'count','sha256'} and pins['sourceClosure']['count']==len(listing_source_names()) and G['digest'](pins['sourceClosure']['sha256']) and all(set(x)=={'identitySha256','sha256','bytes'} and G['digest'](x['identitySha256']) and G['digest'](x['sha256']) and type(x['bytes']) is int and 0<x['bytes']<=256<<20 for x in [pins['exe'],pins['receipt']]))
+    need(set(pins)=={'exe','receipt','sourceClosure'} and set(pins['sourceClosure'])=={'count','sha256'} and pins['sourceClosure']['count'] in (len(listing_source_names()),len(listing_source_names(True))) and G['digest'](pins['sourceClosure']['sha256']) and all(set(x)=={'identitySha256','sha256','bytes'} and G['digest'](x['identitySha256']) and G['digest'](x['sha256']) and type(x['bytes']) is int and 0<x['bytes']<=256<<20 for x in [pins['exe'],pins['receipt']]))
     need(set(expected)=={'recipeHeadSha','recipeTree','runId','runAttempt'} and G['commit'](expected['recipeHeadSha']) and G['commit'](expected['recipeTree']) and type(expected['runId']) is int and expected['runId']>0 and type(expected['runAttempt']) is int and expected['runAttempt']==1)
     need(expected=={'recipeHeadSha':os.environ.get('GITHUB_SHA'),'recipeTree':os.environ.get('RF_EXPECTED_RECIPE_TREE'),'runId':int(os.environ['GITHUB_RUN_ID']),'runAttempt':1})
     return {'scope':'EXACT_ORDINARY_SOURCE_LISTING_CLAIM','ordinaryPolicySha256':APPROVED_POLICY_SHA,'harmlessClaim':harmless,'expected':expected,'pins':pins,'supervisorRoot':supervisor_root,'runtimeTrustAuthorized':False,'testExecutionAuthorized':False}
@@ -428,9 +431,14 @@ def actual_ordinary_listing(claim,nonce,api):
     with listing_child_phase(26):
         with ExitStack() as stack:
             with listing_child_phase(24):
-                need(held_source_closure(api,stack,HERE)==claim['pins']['sourceClosure'])
-                eh=stack.enter_context(api.held(exe,False));rh=stack.enter_context(api.held(receipt,False));need(file_pin(api,eh)==claim['pins']['exe'] and file_pin(api,rh)==claim['pins']['receipt']);raw=receipt.read_bytes();meta={k:claim['pins']['exe'][k] for k in ('bytes','sha256')};need(sha(raw)==rh[2]);q,imports=exact_source_receipt(raw,claim['expected'],meta)
-                src=exe.read_bytes();need(sha(src)==meta['sha256']);diag,proof,observation,checked=load('source-import-exact-acceptance')['current_details'](src,N['approved_source_vocabulary'](),meta['sha256']);p=q['postCompileProgress'];need(checked==imports and diag==p['peDescriptorDiagnostic'] and proof==p['peThunkProof'] and observation==p['exactImportObservation']);del src
+                variant=claim['pins']['sourceClosure']['count']==len(listing_source_names(True))
+                need(held_source_closure(api,stack,HERE,variant)==claim['pins']['sourceClosure'])
+                eh=stack.enter_context(api.held(exe,False));rh=stack.enter_context(api.held(receipt,False));need(file_pin(api,eh)==claim['pins']['exe'] and file_pin(api,rh)==claim['pins']['receipt']);raw=receipt.read_bytes();meta={k:claim['pins']['exe'][k] for k in ('bytes','sha256')};need(sha(raw)==rh[2]);q,imports=exact_source_receipt(raw,claim['expected'],meta);need((q.get('schema')==3) is variant)
+                src=exe.read_bytes();need(sha(src)==meta['sha256'])
+                if variant:
+                    V=load('source-test-manifest-variant');P=load('source-comctl-provenance')
+                    embedded,lang=P['embedded_manifest'](src);need(V['row'](embedded)==V['MANIFEST'] and type(lang) is int and lang==0 and P['classify_manifest'](src)=='v6')
+                diag,proof,observation,checked=load('source-import-exact-acceptance')['current_details'](src,N['approved_source_vocabulary'](),meta['sha256']);p=q['postCompileProgress'];need(checked==imports and diag==p['peDescriptorDiagnostic'] and proof==p['peThunkProof'] and observation==p['exactImportObservation']);del src
             with listing_child_phase(30):
                 probe=OrdinaryProbe(stack,imports,q,exe,claim);argv=N['commands_for'](exe)[0]
                 system=api.system_root().parent;env={'SystemRoot':str(system),'WINDIR':str(system),'PATH':str(system/'System32'),'USERPROFILE':os.environ['USERPROFILE'],'TEMP':os.environ['TEMP'],'TMP':os.environ['TMP']};need(all(Path(env[k]).is_absolute() and Path(env[k]).resolve(strict=True)==Path(env[k]) for k in ('USERPROFILE','TEMP','TMP')))
@@ -610,7 +618,7 @@ def run_parent_capture(P,ledger,api,stage,credential,name,identity,old,privilege
     d=diagnostic if diagnostic is not None else ListingJobTrace();d.begin('preflight')
     require_admission(os.environ);P['require_admission']();G=P['G'];U=P['U'];J=P['J'];A=P['A'];need(type(ledger) is J['JobLedger'] and type(credential) is P['OneShotCredential'] and credential.name==name and ledger._state=='fresh');need(api.get(name)==identity and stage.parent==parent and stage.user==identity[0] and harmless['token']==old and harmless['privilegeNames']==list(privileges) and desktop=='RFStd_'+harmless['nonce']+'\\Desk_'+harmless['nonce'])
     d.begin('paths');a=api.a;exe=U['canonical'](Path(policy_pins['pythonPath']));source=U['canonical'](Path(policy_pins['sourceRoot']));work=U['canonical'](work);need(exe==work/'runtime'/'python'/'python.exe' and source==work/'runtime'/'source')
-    entry=U['canonical'](work/'listing'/'source'/'windows-0111-ordinary-source-listing-owner.py');listing=U['canonical'](work/'listing'/'source'/'fixture.exe');need(set(policy_pins)=={'pythonPath','pythonSha256','sourceRoot','sourcePins'} and G['digest'](policy_pins['pythonSha256']) and pins['sourceClosure']['count']==len(listing_source_names()))
+    entry=U['canonical'](work/'listing'/'source'/'windows-0111-ordinary-source-listing-owner.py');listing=U['canonical'](work/'listing'/'source'/'fixture.exe');need(set(policy_pins)=={'pythonPath','pythonSha256','sourceRoot','sourcePins'} and G['digest'](policy_pins['pythonSha256']) and pins['sourceClosure']['count'] in (len(listing_source_names()),len(listing_source_names(True))))
     d.begin('environment');env=J['child_environment'](os.environ,U['canonical'](a.system_root()).parent,U['canonical'](profile),U['canonical'](temp));env[MODE]='true';env['RF_SOURCE_MAPPING_ONLY_0111']='false';env['RF_SOURCE_LISTING_ONLY_0111']='true';env['RF_STANDARD_USER_NATIVE_0111']='true';env['RF_PRODUCT_MANAGED_LINK_PROBE_0111']='off'
     for key in load('listing-only')['OTHERS']:env[key]='false'
     cmd=C.create_unicode_buffer(subprocess.list2cmdline(listing_child_argv(exe,entry,harmless['nonce'])));envbuf=C.create_unicode_buffer('\0'.join(f'{k}={v}' for k,v in sorted(env.items(),key=lambda r:r[0].casefold()))+'\0\0')
@@ -627,7 +635,7 @@ def run_parent_capture(P,ledger,api,stage,credential,name,identity,old,privilege
         finally:need(close(h))
     try:
         d.begin('hold-exe');eh=stack.enter_context(a.held(exe,False));need(eh[2]==policy_pins['pythonSha256']);d.begin('hold-listing');lh=stack.enter_context(a.held(listing,False));need(file_pin(a,lh)==pins['exe'])
-        d.begin('hold-source-closure');need(held_source_closure(a,stack,work/'listing'/'source')==pins['sourceClosure'])
+        d.begin('hold-source-closure');need(held_source_closure(a,stack,work/'listing'/'source',pins['sourceClosure']['count']==len(listing_source_names(True)))==pins['sourceClosure'])
         d.begin('hold-runtime-sources')
         for filename,digest in policy_pins['sourcePins'].items():
             p=U['canonical'](source/filename);need(p.is_relative_to(source) and stack.enter_context(a.held(p,False))[2]==digest)

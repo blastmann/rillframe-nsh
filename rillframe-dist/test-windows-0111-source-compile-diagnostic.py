@@ -523,7 +523,7 @@ class Tests(unittest.TestCase):
                     with self.assertRaises(ValueError):V["source_route"](a,c,e,t,o,m)
 
     def test_source_supervisor_enters_hold_before_nested_capture_api(self):
-        import ctypes
+        import ctypes,os,sys,types
         V=runpy.run_path(str(H/"windows-0111-owned-source-runtime.py"));events=[];exe=Path("C:/scratch/source-test.exe");meta={"sha256":"a"*64,"bytes":16}
         class FakeAPI:
             @contextlib.contextmanager
@@ -536,7 +536,12 @@ class Tests(unittest.TestCase):
         def mocked_api(*_,**_kw):events.append("first API");raise AssertionError("intentional API boundary")
         real=runpy.run_path
         def scoped(path):return {"APIs":FakeAPI} if Path(path).name=="windows-0111-restricted-access-observation.py" else real(path)
-        with patch.dict(V["capture_source_runtime_proof"].__globals__,{"source_route":lambda *a:events.append("route") or exe}),patch.object(runpy,"run_path",side_effect=scoped),patch.object(ctypes,"WinDLL",side_effect=mocked_api,create=True):
+        # Exercise the ordinary nested capture boundary on any test host.
+        # Only this function sees the synthetic platform and explicit nonmapping
+        # route; WinDLL is intercepted before the inert imports can be used.
+        fake_platform=types.SimpleNamespace(name="nt",environ={"RF_SOURCE_MAPPING_ONLY_0111":"false"})
+        inert_imports={} if os.name=="nt" else {n:types.ModuleType(n) for n in ("_winapi","msvcrt")}
+        with patch.dict(V["capture_source_runtime_proof"].__globals__,{"source_route":lambda *a:events.append("route") or exe,"os":fake_platform}),patch.dict(sys.modules,inert_imports),patch.object(runpy,"run_path",side_effect=scoped),patch.object(ctypes,"WinDLL",side_effect=mocked_api,create=True):
             with self.assertRaisesRegex(AssertionError,"intentional API boundary"):V["capture_source_runtime_proof"]([str(exe)],exe.parent,{},timeout=180,root_observer=lambda *_:None,source_meta=meta)
         self.assertEqual(events,["route","held","first API","released"])
 
@@ -880,4 +885,106 @@ class Tests(unittest.TestCase):
         self.assertIn("['require_admission'](os.environ)",w)
         self.assertEqual(w.count("/source-compile-diagnostic.json"),1)
         self.assertNotIn("source-compile-diagnostic-*.exe",w)
+"""Pure exact dormant real source variant tests. No Rust/Cargo/Windows execution."""
+import copy, json, pathlib, runpy, struct, subprocess, sys, unittest
+from pathlib import PureWindowsPath as W
+HERE=pathlib.Path(__file__).resolve().parent
+V=runpy.run_path(str(HERE/"windows-0111-source-test-manifest-variant.py"))
+REPO=HERE.parent
+def git(args):
+    return subprocess.check_output(["git","-C",str(REPO),*args],timeout=20)
+def env():
+    return {**dict.fromkeys(V["ROLE_TRUE"],"true"),**dict.fromkeys(V["ROLE_FALSE"],"false"),"RF_PRODUCT_MANAGED_LINK_PROBE_0111":"off","GITHUB_ACTIONS":"true","RUNNER_ENVIRONMENT":"github-hosted","RUNNER_OS":"Windows","GITHUB_RUN_ATTEMPT":"1","GITHUB_EVENT_NAME":"workflow_dispatch","GITHUB_REPOSITORY":"blastmann/rillframe-nsh","GITHUB_REF":"refs/heads/dot/windows-0111-notice-candidate-intake","GITHUB_SHA":"a"*40,"RF_EXPECTED_RECIPE_SHA":"a"*40,"RF_EXPECTED_RECIPE_TREE":"b"*40}
+def recipe_proof(e):
+    return {"scope":"SOURCE_TEST_VARIANT_RECIPE_PROJECTION_ONLY","recipeHead":e["GITHUB_SHA"],"recipeTree":e["RF_EXPECTED_RECIPE_TREE"],"variant":V["variant_receipt"](e["GITHUB_SHA"],e["RF_EXPECTED_RECIPE_TREE"]),"qualificationAuthority":False}
+def cargo_rows():
+    root=W("C:/source");target=W("C:/target");package=root/"crates/nsh-platform-windows";pkg="path+"+package.as_uri()+"#0.11.1"
+    out=target/V["TARGET"]/"release/build/nsh-platform-windows-0123456789abcdef/out";exe=target/V["TARGET"]/"release/deps/nsh_platform_windows-0123456789abcdef.exe"
+    rows=[{"reason":"build-script-executed","package_id":pkg,"out_dir":str(out)},{"reason":"compiler-artifact","package_id":pkg,"manifest_path":str(package/"Cargo.toml"),"target":{"name":"nsh_platform_windows","kind":["lib"],"src_path":str(package/"src/lib.rs")},"profile":{"test":True},"executable":str(exe)},{"reason":"build-finished","success":True}]
+    return str(root),str(target),rows,exe,out/"source-libtest-manifest.res"
+def ndjson(rows):return b"".join(V["canonical"](r) for r in rows)
+def pe(raw=None,lang=0):
+    p=bytearray(4096);p[:2]=b"MZ";struct.pack_into("<I",p,0x3c,0x80);p[0x80:0x84]=b"PE\0\0"
+    struct.pack_into("<HHIIIHH",p,0x84,0x8664,1,0,0,0,0xf0,2);opt=0x98
+    struct.pack_into("<H",p,opt,0x20b);struct.pack_into("<I",p,opt+108,16)
+    struct.pack_into("<IIII",p,opt+0xf0+8,0x800,0x1000,0x800,0x400)
+    if raw is not None:
+        struct.pack_into("<II",p,opt+112+2*8,0x1000,0x800);base=0x400
+        for off in (0,24,48):struct.pack_into("<IIHHHH",p,base+off,0,0,0,0,0,1)
+        struct.pack_into("<II",p,base+16,24,0x80000018);struct.pack_into("<II",p,base+40,1,0x80000030);struct.pack_into("<II",p,base+64,lang,72)
+        struct.pack_into("<IIII",p,base+72,0x1100,len(raw),0,0);p[base+256:base+256+len(raw)]=raw
+    return bytes(p)
+class SourceVariantContract(unittest.TestCase):
+    def test_actual_git_variant_lineage(self):
+        raw=(REPO/V["BUILD_PATH"]).read_bytes()
+        self.assertEqual(V["projected_tree"](git,raw),V["PROJECTION_TREE"])
+        self.assertEqual(V["row"](raw),V["AFTER"])
+    def test_old_recipe_refuses_typed_variant(self):
+        e=env();e["GITHUB_SHA"]=e["RF_EXPECTED_RECIPE_SHA"]=git(["rev-parse","HEAD"]).decode().strip();e["RF_EXPECTED_RECIPE_TREE"]=git(["rev-parse","HEAD^{tree}"]).decode().strip()
+        with self.assertRaises(ValueError):V["verify_recipe_variant"](git,e,git(["show",V["BASE"]+":"+V["BUILD_PATH"]]),git(["show","HEAD:"+V["HOST_MANIFEST"]]))
+    def test_typed_variant_recipe_projection_positive_and_drift(self):
+        e=env();new=(REPO/V["BUILD_PATH"]).read_bytes();manifest=git(["show",V["BASE"]+":"+V["HOST_MANIFEST"]])
+        fake={("rev-parse","HEAD"):(e["GITHUB_SHA"]+"\n").encode(),("rev-parse","HEAD^{tree}"):(e["RF_EXPECTED_RECIPE_TREE"]+"\n").encode(),("rev-list","--parents","-n","1",e["GITHUB_SHA"]):(e["GITHUB_SHA"]+" "+V["RECIPE_PARENT"]+"\n").encode(),("rev-parse",V["RECIPE_PARENT"]+"^{tree}"):(V["RECIPE_PARENT_TREE"]+"\n").encode(),("show",e["GITHUB_SHA"]+":"+V["BUILD_PATH"]):new,("show",e["GITHUB_SHA"]+":"+V["HOST_MANIFEST"]):manifest}
+        def read(args):return fake[tuple(args)] if tuple(args) in fake else git(args)
+        self.assertEqual(V["verify_recipe_variant"](read,e,new,manifest),recipe_proof(e))
+        for a,z in ((new+b" ",manifest),(new,manifest+b" ")):
+            with self.assertRaises(ValueError):V["verify_recipe_variant"](read,e,a,z)
+    def test_child_only_marker_exact_route(self):
+        e=env();orig=e.copy();cargo=r"C:\\tools\\cargo.exe";argv=[cargo,*V["ARGS"]]
+        child=V["child_environment"](e,cargo,argv,recipe_proof(e))
+        self.assertEqual(e,orig);self.assertEqual(child,{**orig,V["MARKER"]:V["VALUE"]})
+        self.assertNotIn(V["MARKER"],e)
+        for key in (V["MARKER"],V["MARKER"].lower(),"RustC_Wrapper"):
+            with self.assertRaises(ValueError):V["child_environment"]({**e,key:""},cargo,argv,recipe_proof(e))
+        for extra in ({**e,"RF_PRODUCT_LINK_JOB_POLICY_JSON":""},{k:v for k,v in e.items() if k!="RF_PRODUCT_MANAGED_LINK_PROBE_0111"}):
+            with self.assertRaises(ValueError):V["child_environment"](extra,cargo,argv,recipe_proof(e))
+        for key in V["ROLE_TRUE"]+V["ROLE_FALSE"]:
+            bad={**e,key:"false" if key in V["ROLE_TRUE"] else "true"}
+            with self.assertRaises(ValueError):V["child_environment"](bad,cargo,argv,recipe_proof(e))
+        for bad in (argv[:-1],argv+["--all-targets"],[cargo,"build",*argv[2:]]):
+            with self.assertRaises(ValueError):V["child_environment"](e,cargo,bad,recipe_proof(e))
+        bad=recipe_proof(e);bad["variant"]["variantTree"]="0"*40
+        with self.assertRaises(ValueError):V["child_environment"](e,cargo,argv,bad)
+    def test_cargo_unique_selected_exe_and_res_outdir(self):
+        root,target,rows,exe,res=cargo_rows()
+        self.assertEqual(V["select_cargo_output"](ndjson(rows),root,target),(exe,res))
+        for change in (lambda a:a[2].update(success=1),lambda a:a[0].update(out_dir=r"C:\\foreign\\out"),lambda a:a[0].update(package_id="path+file:///C:/foreign#0.11.1"),lambda a:a.append(dict(a[0])),lambda a:a.append(dict(a[1])),lambda a:a[1]["profile"].update(test=1),lambda a:a[1]["target"].update(kind=["bin"])):
+            bad=copy.deepcopy(rows);change(bad)
+            with self.assertRaises(ValueError):V["select_cargo_output"](ndjson(bad),root,target)
+    def test_cargo_child_plan_real_source_entry(self):
+        e=env();cargo=r"C:\tools\cargo.exe";argv=[cargo,*V["ARGS"]]
+        held=recipe_proof(e)
+        original=e.copy()
+        command,child=D["cargo_child_plan"](e,cargo,argv,held)
+        self.assertEqual(command,argv);self.assertEqual(e,original)
+        self.assertEqual(child,{**original,V["MARKER"]:V["VALUE"]})
+        self.assertEqual(D["cargo_child_plan"](e,cargo,argv,None),(argv,e))
+        old=git(["show",V["BASE"]+":"+V["BUILD_PATH"]])
+        new=(REPO/V["BUILD_PATH"]).read_bytes()
+        self.assertFalse(V["source_mode"](old,{}));self.assertTrue(V["source_mode"](new,e))
+        for bad in ({},e|{"RF_PRODUCT_FULLPATH_REPLAY_0111":"true"},e|{V["MARKER"].lower():""},e|{"RF_PRODUCT_LINK_JOB_POLICY_JSON":""}):
+            with self.assertRaises(ValueError):V["source_mode"](new,bad)
+        with self.assertRaises(ValueError):D["cargo_child_plan"]({V["MARKER"].lower():""},cargo,argv,None)
+    def test_typed_source_receipt_rejects_product_and_drift(self):
+        e=env();v=V["variant_receipt"](e["GITHUB_SHA"],e["RF_EXPECTED_RECIPE_TREE"])
+        manifest=git(["show",V["BASE"]+":"+V["HOST_MANIFEST"]]);parser=(REPO/"rillframe-dist/windows-0111-source-comctl-provenance.py").read_bytes()
+        res=struct.pack("<IIHHHH",0,32,0xffff,0,0xffff,0)+bytes(16)+struct.pack("<IIHHHHIHHII",len(manifest),32,0xffff,24,0xffff,1,0,0x0030,0,0,0)+manifest
+        image=pe(manifest);meta=V["row"](image);projection=V["static_projection"](image,res,parser,v)
+        expected={"recipeHeadSha":e["GITHUB_SHA"],"recipeTree":e["RF_EXPECTED_RECIPE_TREE"]}
+        row={"schema":3,"scope":"ORDINARY_SOURCE_TEST_VARIANT_FIRST_ONLY","status":"ACTUAL_SOURCE_TEST_VARIANT_COMPILE_ONLY_REVIEW_REQUIRED","sourceTestVariant":v,"liveHoldEstablishedForSourceListing":True,"liveHoldEstablishedForProduct":False,"failedStage":None,"failureReason":None,"baseCombinedSourceRevision":V["BASE"],"baseCombinedSourceTree":V["BASE_TREE"],"compile":{"actualTestExe":meta},"staticManifestProjection":projection,**dict.fromkeys(("productBuildAuthorized","nativeLoadAuthorized","testExecutionAuthorized","releaseAuthorized"),False)}
+        self.assertEqual(V["validate_typed_receipt"](row,expected,meta),row)
+        for key,value in (("liveHoldEstablishedForProduct",True),("liveHoldEstablishedForSourceListing",1),("combinedSourceRevision",V["BASE"]),("schema",2),("sourceTestVariant",v|{"schema":True}),("scope","STANDARD_NATIVE_SOURCE_FIRST_ONLY"),("staticManifestProjection",projection|{"qualificationAuthority":True})):
+            with self.assertRaises(ValueError):V["validate_typed_receipt"](row|{key:value},expected,meta)
+        with self.assertRaises(ValueError):D["validate_source_first_receipt"](row,{})
+    def test_exact_actual_host_resource_and_static_pe(self):
+        manifest=git(["show",V["BASE"]+":"+V["HOST_MANIFEST"]]);parser=(REPO/"rillframe-dist/windows-0111-source-comctl-provenance.py").read_bytes()
+        res=struct.pack("<IIHHHH",0,32,0xffff,0,0xffff,0)+bytes(16)+struct.pack("<IIHHHHIHHII",len(manifest),32,0xffff,24,0xffff,1,0,0x0030,0,0,0)+manifest
+        self.assertEqual(V["row"](res),V["RESOURCE"])
+        r=V["static_projection"](pe(manifest),res,parser,V["variant_receipt"]("a"*40,"b"*40));self.assertEqual(r["classification"],"v6");self.assertEqual(r["language"],0)
+        self.assertEqual(r["embedded"],V["MANIFEST"]);self.assertFalse(r["qualificationAuthority"]);self.assertFalse(r["productBuildAuthorized"])
+        for data,resource,source in ((pe(),res,parser),(pe(manifest,1033),res,parser),(pe(manifest.replace(b"6.0.0.0",b"5.0.0.0")),res,parser),(pe(manifest),res+b" ",parser),(pe(manifest),res,parser+b" ")):
+            with self.assertRaises(ValueError):V["static_projection"](data,resource,source,V["variant_receipt"]("a"*40,"b"*40))
+
+
+
 if __name__=="__main__":unittest.main()

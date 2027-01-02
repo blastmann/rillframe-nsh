@@ -50,12 +50,12 @@ def validate_owned(actual,source,identity):
     se={k:identity[k] for k in ('recipeHeadSha','recipeTree','runId','runAttempt')};need(actual['sourceExpected']==se)
     p=actual['actual'];need(set(p)=={'scope','claim','claimSha256','resultSha256','fileCapture','child','members','actualSupervisorToken','outerJob','externalCallerVerified','runtimeTrustAuthorized','testExecutionAuthorized','releaseAuthorized'} and p['scope']=='ORDINARY_CPWL_SOURCE_OWNER_PENDING_EXTERNAL_CALLER' and all(p[k] is False for k in ('externalCallerVerified','runtimeTrustAuthorized','testExecutionAuthorized','releaseAuthorized')))
     claim=p['claim'];need(set(claim)=={'scope','ordinaryPolicySha256','harmlessClaim','expected','pins','supervisorRoot','runtimeTrustAuthorized','testExecutionAuthorized'} and claim['scope']=='EXACT_ORDINARY_SOURCE_LISTING_CLAIM' and claim['ordinaryPolicySha256']==O['APPROVED_POLICY_SHA'] and claim['expected']==se and claim['runtimeTrustAuthorized'] is claim['testExecutionAuthorized'] is False)
-    closure=claim['pins']['sourceClosure'];need(set(claim['pins'])=={'exe','receipt','sourceClosure'} and set(closure)=={'count','sha256'} and type(closure['count']) is int and closure['count']==len(O['listing_source_names']()) and G['digest'](closure['sha256']))
+    closure=claim['pins']['sourceClosure'];need(set(claim['pins'])=={'exe','receipt','sourceClosure'} and set(closure)=={'count','sha256'} and type(closure['count']) is int and closure['count']==len(O['listing_source_names']('sourceTestVariant' in identity)) and G['digest'](closure['sha256']))
     token=P['child_token'](actual['initialToken'],p['actualSupervisorToken']);h=claim['harmlessClaim'];need(h['nonce']==expected['nonce'] and h['token']==token and h['privilegeNames']==list(A['PRIVILEGE_NAMES']))
     A['validate_provisioning'](actual['membershipProvisioning'],complete=True);load('standard-user-cpwl-userenv')['require_reviewed'](actual['userenvObservation'])
     runtime=load('standard-user-runtime');manifest=runtime['validate_manifest'](actual['runtimeManifest'],cpwl=True,native_layout=True);need(h['runtimeManifestSha256']==sha(G['canonical'](manifest)))
     child=p['child'];proof=P['validate_file_proof'](G['canonical'](child['baselineProof']),h);runtime['verify_subset'](manifest['modules'],proof['moduleSubset'],native_layout=True);runtime['verify_subset'](manifest['stdlib'],proof['stdlibSubset'])
-    q=N['strict_json'](source);meta=q['compile']['actualTestExe'];receipt,imports=O['exact_source_receipt'](source,se,meta);need(claim['pins']['exe']['sha256']==meta['sha256'] and claim['pins']['exe']['bytes']==meta['bytes'] and claim['pins']['receipt']['sha256']==sha(source) and claim['pins']['receipt']['bytes']==len(source))
+    q=N['strict_json'](source);meta=q['compile']['actualTestExe'];receipt,imports=O['exact_source_receipt'](source,se,meta);need((q.get('schema')==3)==('sourceTestVariant' in identity) and ('sourceTestVariant' not in identity or N['canonical'](q['sourceTestVariant'])==N['canonical'](identity['sourceTestVariant'])));need(claim['pins']['exe']['sha256']==meta['sha256'] and claim['pins']['exe']['bytes']==meta['bytes'] and claim['pins']['receipt']['sha256']==sha(source) and claim['pins']['receipt']['bytes']==len(source))
     progress=receipt['postCompileProgress'];d=[x for x in progress['peDescriptorDiagnostic']['rows'] if x['knownAllowedName']=='comctl32.dll'];need(len(d)==1);pe=progress['peThunkProof']['rows'][d[0]['descriptorIndex']];lo,hi=pe['iatRvaRange'];count=pe['numThunks'];need(0<count<=4096 and hi-lo==8*(count+1));slots=tuple(lo+8*i for i in range(count))
     raw=canon(child);O['validate_child_result'](raw,claim,slots);O['validate_outer_members'](p['members'],claim,child)
     f=p['fileCapture'];need(set(f)=={'claimSize','claimSha256','resultSize','resultSha256','claimIdentitySha256','resultIdentitySha256','noDeleteHold','noWriteFinalHold','naturalDrain'} and all(f[k] is True for k in ('noDeleteHold','noWriteFinalHold','naturalDrain')) and G['digest'](f['claimIdentitySha256']) and G['digest'](f['resultIdentitySha256']) and f['claimIdentitySha256']!=f['resultIdentitySha256'])
@@ -131,14 +131,20 @@ def validate(row,identity,source=None):
     return row
 
 
+def typed_listing_identity(D,env,identity):
+    proof=D['variant_for_source'](env,HERE.parent,lineage=False)
+    return identity if proof is None else {**identity,'sourceTestVariant':proof['variant']}
+
 def observe(lease,env,identity,work):
     require(env);require(os.environ);need(lease is not None)
     D=load('source-compile-diagnostic');_,current,_,_=D['require_source_first_admission'](env);need(current==identity and work==Path(env['RUNNER_TEMP']).resolve(strict=True)/f"nsh-0111-producer-{current['runId']}")
+    identity=typed_listing_identity(D,env,identity)
     row={'schema':1,'scope':SCOPE,**identity,'status':'NONPASS','failedStage':'held-source',**dict.fromkeys(('externalCallerVerified','runtimeTrustAuthorized','testBodiesExecuted','testExecutionAuthorized','nativeProductAuthorized','candidateDllLoaded','foreignExecuted','releaseAuthorized'),False)}
     trace_observation=[]
     try:
         F=load('final-link-proof');O=load('ordinary-source-listing-owner');C=load('standard-user-native-caller');G=load('standard-user-contract')
-        with load('product-root-route')['held_source_first'](F,env,work,F['api_scope']()) as held:
+        hold=D['held_variant_source_first'] if 'sourceTestVariant' in identity else load('product-root-route')['held_source_first']
+        with hold(F,env,work,F['api_scope']()) as held:
             binding=held['binding'];args=(binding,HERE.parent,work/'cargo',work,env);exe,receipt,imports=lease.verify(*args);need(receipt==held['receipt']);raw=(work/'standard-source-first.json').read_bytes();need(raw==D['canonical'](receipt) and sha(raw)==held['proof']['receiptSha256'])
             # The source-first lease remains held. Classify the exact built PE
             # before minting an ordinary account/CPWL Job. Only the existing v6
@@ -162,6 +168,7 @@ def observe(lease,env,identity,work):
 
 def publish(row):
     require(os.environ);D=load('source-compile-diagnostic');_,identity,_,_=D['require_source_first_admission'](os.environ);work=Path(os.environ['RUNNER_TEMP']).resolve(strict=True)/f"nsh-0111-producer-{identity['runId']}"
+    identity=typed_listing_identity(D,os.environ,identity)
     source=None if row['status']=='NONPASS' else D['O']['ordinary'](work/'standard-source-first.json',256<<10);validate(row,identity,source)
     path=work/'source-ordinary-listing-only.json';load('final-link-proof')['exact_new_path'](path);load('standard-user-native-caller')['save'](path,row)
     load('standard-user-native-caller')['workflow_output'](work.parent,{'ordinary_listing_evidence_ready':'true'})

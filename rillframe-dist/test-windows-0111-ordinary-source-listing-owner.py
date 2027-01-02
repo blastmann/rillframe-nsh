@@ -1,5 +1,9 @@
 """Source-only owner/COMCTL tests; no fixture, account, or product launch."""
 import ctypes as C
+import ast
+import subprocess
+import sys
+import tempfile
 from ctypes import wintypes as W
 from contextlib import ExitStack
 import hashlib
@@ -22,6 +26,44 @@ def load(name):
 O['exact_source_receipt'].__globals__['load']=load
 
 class Tests(unittest.TestCase):
+    def test_listing_child_bootstrap_excludes_only_direct_main_from_stdlib(self):
+        # Exercise the exact census functions, without loading native helpers.
+        source=(HERE/'windows-0111-standard-user-runtime.py').read_text(encoding='utf-8')
+        tree=ast.parse(source)
+        names={'safe_relative','stdlib_relative','imported_stdlib'}
+        census='\n'.join(ast.get_source_segment(source,n) for n in tree.body
+                         if isinstance(n,ast.FunctionDef) and n.name in names)
+        self.assertEqual(sum(isinstance(n,ast.FunctionDef) and n.name in names for n in tree.body),3)
+        fixture=("import sys,re\nfrom pathlib import Path,PurePosixPath\n"
+                 "HERE=Path(__file__).resolve().parent\n"
+                 "U={'canonical':lambda p:Path(p).resolve()}\n"
+                 "REQUIRED_STARTUP={'Lib/required.py'}; MAX_ROWS=512\n"
+                 "def need(ok):\n    if not ok: raise ValueError('fixture invariant')\n"
+                 +census+"\n"
+                 "def main():\n"
+                 "    assert sys.argv==[str(HERE/'fixture.py'),'a'*32]\n"
+                 "    assert sys.flags.isolated and sys.flags.no_site and sys.flags.dont_write_bytecode\n"
+                 "    assert imported_stdlib(HERE/'runtime'/'python',{'__main__':sys.modules['__main__']},native_layout=True)==['Lib/required.py']\n"
+                 "    print('EXACT_CENSUS_AND_ARGV')\n"
+                 "if __name__=='__main__':\n"
+                 "    try: main()\n"
+                 "    except Exception: raise SystemExit(2) from None\n")
+        with tempfile.TemporaryDirectory(prefix='rf-listing-bootstrap-') as folder:
+            entry=Path(folder)/'fixture.py'
+            entry.write_text(fixture,encoding='utf-8')
+            argv=O['listing_child_argv'](sys.executable,entry,'a'*32)
+            self.assertEqual(argv[:5],[sys.executable,'-I','-S','-B','-c'])
+            self.assertEqual(argv[-2:],[str(entry),'a'*32])
+            def call(args):
+                return subprocess.run(args,capture_output=True,timeout=10,check=False)
+            old=call([sys.executable,'-I','-S','-B',str(entry),'a'*32])
+            self.assertEqual((old.returncode,old.stdout,old.stderr),(2,b'',b''))
+            good=call(argv)
+            self.assertEqual(good.returncode,0)
+            self.assertEqual((good.stdout.strip(),good.stderr),(b'EXACT_CENSUS_AND_ARGV',b''))
+            bad=call([*argv[:-1],'wrong'])
+            self.assertEqual((bad.returncode,bad.stdout,bad.stderr),(2,b'',b''))
+
     def test_direct_owner_requires_exact_context(self):
         self.assertEqual(O['sha'](O['canon'](O['policy']())),O['APPROVED_POLICY_SHA'])
         for env in ({},{O['MODE']:'true'}):

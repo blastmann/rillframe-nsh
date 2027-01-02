@@ -526,6 +526,18 @@ class ClosedListingNonpass(ValueError):
     """Raised only after actual owned parent Job, capture and handles closed."""
 
 
+# Keep the listing entry outside sys.modules' stdlib census, exactly as the
+# isolated outer producer does. The admitted listing source remains held.
+def listing_child_argv(exe,entry,nonce):
+    bootstrap=("import runpy,sys\n"
+               "sys.argv=sys.argv[1:]\n"
+               "try:\n"
+               "    runpy.run_path(sys.argv[0])['main']()\n"
+               "except Exception:\n"
+               "    raise SystemExit(2) from None\n")
+    return [str(exe),'-I','-S','-B','-c',bootstrap,str(entry),nonce]
+
+
 def run_parent_capture(P,ledger,api,stage,credential,name,identity,old,privileges,desktop,profile,temp,work,harmless,policy_pins,parent,pins,expected,recheck,diagnostic=None):
     """Separate CPWL parent owner, not used by prior CPWL role or workflow.
 
@@ -539,7 +551,7 @@ def run_parent_capture(P,ledger,api,stage,credential,name,identity,old,privilege
     entry=U['canonical'](work/'listing'/'source'/'windows-0111-ordinary-source-listing-owner.py');listing=U['canonical'](work/'listing'/'source'/'fixture.exe');need(set(policy_pins)=={'pythonPath','pythonSha256','sourceRoot','sourcePins'} and G['digest'](policy_pins['pythonSha256']) and pins['sourceClosure']['count']==len(listing_source_names()))
     d.begin('environment');env=J['child_environment'](os.environ,U['canonical'](a.system_root()).parent,U['canonical'](profile),U['canonical'](temp));env[MODE]='true';env['RF_SOURCE_MAPPING_ONLY_0111']='false';env['RF_SOURCE_LISTING_ONLY_0111']='true';env['RF_STANDARD_USER_NATIVE_0111']='true';env['RF_PRODUCT_MANAGED_LINK_PROBE_0111']='off'
     for key in load('listing-only')['OTHERS']:env[key]='false'
-    cmd=C.create_unicode_buffer(subprocess.list2cmdline([str(exe),'-I','-S','-B',str(entry),harmless['nonce']]));envbuf=C.create_unicode_buffer('\0'.join(f'{k}={v}' for k,v in sorted(env.items(),key=lambda r:r[0].casefold()))+'\0\0')
+    cmd=C.create_unicode_buffer(subprocess.list2cmdline(listing_child_argv(exe,entry,harmless['nonce'])));envbuf=C.create_unicode_buffer('\0'.join(f'{k}={v}' for k,v in sorted(env.items(),key=lambda r:r[0].casefold()))+'\0\0')
     d.begin('bind');k=C.WinDLL('kernel32.dll',winmode=0x800,use_last_error=True);adv=C.WinDLL('advapi32.dll',winmode=0x800,use_last_error=True);b=A['bind'];H=W.HANDLE;D=W.DWORD;B=W.BOOL;V=C.c_void_p
     create=b(adv,'CreateProcessWithLogonW',B,list(P['CPWL_ARGS']));createjob=b(k,'CreateJobObjectW',H,[V,W.LPCWSTR]);setjob=b(k,'SetInformationJobObject',B,[H,C.c_int,V,D]);assign=b(k,'AssignProcessToJobObject',B,[H,H]);query=b(k,'QueryInformationJobObject',B,[H,C.c_int,V,D,C.POINTER(D)]);member=b(k,'IsProcessInJob',B,[H,H,C.POINTER(B)]);wait=b(k,'WaitForSingleObject',D,[H,D]);resume=b(k,'ResumeThread',D,[H]);pidof=b(k,'GetProcessId',D,[H]);tidof=b(k,'GetThreadId',D,[H]);thread_owner=b(k,'GetProcessIdOfThread',D,[H]);birthp=b(k,'GetProcessTimes',B,[H,*([C.POINTER(W.FILETIME)]*4)]);birtht=b(k,'GetThreadTimes',B,[H,*([C.POINTER(W.FILETIME)]*4)]);image=b(k,'QueryFullProcessImageNameW',B,[H,D,W.LPWSTR,C.POINTER(D)]);exitcode=b(k,'GetExitCodeProcess',B,[H,C.POINTER(D)]);close=b(k,'CloseHandle',B,[H]);kill=b(k,'TerminateJobObject',B,[H,W.UINT]);killroot=b(k,'TerminateProcess',B,[H,W.UINT])
     d.begin('capture-create');cap=capture_class()(stage,work,parent,identity[0]);stack=ExitStack();job=proc=thread=observer=None;assigned=False;natural=False;primary=None;d.begin('ledger-start');ledger._start()
